@@ -26,6 +26,11 @@ import {
   Filter,
   Sparkles,
   RefreshCw,
+  Landmark,
+  GraduationCap,
+  Compass,
+  FileText,
+  UserCheck,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -44,41 +49,22 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import { cn } from "@/lib/utils";
 
-// Vertical catalog definitions with icons
-export const CATALOG_VERTICALS = [
-  { key: "course", label: "Courses & Academic", icon: BookOpen },
-  { key: "product", label: "Products", icon: Package },
-  { key: "service", label: "Services", icon: Briefcase },
-  { key: "vehicle", label: "Vehicles & Transport", icon: Car },
-  { key: "property", label: "Properties & Real Estate", icon: Home },
-  { key: "event", label: "Events & Workshops", icon: Calendar },
-  { key: "dish", label: "Dishes & Menu", icon: UtensilsCrossed },
-  { key: "room", label: "Rooms & Stays", icon: Bed },
-  { key: "job", label: "Jobs & Careers", icon: Briefcase },
+// 13 Platform Canonical Listing Types for SEO Locations Management
+export const SEO_LISTING_TYPES = [
+  { key: "businesses", label: "Businesses", categoryType: "business", icon: Building2 },
+  { key: "services", label: "Services", categoryType: "service", icon: Briefcase },
+  { key: "products", label: "Products", categoryType: "product", icon: Package },
+  { key: "professionals", label: "Professionals", categoryType: "professional", icon: UserCheck },
+  { key: "courses", label: "Courses", categoryType: "course", icon: BookOpen },
+  { key: "events", label: "Events", categoryType: "event", icon: Calendar },
+  { key: "jobs", label: "Jobs", categoryType: "job", icon: FileText },
+  { key: "property", label: "Property", categoryType: "property", icon: Home },
+  { key: "vehicle", label: "Vehicle", categoryType: "vehicle", icon: Car },
+  { key: "finance", label: "Finance", categoryType: "finance", icon: Landmark },
+  { key: "dishes", label: "Dishes", categoryType: "dish", icon: UtensilsCrossed },
+  { key: "rooms", label: "Rooms", categoryType: "room", icon: Bed },
+  { key: "places", label: "Places to Visit", categoryType: "places", icon: Compass },
 ];
-
-// Business Category to Verticals mapping
-export const BUSINESS_CATEGORY_VERTICAL_MAP: Record<string, string[]> = {
-  "education-and-coaching": ["course", "product", "service", "job"],
-  "real-estate": ["property", "service", "product"],
-  "construction": ["service", "product", "job"],
-  "hospitality": ["room", "dish", "service"],
-  "events": ["event", "service", "product"],
-  "automotive": ["vehicle", "service", "product"],
-  "transport": ["vehicle", "service"],
-  "financial-services": ["service", "job"],
-  "real-estate-and-construction": ["property", "service", "product"],
-  "hospitality-and-events": ["room", "event", "dish", "service"],
-  "automotive-and-transport": ["vehicle", "service", "product"],
-  "food-dining-and-cafes": ["dish", "product", "service", "event"],
-  "healthcare-and-medical": ["service", "product"],
-  "retail-and-shopping": ["product", "service"],
-  "salons-and-personal-care": ["service", "product"],
-  "fitness-and-sports": ["service", "product", "event"],
-  "home-services-and-maintenance": ["service", "product"],
-  "it-and-digital-agencies": ["service", "product", "job"],
-  "professional-and-financial-services": ["service", "job"],
-};
 
 interface SubcategoryItem {
   id: number;
@@ -127,11 +113,11 @@ export function SeoLocationsManager() {
   const [activeTab, setActiveTab] = useState<"category" | "location">("category");
 
   // ==========================================
-  // Category Tab States
+  // Category Tab States (1. Listing Type -> 2. Business Category -> 3. Subcategories)
   // ==========================================
-  const [businessCategories, setBusinessCategories] = useState<Array<{ id: number; name: string; slug: string }>>([]);
+  const [selectedListingType, setSelectedListingType] = useState<string>("businesses");
   const [selectedBusinessCategory, setSelectedBusinessCategory] = useState<string>("all");
-  const [selectedVertical, setSelectedVertical] = useState<string>("course");
+  const [businessCategories, setBusinessCategories] = useState<Array<{ id: number; name: string; slug: string }>>([]);
   const [categorySearch, setCategorySearch] = useState<string>("");
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [loadingCategories, setLoadingCategories] = useState<boolean>(true);
@@ -141,6 +127,14 @@ export function SeoLocationsManager() {
     inactive: 0,
     total: 0,
   });
+
+  const currentListingType = useMemo(() => {
+    return (
+      SEO_LISTING_TYPES.find(
+        (t) => t.key === selectedListingType || t.categoryType === selectedListingType
+      ) || SEO_LISTING_TYPES[0]
+    );
+  }, [selectedListingType]);
 
   // ==========================================
   // Location Tab States
@@ -164,40 +158,26 @@ export function SeoLocationsManager() {
   const [newLocationType, setNewLocationType] = useState<"country" | "state" | "city" | "area">("city");
   const [creatingLocation, setCreatingLocation] = useState<boolean>(false);
 
-  // Active verticals based on selected Business Category
-  const allowedVerticals = useMemo(() => {
-    if (selectedBusinessCategory === "all") return CATALOG_VERTICALS;
-    const allowedKeys = BUSINESS_CATEGORY_VERTICAL_MAP[selectedBusinessCategory];
-    if (!allowedKeys || allowedKeys.length === 0) return CATALOG_VERTICALS;
-    return CATALOG_VERTICALS.filter((v) => allowedKeys.includes(v.key));
-  }, [selectedBusinessCategory]);
-
-  // If selected vertical is not in allowed list, pick the first allowed vertical
-  useEffect(() => {
-    if (allowedVerticals.length > 0 && !allowedVerticals.some((v) => v.key === selectedVertical)) {
-      setSelectedVertical(allowedVerticals[0].key);
-    }
-  }, [allowedVerticals, selectedVertical]);
-
   // ==========================================
-  // Fetch Categories
+  // Fetch Categories strictly by Listing Type & Business Category
   // ==========================================
   const fetchCategories = useCallback(async () => {
     setLoadingCategories(true);
     try {
+      const ltParam = `listing_type=${encodeURIComponent(currentListingType.categoryType)}`;
       const bizParam =
         selectedBusinessCategory && selectedBusinessCategory !== "all"
           ? `&business_category_slug=${encodeURIComponent(selectedBusinessCategory)}`
           : "";
       const searchParam = categorySearch ? `&search=${encodeURIComponent(categorySearch)}` : "";
       const res = await fetch(
-        `/api/platformadmin/seo-locations/categories?vertical=${selectedVertical}${bizParam}${searchParam}`
+        `/api/platformadmin/seo-locations/categories?${ltParam}${bizParam}${searchParam}`
       );
       const json = await res.json();
       if (json.success) {
         setCategories(json.categories || []);
         if (json.summary) setCategorySummary(json.summary);
-        if (json.businessCategories && businessCategories.length === 0) {
+        if (json.businessCategories) {
           setBusinessCategories(json.businessCategories);
         }
         // Expand first 3 categories by default
@@ -212,7 +192,7 @@ export function SeoLocationsManager() {
     } finally {
       setLoadingCategories(false);
     }
-  }, [selectedVertical, selectedBusinessCategory, categorySearch, businessCategories.length]);
+  }, [currentListingType.categoryType, selectedBusinessCategory, categorySearch]);
 
   useEffect(() => {
     if (activeTab === "category") {
@@ -544,58 +524,92 @@ export function SeoLocationsManager() {
       {/* ================================================================= */}
       {activeTab === "category" && (
         <div className="space-y-6">
-          {/* Step 1: Select Business Category & Step 2: Select Vertical Filter */}
+          {/* Step 1: Select Listing Type & Step 2: Select Business Category */}
           <Card className="rounded-2xl border shadow-xs bg-card">
             <CardContent className="p-4 sm:p-5 space-y-4">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                {/* 1. Business Category Selector */}
-                <div className="space-y-1.5 flex-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* 1. Listing Type Selector */}
+                <div className="space-y-1.5">
                   <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">1</span>
+                    <Layers className="size-3.5 text-primary" />
+                    <span>1. Select Listing Type *</span>
+                  </label>
+                  <select
+                    value={selectedListingType}
+                    onChange={(e) => {
+                      setSelectedListingType(e.target.value);
+                      setSelectedBusinessCategory("all");
+                    }}
+                    className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
+                  >
+                    {SEO_LISTING_TYPES.map((lt) => (
+                      <option key={lt.key} value={lt.key}>
+                        {lt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 2. Business Category Selector */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">2</span>
                     <Building2 className="size-3.5 text-primary" />
-                    <span>1. Select Business Category</span>
+                    <span>2. Select Business Category (for {currentListingType.label}) *</span>
                   </label>
                   <select
                     value={selectedBusinessCategory}
                     onChange={(e) => setSelectedBusinessCategory(e.target.value)}
                     className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
                   >
-                    <option value="all">All Business Types / Universal</option>
+                    <option value="all">
+                      All {currentListingType.label} Categories ({businessCategories.length})
+                    </option>
                     {businessCategories.map((bc) => (
-                      <option key={bc.id} value={bc.slug}>
+                      <option key={bc.id} value={bc.slug || String(bc.id)}>
                         {bc.name}
                       </option>
                     ))}
                   </select>
                 </div>
+              </div>
 
-                {/* Vertical Filter Pills */}
-                <div className="space-y-1.5 flex-[1.6]">
-                  <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                    <Layers className="size-3.5 text-primary" />
-                    <span>2. Select Vertical (Activated for this Business Category)</span>
-                  </label>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {allowedVerticals.map((v) => {
-                      const Icon = v.icon;
-                      const isSelected = selectedVertical === v.key;
-                      return (
-                        <button
-                          key={v.key}
-                          type="button"
-                          onClick={() => setSelectedVertical(v.key)}
-                          className={cn(
-                            "px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all shadow-2xs border",
-                            isSelected
-                              ? "bg-primary text-primary-foreground border-primary shadow-xs"
-                              : "bg-background text-muted-foreground border-border hover:bg-muted/60 hover:text-foreground"
-                          )}
-                        >
-                          <Icon className="size-3.5" />
-                          <span>{v.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+              {/* Quick 1-Click Listing Type Pills */}
+              <div className="pt-2 border-t border-border/50 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                    <Sparkles className="size-3 text-amber-500" />
+                    <span>13 Listing Types</span>
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    Active: <strong className="text-foreground">{currentListingType.label}</strong> ({businessCategories.length} categories)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {SEO_LISTING_TYPES.map((lt) => {
+                    const Icon = lt.icon;
+                    const isSelected = selectedListingType === lt.key || currentListingType.categoryType === lt.categoryType;
+                    return (
+                      <button
+                        key={lt.key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedListingType(lt.key);
+                          setSelectedBusinessCategory("all");
+                        }}
+                        className={cn(
+                          "px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all shadow-2xs border cursor-pointer",
+                          isSelected
+                            ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                            : "bg-background text-muted-foreground border-border hover:bg-muted/70 hover:text-foreground"
+                        )}
+                      >
+                        <Icon className="size-3.5" />
+                        <span>{lt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </CardContent>

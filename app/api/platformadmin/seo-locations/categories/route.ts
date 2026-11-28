@@ -7,22 +7,26 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const businessCategoryId = searchParams.get("business_category_id");
-    const businessCategorySlug = searchParams.get("business_category_slug");
-    const vertical = searchParams.get("vertical") || "course";
+    const businessCategoryId = searchParams.get("business_category_id") || searchParams.get("category_id");
+    const businessCategorySlug = searchParams.get("business_category_slug") || searchParams.get("category_slug");
+    const listingTypeParam = searchParams.get("listing_type") || searchParams.get("vertical") || "product";
     const search = searchParams.get("search")?.trim() || "";
 
-    // Normalize vertical
-    let verticalFilter = vertical.toLowerCase();
-    if (verticalFilter === "courses") verticalFilter = "course";
-    if (verticalFilter === "products") verticalFilter = "product";
-    if (verticalFilter === "services") verticalFilter = "service";
-    if (verticalFilter === "vehicles") verticalFilter = "vehicle";
-    if (verticalFilter === "properties") verticalFilter = "property";
-    if (verticalFilter === "events") verticalFilter = "event";
-    if (verticalFilter === "dishes") verticalFilter = "dish";
-    if (verticalFilter === "rooms") verticalFilter = "room";
-    if (verticalFilter === "jobs") verticalFilter = "job";
+    // Normalize listing type / vertical
+    let lt = listingTypeParam.toLowerCase().trim();
+    if (lt === "courses") lt = "course";
+    if (lt === "products") lt = "product";
+    if (lt === "services") lt = "service";
+    if (lt === "vehicles") lt = "vehicle";
+    if (lt === "properties") lt = "property";
+    if (lt === "events") lt = "event";
+    if (lt === "dishes") lt = "dish";
+    if (lt === "rooms") lt = "room";
+    if (lt === "jobs") lt = "job";
+    if (lt === "businesses") lt = "business";
+    if (lt === "professionals") lt = "professional";
+    if (lt === "financial") lt = "finance";
+    if (lt === "place" || lt === "places-to-visit") lt = "places";
 
     // 1. Overall Summary Stats for Categories
     const summaryRes = await db.query(`
@@ -39,43 +43,64 @@ export async function GET(req: NextRequest) {
       total: Number(summaryRes.rows[0]?.total_count || 0),
     };
 
-    // 2. Fetch Business Categories for the selector dropdown
-    const bizCategoriesRes = await db.query(`
-      SELECT id, name, slug, icon_url
-      FROM categories
-      WHERE category_type = 'business'
-        AND parent_id IS NULL
-        AND is_deleted = FALSE
-      ORDER BY name ASC
-    `);
+    // 2. Fetch Root Categories for the chosen listing type (for Step 2 Category dropdown)
+    let typeCategoriesSql = "";
+    const typeCategoriesParams: any[] = [];
+    if (lt === "course") {
+      typeCategoriesSql = `
+        SELECT id, name, slug, icon_url
+        FROM categories
+        WHERE category_type IN ('academic', 'course', 'courses')
+          AND parent_id IS NULL
+          AND is_deleted = FALSE
+        ORDER BY name ASC
+      `;
+    } else if (lt === "places") {
+      typeCategoriesSql = `
+        SELECT id, name, slug, icon_url
+        FROM categories
+        WHERE category_type = 'places'
+          AND (parent_id = 9652 OR parent_id IS NULL)
+          AND is_deleted = FALSE
+        ORDER BY name ASC
+      `;
+    } else {
+      typeCategoriesParams.push(lt);
+      typeCategoriesSql = `
+        SELECT id, name, slug, icon_url
+        FROM categories
+        WHERE category_type = $1
+          AND parent_id IS NULL
+          AND is_deleted = FALSE
+        ORDER BY name ASC
+      `;
+    }
+    const bizCategoriesRes = await db.query(typeCategoriesSql, typeCategoriesParams);
 
-    // 3. Query root categories for the chosen vertical
-    const conditions: string[] = [
-      "c.is_deleted = FALSE",
-      "c.parent_id IS NULL",
-    ];
+    // 3. Query root categories for the view
+    const conditions: string[] = ["c.is_deleted = FALSE"];
     const params: any[] = [];
 
-    // Vertical condition
-    if (verticalFilter === "course") {
+    // Listing Type condition
+    if (lt === "course") {
+      conditions.push("c.parent_id IS NULL");
       conditions.push(`c.category_type IN ('academic', 'course', 'courses')`);
-    } else if (verticalFilter && verticalFilter !== "all") {
-      params.push(verticalFilter);
+    } else if (lt === "places") {
+      conditions.push(`c.category_type = 'places'`);
+      conditions.push(`(c.parent_id = 9652 OR c.parent_id IS NULL)`);
+    } else {
+      conditions.push("c.parent_id IS NULL");
+      params.push(lt);
       conditions.push(`c.category_type = $${params.length}`);
     }
 
-    // Business category filter if specified
-    if (businessCategoryId && /^\d+$/.test(businessCategoryId)) {
+    // Business category filter if specified and not "all"
+    if (businessCategoryId && businessCategoryId !== "all" && /^\d+$/.test(businessCategoryId)) {
       params.push(Number(businessCategoryId));
-      conditions.push(`(
-        c.business_category_id = $${params.length} 
-        OR c.id = $${params.length}
-        OR EXISTS (
-          SELECT 1 FROM categories sub 
-          WHERE sub.parent_id = c.id 
-            AND (sub.business_category_id = $${params.length} OR sub.business_subcategory_id = $${params.length})
-        )
-      )`);
+      conditions.push(`c.id = $${params.length}`);
+    } else if (businessCategorySlug && businessCategorySlug !== "all") {
+      params.push(businessCategorySlug);
+      conditions.push(`c.slug = $${params.length}`);
     }
 
     // Search query
@@ -160,6 +185,7 @@ export async function GET(req: NextRequest) {
       success: true,
       summary,
       businessCategories: bizCategoriesRes.rows,
+      typeCategories: bizCategoriesRes.rows,
       categories: rootCategories,
       totalRootCategories: rootCategories.length,
     });
