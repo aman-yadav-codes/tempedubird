@@ -100,13 +100,20 @@ export async function GET(req: NextRequest) {
     // Enforce Listing Type & Business Category dependency validation (Rules 2-6)
     // Dish: only Food, Dining & Cafe. Rooms: only Hospitality. Property: only Real Estate.
     // Vehicle: only Automotive. Finance: only Financial Services. Otherwise auto-fallback to "business".
-    if (type && type !== "all" && (categoryParam || businessCategoryId)) {
-      let bizSlug = categoryParam;
-      if (businessCategoryId) {
-        const bcRow = await db.query(`SELECT slug FROM categories WHERE id = $1 LIMIT 1`, [businessCategoryId]);
-        if (bcRow.rows.length > 0) bizSlug = bcRow.rows[0].slug;
+    if (type && type !== "all" && businessCategoryId) {
+      const bcRow = await db.query(`SELECT slug FROM categories WHERE id = $1 LIMIT 1`, [businessCategoryId]);
+      if (bcRow.rows.length > 0) {
+        type = resolveValidListingType(type, bcRow.rows[0].slug);
       }
-      type = resolveValidListingType(type, bizSlug);
+    } else if (type && type !== "all" && categoryParam) {
+      // Check if categoryParam is explicitly a root business category (e.g. hospitality, automotive, construction)
+      const bcRow = await db.query(
+        `SELECT slug FROM categories WHERE (slug = $1 OR name ILIKE $1) AND category_type = 'business' AND parent_id IS NULL LIMIT 1`,
+        [categoryParam.toLowerCase().trim()]
+      );
+      if (bcRow.rows.length > 0) {
+        type = resolveValidListingType(type, bcRow.rows[0].slug);
+      }
     }
 
     if (!categoryId && (subcategoryParam || categoryParam)) {
@@ -1774,22 +1781,22 @@ export async function GET(req: NextRequest) {
         if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
           const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
-          const isBudget = words.includes("budget") || words.includes("dormitory") || words.includes("dorm") || words.includes("economy");
-          const isHotel = words.includes("guest") || words.includes("deluxe") || words.includes("hotel") || words.includes("king");
-          const isLuxury = words.includes("luxury") || words.includes("suite") || words.includes("suites") || words.includes("penthouse") || words.includes("presidential");
-          const isResort = words.includes("resort") || words.includes("cottage") || words.includes("cottages") || words.includes("heritage") || words.includes("chalet") || words.includes("chalets");
+          const isBudget = words.includes("budget") || words.includes("dormitory") || words.includes("dorm") || words.includes("economy") || words.includes("hostel") || words.includes("backpacker") || words.includes("bunk");
+          const isHotel = words.includes("guest") || words.includes("deluxe") || words.includes("hotel") || words.includes("king") || words.includes("room") || words.includes("executive");
+          const isLuxury = words.includes("luxury") || words.includes("suite") || words.includes("suites") || words.includes("penthouse") || words.includes("presidential") || words.includes("grand") || words.includes("palace");
+          const isResort = words.includes("resort") || words.includes("cottage") || words.includes("cottages") || words.includes("heritage") || words.includes("chalet") || words.includes("chalets") || words.includes("retreat");
           const isBackpacker = words.includes("backpacker") || words.includes("backpackers") || words.includes("bunk") || words.includes("hostel");
 
-          if (isBudget) {
-            rConditions.push(`(br.title ILIKE '%budget%' OR br.title ILIKE '%dormitory%' OR br.title ILIKE '%dorm%' OR br.title ILIKE '%economy%')`);
-          } else if (isLuxury) {
-            rConditions.push(`(br.title ILIKE '%luxury%' OR br.title ILIKE '%suite%' OR br.title ILIKE '%penthouse%' OR br.title ILIKE '%presidential%')`);
-          } else if (isResort) {
-            rConditions.push(`(br.title ILIKE '%resort%' OR br.title ILIKE '%cottage%' OR br.title ILIKE '%heritage%' OR br.title ILIKE '%chalet%')`);
-          } else if (isBackpacker) {
+          if (isBackpacker) {
             rConditions.push(`(br.title ILIKE '%backpacker%' OR br.title ILIKE '%bunk%' OR br.title ILIKE '%hostel%')`);
+          } else if (isBudget) {
+            rConditions.push(`(br.title ILIKE '%budget%' OR br.title ILIKE '%dormitory%' OR br.title ILIKE '%dorm%' OR br.title ILIKE '%economy%' OR br.title ILIKE '%hostel%' OR br.title ILIKE '%backpacker%' OR br.title ILIKE '%guest house%' OR br.title ILIKE '%homestay%')`);
+          } else if (isLuxury) {
+            rConditions.push(`(br.title ILIKE '%luxury%' OR br.title ILIKE '%suite%' OR br.title ILIKE '%penthouse%' OR br.title ILIKE '%presidential%' OR br.title ILIKE '%grand%' OR br.title ILIKE '%palace%')`);
+          } else if (isResort) {
+            rConditions.push(`(br.title ILIKE '%resort%' OR br.title ILIKE '%cottage%' OR br.title ILIKE '%heritage%' OR br.title ILIKE '%chalet%' OR br.title ILIKE '%retreat%')`);
           } else if (isHotel) {
-            rConditions.push(`(br.title ILIKE '%deluxe%' OR br.title ILIKE '%king%' OR br.title ILIKE '%room%' OR br.title ILIKE '%hotel%')`);
+            rConditions.push(`(br.title ILIKE '%deluxe%' OR br.title ILIKE '%king%' OR br.title ILIKE '%room%' OR br.title ILIKE '%hotel%' OR br.title ILIKE '%residency%' OR br.title ILIKE '%haveli%' OR br.title ILIKE '%stay%')`);
           } else if (categoryIds.length > 0) {
             rParams.push(categoryIds);
             rConditions.push(`(

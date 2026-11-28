@@ -192,16 +192,16 @@ export function getDefaultBusinessCategoryId(
  * 6. Finance: Available only when Business Category = Financial Services.
  */
 export const RESTRICTED_LISTING_TYPE_BUSINESS_CATEGORIES: Record<string, string[]> = {
-  dish: ["food-dining-and-cafes", "food", "dining", "restaurant", "cafe"],
-  dishes: ["food-dining-and-cafes", "food", "dining", "restaurant", "cafe"],
-  room: ["hospitality", "hotel", "hotels"],
-  rooms: ["hospitality", "hotel", "hotels"],
-  property: ["real-estate", "real-estate-and-construction", "properties"],
-  properties: ["real-estate", "real-estate-and-construction", "properties"],
-  vehicle: ["automotive", "automotive-and-transport", "vehicles", "transport"],
-  vehicles: ["automotive", "automotive-and-transport", "vehicles", "transport"],
-  finance: ["financial-services", "professional-and-financial-services", "financial"],
-  financial: ["financial-services", "professional-and-financial-services", "financial"],
+  dish: ["food-dining-and-cafes", "food", "dining", "restaurant", "cafe", "dish", "dishes"],
+  dishes: ["food-dining-and-cafes", "food", "dining", "restaurant", "cafe", "dish", "dishes"],
+  room: ["hospitality", "hotel", "hotels", "room", "rooms", "stay", "stays"],
+  rooms: ["hospitality", "hotel", "hotels", "room", "rooms", "stay", "stays"],
+  property: ["real-estate", "real-estate-and-construction", "property", "properties", "real estate"],
+  properties: ["real-estate", "real-estate-and-construction", "property", "properties", "real estate"],
+  vehicle: ["automotive", "automotive-and-transport", "vehicle", "vehicles", "transport"],
+  vehicles: ["automotive", "automotive-and-transport", "vehicle", "vehicles", "transport"],
+  finance: ["financial-services", "professional-and-financial-services", "financial", "finance"],
+  financial: ["financial-services", "professional-and-financial-services", "financial", "finance"],
 };
 
 /**

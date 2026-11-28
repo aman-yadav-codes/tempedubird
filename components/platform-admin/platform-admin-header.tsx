@@ -217,7 +217,7 @@ const TOP_NAV_ITEMS = [
   },
   {
     label: "Financial",
-    type: "service",
+    type: "financial",
     icon: Landmark,
     subcategories: [
       { label: "All Financial Services", categorySlug: "all-financial-services" },
@@ -247,6 +247,23 @@ const TOP_NAV_ITEMS = [
       { label: "Luxury Suites & Penthouses", categorySlug: "luxury-suites-and-penthouses" },
       { label: "Resort Cottages & Heritage Chalets", categorySlug: "resort-cottages-and-heritage-chalets" },
       { label: "Backpacker Mixed Bunk Dorms", categorySlug: "backpacker-mixed-bunk-dorms" },
+    ],
+  },
+  {
+    label: "Places to Visit",
+    type: "places",
+    icon: MapPin,
+    subcategories: [
+      { label: "All Places to Visit", categorySlug: "all-places-to-visit" },
+      { label: "Tourist Attractions", categorySlug: "tourist-attractions" },
+      { label: "Historical Places", categorySlug: "historical-places" },
+      { label: "Religious Places", categorySlug: "religious-places" },
+      { label: "Parks & Gardens", categorySlug: "parks-and-gardens" },
+      { label: "Museums & Galleries", categorySlug: "museums-and-galleries" },
+      { label: "Beaches & Waterfalls", categorySlug: "beaches-and-waterfalls" },
+      { label: "Adventure Destinations", categorySlug: "adventure-destinations" },
+      { label: "Wildlife Sanctuaries", categorySlug: "wildlife-sanctuaries" },
+      { label: "Heritage Sites", categorySlug: "heritage-sites" },
     ],
   },
 ];
@@ -417,7 +434,8 @@ export function PlatformAdminHeader() {
       item.label === "Property" || item.type === "property" ||
       item.label === "Vehicle" || item.type === "vehicle" ||
       item.label === "Dishes" || item.type === "dish" ||
-      item.label === "Rooms" || item.type === "room"
+      item.label === "Rooms" || item.type === "room" ||
+      item.label === "Places to Visit" || item.type === "places"
     ) {
       return item.subcategories;
     }
@@ -799,8 +817,8 @@ export function PlatformAdminHeader() {
                 );
               })}
 
-              {/* Overflow items: Dishes & Rooms */}
-              {TOP_NAV_ITEMS.filter((item) => ["Dishes", "Rooms"].includes(item.label)).map((item) => {
+              {/* Overflow items: Dishes, Rooms & Places to Visit */}
+              {TOP_NAV_ITEMS.filter((item) => ["Dishes", "Rooms", "Places to Visit"].includes(item.label)).map((item) => {
                 const ItemIcon = item.icon;
                 return (
                   <DropdownMenuSub key={item.label}>

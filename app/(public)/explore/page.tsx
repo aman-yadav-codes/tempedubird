@@ -400,7 +400,7 @@ function CustomerExplorePageContent({
   const urlQ = searchParams?.get("q") || searchParams?.get("query") || searchParams?.get("search") || initialQuery || "";
   const rawType = (searchParams?.get("type") as any) || initialType || "all";
   const normalizedRawType = rawType === "finance" ? "financial" : rawType;
-  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial"].includes(normalizedRawType) ? normalizedRawType : "all";
+  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places", "place"].includes(normalizedRawType) ? normalizedRawType : "all";
   const urlCountry = searchParams?.get("country") || "";
   const urlCity = searchParams?.get("city") || searchParams?.get("location") || initialCity || "";
   const rawCatParam = searchParams?.get("category") || searchParams?.get("category_slug") || initialCategory || "";
@@ -419,7 +419,7 @@ function CustomerExplorePageContent({
   const { location: userGlobalLocation, setLocation: setGlobalLocation } = useUserLocation();
 
   const [query, setQuery] = useState(urlQ);
-  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial">(urlType);
+  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial" | "places" | "place">(urlType as any);
   const [country, setCountry] = useState<string>(urlCountry);
   const [city, setCity] = useState<string>(
     extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || ""
@@ -608,12 +608,21 @@ function CustomerExplorePageContent({
 
     const effectiveType = (urlType && urlType !== "all") ? urlType : (initialType || urlType || "all");
     const normalizedType = effectiveType === "finance" ? "financial" : effectiveType;
-    if (["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial"].includes(normalizedType)) {
+    if (["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places", "place"].includes(normalizedType)) {
       setActiveType(normalizedType as any);
     }
     if (urlBizCat) {
       setSelectedBusinessCategoryId(urlBizCat);
+    } else if (VERTICAL_DEFAULT_BUSINESS_CATEGORY[normalizedType] && businessCategories.length > 0) {
+      const defSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[normalizedType];
+      const matchedBc = businessCategories.find((b) => b.slug === defSlug || b.slug?.includes(defSlug));
+      if (matchedBc) {
+        setSelectedBusinessCategoryId(matchedBc.id);
+      }
+    } else if (normalizedType === "business" && !urlBizCat) {
+      setSelectedBusinessCategoryId(null);
     }
+
     if (!urlCategoryParam && !urlCategory) {
       setSelectedCategoryId(null);
       setSelectedCategoryName("");
@@ -625,7 +634,7 @@ function CustomerExplorePageContent({
     const resolvedCity = extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || "";
     setCity(resolvedCity);
     if (urlCountry) setCountry(urlCountry);
-  }, [urlQ, urlType, initialType, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation]);
+  }, [urlQ, urlType, initialType, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation, businessCategories]);
 
   // Sync with global header location / country change events (e.g. Pin button in header)
   useEffect(() => {
@@ -755,9 +764,11 @@ function CustomerExplorePageContent({
       if (matchedBc) {
         if (!selectedBusinessCategoryId || typeChanged) {
           setSelectedBusinessCategoryId(matchedBc.id);
-          setSelectedCategoryId(matchedBc.id);
-          setSelectedCategoryName(matchedBc.name);
-          setSelectedCategorySlug(matchedBc.slug || defSlug);
+          if (activeType === "business") {
+            setSelectedCategoryId(matchedBc.id);
+            setSelectedCategoryName(matchedBc.name);
+            setSelectedCategorySlug(matchedBc.slug || defSlug);
+          }
         }
       }
     }
@@ -821,14 +832,22 @@ function CustomerExplorePageContent({
   // Fallback activeType if current vertical is not valid for selected business category
   // Rules 2, 3, 4, 5, 6: If incompatible, automatically change Listing Type to Business ("business")!
   useEffect(() => {
-    if (allowedVerticals.length > 0 && activeType !== "all") {
+    if (allowedVerticals.length > 0 && activeType !== "all" && businessCategories.length > 0) {
       const exists = allowedVerticals.some((v) => v.type === activeType);
       if (!exists) {
-        setActiveType("business");
-        syncUrlParams({ type: "business" });
+        // If the activeType has a required business category (e.g. Dish -> Food, Room -> Hospitality),
+        // switch selectedBusinessCategoryId to that category instead of dropping to "business"
+        const reqSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType];
+        const matchedBc = reqSlug ? businessCategories.find((b) => b.slug === reqSlug || b.slug?.includes(reqSlug)) : null;
+        if (matchedBc) {
+          setSelectedBusinessCategoryId(matchedBc.id);
+        } else {
+          setActiveType("business");
+          syncUrlParams({ type: "business" });
+        }
       }
     }
-  }, [allowedVerticals, activeType, syncUrlParams]);
+  }, [allowedVerticals, activeType, businessCategories, syncUrlParams]);
 
   const effectiveBusinessCategoryId = useMemo(() => {
     if (selectedBusinessCategoryId) return selectedBusinessCategoryId;
@@ -1682,7 +1701,27 @@ function CustomerExplorePageContent({
       case "dish": return "Dishes";
       case "room": return "Rooms";
       case "financial": return "Finance";
+      case "places":
+      case "place": return "Places to Visit";
       default: return "Explore";
+    }
+  };
+
+  const getSubtitle = () => {
+    switch (activeType) {
+      case "room": return `Find trusted hotel guest rooms, luxury suites, resort cottages, and backpacker dorms${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "dish": return `Explore signature restaurant dishes, gourmet delicacies, and food menus${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "vehicle": return `Discover cars, SUVs, bikes, and commercial vehicles${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "property": return `Browse residential real estate, commercial spaces, plots, and properties${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "places":
+      case "place": return `Discover popular tourist attractions, historical spots, and heritage places${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "professional": return `Find trusted professionals, consultants, and specialists${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "product": return `Browse trusted products, brands, and retail merchandise${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "job": return `Find active job openings, career roles, and employment opportunities${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "course": return `Explore courses, academic programs, and coaching institutes${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "financial": return `Find certified financial advisors, accounting, and banking services${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "event": return `Discover upcoming events, exhibitions, concerts, and festivals${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      default: return `Find trusted businesses and services${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
     }
   };
 
@@ -1733,6 +1772,9 @@ function CustomerExplorePageContent({
             onChange={(e) => {
               const newType = e.target.value as any;
               setActiveType(newType);
+              setSelectedCategoryId(null);
+              setSelectedCategoryName("");
+              setSelectedCategorySlug("");
               setSelectedSubcategoryId(null);
               setSelectedSubcategoryName("");
               setSelectedSubcategorySlug("");
@@ -1742,18 +1784,21 @@ function CustomerExplorePageContent({
                 const matchedBc = businessCategories.find((b) => b.slug === reqSlug || b.slug?.includes(reqSlug));
                 if (matchedBc) {
                   setSelectedBusinessCategoryId(matchedBc.id);
-                  setSelectedCategoryId(matchedBc.id);
-                  setSelectedCategoryName(matchedBc.name);
-                  setSelectedCategorySlug(matchedBc.slug || reqSlug);
-                  syncUrlParams({ type: newType, category: matchedBc.slug || reqSlug, subcategory: null });
+                  if (newType === "business") {
+                    setSelectedCategoryId(matchedBc.id);
+                    setSelectedCategoryName(matchedBc.name);
+                    setSelectedCategorySlug(matchedBc.slug || reqSlug);
+                  }
+                  syncUrlParams({ type: newType, category: null, subcategory: null });
                   return;
                 }
               } else if (newType === "business") {
                 // Rules 1 & 7: When Listing Type changes to Business, keep all business categories
-                syncUrlParams({ type: "business", subcategory: null });
+                setSelectedBusinessCategoryId(null);
+                syncUrlParams({ type: "business", category: null, subcategory: null });
                 return;
               }
-              syncUrlParams({ type: newType, subcategory: null });
+              syncUrlParams({ type: newType, category: null, subcategory: null });
             }}
             className="w-full h-10 rounded-xl bg-slate-50 hover:bg-slate-100/70 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white focus:border-blue-500 font-medium cursor-pointer transition-all appearance-none"
           >
@@ -2041,7 +2086,7 @@ function CustomerExplorePageContent({
             {effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Find trusted {activeType === "professional" ? "professionals and experts" : activeType === "product" ? "products and stores" : activeType === "job" ? "jobs and opportunities" : activeType === "course" ? "courses and coaching" : "businesses and services"}{effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.
+            {getSubtitle()}
           </p>
         </div>
       </div>

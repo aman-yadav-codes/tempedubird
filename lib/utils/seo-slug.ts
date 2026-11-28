@@ -458,17 +458,22 @@ export function buildDiscoverySeoUrl({
 }): string {
   const normType = (type || "").toLowerCase().trim();
   let prefix = "/businesses";
+  const isFinancial = normType === "financial" || normType === "finance";
+  const isPlaces = normType === "places" || normType === "place" || normType === "places-to-visit";
+
   if (normType === "professional" || normType === "professionals") prefix = "/professionals";
   else if (normType === "product" || normType === "products" || normType === "shopping") prefix = "/products";
   else if (normType === "course" || normType === "courses") prefix = "/courses";
   else if (normType === "job" || normType === "jobs") prefix = "/jobs";
   else if (normType === "business" || normType === "businesses" || normType === "category" || normType === "categories") prefix = "/businesses";
-  else if (normType === "service" || normType === "services" || normType === "financial") prefix = "/services";
+  else if (normType === "service" || normType === "services") prefix = "/services";
+  else if (isFinancial) prefix = "/services";
   else if (normType === "property" || normType === "properties") prefix = "/properties";
   else if (normType === "vehicle" || normType === "vehicles") prefix = "/vehicles";
   else if (normType === "event" || normType === "events") prefix = "/events";
   else if (normType === "dish" || normType === "dishes") prefix = "/dishes";
   else if (normType === "room" || normType === "rooms") prefix = "/rooms";
+  else if (isPlaces) prefix = "/explore";
   else if (!normType || normType === "all") {
     prefix = "/businesses";
   }
@@ -480,19 +485,44 @@ export function buildDiscoverySeoUrl({
   const locRaw = city || location || [locality, city].filter(Boolean).join(" ") || locality || "";
   const locSlug = extractCanonicalCitySlug(locRaw);
 
+  const extraQuery = isFinancial ? "type=financial" : isPlaces ? "type=places" : "";
+
+  if (prefix === "/explore") {
+    const qParts = [];
+    if (extraQuery) qParts.push(extraQuery);
+    if (catSlug) qParts.push(`category=${encodeURIComponent(catSlug)}`);
+    if (locSlug) qParts.push(`city=${encodeURIComponent(locSlug)}`);
+    return qParts.length > 0 ? `/explore?${qParts.join("&")}` : "/explore";
+  }
+
+  let basePath = prefix;
   if (catSlug && locSlug) {
-    return `${prefix}/${catSlug}-in-${locSlug}`;
+    basePath = `${prefix}/${catSlug}-in-${locSlug}`;
+  } else if (catSlug) {
+    basePath = `${prefix}/${catSlug}`;
+  } else if (locSlug) {
+    basePath = `${prefix}/in-${locSlug}`;
   }
-  if (catSlug) {
-    return `${prefix}/${catSlug}`;
+
+  if (extraQuery) {
+    basePath = `${basePath}?${extraQuery}`;
   }
-  if (locSlug) {
-    return `${prefix}/in-${locSlug}`;
-  }
-  return prefix;
+
+  return basePath;
 }
 
 export const KNOWN_CATEGORY_SLUG_LABELS: Record<string, string> = {
+  // Places to Visit
+  "all-places-to-visit": "Places to Visit",
+  "tourist-attractions": "Tourist Attractions",
+  "historical-places": "Historical Places",
+  "religious-places": "Religious Places",
+  "parks-and-gardens": "Parks & Gardens",
+  "museums-and-galleries": "Museums & Galleries",
+  "beaches-and-waterfalls": "Beaches & Waterfalls",
+  "adventure-destinations": "Adventure Destinations",
+  "wildlife-sanctuaries": "Wildlife Sanctuaries",
+  "heritage-sites": "Heritage Sites",
   // Property
   "all-properties": "Properties & Real Estate",
   "property-commercial-properties": "Commercial Properties",
