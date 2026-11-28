@@ -1,6 +1,7 @@
 export interface ListingTypeOption {
   value: string;
   label: string;
+  categoryType: string;
   categoryLabel: string;
   subcategoryLabel: string;
   defaultBusinessCategoryKeywords: string[];
@@ -9,98 +10,154 @@ export interface ListingTypeOption {
 
 export const PLATFORM_LISTING_TYPES: ListingTypeOption[] = [
   {
+    value: "businesses",
+    label: "Businesses",
+    categoryType: "business",
+    categoryLabel: "Business Category",
+    subcategoryLabel: "Subcategory",
+    defaultBusinessCategoryKeywords: [],
+    catalogPath: "/admin/profiles",
+  },
+  {
+    value: "services",
+    label: "Services",
+    categoryType: "service",
+    categoryLabel: "Service Category",
+    subcategoryLabel: "Sub Service Category",
+    defaultBusinessCategoryKeywords: ["services"],
+    catalogPath: "/admin/catalog/services",
+  },
+  {
     value: "products",
-    label: "Product",
+    label: "Products",
+    categoryType: "product",
     categoryLabel: "Product Category",
     subcategoryLabel: "Sub Product Category",
     defaultBusinessCategoryKeywords: ["retail", "shopping"],
     catalogPath: "/admin/catalog/products",
   },
   {
-    value: "services",
-    label: "Service",
-    categoryLabel: "Service Category",
-    subcategoryLabel: "Sub Service Category",
-    defaultBusinessCategoryKeywords: ["financial", "professional", "services"],
-    catalogPath: "/admin/catalog/services",
-  },
-  {
-    value: "vehicles",
-    label: "Vehicle",
-    categoryLabel: "Vehicle Category",
-    subcategoryLabel: "Vehicle Subcategory",
-    defaultBusinessCategoryKeywords: ["automotive", "transport"],
-    catalogPath: "/admin/catalog/vehicles",
-  },
-  {
-    value: "properties",
-    label: "Property",
-    categoryLabel: "Property Category",
-    subcategoryLabel: "Property Subcategory",
-    defaultBusinessCategoryKeywords: ["real estate", "construction"],
-    catalogPath: "/admin/catalog/properties",
-  },
-  {
-    value: "dishes",
-    label: "Dishes & Menus",
-    categoryLabel: "Menu Category",
-    subcategoryLabel: "Subcategory",
-    defaultBusinessCategoryKeywords: ["food", "dining", "cafes", "cafe"],
-    catalogPath: "/admin/catalog/dishes",
-  },
-  {
-    value: "events",
-    label: "Events",
-    categoryLabel: "Event Category",
-    subcategoryLabel: "Event Subcategory",
-    defaultBusinessCategoryKeywords: ["events", "hospitality"],
-    catalogPath: "/admin/catalog/events",
-  },
-  {
-    value: "rooms",
-    label: "Rooms & Stays",
-    categoryLabel: "Room Category",
-    subcategoryLabel: "Room Subcategory",
-    defaultBusinessCategoryKeywords: ["hospitality", "hotels"],
-    catalogPath: "/admin/catalog/rooms",
+    value: "professionals",
+    label: "Professionals",
+    categoryType: "professional",
+    categoryLabel: "Professional Category",
+    subcategoryLabel: "Specialization",
+    defaultBusinessCategoryKeywords: ["professional"],
+    catalogPath: "/admin/professionals",
   },
   {
     value: "courses",
     label: "Courses",
+    categoryType: "course",
     categoryLabel: "Course Category",
     subcategoryLabel: "Subcategory",
     defaultBusinessCategoryKeywords: ["education", "coaching"],
     catalogPath: "/admin/catalog/courses",
   },
   {
+    value: "events",
+    label: "Events",
+    categoryType: "event",
+    categoryLabel: "Event Category",
+    subcategoryLabel: "Event Subcategory",
+    defaultBusinessCategoryKeywords: ["events", "hospitality"],
+    catalogPath: "/admin/catalog/events",
+  },
+  {
     value: "jobs",
     label: "Jobs",
-    categoryLabel: "Professional Category",
+    categoryType: "job",
+    categoryLabel: "Job Category",
     subcategoryLabel: "Role / Subcategory",
     defaultBusinessCategoryKeywords: ["it", "digital", "professional"],
     catalogPath: "/admin/catalog/jobs",
   },
   {
+    value: "property",
+    label: "Property",
+    categoryType: "property",
+    categoryLabel: "Property Category",
+    subcategoryLabel: "Property Subcategory",
+    defaultBusinessCategoryKeywords: ["real estate", "construction"],
+    catalogPath: "/admin/catalog/properties",
+  },
+  {
+    value: "vehicle",
+    label: "Vehicle",
+    categoryType: "vehicle",
+    categoryLabel: "Vehicle Category",
+    subcategoryLabel: "Vehicle Subcategory",
+    defaultBusinessCategoryKeywords: ["automotive", "transport"],
+    catalogPath: "/admin/catalog/vehicles",
+  },
+  {
+    value: "finance",
+    label: "Finance",
+    categoryType: "finance",
+    categoryLabel: "Financial Category",
+    subcategoryLabel: "Subcategory",
+    defaultBusinessCategoryKeywords: ["financial", "finance"],
+    catalogPath: "/admin/catalog/services",
+  },
+  {
+    value: "dishes",
+    label: "Dishes",
+    categoryType: "dish",
+    categoryLabel: "Menu Category",
+    subcategoryLabel: "Subcategory",
+    defaultBusinessCategoryKeywords: ["food", "dining", "cafes", "cafe"],
+    catalogPath: "/admin/catalog/dishes",
+  },
+  {
+    value: "rooms",
+    label: "Rooms",
+    categoryType: "room",
+    categoryLabel: "Room Category",
+    subcategoryLabel: "Room Subcategory",
+    defaultBusinessCategoryKeywords: ["hospitality", "hotels"],
+    catalogPath: "/admin/catalog/rooms",
+  },
+  {
     value: "places",
     label: "Places to Visit",
+    categoryType: "places",
     categoryLabel: "Place Category",
     subcategoryLabel: "Subcategory",
     defaultBusinessCategoryKeywords: ["places", "tourist", "attractions", "historical", "heritage"],
     catalogPath: "/admin/catalog/places",
   },
-  {
-    value: "business",
-    label: "Business Profile",
-    categoryLabel: "Main Category",
-    subcategoryLabel: "Subcategory",
-    defaultBusinessCategoryKeywords: [],
-    catalogPath: "/admin/profiles",
-  },
 ];
 
+// Helper: Normalize any alias (singular, plural, or variant) to canonical ListingTypeOption
+export function getListingTypeOption(typeValue?: string | null): ListingTypeOption {
+  if (!typeValue) return PLATFORM_LISTING_TYPES[2]; // default Products
+  const lower = typeValue.toLowerCase().trim();
+
+  const found = PLATFORM_LISTING_TYPES.find(
+    (t) =>
+      t.value === lower ||
+      t.categoryType === lower ||
+      (lower === "product" && t.value === "products") ||
+      (lower === "service" && t.value === "services") ||
+      (lower === "business" && t.value === "businesses") ||
+      (lower === "professional" && t.value === "professionals") ||
+      (lower === "course" && t.value === "courses") ||
+      (lower === "event" && t.value === "events") ||
+      (lower === "job" && t.value === "jobs") ||
+      (lower === "properties" && t.value === "property") ||
+      (lower === "vehicles" && t.value === "vehicle") ||
+      (lower === "financial" && t.value === "finance") ||
+      (lower === "dish" && t.value === "dishes") ||
+      (lower === "room" && t.value === "rooms") ||
+      (lower === "place" && t.value === "places") ||
+      (lower === "places-to-visit" && t.value === "places")
+  );
+
+  return found || PLATFORM_LISTING_TYPES[2]; // fallback to Products
+}
+
 export function resolveListingPath(typeValue: string, currentPathname: string): string {
-  const item = PLATFORM_LISTING_TYPES.find((t) => t.value === typeValue);
-  if (!item) return currentPathname;
+  const item = getListingTypeOption(typeValue);
   const prefix = currentPathname.startsWith("/workspace")
     ? "/workspace"
     : currentPathname.startsWith("/platformadmin")
@@ -113,8 +170,8 @@ export function getDefaultBusinessCategoryId(
   typeValue: string,
   businessCategories: Array<{ id: number | string; name: string; slug?: string }>
 ): string {
-  const item = PLATFORM_LISTING_TYPES.find((t) => t.value === typeValue);
-  if (!item || !businessCategories || businessCategories.length === 0) return "";
+  const item = getListingTypeOption(typeValue);
+  if (!businessCategories || businessCategories.length === 0) return "";
   for (const kw of item.defaultBusinessCategoryKeywords) {
     const found = businessCategories.find(
       (bc) =>

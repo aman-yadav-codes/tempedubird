@@ -68,6 +68,26 @@ export async function GET(req: NextRequest) {
         conditions.push(`category_type IN ('job', 'jobs')`);
       } else if (type === "financial" || type === "finance" || type === "financials") {
         conditions.push(`category_type IN ('finance', 'financial')`);
+      } else if (type === "event" || type === "events") {
+        conditions.push(`category_type IN ('event', 'events')`);
+      } else if (type === "property" || type === "properties") {
+        conditions.push(`category_type IN ('property', 'properties')`);
+      } else if (type === "vehicle" || type === "vehicles") {
+        conditions.push(`category_type IN ('vehicle', 'vehicles')`);
+      } else if (type === "dish" || type === "dishes") {
+        conditions.push(`category_type IN ('dish', 'dishes')`);
+      } else if (type === "room" || type === "rooms") {
+        conditions.push(`category_type IN ('room', 'rooms')`);
+      } else if (type === "professional" || type === "professionals") {
+        conditions.push(`category_type IN ('professional', 'professionals')`);
+      } else if (type === "service" || type === "services") {
+        conditions.push(`category_type IN ('service', 'services')`);
+      } else if (type === "product" || type === "products") {
+        conditions.push(`category_type IN ('product', 'products')`);
+      } else if (type === "business" || type === "businesses") {
+        conditions.push(`category_type IN ('business', 'businesses')`);
+      } else if (type === "places" || type === "place" || type === "places-to-visit") {
+        conditions.push(`(category_type IN ('places', 'place') OR parent_id = 9652 OR business_category_id = 9652)`);
       } else {
         params.push(type);
         conditions.push(`category_type = $${params.length}`);
@@ -108,7 +128,11 @@ export async function GET(req: NextRequest) {
       params.push(parentId);
       conditions.push(`parent_id = $${params.length}`);
     } else if (onlyRoot && !bizCatId) {
-      conditions.push("parent_id IS NULL");
+      if (type === "places" || type === "place" || type === "places-to-visit") {
+        conditions.push("(parent_id = 9652 OR parent_id IS NULL)");
+      } else {
+        conditions.push("parent_id IS NULL");
+      }
     }
 
     const orderClause = exactSlugParam
