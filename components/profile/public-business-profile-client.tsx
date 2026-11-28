@@ -54,6 +54,10 @@ import {
   Utensils,
   Bed,
   CalendarDays,
+  Play,
+  Pause,
+  LayoutGrid,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -190,7 +194,12 @@ export function PublicBusinessProfileClient({
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [allReviewsOpen, setAllReviewsOpen] = useState(false);
   const [enquiryOpen, setEnquiryOpen] = useState(false);
-  const [selectedGalleryImage, setSelectedGalleryImage] = useState<string | null>(null);
+  // Photo Lightbox & In-Page Slider State
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [isLightboxAutoPlay, setIsLightboxAutoPlay] = useState(false);
+  const [galleryActiveSlide, setGalleryActiveSlide] = useState(0);
+  const [galleryViewMode, setGalleryViewMode] = useState<"slide" | "grid">("slide");
+  const [isGallerySliderPaused, setIsGallerySliderPaused] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
 
   // Live gallery media state (populated via props or client-side fetch fallback)
@@ -309,6 +318,62 @@ export function PublicBusinessProfileClient({
   const galleryImages: string[] = useMemo(() => {
     return sliderItems.map((item) => item.url);
   }, [sliderItems]);
+
+  // Open lightbox at specific image index or url
+  const openLightboxAt = useCallback((indexOrUrl: number | string) => {
+    if (typeof indexOrUrl === "number") {
+      setLightboxIndex(indexOrUrl >= 0 && indexOrUrl < galleryImages.length ? indexOrUrl : 0);
+    } else {
+      const idx = galleryImages.findIndex((url) => url === indexOrUrl);
+      setLightboxIndex(idx >= 0 ? idx : 0);
+    }
+    setIsLightboxAutoPlay(false);
+  }, [galleryImages]);
+
+  const closeLightbox = useCallback(() => {
+    setLightboxIndex(null);
+    setIsLightboxAutoPlay(false);
+  }, []);
+
+  const nextLightboxSlide = useCallback(() => {
+    if (galleryImages.length === 0) return;
+    setLightboxIndex((prev) => (prev === null ? 0 : (prev + 1) % galleryImages.length));
+  }, [galleryImages.length]);
+
+  const prevLightboxSlide = useCallback(() => {
+    if (galleryImages.length === 0) return;
+    setLightboxIndex((prev) => (prev === null ? 0 : (prev - 1 + galleryImages.length) % galleryImages.length));
+  }, [galleryImages.length]);
+
+  // Keyboard navigation for lightbox
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") nextLightboxSlide();
+      else if (e.key === "ArrowLeft") prevLightboxSlide();
+      else if (e.key === "Escape") closeLightbox();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [lightboxIndex, nextLightboxSlide, prevLightboxSlide, closeLightbox]);
+
+  // Lightbox auto-advance slideshow
+  useEffect(() => {
+    if (lightboxIndex === null || !isLightboxAutoPlay || galleryImages.length <= 1) return;
+    const timer = setInterval(() => {
+      nextLightboxSlide();
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [lightboxIndex, isLightboxAutoPlay, galleryImages.length, nextLightboxSlide]);
+
+  // Auto-advance in-page gallery slider
+  useEffect(() => {
+    if (galleryViewMode !== "slide" || galleryImages.length <= 1 || isGallerySliderPaused) return;
+    const interval = setInterval(() => {
+      setGalleryActiveSlide((prev) => (prev + 1) % galleryImages.length);
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [galleryViewMode, galleryImages.length, isGallerySliderPaused]);
 
   // Home Page Top Gallery Slider State
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -884,7 +949,7 @@ export function PublicBusinessProfileClient({
                       className={`object-cover transition-transform duration-7000 ease-out cursor-pointer ${
                         isActive ? "scale-105" : "scale-100"
                       }`}
-                      onClick={() => setSelectedGalleryImage(item.url)}
+                      onClick={() => openLightboxAt(idx)}
                     />
                   </div>
                 );
@@ -1550,51 +1615,198 @@ export function PublicBusinessProfileClient({
                     </Card>
                   )}
 
-                  {/* Gallery Images Preview */}
+                  {/* Gallery Images Showcase with Slide */}
                   {galleryImages.length > 0 && (
-                    <Card className="rounded-2xl border shadow-xs">
-                      <CardHeader className="flex flex-row items-center justify-between pb-3">
+                    <Card className="rounded-2xl border shadow-xs overflow-hidden">
+                      <CardHeader className="flex flex-row items-center justify-between pb-3 bg-muted/20 border-b">
                         <div>
                           <CardTitle className="text-base font-bold flex items-center gap-2">
                             <Camera className="size-4 text-primary" />
-                            <span>Photo Gallery</span>
+                            <span>Photo Showcase ({galleryImages.length})</span>
                           </CardTitle>
                           <CardDescription className="text-xs">
-                            Workplace, office, and portfolio photos
+                            Premises, facilities, and verified activity photos
                           </CardDescription>
                         </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setActiveTab("gallery")}
-                          className="text-xs font-bold text-primary gap-1 cursor-pointer"
-                        >
-                          View All ({galleryImages.length})
-                          <ChevronRight className="size-3.5" />
-                        </Button>
-                      </CardHeader>
-                      <CardContent>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                          {galleryImages.slice(0, 4).map((imgUrl: string, idx: number) => (
-                            <div
-                              key={idx}
-                              onClick={() => setSelectedGalleryImage(imgUrl)}
-                              className="relative aspect-square rounded-xl overflow-hidden border bg-muted group cursor-pointer shadow-xs hover:shadow-md transition-all"
-                            >
-                              <Image
-                                src={imgUrl}
-                                alt={`${business.name} gallery image ${idx + 1}`}
-                                fill
-                                sizes="(max-width: 768px) 50vw, 25vw"
-                                className="object-cover group-hover:scale-105 transition-transform duration-300"
-                              />
-                              <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-medium">
-                                View Photo
-                              </div>
-                            </div>
-                          ))}
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant={galleryViewMode === "slide" ? "secondary" : "ghost"}
+                            size="sm"
+                            onClick={() => setGalleryViewMode("slide")}
+                            className="h-8 px-2.5 text-xs font-semibold gap-1"
+                            title="Slide View"
+                          >
+                            <SlidersHorizontal className="size-3.5" />
+                            <span className="hidden sm:inline">Slide</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant={galleryViewMode === "grid" ? "secondary" : "ghost"}
+                            size="sm"
+                            onClick={() => setGalleryViewMode("grid")}
+                            className="h-8 px-2.5 text-xs font-semibold gap-1"
+                            title="Grid View"
+                          >
+                            <LayoutGrid className="size-3.5" />
+                            <span className="hidden sm:inline">Grid</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openLightboxAt(galleryActiveSlide)}
+                            className="h-8 px-2.5 text-xs font-bold text-primary gap-1 cursor-pointer"
+                            title="Open Fullscreen Slide Showcase"
+                          >
+                            <ZoomIn className="size-3.5" />
+                            <span className="hidden sm:inline">Full View</span>
+                          </Button>
                         </div>
+                      </CardHeader>
+                      <CardContent className="p-4 sm:p-5">
+                        {galleryViewMode === "slide" ? (
+                          <div className="space-y-3">
+                            {/* Main Featured Slide in requested 16:10 / 4:3 size */}
+                            <div
+                              className="relative w-full aspect-4/3 sm:aspect-16/10 rounded-2xl overflow-hidden border bg-black group select-none shadow-md cursor-pointer"
+                              onMouseEnter={() => setIsGallerySliderPaused(true)}
+                              onMouseLeave={() => setIsGallerySliderPaused(false)}
+                              onClick={() => openLightboxAt(galleryActiveSlide)}
+                            >
+                              {galleryImages.map((imgUrl, idx) => {
+                                const isActive = idx === galleryActiveSlide;
+                                return (
+                                  <div
+                                    key={idx}
+                                    className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+                                      isActive ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
+                                    }`}
+                                  >
+                                    <Image
+                                      src={imgUrl}
+                                      alt={`${business.name} slide photo ${idx + 1}`}
+                                      fill
+                                      priority={idx === 0}
+                                      sizes="(max-width: 1200px) 100vw, 1000px"
+                                      className="object-cover"
+                                    />
+                                  </div>
+                                );
+                              })}
+
+                              {/* Gradient Overlay */}
+                              <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/85 via-black/20 to-black/30 pointer-events-none" />
+
+                              {/* Top Badges */}
+                              <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+                                <Badge className="bg-black/60 backdrop-blur-md text-white border-white/20 text-xs px-2.5 py-1 flex items-center gap-1.5 shadow-md">
+                                  <Camera className="size-3.5 text-sky-400" />
+                                  <span>{galleryActiveSlide + 1} / {galleryImages.length}</span>
+                                </Badge>
+                                <span className="bg-black/60 backdrop-blur-md text-white border border-white/20 text-[11px] font-medium px-2.5 py-1 rounded-full flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shadow-md">
+                                  <ZoomIn className="size-3 text-white" /> Click to Expand
+                                </span>
+                              </div>
+
+                              {/* Prev Slide Arrow */}
+                              {galleryImages.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setGalleryActiveSlide((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
+                                  }}
+                                  className="absolute left-3 top-1/2 -translate-y-1/2 z-20 size-10 rounded-full bg-black/50 hover:bg-black/85 text-white backdrop-blur-md border border-white/20 flex items-center justify-center opacity-85 sm:opacity-0 group-hover:opacity-100 transition-all shadow-xl hover:scale-110 cursor-pointer"
+                                  aria-label="Previous slide"
+                                >
+                                  <ChevronLeft className="size-5" />
+                                </button>
+                              )}
+
+                              {/* Next Slide Arrow */}
+                              {galleryImages.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setGalleryActiveSlide((prev) => (prev + 1) % galleryImages.length);
+                                  }}
+                                  className="absolute right-3 top-1/2 -translate-y-1/2 z-20 size-10 rounded-full bg-black/50 hover:bg-black/85 text-white backdrop-blur-md border border-white/20 flex items-center justify-center opacity-85 sm:opacity-0 group-hover:opacity-100 transition-all shadow-xl hover:scale-110 cursor-pointer"
+                                  aria-label="Next slide"
+                                >
+                                  <ChevronRight className="size-5" />
+                                </button>
+                              )}
+
+                              {/* Bottom Slide Caption */}
+                              {sliderItems[galleryActiveSlide]?.title && (
+                                <div className="absolute bottom-3 left-3 right-3 z-20 text-white pointer-events-none">
+                                  <p className="font-bold text-sm sm:text-base drop-shadow-md truncate">
+                                    {sliderItems[galleryActiveSlide]?.title}
+                                  </p>
+                                  {sliderItems[galleryActiveSlide]?.description && (
+                                    <p className="text-xs text-white/85 line-clamp-1 drop-shadow-sm mt-0.5">
+                                      {sliderItems[galleryActiveSlide]?.description}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Thumbnail Slider Bar */}
+                            {galleryImages.length > 1 && (
+                              <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 no-scrollbar">
+                                {galleryImages.map((imgUrl, idx) => {
+                                  const isActive = idx === galleryActiveSlide;
+                                  return (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      onClick={() => setGalleryActiveSlide(idx)}
+                                      className={`relative shrink-0 w-16 sm:w-20 h-11 sm:h-13 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                                        isActive
+                                          ? "border-primary scale-105 shadow-sm ring-2 ring-primary/40"
+                                          : "border-border/60 opacity-60 hover:opacity-100"
+                                      }`}
+                                      title={`Slide to photo ${idx + 1}`}
+                                    >
+                                      <Image
+                                        src={imgUrl}
+                                        alt={`Slide thumb ${idx + 1}`}
+                                        fill
+                                        sizes="80px"
+                                        className="object-cover"
+                                      />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            {galleryImages.map((imgUrl: string, idx: number) => (
+                              <div
+                                key={idx}
+                                onClick={() => openLightboxAt(idx)}
+                                className="relative aspect-square rounded-xl overflow-hidden border bg-muted group cursor-pointer shadow-xs hover:shadow-md transition-all"
+                              >
+                                <Image
+                                  src={imgUrl}
+                                  alt={`${business.name} gallery image ${idx + 1}`}
+                                  fill
+                                  sizes="(max-width: 768px) 50vw, 25vw"
+                                  className="object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-semibold gap-1">
+                                  <ZoomIn className="size-3.5" />
+                                  <span>View Slide</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </CardContent>
                     </Card>
                   )}
@@ -4095,9 +4307,9 @@ export function PublicBusinessProfileClient({
                       {galleryImages.map((imgUrl: string, idx: number) => (
                         <div
                           key={idx}
-                          onClick={() => setSelectedGalleryImage(imgUrl)}
+                          onClick={() => openLightboxAt(idx)}
                           className="group relative aspect-square rounded-2xl overflow-hidden border bg-muted/50 cursor-pointer shadow-xs hover:shadow-lg transition-all duration-300 ring-offset-background hover:ring-2 hover:ring-primary/40"
-                          title="Click to expand full size"
+                          title="Click to view in slide showcase"
                         >
                           <Image
                             src={imgUrl}
@@ -4340,25 +4552,139 @@ export function PublicBusinessProfileClient({
         </DialogContent>
       </Dialog>
 
-      {/* ================= PHOTO LIGHTBOX DIALOG ================= */}
-      <Dialog open={Boolean(selectedGalleryImage)} onOpenChange={(open) => !open && setSelectedGalleryImage(null)}>
-        <DialogContent className="max-w-4xl p-2 bg-background/95 backdrop-blur-md border shadow-2xl overflow-hidden rounded-2xl">
-          <DialogHeader className="px-3 pt-2 pb-1">
-            <DialogTitle className="text-sm font-semibold truncate flex items-center gap-2">
-              <Camera className="size-4 text-primary" />
-              <span>{business.name} — Photo Showcase</span>
-            </DialogTitle>
-          </DialogHeader>
-          {selectedGalleryImage && (
-            <div className="relative w-full aspect-4/3 sm:aspect-16/10 rounded-xl overflow-hidden bg-black/5 dark:bg-black/40 border">
+      {/* ================= PHOTO LIGHTBOX & SLIDER DIALOG ================= */}
+      <Dialog open={lightboxIndex !== null} onOpenChange={(open) => !open && closeLightbox()}>
+        <DialogContent className="max-w-5xl p-0 bg-black/95 text-white border-zinc-800 shadow-2xl overflow-hidden rounded-2xl sm:rounded-3xl gap-0">
+          {/* Header Bar */}
+          <div className="px-4 py-3 sm:px-6 sm:py-3.5 flex items-center justify-between border-b border-white/10 bg-zinc-950/80 backdrop-blur-md z-20">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Camera className="size-4.5 text-primary shrink-0" />
+              <div className="min-w-0">
+                <DialogTitle className="text-sm sm:text-base font-bold text-white truncate">
+                  {business.name} — Photo Showcase
+                </DialogTitle>
+                {lightboxIndex !== null && sliderItems[lightboxIndex]?.title && (
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {sliderItems[lightboxIndex]?.title}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 pr-6">
+              {galleryImages.length > 1 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setIsLightboxAutoPlay(!isLightboxAutoPlay)}
+                  className="h-8 px-2.5 text-xs text-zinc-300 hover:text-white hover:bg-white/10 gap-1.5 cursor-pointer"
+                  title={isLightboxAutoPlay ? "Pause Slideshow" : "Play Slideshow"}
+                >
+                  {isLightboxAutoPlay ? (
+                    <>
+                      <Pause className="size-3.5 text-amber-400 animate-pulse" />
+                      <span className="hidden sm:inline">Pause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="size-3.5 text-emerald-400" />
+                      <span className="hidden sm:inline">Auto Slide</span>
+                    </>
+                  )}
+                </Button>
+              )}
+
+              {lightboxIndex !== null && galleryImages.length > 0 && (
+                <Badge variant="outline" className="border-white/20 text-white bg-white/10 text-xs px-2.5 py-0.5">
+                  {lightboxIndex + 1} / {galleryImages.length}
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          {/* Main Slide Area in exact requested size (aspect-4/3 sm:aspect-16/10) */}
+          {lightboxIndex !== null && galleryImages[lightboxIndex] && (
+            <div className="relative w-full aspect-4/3 sm:aspect-16/10 bg-black overflow-hidden flex items-center justify-center select-none group">
               <Image
-                src={selectedGalleryImage}
-                alt={`${business.name} full photo view`}
+                key={galleryImages[lightboxIndex]}
+                src={galleryImages[lightboxIndex]}
+                alt={`${business.name} photo ${lightboxIndex + 1}`}
                 fill
-                sizes="(max-width: 1200px) 95vw, 1000px"
-                className="object-contain"
+                sizes="(max-width: 1400px) 95vw, 1200px"
+                className="object-contain transition-all duration-300"
                 priority
               />
+
+              {/* Prev Slide Arrow */}
+              {galleryImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    prevLightboxSlide();
+                  }}
+                  className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-30 size-10 sm:size-12 rounded-full bg-black/60 hover:bg-black/90 text-white backdrop-blur-md border border-white/20 flex items-center justify-center shadow-2xl hover:scale-110 transition-all cursor-pointer"
+                  aria-label="Previous photo slide"
+                >
+                  <ChevronLeft className="size-6" />
+                </button>
+              )}
+
+              {/* Next Slide Arrow */}
+              {galleryImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    nextLightboxSlide();
+                  }}
+                  className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-30 size-10 sm:size-12 rounded-full bg-black/60 hover:bg-black/90 text-white backdrop-blur-md border border-white/20 flex items-center justify-center shadow-2xl hover:scale-110 transition-all cursor-pointer"
+                  aria-label="Next photo slide"
+                >
+                  <ChevronRight className="size-6" />
+                </button>
+              )}
+
+              {/* Optional Caption Overlay at bottom of picture */}
+              {sliderItems[lightboxIndex]?.description && (
+                <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-4 sm:p-5 pt-8 pointer-events-none">
+                  <p className="text-xs sm:text-sm text-zinc-200 line-clamp-2 max-w-2xl drop-shadow-md">
+                    {sliderItems[lightboxIndex]?.description}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Thumbnail Slide Track */}
+          {galleryImages.length > 1 && (
+            <div className="p-3 bg-zinc-950/90 border-t border-white/10 flex items-center justify-center gap-2 overflow-x-auto max-w-full no-scrollbar">
+              {galleryImages.map((thumbUrl, idx) => {
+                const isActive = idx === lightboxIndex;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setLightboxIndex(idx);
+                      setIsLightboxAutoPlay(false);
+                    }}
+                    className={`relative shrink-0 w-14 sm:w-16 h-10 sm:h-11 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
+                      isActive
+                        ? "border-primary scale-105 shadow-md shadow-primary/30 ring-2 ring-primary/40"
+                        : "border-white/20 opacity-60 hover:opacity-100 hover:border-white/50"
+                    }`}
+                  >
+                    <Image
+                      src={thumbUrl}
+                      alt={`Thumbnail ${idx + 1}`}
+                      fill
+                      sizes="64px"
+                      className="object-cover"
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
         </DialogContent>
