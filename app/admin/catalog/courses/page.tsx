@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import {
+  PLATFORM_LISTING_TYPES,
+  resolveListingPath,
+  getDefaultBusinessCategoryId,
+} from "@/lib/catalog/listing-types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -97,9 +103,14 @@ interface CategoryOption {
 }
 
 export default function MasterCoursesPage() {
+  const router = useRouter();
+  const pathname = usePathname();
   const { accessToken } = useAuthStore();
   const [courses, setCourses] = useState<MasterCourse[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [businessCategories, setBusinessCategories] = useState<any[]>([]);
+  const [listingType, setListingType] = useState<string>("courses");
+  const [businessCategoryId, setBusinessCategoryId] = useState<string>("");
   const [loading, setLoading] = useState(true);
 
   // Filters
@@ -178,8 +189,23 @@ export default function MasterCoursesPage() {
     loadCourses();
   }, [loadCourses]);
 
+  useEffect(() => {
+    fetch("/api/public/categories?type=business&onlyRoot=true")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.data && Array.isArray(data.data)) {
+          setBusinessCategories(data.data);
+          const defBc = getDefaultBusinessCategoryId("courses", data.data);
+          setBusinessCategoryId(defBc);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const openCreateDialog = () => {
     setEditingCourse(null);
+    setListingType("courses");
+    setBusinessCategoryId(getDefaultBusinessCategoryId("courses", businessCategories));
     setName("");
     setSlug("");
     setCode("");
@@ -638,6 +664,88 @@ export default function MasterCoursesPage() {
           </DialogHeader>
 
           <form onSubmit={handleSave} className="space-y-4 pt-1">
+            {/* 3-Step Selection Process */}
+            <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 dark:bg-rose-950/20 p-3.5 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between pb-1 border-b border-rose-200/60">
+                <div className="flex items-center gap-2">
+                  <span className="size-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px] font-black">3</span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-rose-950 dark:text-rose-100">
+                    Listing Creation Workflow (3-Step Selection)
+                  </span>
+                </div>
+                <Badge variant="outline" className="bg-rose-500/10 text-rose-700 border-rose-200 text-[10px] font-bold">Required</Badge>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* 1. Listing Type */}
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold flex items-center gap-1.5">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">1</span>
+                    Listing Type *
+                  </Label>
+                  <Select
+                    value={listingType}
+                    onValueChange={(val) => {
+                      setListingType(val);
+                      const target = resolveListingPath(val, pathname);
+                      if (target && target !== pathname) router.push(target);
+                    }}
+                  >
+                    <SelectTrigger className="h-8 text-xs bg-background font-semibold">
+                      <SelectValue placeholder="Listing Type" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-56">
+                      {PLATFORM_LISTING_TYPES.map((lt) => (
+                        <SelectItem key={lt.value} value={lt.value} className="text-xs font-medium">
+                          {lt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* 2. Business Type */}
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold flex items-center gap-1.5">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">2</span>
+                    Business Type / Sector *
+                  </Label>
+                  <Select value={businessCategoryId} onValueChange={setBusinessCategoryId}>
+                    <SelectTrigger className="h-8 text-xs bg-background">
+                      <SelectValue placeholder="Select Business Type" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-56">
+                      {businessCategories.map((bc) => (
+                        <SelectItem key={bc.id} value={String(bc.id)} className="text-xs">
+                          {bc.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* 3. Subcategory / Category */}
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold flex items-center gap-1.5">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">3</span>
+                    Course Category *
+                  </Label>
+                  <Select value={categoryId} onValueChange={setCategoryId}>
+                    <SelectTrigger className="h-8 text-xs bg-background">
+                      <SelectValue placeholder="Select Category..." />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-56">
+                      {categories.map((cat) => (
+                        <SelectItem key={cat.id} value={String(cat.id)} className="text-xs">
+                          {cat.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Course Name */}
               <div className="sm:col-span-2">

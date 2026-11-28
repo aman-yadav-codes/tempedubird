@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import {
+  PLATFORM_LISTING_TYPES,
+  resolveListingPath,
+} from "@/lib/catalog/listing-types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -168,8 +173,11 @@ const COMMON_UOM_OPTIONS = [
 ];
 
 export default function MasterProductsPage() {
+  const router = useRouter();
+  const pathname = usePathname();
   const { accessToken } = useAuthStore();
   const { currencySymbol, currencyCode } = useBusinessCurrency();
+  const [listingType, setListingType] = useState<string>("products");
   const [products, setProducts] = useState<MasterProduct[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [businessCategories, setBusinessCategories] = useState<BusinessCategoryOption[]>([]);
@@ -1209,9 +1217,40 @@ export default function MasterProductsPage() {
 
               {/* TAB 1: CATEGORY & SYNONYMS (FIRST TAB) */}
               <TabsContent value="category" className="space-y-3 pt-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold">Business Type / Sector *</Label>
+                    <Label className="text-xs font-bold flex items-center gap-1.5">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">1</span>
+                      Listing Type *
+                    </Label>
+                    <Select
+                      value={listingType}
+                      onValueChange={(val) => {
+                        setListingType(val);
+                        const target = resolveListingPath(val, pathname);
+                        if (target && target !== pathname) {
+                          router.push(target);
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="h-8 text-xs font-semibold">
+                        <SelectValue placeholder="Select Listing Type" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-56">
+                        {PLATFORM_LISTING_TYPES.map((lt) => (
+                          <SelectItem key={lt.value} value={lt.value} className="text-xs">
+                            {lt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold flex items-center gap-1.5">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">2</span>
+                      Business Type / Sector *
+                    </Label>
                     <Select
                       value={businessCategoryId}
                       onValueChange={(val) => {
@@ -1235,7 +1274,10 @@ export default function MasterProductsPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold">Main Product Category *</Label>
+                    <Label className="text-xs font-bold flex items-center gap-1.5">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">3</span>
+                      Main Product Category *
+                    </Label>
                     <Select
                       value={mainCategoryId}
                       onValueChange={(val) => {

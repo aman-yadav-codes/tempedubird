@@ -867,10 +867,11 @@ export function CreateBusinessProfileDialog({
                       />
                     </div>
 
-                    {/* Row 1 Col 2: Listing Type */}
+                    {/* Row 1 Col 2: Step 1: Listing Type */}
                     <div>
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                        LISTING TYPE
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+                        <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-black">1</span>
+                        LISTING TYPE *
                       </Label>
                       <Select
                         value={businessType}
@@ -895,10 +896,11 @@ export function CreateBusinessProfileDialog({
                       </Select>
                     </div>
 
-                    {/* Row 2 Col 1: Category (Professional Category if Professional, Main/Business Category if Business) */}
+                    {/* Row 2 Col 1: Step 2: Business Type / Sector (Professional Category if Professional, Main/Business Category if Business) */}
                     <div>
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                        {isProfessional ? "PROFESSIONAL CATEGORY" : "MAIN CATEGORY"}
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+                        <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-black">2</span>
+                        {isProfessional ? "PROFESSIONAL SECTOR / CATEGORY *" : "BUSINESS TYPE / SECTOR *"}
                       </Label>
                       <Select
                         value={categoryId || undefined}
@@ -941,7 +943,7 @@ export function CreateBusinessProfileDialog({
                         }}
                       >
                         <SelectTrigger className="h-9 text-xs">
-                          <SelectValue placeholder={loadingMetadata ? "Loading categories..." : isProfessional ? "Select Professional Category..." : "Select Main Category..."} />
+                          <SelectValue placeholder={loadingMetadata ? "Loading categories..." : isProfessional ? "Select Professional Category..." : "Select Business Type..."} />
                         </SelectTrigger>
                         <SelectContent className="max-h-56">
                           {availableFirstCategories.length === 0 ? (
@@ -959,11 +961,12 @@ export function CreateBusinessProfileDialog({
                       </Select>
                     </div>
 
-                    {/* Row 2 Col 2: Subcategories (Multi-select) */}
+                    {/* Row 2 Col 2: Step 3: Subcategories (Multi-select) */}
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
-                          SUB CATEGORIES
+                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                          <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-black">3</span>
+                          SUB CATEGORIES *
                         </Label>
                         {subcategoryIds.length > 0 && (
                           <span className="text-[10px] text-sky-600 font-semibold">

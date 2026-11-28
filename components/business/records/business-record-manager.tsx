@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useRouter, usePathname } from "next/navigation";
 import Image from "next/image";
+import {
+  PLATFORM_LISTING_TYPES,
+  resolveListingPath,
+  getDefaultBusinessCategoryId,
+} from "@/lib/catalog/listing-types";
 import {
   Car,
   Building2,
@@ -114,6 +120,14 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
   const [totalPages, setTotalPages] = useState(1);
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
+  const router = useRouter();
+  const pathname = usePathname();
+
+  // 3-Step Selection States
+  const [businessCategories, setBusinessCategories] = useState<any[]>([]);
+  const [listingType, setListingType] = useState<string>(vertical);
+  const [businessCategoryId, setBusinessCategoryId] = useState<string>("");
+
   // Dialog States
   const [formDialogOpen, setFormDialogOpen] = useState(false);
   const [detailDialogOpen, setDetailDialogOpen] = useState(false);
@@ -203,9 +217,32 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
     fetchRecords();
   }, [fetchRecords]);
 
+  // Load business categories for 3-step hierarchy
+  useEffect(() => {
+    fetch("/api/public/categories?type=business&onlyRoot=true")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.data && Array.isArray(data.data)) {
+          setBusinessCategories(data.data);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSwitchListingType = (newType: string) => {
+    setListingType(newType);
+    const targetPath = resolveListingPath(newType, pathname);
+    if (targetPath && targetPath !== pathname) {
+      router.push(targetPath);
+    }
+  };
+
   // Handle Open Create Form
   const handleOpenCreate = () => {
     setSelectedRecord(null);
+    setListingType(vertical);
+    const defBcId = getDefaultBusinessCategoryId(vertical, businessCategories);
+    setBusinessCategoryId(defBcId);
     setFormData({
       title: "",
       description: "",
@@ -217,7 +254,9 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
       currency: currencyCode || "INR",
       price: "",
       featured_image: "",
-      details: {},
+      details: {
+        business_category_id: defBcId,
+      },
       custom_attributes: {},
       media: [],
     });
@@ -227,6 +266,7 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
   // Handle Open Edit Form
   const handleOpenEdit = async (record: any) => {
     setSelectedRecord(record);
+    setListingType(vertical);
     try {
       const res = await fetch(`/api/business/records/${record.id}`, {
         headers: getHeaders(),
@@ -240,6 +280,15 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
             attrMap[a.attribute_code] = a.value_text || a.value_number || a.value_boolean || "";
           }
         }
+        const existingBcId =
+          String(
+            full.details?.business_category_id ||
+            full.metadata?.business_category_id ||
+            full.business_category_id ||
+            ""
+          ) || getDefaultBusinessCategoryId(vertical, businessCategories);
+        setBusinessCategoryId(existingBcId);
+
         setFormData({
           title: full.title || "",
           description: full.description || "",
@@ -251,7 +300,10 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
           currency: full.currency || currencyCode || "INR",
           price: full.price ? String(full.price) : "",
           featured_image: full.featured_image || "",
-          details: full.details || {},
+          details: {
+            ...(full.details || {}),
+            business_category_id: existingBcId,
+          },
           custom_attributes: attrMap,
           media: full.media || [],
         });
@@ -299,6 +351,16 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
 
       const payload = {
         ...formData,
+        business_category_id: businessCategoryId ? Number(businessCategoryId) : undefined,
+        details: {
+          ...formData.details,
+          business_category_id: businessCategoryId ? Number(businessCategoryId) : undefined,
+        },
+        metadata: {
+          ...(formData as any).metadata,
+          business_category_id: businessCategoryId ? Number(businessCategoryId) : undefined,
+          listing_type: listingType || vertical,
+        },
         vertical_code: vertical,
       };
 
@@ -933,6 +995,275 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
           </DialogHeader>
 
           <form onSubmit={handleSaveRecord} className="space-y-6 pt-2">
+            {/* Consistent 3-Step Selection Workflow */}
+            <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 dark:bg-rose-950/20 p-4 space-y-3.5 shadow-2xs">
+              <div className="flex items-center justify-between pb-2 border-b border-rose-200/60 dark:border-rose-900/40">
+                <div className="flex items-center gap-2">
+                  <div className="size-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px] font-black">
+                    3
+                  </div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-rose-950 dark:text-rose-100">
+                    Listing Creation Workflow (3-Step Selection Process)
+                  </h4>
+                </div>
+                <Badge variant="outline" className="bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-200 text-[10px] font-bold">
+                  Required Hierarchy
+                </Badge>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* Step 1: Listing Type */}
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">1</span>
+                    Listing Type *
+                  </Label>
+                  <Select
+                    value={listingType}
+                    onValueChange={(val) => {
+                      if (val !== listingType) {
+                        handleSwitchListingType(val);
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-9 text-xs bg-background font-semibold">
+                      <SelectValue placeholder="Select Listing Type" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-56">
+                      {PLATFORM_LISTING_TYPES.map((lt) => (
+                        <SelectItem key={lt.value} value={lt.value} className="text-xs font-medium">
+                          {lt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Step 2: Business Type / Sector */}
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">2</span>
+                    Business Type / Sector *
+                  </Label>
+                  <Select
+                    value={businessCategoryId || ""}
+                    onValueChange={(val) => {
+                      setBusinessCategoryId(val);
+                      setFormData((prev) => ({
+                        ...prev,
+                        details: { ...prev.details, business_category_id: val },
+                      }));
+                    }}
+                  >
+                    <SelectTrigger className="h-9 text-xs bg-background font-medium">
+                      <SelectValue placeholder="Select Business Type" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-56">
+                      {businessCategories.map((bc) => (
+                        <SelectItem key={bc.id} value={String(bc.id)} className="text-xs">
+                          {bc.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Step 3: Category & Subcategory */}
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold text-foreground flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">3</span>
+                      Subcategory / Category *
+                    </span>
+                    {formData.subcategory_id && (
+                      <span className="text-[10px] text-emerald-600 font-semibold">Selected</span>
+                    )}
+                  </Label>
+                  {vertical === "vehicles" ? (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Select
+                        value={formData.category_id || ""}
+                        onValueChange={(val) => setFormData({ ...formData, category_id: val, subcategory_id: "" })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Category" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("vehicle_categories").map((c: any) => (
+                            <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={formData.subcategory_id || ""}
+                        onValueChange={(val) => setFormData({ ...formData, subcategory_id: val })}
+                        disabled={!formData.category_id}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder={!formData.category_id ? "Select 1st" : "Subcategory"} />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("vehicle_subcategories")
+                            .filter((sc: any) => !formData.category_id || sc.parent_id === Number(formData.category_id))
+                            .map((sc: any) => (
+                              <SelectItem key={sc.id} value={String(sc.id)} className="text-xs">{sc.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : vertical === "properties" ? (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Select
+                        value={formData.category_id || ""}
+                        onValueChange={(val) => setFormData({ ...formData, category_id: val, subcategory_id: "" })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Category" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("property_categories").map((c: any) => (
+                            <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={formData.subcategory_id || ""}
+                        onValueChange={(val) => setFormData({ ...formData, subcategory_id: val })}
+                        disabled={!formData.category_id}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder={!formData.category_id ? "Select 1st" : "Subcategory"} />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("property_subcategories")
+                            .filter((sc: any) => !formData.category_id || sc.parent_id === Number(formData.category_id))
+                            .map((sc: any) => (
+                              <SelectItem key={sc.id} value={String(sc.id)} className="text-xs">{sc.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : vertical === "dishes" || vertical === "restaurants" ? (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Select
+                        value={formData.category_id || (formData.details.menu_category_id ? String(formData.details.menu_category_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          category_id: val,
+                          subcategory_id: "",
+                          details: { ...formData.details, menu_category_id: Number(val) },
+                        })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Menu Cat." />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {(formConfig?.menuCategories?.length ? formConfig.menuCategories : getOptions("menu_categories")).map((c: any) => (
+                            <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={formData.subcategory_id || ""}
+                        onValueChange={(val) => setFormData({ ...formData, subcategory_id: val })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Subcategory" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("menu_subcategories")
+                            .filter((sc: any) => !formData.category_id || sc.parent_id === Number(formData.category_id))
+                            .map((sc: any) => (
+                              <SelectItem key={sc.id} value={String(sc.id)} className="text-xs">{sc.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : vertical === "rooms" || vertical === "hotels" ? (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Select
+                        value={formData.category_id || (formData.details.room_category_id ? String(formData.details.room_category_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          category_id: val,
+                          subcategory_id: "",
+                          details: { ...formData.details, room_category_id: Number(val) },
+                        })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Room Cat." />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("room_categories").map((c: any) => (
+                            <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={formData.subcategory_id || (formData.details.room_subcategory_id ? String(formData.details.room_subcategory_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          subcategory_id: val,
+                          details: { ...formData.details, room_subcategory_id: Number(val) },
+                        })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Subcategory" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("room_subcategories")
+                            .filter((sc: any) => !formData.category_id || sc.parent_id === Number(formData.category_id))
+                            .map((sc: any) => (
+                              <SelectItem key={sc.id} value={String(sc.id)} className="text-xs">{sc.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Select
+                        value={formData.category_id || (formData.details.event_category_id ? String(formData.details.event_category_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          category_id: val,
+                          subcategory_id: "",
+                          details: { ...formData.details, event_category_id: Number(val) },
+                        })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Category" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {(getOptions(`${vertical}_categories`).length ? getOptions(`${vertical}_categories`) : getOptions("event_categories")).map((c: any) => (
+                            <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={formData.subcategory_id || (formData.details.event_subcategory_id ? String(formData.details.event_subcategory_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          subcategory_id: val,
+                          details: { ...formData.details, event_subcategory_id: Number(val) },
+                        })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Subcategory" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {(getOptions(`${vertical}_subcategories`).length ? getOptions(`${vertical}_subcategories`) : getOptions("event_subcategories"))
+                            .filter((sc: any) => !formData.category_id || sc.parent_id === Number(formData.category_id))
+                            .map((sc: any) => (
+                              <SelectItem key={sc.id} value={String(sc.id)} className="text-xs">{sc.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
             {/* Section 1: Core Information */}
             <div className="space-y-4">
               <h4 className="text-sm font-semibold uppercase tracking-wider text-primary border-b pb-1">
