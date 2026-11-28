@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ProgramEnrollmentDialog, type ProgramEnrollmentTarget } from "@/components/public/program-enrollment-dialog";
 import { CourseEnquiryDialog, type CourseEnquiryTarget } from "@/components/public/course-enquiry-dialog";
 import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 
 interface CourseDetailEnrollButtonProps {
   course: {
@@ -70,6 +70,7 @@ export function CourseDetailEnrollButton({ course }: CourseDetailEnrollButtonPro
   const cleanPhone = rawPhone.replace(/[^\d+]/g, "");
 
   const handleCallNow = () => {
+    if (!checkAuthOrPrompt("Please sign in to contact or call admissions")) return;
     if (cleanPhone) {
       window.location.href = `tel:${cleanPhone}`;
     } else {
@@ -79,6 +80,7 @@ export function CourseDetailEnrollButton({ course }: CourseDetailEnrollButtonPro
   };
 
   const handleWhatsAppNow = () => {
+    if (!checkAuthOrPrompt("Please sign in to message on WhatsApp")) return;
     const defaultNumber = cleanPhone || "919876543210";
     const waNumber = defaultNumber.startsWith("+") ? defaultNumber.slice(1) : defaultNumber.startsWith("91") ? defaultNumber : `91${defaultNumber}`;
     const text = encodeURIComponent(
@@ -89,15 +91,8 @@ export function CourseDetailEnrollButton({ course }: CourseDetailEnrollButtonPro
   };
 
   const handleEnquiryClick = () => {
-    if (user) {
-      setEnquiryOpen(true);
-    } else {
-      toast.info("Please register or sign in first to send your course enquiry.", {
-        description: "Your enquiry will be sent directly to the admissions office once registered.",
-      });
-      setPendingEnquiry(true);
-      setAuthOpen(true);
-    }
+    if (!checkAuthOrPrompt("Please sign in to send your course enquiry")) return;
+    setEnquiryOpen(true);
   };
 
   return (
@@ -105,7 +100,10 @@ export function CourseDetailEnrollButton({ course }: CourseDetailEnrollButtonPro
       <div className="space-y-2.5 w-full">
         {/* Enroll Button */}
         <Button
-          onClick={() => setEnrollOpen(true)}
+          onClick={() => {
+            if (!checkAuthOrPrompt("Please sign in to enroll in this course")) return;
+            setEnrollOpen(true);
+          }}
           className="w-full font-extrabold shadow-md gap-2 h-11 text-sm bg-primary hover:bg-primary/95 text-primary-foreground cursor-pointer"
           size="lg"
         >

@@ -66,7 +66,7 @@ import {
   BedDouble,
   UtensilsCrossed,
 } from "lucide-react";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { toast } from "sonner";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -400,7 +400,7 @@ function CustomerExplorePageContent({
   const urlQ = searchParams?.get("q") || searchParams?.get("query") || searchParams?.get("search") || initialQuery || "";
   const rawType = (searchParams?.get("type") as any) || initialType || "all";
   const normalizedRawType = rawType === "finance" ? "financial" : rawType;
-  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places"].includes(normalizedRawType) ? normalizedRawType : "all";
+  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial"].includes(normalizedRawType) ? normalizedRawType : "all";
   const urlCountry = searchParams?.get("country") || "";
   const urlCity = searchParams?.get("city") || searchParams?.get("location") || initialCity || "";
   const rawCatParam = searchParams?.get("category") || searchParams?.get("category_slug") || initialCategory || "";
@@ -419,7 +419,7 @@ function CustomerExplorePageContent({
   const { location: userGlobalLocation, setLocation: setGlobalLocation } = useUserLocation();
 
   const [query, setQuery] = useState(urlQ);
-  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial" | "places">(urlType);
+  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial">(urlType);
   const [country, setCountry] = useState<string>(urlCountry);
   const [city, setCity] = useState<string>(
     extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || ""
@@ -499,7 +499,7 @@ function CustomerExplorePageContent({
               const fallbackRes = await fetch(`/api/public/categories?slug=${encodeURIComponent(urlCategoryParam)}`);
               const fallbackJson = await fallbackRes.json();
               cat = Array.isArray(fallbackJson?.data) ? fallbackJson.data[0] : fallbackJson?.data;
-            } catch {}
+            } catch { }
           }
           if (cat) {
             const bizCatId = cat.business_category_id
@@ -865,9 +865,9 @@ function CustomerExplorePageContent({
         const bizCatId = effectiveBusinessCategoryId;
         let url = "";
 
-        if ((activeType === "business" || activeType === "places") && bizCatId) {
+        if ((activeType === "business" || activeType === "places" || activeType === "place") && bizCatId) {
           url = `/api/public/categories?parentId=${bizCatId}&limit=300`;
-        } else if (activeType === "places") {
+        } else if (activeType === "places" || activeType === "place") {
           url = `/api/public/categories?parentId=9652&limit=300`;
         } else if (activeType === "business") {
           url = `/api/public/categories?type=business&onlyRoot=true&limit=300`;
@@ -1459,8 +1459,7 @@ function CustomerExplorePageContent({
 
   // Toggle Favorite
   const handleToggleFavorite = async (item: DiscoveryItem) => {
-    if (!accessToken) {
-      toast.error("Please log in to save favorites to your account");
+    if (!checkAuthOrPrompt("Please sign in to save favorites to your account")) {
       return;
     }
     const key = `${item.resultType}-${item.id}`;
@@ -1508,17 +1507,17 @@ function CustomerExplorePageContent({
         enquiryModalItem.resultType === "business"
           ? enquiryModalItem.id
           : enquiryModalItem.business_id ||
-            enquiryModalItem.businessId ||
-            enquiryModalItem.institution_id ||
-            enquiryModalItem.institution_profile_id ||
-            undefined;
+          enquiryModalItem.businessId ||
+          enquiryModalItem.institution_id ||
+          enquiryModalItem.institution_profile_id ||
+          undefined;
 
       const resolvedProfessionalId =
         enquiryModalItem.resultType === "professional"
           ? enquiryModalItem.id
           : enquiryModalItem.professional_id ||
-            enquiryModalItem.professionalId ||
-            undefined;
+          enquiryModalItem.professionalId ||
+          undefined;
 
       const res = await fetch("/api/customer/enquiries", {
         method: "POST",
@@ -1853,7 +1852,7 @@ function CustomerExplorePageContent({
                       ? "Vehicle Category"
                       : activeType === "event"
                         ? "Event Category"
-                        : activeType === "places"
+                        : activeType === "places" || activeType === "place"
                           ? "Place Category"
                           : activeType === "professional"
                             ? "Profession Category"
@@ -2298,6 +2297,9 @@ function CustomerExplorePageContent({
                               {biz.phone ? (
                                 <a
                                   href={`tel:${biz.phone}`}
+                                  onClick={(e) => {
+                                    if (!checkAuthOrPrompt("Please sign in to contact or call this business", e)) return;
+                                  }}
                                   className="inline-flex items-center justify-center p-2 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
                                   title="Call Business"
                                 >
@@ -2310,6 +2312,9 @@ function CustomerExplorePageContent({
                               {whatsappClean ? (
                                 <a
                                   href={`https://wa.me/${whatsappClean}`}
+                                  onClick={(e) => {
+                                    if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                                  }}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors"
@@ -2335,6 +2340,9 @@ function CustomerExplorePageContent({
 
                               <a
                                 href={mapsUrl}
+                                onClick={(e) => {
+                                  if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                                }}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors"
@@ -2460,7 +2468,10 @@ function CustomerExplorePageContent({
 
                             <a
                               href={`tel:${pro.phone || "9876543210"}`}
-                              onClick={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to contact or call this professional", e)) return;
+                              }}
                               className="flex-1 text-center py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 border border-sky-100"
                             >
                               <Phone className="size-3.5 text-sky-600" />
@@ -2619,6 +2630,7 @@ function CustomerExplorePageContent({
                               variant="outline"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to buy or enroll in this course", e)) return;
                                 setCheckoutItem({
                                   id: c.id,
                                   name: c.name,
@@ -2639,6 +2651,7 @@ function CustomerExplorePageContent({
                               variant="default"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to enquire for course admission", e)) return;
                                 setEnquiryModalItem({ ...c, resultType: "course", courseId: c.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -2675,12 +2688,12 @@ function CustomerExplorePageContent({
                       const employerHref = j.institution_slug
                         ? `/institutes/${j.institution_slug}`
                         : j.business_slug
-                        ? `/business/${j.business_slug}`
-                        : j.institution_id
-                        ? `/institutes/${j.institution_id}`
-                        : j.business_id
-                        ? `/business/${j.business_id}`
-                        : null;
+                          ? `/business/${j.business_slug}`
+                          : j.institution_id
+                            ? `/institutes/${j.institution_id}`
+                            : j.business_id
+                              ? `/business/${j.business_id}`
+                              : null;
                       const employerName = j.company_name || j.institution_name;
                       return (
                         <Card
@@ -2770,6 +2783,7 @@ function CustomerExplorePageContent({
                               variant="default"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to apply for this job opening", e)) return;
                                 setEnquiryModalItem({ ...j, resultType: "job", jobId: j.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -2885,7 +2899,10 @@ function CustomerExplorePageContent({
                             {p.phone && (
                               <a
                                 href={`tel:${p.phone}`}
-                                onClick={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to contact or call about this property", e)) return;
+                                }}
                                 className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
                               >
                                 <Phone className="size-3" /> Call
@@ -2896,6 +2913,7 @@ function CustomerExplorePageContent({
                               className="flex-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to enquire about this property", e)) return;
                                 setEnquiryModalItem({ ...p, resultType: "property", propertyId: p.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3015,7 +3033,10 @@ function CustomerExplorePageContent({
                             {v.phone && (
                               <a
                                 href={`tel:${v.phone}`}
-                                onClick={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to contact or call about this vehicle", e)) return;
+                                }}
                                 className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
                               >
                                 <Phone className="size-3" /> Call Dealer
@@ -3026,6 +3047,7 @@ function CustomerExplorePageContent({
                               className="flex-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to enquire or book a test drive", e)) return;
                                 setEnquiryModalItem({ ...v, resultType: "vehicle", vehicleId: v.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3143,7 +3165,10 @@ function CustomerExplorePageContent({
                             {e.phone && (
                               <a
                                 href={`tel:${e.phone}`}
-                                onClick={(e) => e.stopPropagation()}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to contact the event organizer", ev)) return;
+                                }}
                                 className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
                               >
                                 <Phone className="size-3" /> Contact
@@ -3154,6 +3179,7 @@ function CustomerExplorePageContent({
                               className="flex-1 text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white"
                               onClick={(ev) => {
                                 ev.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to register or book passes for this event", ev)) return;
                                 setEnquiryModalItem({ ...e, resultType: "event", eventId: e.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3264,7 +3290,10 @@ function CustomerExplorePageContent({
                             {d.phone && (
                               <a
                                 href={`tel:${d.phone}`}
-                                onClick={(ev) => ev.stopPropagation()}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to contact or call the restaurant", ev)) return;
+                                }}
                                 className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
                               >
                                 <Phone className="size-3" /> Call
@@ -3275,6 +3304,7 @@ function CustomerExplorePageContent({
                               className="flex-1 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
                               onClick={(ev) => {
                                 ev.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", ev)) return;
                                 setEnquiryModalItem({ ...d, resultType: "dish", dishId: d.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3386,7 +3416,10 @@ function CustomerExplorePageContent({
                             {r.phone && (
                               <a
                                 href={`tel:${r.phone}`}
-                                onClick={(ev) => ev.stopPropagation()}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to contact or call the hotel", ev)) return;
+                                }}
                                 className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
                               >
                                 <Phone className="size-3" /> Call Hotel
@@ -3397,6 +3430,7 @@ function CustomerExplorePageContent({
                               className="flex-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
                               onClick={(ev) => {
                                 ev.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to book or enquire about this room", ev)) return;
                                 setEnquiryModalItem({ ...r, resultType: "room", roomId: r.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",

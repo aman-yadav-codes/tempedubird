@@ -27,7 +27,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl, slugify, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -233,7 +233,10 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
 
                 <div className="space-y-2.5">
                   <Button
-                    onClick={() => setVisitOpen(true)}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to schedule a site visit", e)) return;
+                      setVisitOpen(true);
+                    }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
                   >
                     <Calendar className="size-4 mr-2" /> Schedule Site Visit
@@ -250,6 +253,9 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
                   >
                     <a
                       href={`https://wa.me/${ownerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in ${property.name || property.title} in ${propLocation}.`)}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                      }}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -262,7 +268,12 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
                     size="sm"
                     className="text-xs font-medium"
                   >
-                    <a href={`tel:${ownerPhone}`}>
+                    <a
+                      href={`tel:${ownerPhone}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to call the property owner", e)) return;
+                      }}
+                    >
                       <Phone className="size-3.5 mr-1" /> Call Owner
                     </a>
                   </Button>

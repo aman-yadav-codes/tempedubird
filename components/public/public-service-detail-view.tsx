@@ -26,7 +26,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -333,14 +333,20 @@ export function PublicServiceDetailView({
 
                 <div className="space-y-2.5">
                   <Button
-                    onClick={() => setBookingOpen(true)}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to book an appointment", e)) return;
+                      setBookingOpen(true);
+                    }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
                   >
                     <Calendar className="size-4 mr-2" /> Book Appointment Now
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={handleBookNow}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to add services to your cart", e)) return;
+                      handleBookNow();
+                    }}
                     className="w-full text-xs font-semibold py-5 cursor-pointer"
                   >
                     <Sparkles className="size-4 mr-2 text-primary" /> Add to Service Cart
@@ -357,6 +363,9 @@ export function PublicServiceDetailView({
                   >
                     <a
                       href={`https://wa.me/${providerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in booking ${service.name || service.title}. Please share availability.`)}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                      }}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -369,7 +378,12 @@ export function PublicServiceDetailView({
                     size="sm"
                     className="text-xs font-medium"
                   >
-                    <a href={`tel:${providerPhone}`}>
+                    <a
+                      href={`tel:${providerPhone}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to call the service provider", e)) return;
+                      }}
+                    >
                       <Phone className="size-3.5 mr-1" /> Call Provider
                     </a>
                   </Button>

@@ -26,7 +26,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -258,7 +258,10 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <Button
                 size="lg"
-                onClick={() => setOrderModalOpen(true)}
+                onClick={(e) => {
+                  if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", e)) return;
+                  setOrderModalOpen(true);
+                }}
                 className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md h-12 gap-2"
               >
                 <UtensilsCrossed className="size-4" /> Order / Enquire Now
@@ -270,7 +273,12 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
                   asChild
                   className="border-border hover:bg-muted/60 font-semibold text-sm h-12 gap-2"
                 >
-                  <a href={`tel:${restPhone}`}>
+                  <a
+                    href={`tel:${restPhone}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to contact or call the restaurant", e)) return;
+                    }}
+                  >
                     <Phone className="size-4 text-emerald-600" /> Call Restaurant
                   </a>
                 </Button>
@@ -284,6 +292,9 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
                 >
                   <a
                     href={`https://wa.me/${restWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in ordering "${dish.name || dish.title}".`)}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                    }}
                     target="_blank"
                     rel="noopener noreferrer"
                   >

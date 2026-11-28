@@ -79,7 +79,7 @@ import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-
 import { StorefrontProductCard } from "@/components/profile/storefront-product-card";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 
 interface BusinessProfileClientProps {
@@ -1074,6 +1074,9 @@ export function PublicBusinessProfileClient({
                 {/* Location */}
                 <a
                   href={mapsUrl}
+                  onClick={(e) => {
+                    if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                  }}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors pt-1 group"
@@ -1118,7 +1121,10 @@ export function PublicBusinessProfileClient({
             <div className="flex flex-col sm:flex-row md:flex-col lg:flex-row items-stretch sm:items-center gap-2.5 shrink-0 pt-2 md:pt-0">
               <Button
                 type="button"
-                onClick={() => setEnquiryOpen(true)}
+                onClick={(e) => {
+                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                  setEnquiryOpen(true);
+                }}
                 className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
               >
                 <Send className="size-4" />
@@ -1127,6 +1133,9 @@ export function PublicBusinessProfileClient({
 
               <a
                 href={mapsUrl}
+                onClick={(e) => {
+                  if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                }}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-xl border bg-background hover:bg-muted text-foreground shadow-xs text-xs font-bold transition-colors cursor-pointer"
@@ -1140,6 +1149,9 @@ export function PublicBusinessProfileClient({
                 {cleanWhatsapp && (
                   <a
                     href={`https://wa.me/${cleanWhatsapp}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                    }}
                     target="_blank"
                     rel="noreferrer"
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors"
@@ -1151,6 +1163,9 @@ export function PublicBusinessProfileClient({
                 {business.phone && (
                   <a
                     href={`tel:${business.phone}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
+                    }}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
                     title="Call Phone"
                   >
@@ -3850,6 +3865,9 @@ export function PublicBusinessProfileClient({
                             <div className="pt-1.5">
                               <a
                                 href={mapsUrl}
+                                onClick={(e) => {
+                                  if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                                }}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
@@ -3865,7 +3883,15 @@ export function PublicBusinessProfileClient({
                           <Phone className="size-4 text-primary shrink-0" />
                           <div>
                             <span className="font-bold text-foreground block">Phone</span>
-                            <a href={`tel:${cleanPhone}`} className="text-primary hover:underline font-medium">{business.phone}</a>
+                            <a
+                              href={`tel:${cleanPhone}`}
+                              onClick={(e) => {
+                                if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
+                              }}
+                              className="text-primary hover:underline font-medium"
+                            >
+                              {business.phone}
+                            </a>
                           </div>
                         </div>
                       )}
@@ -3874,7 +3900,17 @@ export function PublicBusinessProfileClient({
                           <MessageCircle className="size-4 text-emerald-600 shrink-0" />
                           <div>
                             <span className="font-bold text-foreground block">WhatsApp</span>
-                            <a href={`https://wa.me/${cleanWhatsapp}`} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-medium">Chat on WhatsApp</a>
+                            <a
+                              href={`https://wa.me/${cleanWhatsapp}`}
+                              onClick={(e) => {
+                                if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                              }}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-emerald-600 hover:underline font-medium"
+                            >
+                              Chat on WhatsApp
+                            </a>
                           </div>
                         </div>
                       )}

@@ -29,7 +29,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -280,7 +280,10 @@ export function PublicCourseDetailView({
 
                 <div className="space-y-2.5">
                   <Button
-                    onClick={() => setEnquiryOpen(true)}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to enquire or apply for admission", e)) return;
+                      setEnquiryOpen(true);
+                    }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-[#d9232e] hover:bg-[#b81d26] text-white shadow-sm"
                   >
                     <GraduationCap className="size-4 mr-2" /> Enquire for Admission
@@ -297,6 +300,9 @@ export function PublicCourseDetailView({
                   >
                     <a
                       href={`https://wa.me/${instWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in admission for ${course.name || course.title}. Please share prospectus.`)}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                      }}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -309,7 +315,12 @@ export function PublicCourseDetailView({
                     size="sm"
                     className="text-xs font-medium"
                   >
-                    <a href={`tel:${instPhone}`}>
+                    <a
+                      href={`tel:${instPhone}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to call the campus", e)) return;
+                      }}
+                    >
                       <Phone className="size-3.5 mr-1" /> Call Campus
                     </a>
                   </Button>

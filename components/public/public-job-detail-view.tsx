@@ -26,7 +26,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -258,7 +258,10 @@ export function PublicJobDetailView({ job, employer }: Props) {
 
                 <div className="space-y-2.5">
                   <Button
-                    onClick={() => setApplyOpen(true)}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to apply for this position", e)) return;
+                      setApplyOpen(true);
+                    }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white shadow-sm"
                   >
                     <Send className="size-4 mr-2" /> Apply for this Position
@@ -275,6 +278,9 @@ export function PublicJobDetailView({ job, employer }: Props) {
                   >
                     <a
                       href={`https://wa.me/${employerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in applying for the ${job.title || job.name} position at ${employerName}.`)}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to message HR on WhatsApp", e)) return;
+                      }}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -287,7 +293,12 @@ export function PublicJobDetailView({ job, employer }: Props) {
                     size="sm"
                     className="text-xs font-medium"
                   >
-                    <a href={`tel:${employerPhone}`}>
+                    <a
+                      href={`tel:${employerPhone}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to call HR", e)) return;
+                      }}
+                    >
                       <Phone className="size-3.5 mr-1" /> Call HR
                     </a>
                   </Button>

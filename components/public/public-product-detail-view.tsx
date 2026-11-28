@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -79,6 +79,9 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
   const currentCartQty = getItemQuantity(cartItemId);
 
   const handleAddToCart = () => {
+    if (!checkAuthOrPrompt("Please sign in to add products to your cart")) {
+      return;
+    }
     const added = addItem(
       {
         id: cartItemId,
@@ -350,6 +353,9 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
                 >
                   <a
                     href={`https://wa.me/${sellerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in purchasing ${product.name || product.title}.`)}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                    }}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
@@ -362,7 +368,12 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
                   size="sm"
                   className="text-xs font-medium"
                 >
-                  <a href={`tel:${sellerPhone}`}>
+                  <a
+                    href={`tel:${sellerPhone}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to call the store", e)) return;
+                    }}
+                  >
                     <Phone className="size-3.5 mr-1" /> Call Store
                   </a>
                 </Button>

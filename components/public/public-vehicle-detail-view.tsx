@@ -35,7 +35,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildDiscoverySeoUrl, slugify } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -322,7 +322,10 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
 
                 <div className="space-y-2.5">
                   <Button
-                    onClick={() => setEnquiryOpen(true)}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to book a test drive or enquire", e)) return;
+                      setEnquiryOpen(true);
+                    }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white shadow-sm"
                   >
                     <KeyRound className="size-4 mr-2" /> Book Test Drive / Enquire
@@ -341,6 +344,9 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
                       href={`https://wa.me/${ownerWhatsapp}?text=${encodeURIComponent(
                         `Hi, I am interested in inspecting "${vehicle.title || vehicle.name}" in ${vehicleLocation}.`
                       )}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                      }}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -354,7 +360,12 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
                     size="sm"
                     className="text-xs font-medium text-slate-700 hover:bg-slate-100"
                   >
-                    <a href={`tel:${ownerPhone}`}>
+                    <a
+                      href={`tel:${ownerPhone}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to call the dealer", e)) return;
+                      }}
+                    >
                       <Phone className="size-3.5 mr-1 text-slate-600" />
                       Call Dealer
                     </a>

@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/dialog";
 import type { StaffJobPosting } from "@/lib/queries/jobs";
 import { buildJobSeoUrl, parseDiscoverySeoSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
+import { checkAuthOrPrompt } from "@/store";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 
 interface JobDetailPageProps {
@@ -126,6 +127,7 @@ function JobDetailContent({ jobId }: { jobId: string }) {
   }, [fetchJob]);
 
   function handleOpenApply() {
+    if (!checkAuthOrPrompt("Please sign in to apply for this job")) return;
     setSubmitted(false);
     setAppForm({
       applicant_name: "",
@@ -140,16 +142,19 @@ function JobDetailContent({ jobId }: { jobId: string }) {
   }
 
   function handleOpenWhatsapp() {
+    if (!checkAuthOrPrompt("Please sign in to message on WhatsApp")) return;
     if (!job) return;
     const text = `Hello, I am interested in the ${job.title} vacancy (${job.department}) at ${job.institution_name || "EduBird"}. Please provide more details.`;
     window.open(`https://wa.me/919999999999?text=${encodeURIComponent(text)}`, "_blank");
   }
 
   function handleCall() {
+    if (!checkAuthOrPrompt("Please sign in to call")) return;
     window.location.href = "tel:+919999999999";
   }
 
   function handleOpenEnquiry() {
+    if (!checkAuthOrPrompt("Please sign in to submit an enquiry")) return;
     if (!job) return;
     setEnquirySubmitted(false);
     setEnquiryForm({

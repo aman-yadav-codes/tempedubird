@@ -33,7 +33,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildDiscoverySeoUrl, slugify } from "@/lib/utils/seo-slug";
 
 interface Props {
@@ -340,7 +340,10 @@ export function PublicEventDetailView({ event, owner }: Props) {
 
                 <div className="space-y-2.5">
                   <Button
-                    onClick={() => setRegisterOpen(true)}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to register or book passes for this event", e)) return;
+                      setRegisterOpen(true);
+                    }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-purple-600 hover:bg-purple-700 text-white shadow-sm"
                   >
                     <Ticket className="size-4 mr-2" />
@@ -360,6 +363,9 @@ export function PublicEventDetailView({ event, owner }: Props) {
                       href={`https://wa.me/${ownerWhatsapp}?text=${encodeURIComponent(
                         `Hi, I have a query regarding "${event.title || event.name}" at ${eventLocation}.`
                       )}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                      }}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -373,7 +379,12 @@ export function PublicEventDetailView({ event, owner }: Props) {
                     size="sm"
                     className="text-xs font-medium text-slate-700 hover:bg-slate-100"
                   >
-                    <a href={`tel:${ownerPhone}`}>
+                    <a
+                      href={`tel:${ownerPhone}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to call the event organizer", e)) return;
+                      }}
+                    >
                       <Phone className="size-3.5 mr-1 text-slate-600" />
                       Call Organizer
                     </a>

@@ -53,7 +53,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { OrderCheckoutDialog, type CheckoutItem } from "@/components/checkout/order-checkout-dialog";
 import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-dialog";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { CartConflictDialog } from "@/components/checkout/cart-conflict-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
@@ -704,7 +704,10 @@ export function PublicProfessionalProfileClient({
               ) : (
                 <Button
                   type="button"
-                  onClick={() => setEnquiryOpen(true)}
+                  onClick={(e) => {
+                    if (!checkAuthOrPrompt("Please sign in to book a consultation", e)) return;
+                    setEnquiryOpen(true);
+                  }}
                   className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
                 >
                   <Calendar className="size-4" />
@@ -716,6 +719,9 @@ export function PublicProfessionalProfileClient({
                 {cleanWhatsapp && (
                   <a
                     href={`https://wa.me/${cleanWhatsapp}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                    }}
                     target="_blank"
                     rel="noreferrer"
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors"
@@ -727,6 +733,9 @@ export function PublicProfessionalProfileClient({
                 {professional.phone && (
                   <a
                     href={`tel:${professional.phone}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to call this professional", e)) return;
+                    }}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
                     title="Call Professional"
                   >
