@@ -81,6 +81,14 @@ export const PLATFORM_LISTING_TYPES: ListingTypeOption[] = [
     catalogPath: "/admin/catalog/jobs",
   },
   {
+    value: "places",
+    label: "Places to Visit",
+    categoryLabel: "Place Category",
+    subcategoryLabel: "Subcategory",
+    defaultBusinessCategoryKeywords: ["places", "tourist", "attractions", "historical", "heritage"],
+    catalogPath: "/admin/catalog/places",
+  },
+  {
     value: "business",
     label: "Business Profile",
     categoryLabel: "Main Category",

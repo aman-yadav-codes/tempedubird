@@ -82,7 +82,7 @@ import { useAuthStore } from "@/store/slices/auth.store";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
 
 export interface BusinessRecordManagerProps {
-  vertical: "vehicles" | "properties" | "restaurants" | "hotels" | "events" | "education" | "healthcare";
+  vertical: "vehicles" | "properties" | "restaurants" | "hotels" | "events" | "education" | "healthcare" | "places";
   title: string;
   description: string;
   icon?: any;
@@ -1213,6 +1213,50 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                         <SelectContent className="max-h-56">
                           {getOptions("room_subcategories")
                             .filter((sc: any) => !formData.category_id || sc.parent_id === Number(formData.category_id))
+                            .map((sc: any) => (
+                              <SelectItem key={sc.id} value={String(sc.id)} className="text-xs">{sc.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : vertical === "places" ? (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Select
+                        value={formData.category_id || (formData.details.place_category_id ? String(formData.details.place_category_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          category_id: val,
+                          subcategory_id: "",
+                          details: { ...formData.details, place_category_id: Number(val) },
+                        })}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder="Place Category" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("place_categories").map((c: any) => (
+                            <SelectItem key={c.id} value={String(c.id)} className="text-xs">{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={formData.subcategory_id || (formData.details.place_subcategory_id ? String(formData.details.place_subcategory_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          subcategory_id: val,
+                          details: { ...formData.details, place_subcategory_id: Number(val) },
+                        })}
+                        disabled={!formData.category_id && !formData.details.place_category_id}
+                      >
+                        <SelectTrigger className="h-9 text-xs bg-background">
+                          <SelectValue placeholder={!formData.category_id ? "Select 1st" : "Subcategory"} />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("place_subcategories")
+                            .filter((sc: any) => {
+                              const catId = formData.category_id || formData.details.place_category_id;
+                              return !catId || sc.parent_id === Number(catId);
+                            })
                             .map((sc: any) => (
                               <SelectItem key={sc.id} value={String(sc.id)} className="text-xs">{sc.name}</SelectItem>
                             ))}
@@ -2722,6 +2766,165 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                       value={formData.details.known_allergies || ""}
                       onChange={(e) => setFormData({ ...formData, details: { ...formData.details, known_allergies: e.target.value } })}
                     />
+                  </div>
+                </div>
+              )}
+
+              {vertical === "places" && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="space-y-1.5">
+                      <Label>Place Category *</Label>
+                      <Select
+                        value={formData.category_id || (formData.details.place_category_id ? String(formData.details.place_category_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          category_id: val,
+                          subcategory_id: "",
+                          details: { ...formData.details, place_category_id: Number(val) }
+                        })}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select Place Category" /></SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("place_categories").map((c: any) => (
+                            <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Place Subcategory</Label>
+                      <Select
+                        value={formData.subcategory_id || (formData.details.place_subcategory_id ? String(formData.details.place_subcategory_id) : "")}
+                        onValueChange={(val) => setFormData({
+                          ...formData,
+                          subcategory_id: val,
+                          details: { ...formData.details, place_subcategory_id: Number(val) }
+                        })}
+                        disabled={!formData.category_id && !formData.details.place_category_id}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select Place Subcategory" /></SelectTrigger>
+                        <SelectContent className="max-h-56">
+                          {getOptions("place_subcategories")
+                            .filter((sc: any) => {
+                              const catId = formData.category_id || formData.details.place_category_id;
+                              return !catId || sc.parent_id === Number(catId);
+                            })
+                            .map((sc: any) => (
+                              <SelectItem key={sc.id} value={String(sc.id)}>{sc.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Entry Fee / Ticket Status</Label>
+                      <Select
+                        value={formData.details.entry_type || "free"}
+                        onValueChange={(val) => setFormData({ ...formData, details: { ...formData.details, entry_type: val } })}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select Entry Type" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="free">Free Entry (No Ticket)</SelectItem>
+                          <SelectItem value="paid">Paid Admission Ticket</SelectItem>
+                          <SelectItem value="donation">Donation / Voluntary</SelectItem>
+                          <SelectItem value="restricted">Restricted / Prior Permit Required</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Best Season / Time to Visit</Label>
+                      <Input
+                        placeholder="e.g. October to March / Sunrise & Sunset"
+                        value={formData.details.best_time_to_visit || ""}
+                        onChange={(e) => setFormData({ ...formData, details: { ...formData.details, best_time_to_visit: e.target.value } })}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Suggested Visit Duration</Label>
+                      <Select
+                        value={formData.details.suggested_duration || "1-2 hours"}
+                        onValueChange={(val) => setFormData({ ...formData, details: { ...formData.details, suggested_duration: val } })}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select Duration" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Under 1 hour">Under 1 Hour</SelectItem>
+                          <SelectItem value="1-2 hours">1 - 2 Hours</SelectItem>
+                          <SelectItem value="2-4 hours (Half Day)">2 - 4 Hours (Half Day)</SelectItem>
+                          <SelectItem value="Full Day (4+ hours)">Full Day (4+ Hours)</SelectItem>
+                          <SelectItem value="Multi-day Trip">Multi-day Trip</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Opening Hours & Schedule</Label>
+                      <Input
+                        placeholder="e.g. 6:00 AM - 6:00 PM (Closed Mondays)"
+                        value={formData.details.timings || ""}
+                        onChange={(e) => setFormData({ ...formData, details: { ...formData.details, timings: e.target.value } })}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Nearest Airport</Label>
+                      <Input
+                        placeholder="e.g. Lal Bahadur Shastri International (VNS - 24 km)"
+                        value={formData.details.nearest_airport || ""}
+                        onChange={(e) => setFormData({ ...formData, details: { ...formData.details, nearest_airport: e.target.value } })}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Nearest Railway Station</Label>
+                      <Input
+                        placeholder="e.g. Varanasi Junction (BSB - 5 km)"
+                        value={formData.details.nearest_railway || ""}
+                        onChange={(e) => setFormData({ ...formData, details: { ...formData.details, nearest_railway: e.target.value } })}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Nearest Bus Station / Ferry Point</Label>
+                      <Input
+                        placeholder="e.g. Cantt Bus Terminal / Dashashwamedh Ghat"
+                        value={formData.details.nearest_transit || ""}
+                        onChange={(e) => setFormData({ ...formData, details: { ...formData.details, nearest_transit: e.target.value } })}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Highlights & Visitor Guidelines */}
+                  <div className="rounded-xl border p-3.5 bg-muted/20 space-y-3">
+                    <Label className="text-xs font-semibold">Visitor Guidelines & Key Highlights</Label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { key: "has_photography", label: "Photography Allowed" },
+                        { key: "has_guided_tours", label: "Guided Tours" },
+                        { key: "has_wheelchair_access", label: "Wheelchair Access" },
+                        { key: "has_parking", label: "Parking Available" },
+                        { key: "has_restrooms", label: "Public Restrooms" },
+                        { key: "has_food_court", label: "Cafeteria / Food" },
+                        { key: "has_locker", label: "Cloakroom / Lockers" },
+                        { key: "has_wifi", label: "Public Wi-Fi" },
+                      ].map((item) => (
+                        <label key={item.key} className="flex items-center gap-2 p-2 rounded-lg border bg-background text-xs cursor-pointer hover:bg-muted/50">
+                          <input
+                            type="checkbox"
+                            className="rounded text-primary"
+                            checked={Boolean(formData.details[item.key])}
+                            onChange={(e) => setFormData({
+                              ...formData,
+                              details: { ...formData.details, [item.key]: e.target.checked }
+                            })}
+                          />
+                          <span>{item.label}</span>
+                        </label>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}

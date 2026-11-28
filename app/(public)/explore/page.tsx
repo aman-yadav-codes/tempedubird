@@ -229,6 +229,13 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
     { type: "professional", label: "Professionals" },
     { type: "job", label: "Jobs" },
   ],
+  "places-to-visit": [
+    { type: "places", label: "Places to Visit" },
+    { type: "business", label: "Businesses" },
+    { type: "event", label: "Events" },
+    { type: "service", label: "Services" },
+    { type: "room", label: "Rooms" },
+  ],
   "financial-services": [
     { type: "business", label: "Businesses" },
     { type: "financial", label: "Finance" },
@@ -353,6 +360,7 @@ export const DEFAULT_ALL_VERTICALS = [
   { type: "dish", label: "Dishes" },
   { type: "room", label: "Rooms" },
   { type: "event", label: "Events" },
+  { type: "places", label: "Places to Visit" },
 ];
 
 export const VERTICAL_DEFAULT_BUSINESS_CATEGORY: Record<string, string> = {
@@ -361,6 +369,8 @@ export const VERTICAL_DEFAULT_BUSINESS_CATEGORY: Record<string, string> = {
   dish: "food-dining-and-cafes",
   room: "hospitality",
   event: "events",
+  places: "places-to-visit",
+  place: "places-to-visit",
   financial: "financial-services",
   course: "education-and-coaching",
 };
@@ -850,8 +860,10 @@ function CustomerExplorePageContent({
         const bizCatId = effectiveBusinessCategoryId;
         let url = "";
 
-        if (activeType === "business" && bizCatId) {
+        if ((activeType === "business" || activeType === "places" || activeType === "place") && bizCatId) {
           url = `/api/public/categories?parentId=${bizCatId}&limit=300`;
+        } else if (activeType === "places" || activeType === "place") {
+          url = `/api/public/categories?parentId=9652&limit=300`;
         } else if (activeType === "business") {
           url = `/api/public/categories?type=business&onlyRoot=true&limit=300`;
         } else if (bizCatId) {
@@ -1816,11 +1828,13 @@ function CustomerExplorePageContent({
                       ? "Vehicle Category"
                       : activeType === "event"
                         ? "Event Category"
-                        : activeType === "professional"
-                          ? "Profession Category"
-                          : activeType === "service"
-                            ? "Service Category"
-                            : "Subcategory"}
+                        : activeType === "places" || activeType === "place"
+                          ? "Place Category"
+                          : activeType === "professional"
+                            ? "Profession Category"
+                            : activeType === "service"
+                              ? "Service Category"
+                              : "Subcategory"}
           </span>
           {typeCategories.length > 0 && (
             <span className="text-[10px] text-slate-400 font-normal">

@@ -511,9 +511,10 @@ export function ProductFormDialog({
 
             {/* TAB 1: CATEGORY & SYNONYMS */}
             <TabsContent value="category" className="space-y-3 pt-3">
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-xl border border-rose-200/70 bg-rose-50/30 dark:bg-rose-950/20">
+                {/* Step 1: Listing Type */}
                 <div className="space-y-1">
-                  <Label className="text-xs font-bold flex items-center gap-1.5">
+                  <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
                     <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">1</span>
                     Listing Type *
                   </Label>
@@ -521,18 +522,26 @@ export function ProductFormDialog({
                     value={listingType}
                     onValueChange={(val) => {
                       setListingType(val);
-                      const target = resolveListingPath(val, pathname);
-                      if (target && target !== pathname) {
-                        router.push(target);
+                      const matchingType = PLATFORM_LISTING_TYPES.find((t) => t.value === val);
+                      if (matchingType && matchingType.defaultBusinessCategoryKeywords.length > 0) {
+                        const matchedCat = businessCategories.find((bc) =>
+                          matchingType.defaultBusinessCategoryKeywords.some(
+                            (kw) =>
+                              bc.name?.toLowerCase().includes(kw) || bc.slug?.toLowerCase().includes(kw)
+                          )
+                        );
+                        if (matchedCat) {
+                          setBusinessCategoryId(String(matchedCat.id));
+                        }
                       }
                     }}
                   >
-                    <SelectTrigger className="h-8 text-xs font-semibold">
+                    <SelectTrigger className="h-8 text-xs font-semibold bg-background">
                       <SelectValue placeholder="Select Listing Type" />
                     </SelectTrigger>
                     <SelectContent className="max-h-56">
                       {PLATFORM_LISTING_TYPES.map((lt) => (
-                        <SelectItem key={lt.value} value={lt.value} className="text-xs">
+                        <SelectItem key={lt.value} value={lt.value} className="text-xs font-medium">
                           {lt.label}
                         </SelectItem>
                       ))}
@@ -540,8 +549,9 @@ export function ProductFormDialog({
                   </Select>
                 </div>
 
+                {/* Step 2: Business Type / Sector */}
                 <div className="space-y-1">
-                  <Label className="text-xs font-bold flex items-center gap-1.5">
+                  <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
                     <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">2</span>
                     Business Type / Sector *
                   </Label>
@@ -553,10 +563,10 @@ export function ProductFormDialog({
                       setSubcategoryId("");
                     }}
                   >
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger className="h-8 text-xs bg-background">
                       <SelectValue placeholder="Select Business Type" />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="max-h-56">
                       <SelectItem value="all">All Business Types</SelectItem>
                       {businessCategories.map((bc) => (
                         <SelectItem key={bc.id} value={String(bc.id)}>
@@ -567,56 +577,55 @@ export function ProductFormDialog({
                   </Select>
                 </div>
 
+                {/* Step 3: Subcategory */}
                 <div className="space-y-1">
-                  <Label className="text-xs font-bold flex items-center gap-1.5">
+                  <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
                     <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">3</span>
-                    Main Product Category *
+                    Subcategory *
                   </Label>
-                  <Select
-                    value={mainCategoryId}
-                    onValueChange={(val) => {
-                      setMainCategoryId(val);
-                      setSubcategoryId("");
-                      if (!businessCategoryId || businessCategoryId === "all") {
-                        const cat = categories.find((c) => String(c.id) === val);
-                        if (cat?.business_category_id) {
-                          setBusinessCategoryId(String(cat.business_category_id));
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Select
+                      value={mainCategoryId}
+                      onValueChange={(val) => {
+                        setMainCategoryId(val);
+                        setSubcategoryId("");
+                        if (!businessCategoryId || businessCategoryId === "all") {
+                          const cat = categories.find((c) => String(c.id) === val);
+                          if (cat?.business_category_id) {
+                            setBusinessCategoryId(String(cat.business_category_id));
+                          }
                         }
-                      }
-                    }}
-                    disabled={mainCategories.length === 0}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder={mainCategories.length === 0 ? "No Categories Found" : "Select Product Category"} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {mainCategories.map((c) => (
-                        <SelectItem key={c.id} value={String(c.id)}>
-                          {c.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold">Sub Product Category</Label>
-                  <Select
-                    value={subcategoryId}
-                    onValueChange={setSubcategoryId}
-                    disabled={!mainCategoryId || availableSubcategories.length === 0}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder={!mainCategoryId ? "Select Category First" : (availableSubcategories.length === 0 ? "No Subcategories Found" : "Select Subcategory")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {availableSubcategories.map((c) => (
-                        <SelectItem key={c.id} value={String(c.id)}>
-                          {c.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                      }}
+                      disabled={mainCategories.length === 0}
+                    >
+                      <SelectTrigger className="h-8 text-xs bg-background">
+                        <SelectValue placeholder={mainCategories.length === 0 ? "No Cat." : "Category"} />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-56">
+                        {mainCategories.map((c) => (
+                          <SelectItem key={c.id} value={String(c.id)}>
+                            {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      value={subcategoryId}
+                      onValueChange={setSubcategoryId}
+                      disabled={!mainCategoryId || availableSubcategories.length === 0}
+                    >
+                      <SelectTrigger className="h-8 text-xs bg-background">
+                        <SelectValue placeholder={!mainCategoryId ? "1st Cat" : (availableSubcategories.length === 0 ? "None" : "Subcategory")} />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-56">
+                        {availableSubcategories.map((c) => (
+                          <SelectItem key={c.id} value={String(c.id)}>
+                            {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               </div>
 
