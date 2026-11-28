@@ -2419,6 +2419,9 @@ function CustomerExplorePageContent({
                       const favKey = `professional-${pro.id}`;
                       const isFavorited = favorites.has(favKey);
                       const proUrl = buildProfessionalSeoUrl(pro);
+                      const cleanPhone = pro.phone ? String(pro.phone).replace(/[^0-9+]/g, "") : "";
+                      const rawWhatsapp = pro.whatsapp || pro.phone || "";
+                      const cleanWhatsapp = rawWhatsapp ? String(rawWhatsapp).replace(/[^0-9]/g, "") : "";
 
                       return (
                         <div
@@ -2497,31 +2500,115 @@ function CustomerExplorePageContent({
                             </div>
                           </div>
 
-                          {/* Bottom Action Buttons: View Profile and Call */}
+                          {/* Bottom Action Buttons: View Profile and Call, WhatsApp, Enquiry, Email */}
                           <div className={cn(
-                            "flex items-center gap-2 border-t border-slate-100 pt-3 mt-3",
-                            viewMode === "list" ? "sm:border-t-0 sm:pt-0 sm:mt-0 sm:w-56 shrink-0" : "w-full"
+                            "flex flex-col gap-2 border-t border-slate-100 pt-3 mt-3",
+                            viewMode === "list" ? "sm:border-t-0 sm:pt-0 sm:mt-0 sm:w-64 shrink-0" : "w-full"
                           )}>
                             <Link
                               href={proUrl}
                               onClick={(e) => e.stopPropagation()}
-                              className="flex-1 text-center py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1 border border-sky-100"
+                              className="w-full text-center py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1 border border-sky-100"
                             >
                               <span>View Profile</span>
                               <ArrowRight className="size-3" />
                             </Link>
 
-                            <a
-                              href={`tel:${pro.phone || "9876543210"}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to contact or call this professional", e)) return;
-                              }}
-                              className="flex-1 text-center py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 border border-sky-100"
-                            >
-                              <Phone className="size-3.5 text-sky-600" />
-                              <span>Call</span>
-                            </a>
+                            <div className="grid grid-cols-4 gap-1.5 w-full">
+                              {/* Call */}
+                              <a
+                                href={cleanPhone ? `tel:${cleanPhone}` : undefined}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to contact or call this professional", e)) return;
+                                  if (!cleanPhone) {
+                                    e.preventDefault();
+                                    toast.info("Phone number not provided");
+                                  }
+                                }}
+                                className={cn(
+                                  "flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg text-[10px] sm:text-[11px] font-semibold border transition-colors cursor-pointer",
+                                  cleanPhone
+                                    ? "bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-100"
+                                    : "bg-slate-50 text-slate-400 border-slate-100 opacity-60"
+                                )}
+                                title={cleanPhone ? `Call ${cleanPhone}` : "Phone not available"}
+                              >
+                                <Phone className="size-3 text-blue-600 shrink-0" />
+                                <span className="truncate">Call</span>
+                              </a>
+
+                              {/* WhatsApp */}
+                              <a
+                                href={cleanWhatsapp ? `https://wa.me/${cleanWhatsapp}` : undefined}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                                  if (!cleanWhatsapp) {
+                                    e.preventDefault();
+                                    toast.info("WhatsApp number not provided");
+                                  }
+                                }}
+                                className={cn(
+                                  "flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg text-[10px] sm:text-[11px] font-semibold border transition-colors cursor-pointer",
+                                  cleanWhatsapp
+                                    ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100"
+                                    : "bg-slate-50 text-slate-400 border-slate-100 opacity-60"
+                                )}
+                                title={cleanWhatsapp ? `Chat on WhatsApp` : "WhatsApp not available"}
+                              >
+                                <MessageCircle className="size-3 text-emerald-600 shrink-0" />
+                                <span className="truncate">WhatsApp</span>
+                              </a>
+
+                              {/* Enquiry */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                                  setEnquiryModalItem({ ...pro, resultType: "professional", professionalId: pro.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi ${pro.name}, I would like to consult with you. Please share your availability and consultation details.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                }}
+                                className="flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] sm:text-[11px] font-semibold border border-rose-100 transition-colors cursor-pointer"
+                                title="Send Enquiry"
+                              >
+                                <Send className="size-3 text-rose-600 shrink-0" />
+                                <span className="truncate">Enquiry</span>
+                              </button>
+
+                              {/* Email */}
+                              <a
+                                href={pro.email ? `mailto:${pro.email}` : undefined}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to send an email", e)) return;
+                                  if (!pro.email) {
+                                    e.preventDefault();
+                                    toast.info("Email address not provided");
+                                  }
+                                }}
+                                className={cn(
+                                  "flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg text-[10px] sm:text-[11px] font-semibold border transition-colors cursor-pointer",
+                                  pro.email
+                                    ? "bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-100"
+                                    : "bg-slate-50 text-slate-400 border-slate-100 opacity-60"
+                                )}
+                                title={pro.email ? `Email ${pro.email}` : "Email not available"}
+                              >
+                                <Mail className="size-3 text-purple-600 shrink-0" />
+                                <span className="truncate">Email</span>
+                              </a>
+                            </div>
                           </div>
                         </div>
                       );
