@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { resolveTenantContext } from "@/lib/records/tenant-context";
+import { resolveValidListingType } from "@/lib/catalog/listing-types";
 
 export async function GET(req: Request, props: { params: Promise<{ id: string }> }) {
   try {
@@ -199,6 +200,23 @@ export async function PUT(req: Request, props: { params: Promise<{ id: string }>
       media,
       details = {},
     } = body;
+
+    // Enforce Listing Type / Business Category dependencies (Rules 2-6)
+    const reqBizCatId = body.business_category_id || details?.business_category_id || category_id;
+    if (reqBizCatId && /^\d+$/.test(String(reqBizCatId))) {
+      const catCheck = await db.query(`SELECT id, name, slug FROM categories WHERE id = $1 LIMIT 1`, [Number(reqBizCatId)]);
+      if (catCheck.rows.length > 0) {
+        const catSlug = catCheck.rows[0].slug;
+        const validVertical = resolveValidListingType(oldRec.vertical_code, catSlug);
+        if (validVertical === "business" && oldRec.vertical_code !== "business" && oldRec.vertical_code !== "businesses") {
+          const vRes = await db.query(`SELECT id, code FROM master_verticals WHERE LOWER(code) = 'businesses' LIMIT 1`);
+          if (vRes.rows.length > 0) {
+            await db.query(`UPDATE business_records SET vertical_id = $1, vertical_code = $2 WHERE id = $3`, [vRes.rows[0].id, vRes.rows[0].code, recordId]);
+            oldRec.vertical_code = "businesses";
+          }
+        }
+      }
+    }
 
     // Update business_records
     const updateRes = await db.query(`

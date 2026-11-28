@@ -161,8 +161,8 @@ export function resolveListingPath(typeValue: string, currentPathname: string): 
   const prefix = currentPathname.startsWith("/workspace")
     ? "/workspace"
     : currentPathname.startsWith("/platformadmin")
-    ? "/platformadmin"
-    : "/admin";
+      ? "/platformadmin"
+      : "/admin";
   return item.catalogPath.replace("/admin", prefix);
 }
 
@@ -181,4 +181,79 @@ export function getDefaultBusinessCategoryId(
     if (found) return String(found.id);
   }
   return "";
+}
+
+/**
+ * Restricted listing types that are ONLY valid under specific business categories.
+ * 2. Dish: Available only when Business Type = Food, Dining & Cafe.
+ * 3. Rooms: Available only when Business Type = Hospitality.
+ * 4. Property: Available only for relevant Property business category (Real Estate).
+ * 5. Vehicle: Available only when Business Category = Automotive.
+ * 6. Finance: Available only when Business Category = Financial Services.
+ */
+export const RESTRICTED_LISTING_TYPE_BUSINESS_CATEGORIES: Record<string, string[]> = {
+  dish: ["food-dining-and-cafes", "food", "dining", "restaurant", "cafe"],
+  dishes: ["food-dining-and-cafes", "food", "dining", "restaurant", "cafe"],
+  room: ["hospitality", "hotel", "hotels"],
+  rooms: ["hospitality", "hotel", "hotels"],
+  property: ["real-estate", "real-estate-and-construction", "properties"],
+  properties: ["real-estate", "real-estate-and-construction", "properties"],
+  vehicle: ["automotive", "automotive-and-transport", "vehicles", "transport"],
+  vehicles: ["automotive", "automotive-and-transport", "vehicles", "transport"],
+  finance: ["financial-services", "professional-and-financial-services", "financial"],
+  financial: ["financial-services", "professional-and-financial-services", "financial"],
+};
+
+/**
+ * Check if a listing type is compatible with a given business category slug or name.
+ */
+export function isListingTypeAllowedForBusinessCategory(
+  listingType?: string | null,
+  businessCategorySlugOrName?: string | null
+): boolean {
+  if (!listingType || listingType === "all" || listingType === "business" || listingType === "businesses") {
+    return true; // Business listing type is allowed for all business categories
+  }
+  if (!businessCategorySlugOrName || businessCategorySlugOrName === "all") {
+    return true;
+  }
+
+  const normType = listingType.toLowerCase().trim();
+  const normCat = businessCategorySlugOrName.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
+
+  const allowedPatterns = RESTRICTED_LISTING_TYPE_BUSINESS_CATEGORIES[normType];
+  if (!allowedPatterns) {
+    return true; // Unrestricted vertical (e.g. products, services, professionals, jobs, courses, events)
+  }
+
+  return allowedPatterns.some((pattern) => normCat.includes(pattern) || pattern.includes(normCat));
+}
+
+/**
+ * Given a current listing type and a selected business category, returns the valid listing type.
+ * If incompatible, automatically falls back to 'business'.
+ */
+export function resolveValidListingType(
+  currentType: string,
+  businessCategorySlugOrName?: string | null
+): string {
+  if (!isListingTypeAllowedForBusinessCategory(currentType, businessCategorySlugOrName)) {
+    return "business";
+  }
+  return currentType;
+}
+
+/**
+ * Given a listing type, returns the mandatory/default business category slug.
+ */
+export function getRequiredBusinessCategorySlug(listingType: string): string | null {
+  const norm = listingType.toLowerCase().trim();
+  if (norm === "dish" || norm === "dishes") return "food-dining-and-cafes";
+  if (norm === "room" || norm === "rooms") return "hospitality";
+  if (norm === "property" || norm === "properties") return "real-estate";
+  if (norm === "vehicle" || norm === "vehicles") return "automotive";
+  if (norm === "finance" || norm === "financial") return "financial-services";
+  if (norm === "places" || norm === "place") return "places-to-visit";
+  if (norm === "course" || norm === "courses") return "education-and-coaching";
+  return null;
 }

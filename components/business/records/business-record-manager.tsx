@@ -7,6 +7,9 @@ import {
   PLATFORM_LISTING_TYPES,
   resolveListingPath,
   getDefaultBusinessCategoryId,
+  isListingTypeAllowedForBusinessCategory,
+  resolveValidListingType,
+  getRequiredBusinessCategorySlug,
 } from "@/lib/catalog/listing-types";
 import {
   Car,
@@ -1022,6 +1025,20 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                     value={listingType}
                     onValueChange={(val) => {
                       if (val !== listingType) {
+                        const reqSlug = getRequiredBusinessCategorySlug(val);
+                        if (reqSlug) {
+                          const matchCat = businessCategories.find((bc) =>
+                            bc.slug?.toLowerCase().includes(reqSlug) ||
+                            bc.name?.toLowerCase().includes(reqSlug)
+                          );
+                          if (matchCat) {
+                            setBusinessCategoryId(String(matchCat.id));
+                            setFormData((prev) => ({
+                              ...prev,
+                              details: { ...prev.details, business_category_id: String(matchCat.id) },
+                            }));
+                          }
+                        }
                         handleSwitchListingType(val);
                       }
                     }}
@@ -1053,6 +1070,13 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                         ...prev,
                         details: { ...prev.details, business_category_id: val },
                       }));
+
+                      const selectedCat = businessCategories.find((bc) => String(bc.id) === String(val));
+                      const catSlug = selectedCat?.slug || selectedCat?.name || "";
+                      const validListingType = resolveValidListingType(listingType, catSlug);
+                      if (validListingType === "business" && listingType !== "business" && listingType !== "businesses") {
+                        handleSwitchListingType("businesses");
+                      }
                     }}
                   >
                     <SelectTrigger className="h-9 text-xs bg-background font-medium">
@@ -1143,7 +1167,7 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                         </SelectContent>
                       </Select>
                     </div>
-                  ) : vertical === "dishes" || vertical === "restaurants" ? (
+                  ) : (vertical as string) === "dishes" || vertical === "restaurants" ? (
                     <div className="grid grid-cols-2 gap-1.5">
                       <Select
                         value={formData.category_id || (formData.details.menu_category_id ? String(formData.details.menu_category_id) : "")}
@@ -1179,7 +1203,7 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                         </SelectContent>
                       </Select>
                     </div>
-                  ) : vertical === "rooms" || vertical === "hotels" ? (
+                  ) : (vertical as string) === "rooms" || vertical === "hotels" ? (
                     <div className="grid grid-cols-2 gap-1.5">
                       <Select
                         value={formData.category_id || (formData.details.room_category_id ? String(formData.details.room_category_id) : "")}

@@ -78,6 +78,11 @@ import { CartFloatingButton } from "@/components/checkout/cart-floating-button";
 import { ServiceBookingDialog, BookingServiceItem } from "@/components/checkout/service-booking-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
+import {
+  isListingTypeAllowedForBusinessCategory,
+  resolveValidListingType,
+  getRequiredBusinessCategorySlug,
+} from "@/lib/catalog/listing-types";
 
 interface DiscoveryItem {
   id: number;
@@ -187,7 +192,6 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
   "real-estate": [
     { type: "property", label: "Property" },
     { type: "business", label: "Businesses" },
-    { type: "room", label: "Rooms" },
     { type: "service", label: "Services" },
     { type: "professional", label: "Professionals" },
     { type: "job", label: "Jobs" },
@@ -234,7 +238,6 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
     { type: "business", label: "Businesses" },
     { type: "event", label: "Events" },
     { type: "service", label: "Services" },
-    { type: "room", label: "Rooms" },
   ],
   "financial-services": [
     { type: "business", label: "Businesses" },
@@ -246,7 +249,6 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
   "real-estate-and-construction": [
     { type: "property", label: "Property" },
     { type: "business", label: "Businesses" },
-    { type: "room", label: "Rooms" },
     { type: "product", label: "Products" },
     { type: "professional", label: "Professionals" },
     { type: "course", label: "Courses" },
@@ -272,7 +274,6 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
   ],
   "hospitality-and-events": [
     { type: "room", label: "Rooms" },
-    { type: "dish", label: "Dishes" },
     { type: "business", label: "Businesses" },
     { type: "event", label: "Events" },
     { type: "service", label: "Services" },
@@ -398,7 +399,7 @@ function CustomerExplorePageContent({
   const urlQ = searchParams?.get("q") || searchParams?.get("query") || searchParams?.get("search") || initialQuery || "";
   const rawType = (searchParams?.get("type") as any) || initialType || "all";
   const normalizedRawType = rawType === "finance" ? "financial" : rawType;
-  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial"].includes(normalizedRawType) ? normalizedRawType : "all";
+  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places"].includes(normalizedRawType) ? normalizedRawType : "all";
   const urlCountry = searchParams?.get("country") || "";
   const urlCity = searchParams?.get("city") || searchParams?.get("location") || initialCity || "";
   const rawCatParam = searchParams?.get("category") || searchParams?.get("category_slug") || initialCategory || "";
@@ -417,7 +418,7 @@ function CustomerExplorePageContent({
   const { location: userGlobalLocation, setLocation: setGlobalLocation } = useUserLocation();
 
   const [query, setQuery] = useState(urlQ);
-  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial">(urlType);
+  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial" | "places">(urlType);
   const [country, setCountry] = useState<string>(urlCountry);
   const [city, setCity] = useState<string>(
     extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || ""
@@ -805,22 +806,20 @@ function CustomerExplorePageContent({
 
   const allowedVerticals = useMemo(() => {
     if (activeBusinessCategoryKey && BUSINESS_CATEGORY_VERTICALS[activeBusinessCategoryKey]) {
-      const specific = BUSINESS_CATEGORY_VERTICALS[activeBusinessCategoryKey];
-      const specificTypes = new Set(specific.map((s) => s.type));
-      const remaining = DEFAULT_ALL_VERTICALS.filter((v) => !specificTypes.has(v.type));
-      return [...specific, ...remaining];
+      // Show ONLY the verticals strictly allowed for this business category (Rules 2-6)
+      return BUSINESS_CATEGORY_VERTICALS[activeBusinessCategoryKey];
     }
     return DEFAULT_ALL_VERTICALS;
   }, [activeBusinessCategoryKey]);
 
   // Fallback activeType if current vertical is not valid for selected business category
+  // Rules 2, 3, 4, 5, 6: If incompatible, automatically change Listing Type to Business ("business")!
   useEffect(() => {
     if (allowedVerticals.length > 0 && activeType !== "all") {
       const exists = allowedVerticals.some((v) => v.type === activeType);
       if (!exists) {
-        const fallback = allowedVerticals[0].type as any;
-        setActiveType(fallback);
-        syncUrlParams({ type: fallback });
+        setActiveType("business");
+        syncUrlParams({ type: "business" });
       }
     }
   }, [allowedVerticals, activeType, syncUrlParams]);
@@ -860,9 +859,9 @@ function CustomerExplorePageContent({
         const bizCatId = effectiveBusinessCategoryId;
         let url = "";
 
-        if ((activeType === "business" || activeType === "places" || activeType === "place") && bizCatId) {
+        if ((activeType === "business" || activeType === "places") && bizCatId) {
           url = `/api/public/categories?parentId=${bizCatId}&limit=300`;
-        } else if (activeType === "places" || activeType === "place") {
+        } else if (activeType === "places") {
           url = `/api/public/categories?parentId=9652&limit=300`;
         } else if (activeType === "business") {
           url = `/api/public/categories?type=business&onlyRoot=true&limit=300`;
@@ -1735,17 +1734,21 @@ function CustomerExplorePageContent({
               setSelectedSubcategoryName("");
               setSelectedSubcategorySlug("");
 
-              if (newType && VERTICAL_DEFAULT_BUSINESS_CATEGORY[newType]) {
-                const defSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[newType];
-                const matchedBc = businessCategories.find((b) => b.slug === defSlug || b.slug?.includes(defSlug));
+              const reqSlug = getRequiredBusinessCategorySlug(newType) || VERTICAL_DEFAULT_BUSINESS_CATEGORY[newType];
+              if (reqSlug) {
+                const matchedBc = businessCategories.find((b) => b.slug === reqSlug || b.slug?.includes(reqSlug));
                 if (matchedBc) {
                   setSelectedBusinessCategoryId(matchedBc.id);
                   setSelectedCategoryId(matchedBc.id);
                   setSelectedCategoryName(matchedBc.name);
-                  setSelectedCategorySlug(matchedBc.slug || defSlug);
-                  syncUrlParams({ type: newType, category: matchedBc.slug || defSlug, subcategory: null });
+                  setSelectedCategorySlug(matchedBc.slug || reqSlug);
+                  syncUrlParams({ type: newType, category: matchedBc.slug || reqSlug, subcategory: null });
                   return;
                 }
+              } else if (newType === "business") {
+                // Rules 1 & 7: When Listing Type changes to Business, keep all business categories
+                syncUrlParams({ type: "business", subcategory: null });
+                return;
               }
               syncUrlParams({ type: newType, subcategory: null });
             }}
@@ -1788,7 +1791,16 @@ function CustomerExplorePageContent({
                     const catSlug = cat ? (cat.slug || cat.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")) : "";
                     setSelectedCategoryName(catName);
                     setSelectedCategorySlug(catSlug);
-                    syncUrlParams({ category: catSlug || catName, subcategory: null });
+
+                    // Rules 2-6: Check if current activeType is allowed for this selected business category.
+                    // If incompatible, automatically change Listing Type to Business ("business")!
+                    const allowed = BUSINESS_CATEGORY_VERTICALS[catSlug];
+                    let nextType = activeType;
+                    if (allowed && activeType !== "all" && !allowed.some((v) => v.type === activeType)) {
+                      nextType = "business";
+                      setActiveType("business");
+                    }
+                    syncUrlParams({ type: nextType, category: catSlug || catName, subcategory: null });
                   } else {
                     setSelectedCategoryName("");
                     setSelectedCategorySlug("");
@@ -1828,7 +1840,7 @@ function CustomerExplorePageContent({
                       ? "Vehicle Category"
                       : activeType === "event"
                         ? "Event Category"
-                        : activeType === "places" || activeType === "place"
+                        : activeType === "places"
                           ? "Place Category"
                           : activeType === "professional"
                             ? "Profession Category"

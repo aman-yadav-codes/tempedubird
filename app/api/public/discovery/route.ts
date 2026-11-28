@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { extractCleanCity } from "@/lib/utils/seo-slug";
+import { resolveValidListingType } from "@/lib/catalog/listing-types";
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || searchParams.get("query") || "").trim();
-    const type = searchParams.get("type") || "all"; // 'all' | 'business' | 'professional' | 'product' | 'service'
+    let type = searchParams.get("type") || "all"; // 'all' | 'business' | 'professional' | 'product' | 'service'
     let country = (searchParams.get("country") || "").trim();
     const state = (searchParams.get("state") || "").trim();
     let city = (searchParams.get("city") || searchParams.get("location") || "").trim();
@@ -94,6 +95,18 @@ export async function GET(req: NextRequest) {
     }
     if (subcategoryParam.toLowerCase().startsWith("all-") || subcategoryParam.toLowerCase() === "all" || subcategoryParam.toLowerCase().startsWith("all_")) {
       subcategoryParam = "";
+    }
+
+    // Enforce Listing Type & Business Category dependency validation (Rules 2-6)
+    // Dish: only Food, Dining & Cafe. Rooms: only Hospitality. Property: only Real Estate.
+    // Vehicle: only Automotive. Finance: only Financial Services. Otherwise auto-fallback to "business".
+    if (type && type !== "all" && (categoryParam || businessCategoryId)) {
+      let bizSlug = categoryParam;
+      if (businessCategoryId) {
+        const bcRow = await db.query(`SELECT slug FROM categories WHERE id = $1 LIMIT 1`, [businessCategoryId]);
+        if (bcRow.rows.length > 0) bizSlug = bcRow.rows[0].slug;
+      }
+      type = resolveValidListingType(type, bizSlug);
     }
 
     if (!categoryId && (subcategoryParam || categoryParam)) {

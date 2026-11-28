@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { resolveTenantContext } from "@/lib/records/tenant-context";
+import { resolveValidListingType } from "@/lib/catalog/listing-types";
 
 function slugify(text: string) {
   return text
@@ -199,7 +200,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const {
+    let {
       vertical_code,
       title,
       description,
@@ -224,12 +225,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Title is required" }, { status: 400 });
     }
 
-    // 1. Resolve vertical_id
-    const vRes = await db.query(`SELECT id FROM master_verticals WHERE LOWER(code) = LOWER($1) LIMIT 1`, [vertical_code]);
+    // 1. Resolve vertical_id & enforce dependency validation (Rules 2-6)
+    let targetVertical = vertical_code.toLowerCase().trim();
+    const reqBizCatId = body.business_category_id || details?.business_category_id || category_id;
+    if (reqBizCatId && /^\d+$/.test(String(reqBizCatId))) {
+      const catCheck = await db.query(`SELECT id, name, slug FROM categories WHERE id = $1 LIMIT 1`, [Number(reqBizCatId)]);
+      if (catCheck.rows.length > 0) {
+        const catSlug = catCheck.rows[0].slug;
+        const validVertical = resolveValidListingType(targetVertical, catSlug);
+        if (validVertical === "business" && targetVertical !== "business" && targetVertical !== "businesses") {
+          targetVertical = "business";
+          vertical_code = "businesses";
+        }
+      }
+    }
+
+    const vRes = await db.query(`SELECT id, code FROM master_verticals WHERE LOWER(code) = LOWER($1) OR LOWER(code) = LOWER($2) LIMIT 1`, [targetVertical, vertical_code]);
     if (vRes.rows.length === 0) {
       return NextResponse.json({ error: `Invalid vertical_code '${vertical_code}'` }, { status: 400 });
     }
     const verticalId = vRes.rows[0].id;
+    vertical_code = vRes.rows[0].code;
 
     // 2. Generate unique slug
     let baseSlug = slugify(title);

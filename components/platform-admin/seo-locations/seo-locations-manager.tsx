@@ -48,6 +48,10 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import { cn } from "@/lib/utils";
+import {
+  resolveValidListingType,
+  getRequiredBusinessCategorySlug,
+} from "@/lib/catalog/listing-types";
 
 // 13 Platform Canonical Listing Types for SEO Locations Management
 export const SEO_LISTING_TYPES = [
@@ -436,6 +440,34 @@ export function SeoLocationsManager() {
     }
   };
 
+  // Handle Selection with Dependency Rules (Rules 1-7)
+  const handleSelectListingType = (newType: string) => {
+    setSelectedListingType(newType);
+    const reqSlug = getRequiredBusinessCategorySlug(newType);
+    if (reqSlug) {
+      const matchCat = businessCategories.find(
+        (bc) =>
+          bc.slug?.toLowerCase().includes(reqSlug) ||
+          bc.name?.toLowerCase().includes(reqSlug)
+      );
+      if (matchCat) {
+        setSelectedBusinessCategory(matchCat.slug || String(matchCat.id));
+        return;
+      }
+    }
+    setSelectedBusinessCategory("all");
+  };
+
+  const handleSelectBusinessCategory = (newCatSlug: string) => {
+    setSelectedBusinessCategory(newCatSlug);
+    if (newCatSlug && newCatSlug !== "all") {
+      const validLt = resolveValidListingType(selectedListingType, newCatSlug);
+      if (validLt === "business" && selectedListingType !== "businesses" && selectedListingType !== "business") {
+        setSelectedListingType("businesses");
+      }
+    }
+  };
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* Page Title & Subtitle */}
@@ -537,10 +569,7 @@ export function SeoLocationsManager() {
                   </label>
                   <select
                     value={selectedListingType}
-                    onChange={(e) => {
-                      setSelectedListingType(e.target.value);
-                      setSelectedBusinessCategory("all");
-                    }}
+                    onChange={(e) => handleSelectListingType(e.target.value)}
                     className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
                   >
                     {SEO_LISTING_TYPES.map((lt) => (
@@ -560,7 +589,7 @@ export function SeoLocationsManager() {
                   </label>
                   <select
                     value={selectedBusinessCategory}
-                    onChange={(e) => setSelectedBusinessCategory(e.target.value)}
+                    onChange={(e) => handleSelectBusinessCategory(e.target.value)}
                     className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
                   >
                     <option value="all">
@@ -594,10 +623,7 @@ export function SeoLocationsManager() {
                       <button
                         key={lt.key}
                         type="button"
-                        onClick={() => {
-                          setSelectedListingType(lt.key);
-                          setSelectedBusinessCategory("all");
-                        }}
+                        onClick={() => handleSelectListingType(lt.key)}
                         className={cn(
                           "px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all shadow-2xs border cursor-pointer",
                           isSelected
