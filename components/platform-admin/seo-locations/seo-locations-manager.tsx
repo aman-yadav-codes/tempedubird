@@ -51,6 +51,7 @@ import { cn } from "@/lib/utils";
 import {
   resolveValidListingType,
   getRequiredBusinessCategorySlug,
+  filterBusinessCategoriesForListingType,
 } from "@/lib/catalog/listing-types";
 
 // 13 Platform Canonical Listing Types for SEO Locations Management
@@ -139,6 +140,10 @@ export function SeoLocationsManager() {
       ) || SEO_LISTING_TYPES[0]
     );
   }, [selectedListingType]);
+
+  const availableBusinessCategories = useMemo(() => {
+    return filterBusinessCategoriesForListingType(selectedListingType, businessCategories);
+  }, [selectedListingType, businessCategories]);
 
   // ==========================================
   // Location Tab States
@@ -592,10 +597,12 @@ export function SeoLocationsManager() {
                     onChange={(e) => handleSelectBusinessCategory(e.target.value)}
                     className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
                   >
-                    <option value="all">
-                      All {currentListingType.label} Categories ({businessCategories.length})
-                    </option>
-                    {businessCategories.map((bc) => (
+                    {availableBusinessCategories.length > 1 && (
+                      <option value="all">
+                        All {currentListingType.label} Categories ({availableBusinessCategories.length})
+                      </option>
+                    )}
+                    {availableBusinessCategories.map((bc) => (
                       <option key={bc.id} value={bc.slug || String(bc.id)}>
                         {bc.name}
                       </option>

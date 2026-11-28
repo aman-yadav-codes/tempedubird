@@ -10,6 +10,7 @@ import {
   isListingTypeAllowedForBusinessCategory,
   resolveValidListingType,
   getRequiredBusinessCategorySlug,
+  filterBusinessCategoriesForListingType,
 } from "@/lib/catalog/listing-types";
 import {
   Car,
@@ -130,6 +131,10 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
   const [businessCategories, setBusinessCategories] = useState<any[]>([]);
   const [listingType, setListingType] = useState<string>(vertical);
   const [businessCategoryId, setBusinessCategoryId] = useState<string>("");
+
+  const availableBusinessCategories = useMemo(() => {
+    return filterBusinessCategoriesForListingType(listingType, businessCategories);
+  }, [listingType, businessCategories]);
 
   // Dialog States
   const [formDialogOpen, setFormDialogOpen] = useState(false);
@@ -1083,7 +1088,7 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                       <SelectValue placeholder="Select Business Type" />
                     </SelectTrigger>
                     <SelectContent className="max-h-56">
-                      {businessCategories.map((bc) => (
+                      {availableBusinessCategories.map((bc) => (
                         <SelectItem key={bc.id} value={String(bc.id)} className="text-xs">
                           {bc.name}
                         </SelectItem>

@@ -82,6 +82,7 @@ import {
   isListingTypeAllowedForBusinessCategory,
   resolveValidListingType,
   getRequiredBusinessCategorySlug,
+  filterBusinessCategoriesForListingType,
 } from "@/lib/catalog/listing-types";
 
 interface DiscoveryItem {
@@ -765,6 +766,11 @@ function CustomerExplorePageContent({
   const displayCategories = useMemo(() => {
     return businessCategories.length > 0 ? businessCategories : categories;
   }, [businessCategories, categories]);
+
+  // Business categories filtered strictly according to active listing type (dish -> Food only, rooms -> Hospitality only, etc.)
+  const availableBusinessCategories = useMemo(() => {
+    return filterBusinessCategoriesForListingType(activeType, businessCategories);
+  }, [activeType, businessCategories]);
 
   const filteredCategories = useMemo(() => {
     if (!selectedBusinessCategoryId) return displayCategories;
@@ -1714,15 +1720,13 @@ function CustomerExplorePageContent({
         </button>
       </div>
 
-      {/* 1. Listing Type / Vertical Dropdown (On Top) */}
+      {/* 1. Listing Type / Vertical Dropdown (Always show all listing types) */}
       <div className="space-y-1.5">
         <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
           <span>Listing Type</span>
-          {allowedVerticals.length > 0 && (
-            <span className="text-[10px] text-slate-400 font-normal">
-              {allowedVerticals.length} available
-            </span>
-          )}
+          <span className="text-[10px] text-slate-400 font-normal">
+            {DEFAULT_ALL_VERTICALS.length} available
+          </span>
         </label>
         <div className="relative">
           <select
@@ -1754,7 +1758,7 @@ function CustomerExplorePageContent({
             }}
             className="w-full h-10 rounded-xl bg-slate-50 hover:bg-slate-100/70 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white focus:border-blue-500 font-medium cursor-pointer transition-all appearance-none"
           >
-            {allowedVerticals.map((v) => (
+            {DEFAULT_ALL_VERTICALS.map((v) => (
               <option key={v.type} value={v.type}>
                 {v.label}
               </option>
@@ -1764,10 +1768,15 @@ function CustomerExplorePageContent({
         </div>
       </div>
 
-      {/* 2. Business Category Filter */}
+      {/* 2. Business Category Filter - Filtered strictly by selected listing type */}
       <div className="space-y-2 pt-2 border-t border-slate-200">
         <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
           <span>Business Category</span>
+          {availableBusinessCategories.length === 1 && (
+            <span className="text-[10px] text-emerald-600 font-semibold">
+              {DEFAULT_ALL_VERTICALS.find((v) => v.type === activeType)?.label || activeType} Only
+            </span>
+          )}
         </label>
         <div className="relative">
           {loadingCategories && businessCategories.length === 0 ? (
@@ -1809,10 +1818,14 @@ function CustomerExplorePageContent({
                 }}
                 className="w-full h-10 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white cursor-pointer appearance-none font-medium"
               >
-                <option value="">
-                  {businessCategories.length > 0 ? `All Business Categories (${businessCategories.length})` : "All Business Categories"}
-                </option>
-                {businessCategories.map((c) => (
+                {availableBusinessCategories.length > 1 && (
+                  <option value="">
+                    {availableBusinessCategories.length > 0
+                      ? `All Business Categories (${availableBusinessCategories.length})`
+                      : "All Business Categories"}
+                  </option>
+                )}
+                {availableBusinessCategories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

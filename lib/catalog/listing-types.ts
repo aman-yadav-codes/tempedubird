@@ -257,3 +257,61 @@ export function getRequiredBusinessCategorySlug(listingType: string): string | n
   if (norm === "course" || norm === "courses") return "education-and-coaching";
   return null;
 }
+
+/**
+ * Filter the list of business categories based on the selected listing type:
+ * - dish / dishes -> "Food, Dining & Cafe" only
+ * - room / rooms -> "Hospitality" only
+ * - finance / financial -> "Financial Services" only
+ * - vehicle / vehicles -> "Automotive" only
+ * - property / properties -> "Real Estate" only
+ * - All others -> all business categories
+ */
+export function filterBusinessCategoriesForListingType<T extends { id?: number | string; name?: string; slug?: string }>(
+  listingType?: string | null,
+  categories: T[] = []
+): T[] {
+  if (!categories || categories.length === 0) return [];
+  if (!listingType || listingType === "all" || listingType === "business" || listingType === "businesses") {
+    return categories;
+  }
+
+  const norm = listingType.toLowerCase().trim();
+  if (norm === "dish" || norm === "dishes") {
+    const filtered = categories.filter((c) => {
+      const s = (c.slug || c.name || "").toLowerCase();
+      return s.includes("food") || s.includes("dining") || s.includes("cafe");
+    });
+    return filtered.length > 0 ? filtered : categories;
+  }
+  if (norm === "room" || norm === "rooms") {
+    const filtered = categories.filter((c) => {
+      const s = (c.slug || c.name || "").toLowerCase();
+      return s.includes("hospitality") || s.includes("hotel");
+    });
+    return filtered.length > 0 ? filtered : categories;
+  }
+  if (norm === "finance" || norm === "financial") {
+    const filtered = categories.filter((c) => {
+      const s = (c.slug || c.name || "").toLowerCase();
+      return s.includes("financial") || s.includes("finance");
+    });
+    return filtered.length > 0 ? filtered : categories;
+  }
+  if (norm === "vehicle" || norm === "vehicles") {
+    const filtered = categories.filter((c) => {
+      const s = (c.slug || c.name || "").toLowerCase();
+      return s.includes("automotive") || s.includes("transport");
+    });
+    return filtered.length > 0 ? filtered : categories;
+  }
+  if (norm === "property" || norm === "properties") {
+    const filtered = categories.filter((c) => {
+      const s = (c.slug || c.name || "").toLowerCase();
+      return s.includes("real-estate") || s.includes("real estate") || s.includes("property");
+    });
+    return filtered.length > 0 ? filtered : categories;
+  }
+
+  return categories;
+}
