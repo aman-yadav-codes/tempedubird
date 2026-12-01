@@ -212,7 +212,10 @@ const TOP_NAV_ITEMS = [
     icon: Calendar,
     subcategories: [
       { label: "All Events", categorySlug: "all-events" },
-      ...BUSINESS_MEGA_CATEGORIES,
+      { label: "Corporate & Industry Events", categorySlug: "event-corporate-industry-events" },
+      { label: "Live Entertainment & Cultural Shows", categorySlug: "event-live-entertainment-cultural-shows" },
+      { label: "Sports & Fitness Tournaments", categorySlug: "event-sports-fitness-tournaments" },
+      { label: "Weddings & Social Galas", categorySlug: "event-weddings-social-galas" },
     ],
   },
   {
@@ -438,6 +441,7 @@ export function PlatformAdminHeader() {
       (item as any).isSpecialCategory ||
       item.label === "Property" || item.type === "property" ||
       item.label === "Vehicle" || item.type === "vehicle" ||
+      item.label === "Events" || item.type === "event" ||
       item.label === "Financial" || item.type === "financial" ||
       item.label === "Dishes" || item.type === "dish" ||
       item.label === "Rooms" || item.type === "room" ||

@@ -198,8 +198,8 @@ export const RESTRICTED_LISTING_TYPE_BUSINESS_CATEGORIES: Record<string, string[
   rooms: ["hospitality", "hotel", "hotels", "room", "rooms", "stay", "stays"],
   property: ["real-estate", "real-estate-and-construction", "property", "properties", "real estate"],
   properties: ["real-estate", "real-estate-and-construction", "property", "properties", "real estate"],
-  vehicle: ["automotive", "automotive-and-transport", "vehicle", "vehicles", "transport"],
-  vehicles: ["automotive", "automotive-and-transport", "vehicle", "vehicles", "transport"],
+  vehicle: ["automotive", "automotive-and-transport", "vehicle", "vehicles"],
+  vehicles: ["automotive", "automotive-and-transport", "vehicle", "vehicles"],
   finance: ["financial-services", "professional-and-financial-services", "financial", "finance"],
   financial: ["financial-services", "professional-and-financial-services", "financial", "finance"],
 };
@@ -301,7 +301,7 @@ export function filterBusinessCategoriesForListingType<T extends { id?: number |
   if (norm === "vehicle" || norm === "vehicles") {
     const filtered = categories.filter((c) => {
       const s = (c.slug || c.name || "").toLowerCase();
-      return s.includes("automotive") || s.includes("transport");
+      return s.includes("automotive");
     });
     return filtered.length > 0 ? filtered : categories;
   }

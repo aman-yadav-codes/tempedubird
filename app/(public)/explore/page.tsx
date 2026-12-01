@@ -368,6 +368,7 @@ export const DEFAULT_ALL_VERTICALS = [
 export const VERTICAL_DEFAULT_BUSINESS_CATEGORY: Record<string, string> = {
   vehicle: "automotive",
   property: "real-estate",
+  event: "events",
   dish: "food-dining-and-cafes",
   room: "hospitality",
   places: "places-to-visit",
@@ -969,6 +970,8 @@ function CustomerExplorePageContent({
           url = `/api/public/categories?parentId=9652&limit=300`;
         } else if (activeType === "business") {
           url = `/api/public/categories?type=business&onlyRoot=true&limit=300`;
+        } else if (["vehicle", "property", "dish", "room", "financial", "event"].includes(activeType)) {
+          url = `/api/public/categories?type=${activeType}&limit=300`;
         } else if (bizCatId) {
           url = `/api/public/categories?type=${activeType}&businessCategoryId=${bizCatId}&limit=300`;
         } else {

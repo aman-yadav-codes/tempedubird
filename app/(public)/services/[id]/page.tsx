@@ -24,6 +24,7 @@ async function fetchServiceRecord(idOrSlug: string) {
       rawSlug.startsWith("in-") ||
       rawSlug.startsWith("all-") ||
       rawSlug.startsWith("service-") ||
+      rawSlug.startsWith("finance-") ||
       KNOWN_CATEGORY_SLUG_LABELS[rawSlug] ||
       KNOWN_CATEGORY_SLUG_LABELS[withoutLocation]
     ) {
@@ -255,11 +256,16 @@ export default async function ServiceDetailPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const spType = typeof sp.type === "string" ? sp.type.toLowerCase() : "";
+  const resolvedType =
+    spType === "financial" || spType === "finance" || rawId.toLowerCase().startsWith("finance-") || categorySlug.startsWith("all-financial")
+      ? "financial"
+      : "service";
 
   return (
     <CustomerExplorePage
-      key={`service-${rawId}`}
-      initialType="service"
+      key={`${resolvedType}-${rawId}`}
+      initialType={resolvedType}
       initialCategory={categorySlug}
       initialCategoryName={categoryName}
       initialCity={city}

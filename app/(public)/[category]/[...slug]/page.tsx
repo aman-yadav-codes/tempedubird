@@ -59,9 +59,29 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
 
     if (isLocationFilter || isAllFilter || isCategoryPrefix) {
       const cityPart = isLocationFilter ? targetSlug.replace(/^in-/, "") : (targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() : "");
+      let resolvedCatType: string | undefined = undefined;
+      try {
+        const rawCatLookup = await db.query(
+          `SELECT category_type FROM categories WHERE slug = $1 LIMIT 1`,
+          [rawCategory]
+        );
+        if (rawCatLookup.rows.length > 0 && rawCatLookup.rows[0].category_type) {
+          resolvedCatType = rawCatLookup.rows[0].category_type;
+        }
+      } catch { }
+      if (!resolvedCatType) {
+        if (rawCategory.startsWith("property-")) resolvedCatType = "property";
+        else if (rawCategory.startsWith("vehicle-")) resolvedCatType = "vehicle";
+        else if (rawCategory.startsWith("event-")) resolvedCatType = "event";
+        else if (rawCategory.startsWith("finance-")) resolvedCatType = "financial";
+        else if (rawCategory.startsWith("dish-")) resolvedCatType = "dish";
+        else if (rawCategory.startsWith("room-")) resolvedCatType = "room";
+        else if (rawCategory.startsWith("job-")) resolvedCatType = "job";
+      }
       return {
         type: "explore" as const,
         category: rawCategory,
+        categoryType: resolvedCatType,
         city: cityPart || "",
       };
     }
