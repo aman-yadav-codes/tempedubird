@@ -62,7 +62,10 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       let resolvedCatType: string | undefined = undefined;
       try {
         const rawCatLookup = await db.query(
-          `SELECT category_type FROM categories WHERE slug = $1 LIMIT 1`,
+          `SELECT category_type FROM categories
+           WHERE slug = $1 OR slug = ('property-' || $1) OR slug = ('vehicle-' || $1) OR slug = ('event-' || $1) OR slug = ('dish-' || $1) OR slug = ('room-' || $1)
+           ORDER BY (CASE WHEN slug = $1 THEN 0 ELSE 1 END)
+           LIMIT 1`,
           [rawCategory]
         );
         if (rawCatLookup.rows.length > 0 && rawCatLookup.rows[0].category_type) {
@@ -70,7 +73,12 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         }
       } catch { }
       if (!resolvedCatType) {
-        if (rawCategory.startsWith("property-")) resolvedCatType = "property";
+        if (
+          rawCategory.startsWith("property-") ||
+          ["commercial-properties", "residential-real-estate", "industrial-warehousing-estates", "plots-development-lands"].includes(rawCategory)
+        ) {
+          resolvedCatType = "property";
+        }
         else if (rawCategory.startsWith("vehicle-")) resolvedCatType = "vehicle";
         else if (rawCategory.startsWith("event-")) resolvedCatType = "event";
         else if (rawCategory.startsWith("finance-")) resolvedCatType = "financial";

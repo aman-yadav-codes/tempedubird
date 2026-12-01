@@ -397,14 +397,29 @@ function CustomerExplorePageContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlQ = searchParams?.get("q") || searchParams?.get("query") || searchParams?.get("search") || initialQuery || "";
-  const rawType = (searchParams?.get("type") as any) || initialType || "all";
+  const rawCatParam = searchParams?.get("category") || searchParams?.get("category_slug") || initialCategory || "";
+  const isAllCat = rawCatParam.toLowerCase().startsWith("all-") || rawCatParam.toLowerCase() === "all";
+  const urlCategoryParam = isAllCat ? "" : rawCatParam;
+  const urlCatLower = urlCategoryParam.toLowerCase().trim();
+  const inferredTypeFromCat =
+    urlCatLower.startsWith("property-") || ["commercial-properties", "residential-real-estate", "industrial-warehousing-estates", "plots-development-lands"].includes(urlCatLower)
+      ? "property"
+      : urlCatLower.startsWith("vehicle-")
+        ? "vehicle"
+        : urlCatLower.startsWith("dish-")
+          ? "dish"
+          : urlCatLower.startsWith("room-")
+            ? "room"
+            : urlCatLower.startsWith("event-")
+              ? "event"
+              : urlCatLower.startsWith("finance-")
+                ? "financial"
+                : null;
+  const rawType = (searchParams?.get("type") as any) || initialType || inferredTypeFromCat || "all";
   const normalizedRawType = rawType === "finance" ? "financial" : rawType;
   const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places", "place"].includes(normalizedRawType) ? normalizedRawType : "all";
   const urlCountry = searchParams?.get("country") || "";
   const urlCity = searchParams?.get("city") || searchParams?.get("location") || initialCity || "";
-  const rawCatParam = searchParams?.get("category") || searchParams?.get("category_slug") || initialCategory || "";
-  const isAllCat = rawCatParam.toLowerCase().startsWith("all-") || rawCatParam.toLowerCase() === "all";
-  const urlCategoryParam = isAllCat ? "" : rawCatParam;
   const urlSubcategoryParam = searchParams?.get("subcategory") || searchParams?.get("subcategory_slug") || initialSubcategory || "";
   const urlCategory = isAllCat ? null : (searchParams?.get("categoryId") ? Number(searchParams.get("categoryId")) : null);
   const urlCategoryName = isAllCat ? "" : (searchParams?.get("categoryName") || initialCategoryName || formatCategorySlug(urlCategoryParam) || "");
@@ -491,7 +506,15 @@ function CustomerExplorePageContent({
     if (urlQ) setQuery(urlQ);
 
     const effectiveType = (urlType && urlType !== "all") ? urlType : (initialType || urlType || "all");
-    const normalizedType = effectiveType === "finance" ? "financial" : effectiveType;
+    let normalizedType = effectiveType === "finance" ? "financial" : effectiveType;
+    const cleanUrlCatLower = (urlCategoryParam || "").toLowerCase().trim();
+    if (
+      normalizedType === "all" &&
+      (cleanUrlCatLower.startsWith("property-") ||
+        ["commercial-properties", "residential-real-estate", "industrial-warehousing-estates", "plots-development-lands"].includes(cleanUrlCatLower))
+    ) {
+      normalizedType = "property";
+    }
     if (["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places", "place"].includes(normalizedType)) {
       setActiveType(normalizedType as any);
     }
@@ -587,9 +610,18 @@ function CustomerExplorePageContent({
                 setSelectedSubcategorySlug("");
               } else {
                 // Vertical-specific category (like dish, vehicle, property, course, job, finance, places, etc.)
-                if (matchedReqBc) {
-                  setSelectedBusinessCategoryId(matchedReqBc.id);
-                  setSelectedCategoryId(matchedReqBc.id);
+                const catVerticalType = cat.category_type === "finance" ? "financial" : cat.category_type;
+                let resolvedDefBc = matchedReqBc;
+                if (normalizedType === "all" && catVerticalType && ["property", "vehicle", "dish", "room", "financial", "event", "places", "place", "job", "course", "service", "product", "professional"].includes(catVerticalType)) {
+                  setActiveType(catVerticalType as any);
+                  const catDefSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[catVerticalType];
+                  if (catDefSlug && businessCategories.length > 0) {
+                    resolvedDefBc = businessCategories.find((b) => b.slug === catDefSlug || b.slug?.includes(catDefSlug)) || resolvedDefBc;
+                  }
+                }
+                if (resolvedDefBc) {
+                  setSelectedBusinessCategoryId(resolvedDefBc.id);
+                  setSelectedCategoryId(resolvedDefBc.id);
                 } else if (bizCatId) {
                   setSelectedBusinessCategoryId(bizCatId);
                   setSelectedCategoryId(bizCatId);
@@ -646,9 +678,18 @@ function CustomerExplorePageContent({
               setSelectedSubcategorySlug("");
               setSelectedBusinessCategoryId(Number(cat.id));
             } else {
-              if (matchedReqBc) {
-                setSelectedBusinessCategoryId(matchedReqBc.id);
-                setSelectedCategoryId(matchedReqBc.id);
+              const catVerticalType = cat.category_type === "finance" ? "financial" : cat.category_type;
+              let resolvedDefBc = matchedReqBc;
+              if (normalizedType === "all" && catVerticalType && ["property", "vehicle", "dish", "room", "financial", "event", "places", "place", "job", "course", "service", "product", "professional"].includes(catVerticalType)) {
+                setActiveType(catVerticalType as any);
+                const catDefSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[catVerticalType];
+                if (catDefSlug && businessCategories.length > 0) {
+                  resolvedDefBc = businessCategories.find((b) => b.slug === catDefSlug || b.slug?.includes(catDefSlug)) || resolvedDefBc;
+                }
+              }
+              if (resolvedDefBc) {
+                setSelectedBusinessCategoryId(resolvedDefBc.id);
+                setSelectedCategoryId(resolvedDefBc.id);
               } else if (bizCatId) {
                 setSelectedBusinessCategoryId(bizCatId);
                 setSelectedCategoryId(bizCatId);
@@ -1885,6 +1926,9 @@ function CustomerExplorePageContent({
             }}
             className="w-full h-10 rounded-xl bg-slate-50 hover:bg-slate-100/70 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white focus:border-blue-500 font-medium cursor-pointer transition-all appearance-none"
           >
+            {activeType === "all" && (
+              <option value="all">All Listing Types</option>
+            )}
             {DEFAULT_ALL_VERTICALS.map((v) => (
               <option key={v.type} value={v.type}>
                 {v.label}

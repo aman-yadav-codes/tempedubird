@@ -32,13 +32,16 @@ async function fetchPropertyRecord(idOrSlug: string) {
 
     try {
       const catCheck = await db.query(
-        `SELECT 1 FROM categories WHERE slug = $1 OR slug = $2 LIMIT 1`,
+        `SELECT 1 FROM categories
+         WHERE slug = $1 OR slug = $2
+            OR (category_type = 'property' AND (slug = ('property-' || $1) OR slug LIKE ('%-' || $1)))
+         LIMIT 1`,
         [withoutLocation, rawSlug]
       );
       if (catCheck.rows.length > 0) {
         return null;
       }
-    } catch {}
+    } catch { }
     const { id: rawNumId } = extractIdFromSlug(rawSlug);
     const { id: withoutLocId } = extractIdFromSlug(withoutLocation);
     const numId = rawNumId || withoutLocId || -1;
