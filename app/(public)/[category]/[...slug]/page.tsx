@@ -66,16 +66,6 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       };
     }
 
-    if (KNOWN_CATEGORY_SLUG_LABELS[targetSlug] || KNOWN_CATEGORY_SLUG_LABELS[withoutLocation]) {
-      const cityPart = targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() : "";
-      return {
-        type: "explore" as const,
-        category: withoutLocation,
-        categoryName: KNOWN_CATEGORY_SLUG_LABELS[withoutLocation] || KNOWN_CATEGORY_SLUG_LABELS[targetSlug],
-        city: cityPart || "",
-      };
-    }
-
     try {
       const catCheck = await db.query(
         `SELECT id, name, slug, category_type FROM categories WHERE slug = $1 OR slug = $2 LIMIT 1`,
@@ -94,6 +84,16 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       }
     } catch (catErr) {
       console.warn("Category check error:", catErr);
+    }
+
+    if (KNOWN_CATEGORY_SLUG_LABELS[targetSlug] || KNOWN_CATEGORY_SLUG_LABELS[withoutLocation]) {
+      const cityPart = targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() : "";
+      return {
+        type: "explore" as const,
+        category: withoutLocation,
+        categoryName: KNOWN_CATEGORY_SLUG_LABELS[withoutLocation] || KNOWN_CATEGORY_SLUG_LABELS[targetSlug],
+        city: cityPart || "",
+      };
     }
 
     // 0. Special Handling for institution-admin or ID 5717: Deepak Yadav
@@ -1407,6 +1407,7 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
       rawCat === "courses" || rawCat === "course" ? "course" :
       rawCat === "dishes" || rawCat === "dish" ? "dish" :
       rawCat === "rooms" || rawCat === "room" ? "room" :
+      rawCat === "places" || rawCat === "place" || rawCat === "places-to-visit" ? "places" :
       rawCat === "financial" || rawCat === "financials" || rawCat === "finance" ? "financial" :
       rawCat === "professionals" || rawCat === "professional" ? "professional" : "business"
     );
@@ -1420,6 +1421,7 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
       "courses", "course",
       "dishes", "dish",
       "rooms", "room",
+      "places", "place", "places-to-visit",
       "financial", "financials", "finance",
       "professionals", "professional",
       "businesses", "business",

@@ -221,7 +221,11 @@ const TOP_NAV_ITEMS = [
     icon: Landmark,
     subcategories: [
       { label: "All Financial Services", categorySlug: "all-financial-services" },
-      ...BUSINESS_MEGA_CATEGORIES,
+      { label: "Auditing & Chartered Accountancy", categorySlug: "finance-auditing-chartered-accountancy" },
+      { label: "Commercial & Business Loans", categorySlug: "finance-commercial-business-loans" },
+      { label: "Insurance & Risk Management", categorySlug: "finance-insurance-risk-management" },
+      { label: "Taxation & Corporate Compliance", categorySlug: "finance-taxation-corporate-compliance" },
+      { label: "Wealth Management & Investment Advisory", categorySlug: "finance-wealth-management-investment-advisory" },
     ],
   },
   {
@@ -258,9 +262,10 @@ const TOP_NAV_ITEMS = [
       { label: "Tourist Attractions", categorySlug: "tourist-attractions" },
       { label: "Historical Places", categorySlug: "historical-places" },
       { label: "Religious Places", categorySlug: "religious-places" },
-      { label: "Parks & Gardens", categorySlug: "parks-and-gardens" },
-      { label: "Museums & Galleries", categorySlug: "museums-and-galleries" },
-      { label: "Beaches & Waterfalls", categorySlug: "beaches-and-waterfalls" },
+      { label: "Parks", categorySlug: "parks" },
+      { label: "Museums", categorySlug: "museums" },
+      { label: "Beaches", categorySlug: "beaches" },
+      { label: "Waterfalls", categorySlug: "waterfalls" },
       { label: "Adventure Destinations", categorySlug: "adventure-destinations" },
       { label: "Wildlife Sanctuaries", categorySlug: "wildlife-sanctuaries" },
       { label: "Heritage Sites", categorySlug: "heritage-sites" },
@@ -433,6 +438,7 @@ export function PlatformAdminHeader() {
       (item as any).isSpecialCategory ||
       item.label === "Property" || item.type === "property" ||
       item.label === "Vehicle" || item.type === "vehicle" ||
+      item.label === "Financial" || item.type === "financial" ||
       item.label === "Dishes" || item.type === "dish" ||
       item.label === "Rooms" || item.type === "room" ||
       item.label === "Places to Visit" || item.type === "places"
