@@ -113,6 +113,26 @@ export async function PUT(
       : typeof body.subCategory === "string"
       ? body.subCategory.trim()
       : currentPost.sub_category;
+    const listingType =
+      body.listing_type !== undefined
+        ? (typeof body.listing_type === "string" && body.listing_type.trim() ? body.listing_type.trim().toLowerCase() : "general")
+        : (currentPost.listing_type || "general");
+    const businessCategoryId =
+      body.business_category_id !== undefined || body.businessCategoryId !== undefined
+        ? parsePositiveInteger(body.business_category_id ?? body.businessCategoryId)
+        : currentPost.business_category_id;
+    const businessCategoryName =
+      body.business_category_name !== undefined
+        ? (typeof body.business_category_name === "string" && body.business_category_name.trim() ? body.business_category_name.trim() : null)
+        : currentPost.business_category_name;
+    const categoryId =
+      body.category_id !== undefined || body.categoryId !== undefined
+        ? parsePositiveInteger(body.category_id ?? body.categoryId)
+        : currentPost.category_id;
+    const subcategoryId =
+      body.subcategory_id !== undefined || body.subcategoryId !== undefined
+        ? parsePositiveInteger(body.subcategory_id ?? body.subcategoryId)
+        : currentPost.subcategory_id;
     const coverImage = typeof body.cover_image === "string" ? body.cover_image.trim() : currentPost.cover_image;
     const videoUrl = typeof body.video_url === "string" ? body.video_url.trim() : currentPost.video_url;
     const summary = typeof body.summary === "string" ? body.summary.trim() : currentPost.summary;
@@ -146,39 +166,49 @@ export async function PUT(
         SET
           title = $1,
           slug = $2,
-          category = $3,
-          sub_category = $4,
-          cover_image = $5,
-          video_url = $6,
-          summary = $7,
-          tags = $8,
-          content = $9::jsonb,
-          content_html = $10,
-          status = $11,
-          is_featured = $12,
-          read_time_mins = $13,
-          author_name = $14,
-          author_role = $15,
-          author_avatar = $16,
-          meta_title = $17,
-          meta_description = $18,
-          meta_keywords = $19,
-          canonical_url = $20,
-          institution_id = $21,
-          publish_at = $22,
+          listing_type = $3,
+          business_category_id = $4,
+          business_category_name = $5,
+          category_id = $6,
+          category = $7,
+          subcategory_id = $8,
+          sub_category = $9,
+          cover_image = $10,
+          video_url = $11,
+          summary = $12,
+          tags = $13,
+          content = $14::jsonb,
+          content_html = $15,
+          status = $16,
+          is_featured = $17,
+          read_time_mins = $18,
+          author_name = $19,
+          author_role = $20,
+          author_avatar = $21,
+          meta_title = $22,
+          meta_description = $23,
+          meta_keywords = $24,
+          canonical_url = $25,
+          institution_id = $26,
+          publish_at = $27,
           published_at = CASE 
-            WHEN $11 = 'published' AND published_at IS NULL THEN CURRENT_TIMESTAMP
+            WHEN $16 = 'published' AND published_at IS NULL THEN CURRENT_TIMESTAMP
             ELSE published_at
           END,
-          updated_by = $23,
+          updated_by = $28,
           updated_at = CURRENT_TIMESTAMP
-        WHERE id = $24
+        WHERE id = $29
         RETURNING *
       `,
       [
         title,
         slug,
+        listingType,
+        businessCategoryId,
+        businessCategoryName,
+        categoryId,
         category,
+        subcategoryId,
         subCategory,
         coverImage,
         videoUrl,

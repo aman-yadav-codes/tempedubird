@@ -38,10 +38,26 @@ async function resolveActiveBusinessId(req: Request, user?: any): Promise<number
   return null;
 }
 
+async function ensureBranchColumns() {
+  await db.query(`
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS state VARCHAR(100);
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS pincode VARCHAR(20);
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS country_code VARCHAR(10) DEFAULT 'IN';
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS locality VARCHAR(255);
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS latitude VARCHAR(50);
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS longitude VARCHAR(50);
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS branch_type VARCHAR(50) DEFAULT 'Branch Office';
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS is_headquarters BOOLEAN DEFAULT FALSE;
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS business_id INTEGER;
+    ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS institution_id INTEGER;
+    CREATE INDEX IF NOT EXISTS idx_platform_branches_business_id ON platform_branches(business_id);
+  `);
+}
+
 async function syncBusinessBranches(bizId: number) {
   try {
     const branchesRes = await db.query(
-      `SELECT id, branch_name as name, city, state, pincode as postal_code, address, phone, email, is_headquarters as is_main
+      `SELECT id, branch_name as name, city, state, locality, pincode as postal_code, COALESCE(NULLIF(TRIM(country_code), ''), 'IN') as country_code, address, latitude, longitude, map_url, phone, email, manager_name, branch_type, is_headquarters as is_main
        FROM platform_branches WHERE (business_id = $1 OR institution_id = $1) AND status = 'active'
        ORDER BY is_headquarters DESC, id ASC`,
       [bizId]
@@ -89,15 +105,7 @@ async function syncBusinessBranches(bizId: number) {
 export async function GET(req: Request) {
   try {
     await ensureFeatureSchema();
-    await db.query(`
-      ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS state VARCHAR(100);
-      ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS pincode VARCHAR(20);
-      ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS branch_type VARCHAR(50) DEFAULT 'Branch Office';
-      ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS is_headquarters BOOLEAN DEFAULT FALSE;
-      ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS business_id INTEGER;
-      ALTER TABLE platform_branches ADD COLUMN IF NOT EXISTS institution_id INTEGER;
-      CREATE INDEX IF NOT EXISTS idx_platform_branches_business_id ON platform_branches(business_id);
-    `);
+    await ensureBranchColumns();
 
     const user = await getAuthenticatedUser(req).catch(() => null);
     const activeBizId = await resolveActiveBusinessId(req, user);
@@ -158,6 +166,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     await ensureFeatureSchema();
+    await ensureBranchColumns();
     const user = await getAuthenticatedUser(req);
     if (!isPlatformAdminUser(user) && !isInstitutionAdminUser(user)) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
@@ -171,6 +180,10 @@ export async function POST(req: Request) {
       city,
       state,
       pincode,
+      country_code = "IN",
+      locality,
+      latitude,
+      longitude,
       address,
       phone,
       email,
@@ -203,15 +216,19 @@ export async function POST(req: Request) {
 
     const res = await db.query(
       `INSERT INTO platform_branches (
-        branch_name, city, state, pincode, address, phone, email, map_url, manager_name, branch_type, is_headquarters, status, business_id, institution_id, updated_at
+        branch_name, city, state, pincode, country_code, locality, latitude, longitude, address, phone, email, map_url, manager_name, branch_type, is_headquarters, status, business_id, institution_id, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW())
       RETURNING *`,
       [
         branch_name,
         city,
         state || null,
         pincode || null,
+        (country_code || "IN").toUpperCase(),
+        locality || null,
+        latitude ? String(latitude) : null,
+        longitude ? String(longitude) : null,
         address,
         phone || null,
         email || null,
@@ -239,6 +256,7 @@ export async function POST(req: Request) {
 export async function PUT(req: Request) {
   try {
     await ensureFeatureSchema();
+    await ensureBranchColumns();
     const user = await getAuthenticatedUser(req);
     if (!isPlatformAdminUser(user) && !isInstitutionAdminUser(user)) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
@@ -253,6 +271,10 @@ export async function PUT(req: Request) {
       city,
       state,
       pincode,
+      country_code,
+      locality,
+      latitude,
+      longitude,
       address,
       phone,
       email,
@@ -281,22 +303,30 @@ export async function PUT(req: Request) {
            city = COALESCE($2, city),
            state = COALESCE($3, state),
            pincode = COALESCE($4, pincode),
-           address = COALESCE($5, address),
-           phone = COALESCE($6, phone),
-           email = COALESCE($7, email),
-           map_url = COALESCE($8, map_url),
-           manager_name = COALESCE($9, manager_name),
-           branch_type = COALESCE($10, branch_type),
-           is_headquarters = COALESCE($11, is_headquarters),
-           status = COALESCE($12, status),
+           country_code = COALESCE($5, country_code),
+           locality = COALESCE($6, locality),
+           latitude = COALESCE($7, latitude),
+           longitude = COALESCE($8, longitude),
+           address = COALESCE($9, address),
+           phone = COALESCE($10, phone),
+           email = COALESCE($11, email),
+           map_url = COALESCE($12, map_url),
+           manager_name = COALESCE($13, manager_name),
+           branch_type = COALESCE($14, branch_type),
+           is_headquarters = COALESCE($15, is_headquarters),
+           status = COALESCE($16, status),
            updated_at = NOW()
-       WHERE id = $13
+       WHERE id = $17
        RETURNING *`,
       [
         branch_name,
         city,
         state,
         pincode,
+        country_code ? String(country_code).toUpperCase() : null,
+        locality || null,
+        latitude ? String(latitude) : null,
+        longitude ? String(longitude) : null,
         address,
         phone,
         email,

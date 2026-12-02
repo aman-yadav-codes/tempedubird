@@ -88,6 +88,8 @@ export async function POST(req: Request) {
       requirements: body.requirements || "",
       benefits: body.benefits || "",
       status: body.status || "Active",
+      branch_id: body.branch_id || null,
+      branch_name: body.branch_name || null,
       created_by: user.id,
     });
 
@@ -137,6 +139,8 @@ export async function PATCH(req: Request) {
       requirements: body.requirements,
       benefits: body.benefits,
       status: body.status,
+      branch_id: body.branch_id !== undefined ? body.branch_id : undefined,
+      branch_name: body.branch_name !== undefined ? body.branch_name : undefined,
     });
 
     return NextResponse.json({ success: true, data: updated });

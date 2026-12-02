@@ -372,6 +372,9 @@ export default function PublicProductsPage() {
               )}
             </div>
 
+            {/* Top Product Advertisement Spot */}
+            <PortalBannerAd section="product" placement="top" pageKind="listing" hideFallback />
+
             {/* 3 LISTINGS PER ROW GRID */}
             {loading ? (
               <div className="p-16 text-center text-xs text-muted-foreground">Loading products...</div>
@@ -400,10 +403,12 @@ export default function PublicProductsPage() {
                 ))}
               </div>
             )}
+
+            <PortalBannerAd section="product" placement="middle" pageKind="listing" spotIndex={1} hideFallback className="mt-6" />
           </div>
 
           {/* ================= RIGHT SIDEBAR ================= */}
-          <aside className="w-full lg:w-80 xl:w-88 shrink-0 space-y-6">
+          <aside className="w-full lg:w-80 xl:w-88 shrink-0 space-y-6 sticky-right-sidebar">
             {/* 1. PRODUCT CATEGORIES FILTER WIDGET */}
             <Card className="p-4 bg-card border-border shadow-xs rounded-2xl space-y-3">
               <div className="flex items-center justify-between border-b border-border pb-2.5">
@@ -557,6 +562,9 @@ export default function PublicProductsPage() {
             <PortalBannerAd
               section="product"
               placement="right_sidebar"
+              pageKind="listing"
+              spotIndex={2}
+              hideFallback
               fallbackBadge="STORE EXCLUSIVE"
               fallbackTitle="Authentic Products & Genuine Supplies"
               fallbackDescription="Order verified items, genuine products, and premium supplies with reliable direct delivery."

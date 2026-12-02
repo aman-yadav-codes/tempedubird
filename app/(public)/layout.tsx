@@ -15,6 +15,7 @@ import {
   type PublicNavbarBrand,
 } from "@/lib/api/public-nav";
 import { getInstitutionTenantByHost } from "@/lib/tenancy/institution-domain";
+import { getCurrentPublicInstitutionProfile } from "@/lib/api/public-institutions";
 
 export default async function PublicLayout({ children }: { children: React.ReactNode }) {
   const frontendConfig = getFrontendConfig();
@@ -68,6 +69,27 @@ export default async function PublicLayout({ children }: { children: React.React
     };
   }
 
+  let footerCompanyContact = null;
+  try {
+    const profile = await getCurrentPublicInstitutionProfile(host);
+    if (profile) {
+      footerCompanyContact = {
+        brandName: profile.brand_name || profile.company_name || profile.name,
+        tagline: profile.tagline || null,
+        address:
+          profile.full_address ||
+          [profile.headquarters_address || profile.address, profile.city, profile.state, profile.pincode]
+            .filter(Boolean)
+            .join(", ") ||
+          null,
+        phone: profile.phone || null,
+        email: profile.email || null,
+      };
+    }
+  } catch {
+    footerCompanyContact = null;
+  }
+
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <LeadTrackerProvider>
@@ -80,7 +102,7 @@ export default async function PublicLayout({ children }: { children: React.React
           />
         </Suspense>
         <main className="flex-1">{children}</main>
-        <PublicFooter configuredInstitutionId={configuredInstId} />
+        <PublicFooter configuredInstitutionId={configuredInstId} companyContact={footerCompanyContact} />
       </LeadTrackerProvider>
     </div>
   );

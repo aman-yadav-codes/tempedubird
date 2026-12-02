@@ -58,6 +58,8 @@ import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { CartConflictDialog } from "@/components/checkout/cart-conflict-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface ProfessionalProfileClientProps {
   professional: any;
@@ -715,48 +717,33 @@ export function PublicProfessionalProfileClient({
                 </Button>
               )}
 
-              <div className="flex items-center gap-2">
-                {cleanWhatsapp && (
-                  <a
-                    href={`https://wa.me/${cleanWhatsapp}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                    }}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors"
-                    title="Chat on WhatsApp"
-                  >
-                    <MessageCircle className="size-5" />
-                  </a>
-                )}
-                {professional.phone && (
-                  <a
-                    href={`tel:${professional.phone}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to call this professional", e)) return;
-                    }}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
-                    title="Call Professional"
-                  >
-                    <Phone className="size-4" />
-                  </a>
-                )}
-                {professional.email && (
-                  <a
-                    href={`mailto:${professional.email}`}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
-                    title="Send Email"
-                  >
-                    <Mail className="size-4" />
-                  </a>
-                )}
+              <div className="flex items-center gap-2 min-w-[200px]">
+                <ListingQuickActions
+                  phone={professional.phone}
+                  whatsapp={professional.whatsapp || professional.phone}
+                  email={professional.email}
+                  whatsappText={`Hi ${professional.name}, I would like to consult with you.`}
+                  emailSubject={`Consultation Enquiry: ${professional.name}`}
+                  onEnquiryEmailFallback={() => setEnquiryOpen(true)}
+                  cartItem={{
+                    id: `pro_${professional.id}`,
+                    name: professional.name,
+                    price: Number(professional.consultation_fee || professional.price || 0),
+                    image_url: professional.avatar_url || professional.default_image_url,
+                    brand: professional.profession_type || professional.designation || "Professional Consultation",
+                    unit: "Session",
+                    professional_id: professional.id,
+                    business_name: professional.name,
+                    item_type: "service",
+                    vertical_type: "professional",
+                  }}
+                />
                 {professional.website && (
                   <a
                     href={professional.website.startsWith("http") ? professional.website : `https://${professional.website}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
+                    className="inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors shrink-0"
                     title="Visit Official Website"
                   >
                     <Globe className="size-4" />
@@ -797,6 +784,18 @@ export function PublicProfessionalProfileClient({
 
         {/* ================= TABS & CONTENT SECTIONS ================= */}
         <div className="mt-8 pb-24 sm:pb-8">
+          <PortalBannerAd
+            section="professional"
+            placement="top"
+            pageKind="detail"
+            city={professional.city || null}
+            area={professional.locality || null}
+            businessCategoryId={associatedBusiness?.category_id || professional.business_category_id || null}
+            categoryId={professional.category_id || null}
+            subcategoryId={professional.subcategory_id || null}
+            hideFallback
+            className="mb-5"
+          />
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <div className="relative w-full my-1">
               <div className="relative w-full overflow-hidden">
@@ -927,10 +926,22 @@ export function PublicProfessionalProfileClient({
                       </CardContent>
                     </Card>
                   )}
+                  <PortalBannerAd
+                    section="professional"
+                    placement="middle"
+                    pageKind="detail"
+                    city={professional.city || null}
+                    area={professional.locality || null}
+                    businessCategoryId={associatedBusiness?.category_id || professional.business_category_id || null}
+                    categoryId={professional.category_id || null}
+                    subcategoryId={professional.subcategory_id || null}
+                    spotIndex={1}
+                    hideFallback
+                  />
                 </div>
 
                 {/* Right 1 Col: Credentials, Schedule, Contact Card */}
-                <div className="space-y-6">
+                <div className="space-y-6 sticky-right-sidebar">
                   {/* Credentials & Summary Card */}
                   <Card className="rounded-2xl border shadow-xs">
                     <CardHeader>
@@ -1050,6 +1061,18 @@ export function PublicProfessionalProfileClient({
                       </CardContent>
                     </Card>
                   )}
+                  <PortalBannerAd
+                    section="professional"
+                    placement="right_sidebar"
+                    pageKind="detail"
+                    city={professional.city || null}
+                    area={professional.locality || null}
+                    businessCategoryId={associatedBusiness?.category_id || professional.business_category_id || null}
+                    categoryId={professional.category_id || null}
+                    subcategoryId={professional.subcategory_id || null}
+                    spotIndex={2}
+                    hideFallback
+                  />
                 </div>
               </div>
             </TabsContent>

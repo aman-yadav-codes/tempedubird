@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
+import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { getPlatformCompanyPublicProfile } from "@/lib/api/public-institutions";
 
 export async function GET(req: Request) {
   try {
@@ -29,6 +31,12 @@ export async function GET(req: Request) {
           : null;
 
     if (!instIdNum && !slug) {
+      if (getFrontendConfig().mode === "platform_admin") {
+        const platformData = await getPlatformCompanyPublicProfile();
+        if (platformData) {
+          return NextResponse.json({ success: true, data: platformData });
+        }
+      }
       return NextResponse.json({ error: "institutionId, businessId or slug is required" }, { status: 400 });
     }
 

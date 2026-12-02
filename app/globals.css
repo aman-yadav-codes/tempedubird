@@ -434,3 +434,12 @@
   width: 0 !important;
   height: 0 !important;
 }
+
+/* Sticky right sidebar on listing & profile detail pages (no internal scrollbar) */
+@media (min-width: 1024px) {
+  .sticky-right-sidebar {
+    position: sticky;
+    top: 5rem;
+    align-self: start;
+  }
+}

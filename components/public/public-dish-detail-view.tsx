@@ -22,12 +22,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   dish: any;
@@ -38,14 +38,6 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
   const { user } = useAuthStore();
 
   const [orderModalOpen, setOrderModalOpen] = useState(false);
-  const [form, setForm] = useState({
-    name: user?.full_name || "",
-    email: user?.email || "",
-    phone: user?.phone || "",
-    quantity: "1",
-    notes: `Hi, I would like to order / enquire about "${dish.name || dish.title}". Please confirm availability and delivery / dine-in details.`,
-  });
-  const [submitting, setSubmitting] = useState(false);
 
   const price = Number(dish.price || dish.discounted_price || 0);
   const regularPrice = dish.regular_price ? Number(dish.regular_price) : null;
@@ -74,49 +66,8 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
     }
   };
 
-  const handleOrderSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.phone.trim()) {
-      toast.error("Please provide your phone number");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/public/enquiries", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          business_id: dish.business_id || restaurant?.id,
-          name: form.name.trim() || "Customer",
-          phone: form.phone.trim(),
-          email: form.email.trim() || undefined,
-          message: form.notes.trim(),
-          source: "dish_detail_page",
-          metadata: {
-            dish_id: dish.id,
-            dish_title: dish.name || dish.title,
-            price: price,
-            quantity: form.quantity,
-          },
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && (data.success || data.id)) {
-        toast.success("Order enquiry sent successfully! The restaurant will contact you shortly.");
-        setOrderModalOpen(false);
-      } else {
-        toast.error(data.error || "Failed to submit enquiry. Please try calling directly.");
-      }
-    } catch {
-      toast.error("Network error. Please call the restaurant directly.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
-    <div className="min-h-screen bg-slate-50/50 pb-16">
+    <div className="flex-1 bg-slate-50/50">
       {/* Top Breadcrumb */}
       <div className="bg-background border-b border-border/60 py-3 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex items-center flex-wrap gap-2 text-xs text-muted-foreground font-medium">
@@ -132,7 +83,19 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="dish"
+          placement="top"
+          pageKind="detail"
+          city={dish.business_city || restaurant?.city || null}
+          area={dish.locality || restaurant?.locality || null}
+          businessCategoryId={restaurant?.category_id || dish.business_category_id || null}
+          categoryId={dish.category_id || null}
+          subcategoryId={dish.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           
           {/* LEFT COLUMN: Dish Image & Highlights (5 cols) */}
@@ -255,53 +218,39 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
             )}
 
             {/* Action Buttons Bar */}
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <div className="space-y-3 pt-2">
               <Button
                 size="lg"
                 onClick={(e) => {
                   if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", e)) return;
                   setOrderModalOpen(true);
                 }}
-                className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md h-12 gap-2"
+                className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md h-12 gap-2"
               >
                 <UtensilsCrossed className="size-4" /> Order / Enquire Now
               </Button>
-              {restPhone && (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  asChild
-                  className="border-border hover:bg-muted/60 font-semibold text-sm h-12 gap-2"
-                >
-                  <a
-                    href={`tel:${restPhone}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to contact or call the restaurant", e)) return;
-                    }}
-                  >
-                    <Phone className="size-4 text-emerald-600" /> Call Restaurant
-                  </a>
-                </Button>
-              )}
-              {restWhatsapp && (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  asChild
-                  className="border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100/50 text-emerald-700 font-semibold text-sm h-12 gap-2"
-                >
-                  <a
-                    href={`https://wa.me/${restWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in ordering "${dish.name || dish.title}".`)}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                    }}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <MessageCircle className="size-4 text-emerald-600" /> WhatsApp
-                  </a>
-                </Button>
-              )}
+              <ListingQuickActions
+                phone={restPhone}
+                whatsapp={restWhatsapp}
+                email={restaurant?.email || dish.business_email}
+                whatsappText={`Hi, I am interested in ordering "${dish.name || dish.title}".`}
+                emailSubject={`Dish Order Enquiry: ${dish.name || dish.title}`}
+                onEnquiryEmailFallback={() => setOrderModalOpen(true)}
+                cartItem={{
+                  id: `dish_${dish.id}`,
+                  name: dish.name || dish.title,
+                  price: price,
+                  regular_price: regularPrice,
+                  image_url: imageUrl,
+                  brand: restName,
+                  unit: "Plate",
+                  business_id: dish.business_id || restaurant?.id || null,
+                  business_name: restName,
+                  business_slug: businessSlug ? String(businessSlug) : null,
+                  item_type: "product",
+                  vertical_type: "dish",
+                }}
+              />
             </div>
 
             {/* Restaurant Profile Card */}
@@ -330,91 +279,55 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
               </CardContent>
             </Card>
 
+            <PortalBannerAd
+              section="dish"
+              placement="middle"
+              pageKind="detail"
+              city={dish.business_city || restaurant?.city || null}
+              area={dish.locality || restaurant?.locality || null}
+              businessCategoryId={restaurant?.category_id || dish.business_category_id || null}
+              categoryId={dish.category_id || null}
+              subcategoryId={dish.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+              className="mt-6"
+            />
+            <PortalBannerAd
+              section="dish"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={dish.business_city || restaurant?.city || null}
+              area={dish.locality || restaurant?.locality || null}
+              businessCategoryId={restaurant?.category_id || dish.business_category_id || null}
+              categoryId={dish.category_id || null}
+              subcategoryId={dish.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+              className="mt-4"
+            />
           </div>
         </div>
       </div>
 
-      {/* Order / Enquiry Dialog */}
-      <Dialog open={orderModalOpen} onOpenChange={setOrderModalOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg">
-              <UtensilsCrossed className="size-5 text-rose-600" />
-              Order / Enquire: {dish.name || dish.title}
-            </DialogTitle>
-            <DialogDescription>
-              Submit your order request directly to <strong>{restName}</strong>. They will call or message to confirm.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleOrderSubmit} className="space-y-3.5 py-2">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Your Full Name *</label>
-              <Input
-                placeholder="e.g. Rahul Sharma"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                required
-                className="text-xs h-9"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Phone Number *</label>
-                <Input
-                  type="tel"
-                  placeholder="e.g. 9876543210"
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  required
-                  className="text-xs h-9"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Quantity</label>
-                <Input
-                  type="number"
-                  min="1"
-                  value={form.quantity}
-                  onChange={(e) => setForm({ ...form, quantity: e.target.value })}
-                  className="text-xs h-9"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Email (Optional)</label>
-              <Input
-                type="email"
-                placeholder="e.g. rahul@example.com"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                className="text-xs h-9"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Instructions / Delivery Note</label>
-              <Textarea
-                rows={3}
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className="text-xs resize-none"
-              />
-            </div>
-
-            <DialogFooter className="pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setOrderModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={submitting} className="bg-rose-600 hover:bg-rose-700 text-white font-bold gap-1.5">
-                {submitting ? "Sending..." : "Confirm & Send Request"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Dish Order Dialog */}
+      <UnifiedActionDialog
+        open={orderModalOpen}
+        onOpenChange={setOrderModalOpen}
+        item={{
+          id: dish.id,
+          name: dish.name || dish.title || "Dish",
+          verticalType: "dish",
+          price: price,
+          regularPrice: regularPrice,
+          providerName: restName,
+          providerAddress: restLocation,
+          providerPhone: restPhone,
+          businessId: dish.business_id || restaurant?.id || null,
+          institutionId: restaurant?.institution_id || dish.institution_id || null,
+          sellerUserId: restaurant?.user_id || dish.user_id || null,
+          defaultNotes: `Hi, I would like to order "${dish.name || dish.title}".`,
+        }}
+      />
     </div>
   );
 }

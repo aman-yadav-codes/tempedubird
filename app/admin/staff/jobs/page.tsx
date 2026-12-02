@@ -81,6 +81,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import type { StaffJobApplication, StaffJobPosting } from "@/lib/queries/jobs";
+import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 
 const EMPLOYMENT_TYPES = [
   "Full-time",
@@ -120,6 +121,8 @@ const DEPARTMENTS = [
 type JobFormData = {
   id?: number;
   institution_id: string;
+  branch_id: string | null;
+  branch_name: string | null;
   title: string;
   department: string;
   employment_type: string;
@@ -137,6 +140,8 @@ type JobFormData = {
 
 const initialFormData: JobFormData = {
   institution_id: "",
+  branch_id: null,
+  branch_name: null,
   title: "",
   department: "Academic & Teaching",
   employment_type: "Full-time",
@@ -280,6 +285,8 @@ export default function AdminStaffJobsPage() {
     setForm({
       id: job.id,
       institution_id: job.institution_id ? String(job.institution_id) : "",
+      branch_id: job.branch_id ? String(job.branch_id) : null,
+      branch_name: job.branch_name || null,
       title: job.title,
       department: job.department,
       employment_type: job.employment_type || "Full-time",
@@ -320,6 +327,8 @@ export default function AdminStaffJobsPage() {
       const payload = {
         ...(isEdit ? { id: form.id } : {}),
         institution_id: form.institution_id ? Number(form.institution_id) : (activeInstitution ? activeInstitution.id : null),
+        branch_id: form.branch_id || null,
+        branch_name: form.branch_name || null,
         title: form.title.trim(),
         department: form.department,
         employment_type: form.employment_type,
@@ -858,7 +867,12 @@ export default function AdminStaffJobsPage() {
                 <Select
                   value={form.institution_id || "platform"}
                   onValueChange={(val) =>
-                    setForm({ ...form, institution_id: val === "platform" ? "" : val })
+                    setForm({
+                      ...form,
+                      institution_id: val === "platform" ? "" : val,
+                      branch_id: null,
+                      branch_name: null,
+                    })
                   }
                 >
                   <SelectTrigger>
@@ -875,6 +889,25 @@ export default function AdminStaffJobsPage() {
                 </Select>
               </div>
             )}
+
+            <div className="sm:col-span-2">
+              <BusinessBranchSelect
+                businessId={form.institution_id || undefined}
+                value={form.branch_id}
+                onChange={(bId, bName, branchObj) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    branch_id: bId,
+                    branch_name: bName,
+                    location:
+                      branchObj && (!prev.location || prev.location === "Main Campus" || prev.location === "Campus")
+                        ? [branchObj.city, branchObj.state].filter(Boolean).join(", ") || prev.location
+                        : prev.location,
+                  }))
+                }
+                label="Job Branch Location"
+              />
+            </div>
 
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="job-description">Job Description & Responsibilities *</Label>

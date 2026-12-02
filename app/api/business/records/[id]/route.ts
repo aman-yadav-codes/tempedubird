@@ -199,6 +199,8 @@ export async function PUT(req: Request, props: { params: Promise<{ id: string }>
       custom_attributes,
       media,
       details = {},
+      branch_id,
+      branch_name,
     } = body;
 
     // Enforce Listing Type / Business Category dependencies (Rules 2-6)
@@ -226,22 +228,26 @@ export async function PUT(req: Request, props: { params: Promise<{ id: string }>
         description = COALESCE($2, description),
         category_id = $3,
         subcategory_id = $4,
-        status = COALESCE($5, status),
-        is_active = COALESCE($6, is_active),
-        is_featured = COALESCE($7, is_featured),
-        currency = COALESCE($8, currency),
-        price = $9,
-        featured_image = COALESCE($10, featured_image),
-        metadata = COALESCE($11, metadata),
-        updated_by = $12,
+        branch_id = $5,
+        branch_name = $6,
+        status = COALESCE($7, status),
+        is_active = COALESCE($8, is_active),
+        is_featured = COALESCE($9, is_featured),
+        currency = COALESCE($10, currency),
+        price = $11,
+        featured_image = COALESCE($12, featured_image),
+        metadata = COALESCE($13, metadata),
+        updated_by = $14,
         updated_at = NOW()
-      WHERE id = $13
+      WHERE id = $15
       RETURNING *
     `, [
       title ? title.trim() : null,
       description !== undefined ? description : null,
       category_id ? Number(category_id) : null,
       subcategory_id ? Number(subcategory_id) : null,
+      branch_id ? String(branch_id).trim() : null,
+      branch_name ? String(branch_name).trim() : null,
       status || null,
       is_active !== undefined ? Boolean(is_active) : null,
       is_featured !== undefined ? Boolean(is_featured) : null,

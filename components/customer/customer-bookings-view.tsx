@@ -45,18 +45,36 @@ interface Booking {
   customer_email: string;
   customer_phone: string;
   service_name: string;
+  vertical_type?: string;
   booking_date: string;
+  check_out_date?: string | null;
   booking_time: string;
+  booking_mode?: string | null;
+  guests_or_attendees?: number | null;
   notes?: string;
   status: string;
   total_price: number;
   payment_status: string;
+  payment_method?: string;
+  source_url?: string | null;
   created_at: string;
   business_name?: string;
   business_city?: string;
   business_phone?: string;
   professional_name?: string;
+  institution_name?: string;
+  institution_city?: string;
 }
+
+const VERTICAL_LABELS: Record<string, string> = {
+  service: "Service",
+  vehicle: "Test Drive",
+  property: "Site Visit",
+  event: "Event",
+  room: "Room Stay",
+  course: "Course / Admission",
+  job: "Job Application",
+};
 
 export function CustomerBookingsView() {
   const [loading, setLoading] = useState(true);
@@ -217,21 +235,31 @@ export function CustomerBookingsView() {
                       {item.booking_number}
                     </TableCell>
                     <TableCell className="text-xs font-medium">
-                      {item.service_name}
+                      <div className="space-y-1">
+                        <span>{item.service_name}</span>
+                        {item.vertical_type && (
+                          <Badge variant="secondary" className="ml-1.5 text-[10px] font-semibold">
+                            {VERTICAL_LABELS[item.vertical_type] || item.vertical_type}
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs">
                       <div className="flex items-center gap-1.5 font-medium">
                         <Building2 className="size-3.5 text-muted-foreground" />
-                        <span>{item.business_name || item.professional_name || "Business Provider"}</span>
+                        <span>{item.business_name || item.professional_name || item.institution_name || "Service Provider"}</span>
                       </div>
-                      {item.business_city && (
-                        <span className="text-[11px] text-muted-foreground block pl-5">{item.business_city}</span>
+                      {(item.business_city || item.institution_city) && (
+                        <span className="text-[11px] text-muted-foreground block pl-5">{item.business_city || item.institution_city}</span>
                       )}
                     </TableCell>
                     <TableCell className="text-xs">
                       <div className="flex items-center gap-1.5">
                         <Calendar className="size-3 text-muted-foreground" />
-                        <span>{item.booking_date ? String(item.booking_date).slice(0, 10) : "TBD"}</span>
+                        <span>
+                          {item.booking_date ? String(item.booking_date).slice(0, 10) : "TBD"}
+                          {item.check_out_date ? ` → ${String(item.check_out_date).slice(0, 10)}` : ""}
+                        </span>
                       </div>
                       {item.booking_time && (
                         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground pl-4 mt-0.5">

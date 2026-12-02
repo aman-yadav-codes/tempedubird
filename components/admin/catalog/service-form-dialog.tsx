@@ -47,6 +47,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
+import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 
 export const PRICING_MODEL_OPTIONS = [
   { value: "fixed_price", label: "Fixed Price" },
@@ -82,6 +83,8 @@ export interface ServiceFormData {
   category_name?: string;
   business_profile_id?: number | string | null;
   professional_profile_id?: number | string | null;
+  branch_id?: string | number | null;
+  branch_name?: string | null;
   image_url?: string;
   gallery?: string[];
   attributes?: Record<string, string>;
@@ -185,6 +188,8 @@ export function ServiceFormDialog({
   const [subcategoryId, setSubcategoryId] = useState<string>("");
   const [businessProfileId, setBusinessProfileId] = useState<string>("none");
   const [professionalProfileId, setProfessionalProfileId] = useState<string>("none");
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [branchName, setBranchName] = useState<string | null>(null);
   const [synonymsText, setSynonymsText] = useState("");
   const [defaultImageUrl, setDefaultImageUrl] = useState("");
   const [additionalImagesText, setAdditionalImagesText] = useState("");
@@ -251,6 +256,8 @@ export function ServiceFormDialog({
       setSubcategoryId(service.subcategory_id ? String(service.subcategory_id) : "");
       setBusinessProfileId(service.business_profile_id ? String(service.business_profile_id) : "none");
       setProfessionalProfileId(service.professional_profile_id ? String(service.professional_profile_id) : "none");
+      setBranchId(service.branch_id ? String(service.branch_id) : null);
+      setBranchName(service.branch_name || null);
       setSynonymsText(Array.isArray(service.synonyms) ? service.synonyms.join(", ") : "");
       setDefaultImageUrl(service.image_url || "");
       setAdditionalImagesText(Array.isArray(service.gallery) ? service.gallery.join("\n") : "");
@@ -280,6 +287,8 @@ export function ServiceFormDialog({
       setSubcategoryId("");
       setBusinessProfileId("none");
       setProfessionalProfileId("none");
+      setBranchId(null);
+      setBranchName(null);
       setSynonymsText("");
       setDefaultImageUrl("");
       setAdditionalImagesText("");
@@ -425,6 +434,8 @@ export function ServiceFormDialog({
         subcategory_id: subcategoryId ? Number(subcategoryId) : null,
         business_profile_id: businessProfileId && businessProfileId !== "none" ? Number(businessProfileId) : null,
         professional_profile_id: professionalProfileId && professionalProfileId !== "none" ? Number(professionalProfileId) : null,
+        branch_id: branchId || null,
+        branch_name: branchName || null,
         image_url: defaultImageUrl.trim() || null,
         default_image_url: defaultImageUrl.trim() || null,
         gallery: galleryList,
@@ -706,7 +717,14 @@ export function ServiceFormDialog({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <Label className="text-xs font-semibold">Assigned Business / Store</Label>
-                    <Select value={businessProfileId} onValueChange={setBusinessProfileId}>
+                    <Select
+                      value={businessProfileId}
+                      onValueChange={(val) => {
+                        setBusinessProfileId(val);
+                        setBranchId(null);
+                        setBranchName(null);
+                      }}
+                    >
                       <SelectTrigger className="h-8 text-xs bg-background">
                         <SelectValue placeholder="Unassigned" />
                       </SelectTrigger>
@@ -738,6 +756,15 @@ export function ServiceFormDialog({
                     </Select>
                   </div>
                 </div>
+                <BusinessBranchSelect
+                  businessId={businessProfileId !== "none" ? businessProfileId : undefined}
+                  value={branchId}
+                  onChange={(bId, bName) => {
+                    setBranchId(bId);
+                    setBranchName(bName);
+                  }}
+                  label="Service Branch Location"
+                />
               </div>
 
               <div className="space-y-1">

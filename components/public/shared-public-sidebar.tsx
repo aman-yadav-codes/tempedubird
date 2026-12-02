@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
   Award,
   BookOpen,
   Calendar,
@@ -12,14 +11,13 @@ import {
   GraduationCap,
   Headphones,
   Layers,
-  ShieldCheck,
   Sparkles,
   UserCheck,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CourseEnquiryDialog } from "@/components/public/course-enquiry-dialog";
+import { PortalBannerAd, type AdListingSection } from "@/components/public/portal-banner-ad";
 
 export interface SharedPublicSidebarProps {
   pageType: "institutes" | "exams" | "practice" | "notes" | "teachers" | "courses" | "vendors";
@@ -111,9 +109,19 @@ export function SharedPublicSidebar({
   };
 
   const categories = quickCategories.length > 0 ? quickCategories : (defaultCategoriesMap[pageType] || []);
+  const sidebarAdSectionMap: Record<SharedPublicSidebarProps["pageType"], AdListingSection> = {
+    institutes: "institute",
+    exams: "exam",
+    practice: "practice",
+    notes: "notes",
+    teachers: "teacher",
+    courses: "course",
+    vendors: "institute",
+  };
+  const adSection = sidebarAdSectionMap[pageType] || "general";
 
   return (
-    <aside className="hidden lg:block w-[300px] xl:w-[320px] space-y-6 sticky top-28 shrink-0 self-start">
+    <aside className="hidden lg:block w-[300px] xl:w-[320px] space-y-6 sticky-right-sidebar shrink-0">
       {/* Widget 1: Contextual Advisory & Helpline */}
       <Card className="rounded-2xl border border-primary/20 bg-gradient-to-b from-primary/5 via-card to-card p-5 shadow-sm space-y-4">
         <div className="flex items-center gap-3">
@@ -140,34 +148,13 @@ export function SharedPublicSidebar({
       </Card>
 
       {/* Widget 2: Sponsored Advertisement Banner */}
-      <Card className="rounded-2xl border border-amber-500/30 bg-gradient-to-br from-amber-500/10 via-card to-amber-500/5 p-5 shadow-sm space-y-3 relative overflow-hidden">
-        <div className="flex items-center justify-between">
-          <Badge className="text-[10px] font-extrabold uppercase bg-amber-500 text-white border-none">
-            Special Offer
-          </Badge>
-          <span className="text-[10px] text-muted-foreground font-semibold uppercase">Sponsored</span>
-        </div>
-
-        <div className="space-y-1">
-          <h4 className="text-sm font-black text-foreground leading-tight">
-            100% Scholarship Test 2026
-          </h4>
-          <p className="text-xs text-muted-foreground">
-            Take the national assessment test & win up to full fee waivers on accredited programs.
-          </p>
-        </div>
-
-        <div className="pt-1">
-          <Button
-            onClick={handleInquiry}
-            variant="outline"
-            size="sm"
-            className="w-full text-xs font-bold rounded-xl border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 cursor-pointer"
-          >
-            Register Free <ArrowRight className="size-3 ml-1" />
-          </Button>
-        </div>
-      </Card>
+      <PortalBannerAd
+        section={adSection}
+        placement="right_sidebar"
+        pageKind="listing"
+        spotIndex={2}
+        hideFallback
+      />
 
       {/* Widget 3: Quick Filter / Topic Pills */}
       {categories.length > 0 && (

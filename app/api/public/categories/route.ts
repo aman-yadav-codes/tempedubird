@@ -135,6 +135,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const isAcademicType = type === "course" || type === "courses" || type === "academic";
     const orderClause = exactSlugParam
       ? `ORDER BY 
           CASE 
@@ -145,6 +146,8 @@ export async function GET(req: NextRequest) {
             WHEN slug LIKE '${exactSlugParam.replace(/'/g, "''")}%' THEN 4
             ELSE 5
           END,
+          CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END,
+          ${isAcademicType ? "" : "CASE WHEN category_type = 'academic' THEN 1 ELSE 0 END,"}
           CASE WHEN name ~ '^[0-9]' THEN 1 ELSE 0 END,
           name ASC`
       : `ORDER BY 

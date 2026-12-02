@@ -21,6 +21,8 @@ async function fetchDishRecord(idOrSlug: string) {
     }
 
     if (
+      rawSlug === "dish" ||
+      rawSlug === "dishes" ||
       rawSlug.startsWith("in-") ||
       rawSlug.startsWith("all-") ||
       rawSlug.startsWith("dish-") ||
@@ -33,7 +35,10 @@ async function fetchDishRecord(idOrSlug: string) {
 
     try {
       const catCheck = await db.query(
-        `SELECT 1 FROM categories WHERE slug = $1 OR slug = $2 LIMIT 1`,
+        `SELECT 1 FROM categories
+         WHERE slug = $1 OR slug = $2
+            OR (category_type IN ('dish', 'dishes') AND (slug = ('dish-' || $1) OR slug LIKE ('%-' || $1)))
+         LIMIT 1`,
         [withoutLocation, rawSlug]
       );
       if (catCheck.rows.length > 0) {
@@ -172,13 +177,14 @@ export default async function DishAliasOrListingPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const isRootDishAlias = categorySlug === "dish" || categorySlug === "dishes";
 
   return (
     <CustomerExplorePage
       key={`dish-${rawId}`}
       initialType="dish"
-      initialCategory={categorySlug}
-      initialCategoryName={categoryName}
+      initialCategory={isRootDishAlias ? "" : categorySlug}
+      initialCategoryName={isRootDishAlias ? "" : categoryName}
       initialCity={city}
       initialQuery={query}
     />

@@ -25,12 +25,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   course: any;
@@ -50,13 +50,6 @@ export function PublicCourseDetailView({
   const { user } = useAuthStore();
 
   const [enquiryOpen, setEnquiryOpen] = useState(false);
-  const [form, setForm] = useState({
-    name: user?.full_name || "",
-    email: user?.email || "",
-    phone: user?.phone || "",
-    message: `Hi, I am interested in admission for ${course.name || course.title}. Please share details and fee structure.`,
-  });
-  const [submitting, setSubmitting] = useState(false);
 
   const instName = institution?.name || course.institution_name || course.university_name || "Maa Sharda Institute PVT LTD";
   const instLocation = [institution?.locality, institution?.city, institution?.state].filter(Boolean).join(", ") || course.city || "Pandeypur, Varanasi";
@@ -75,24 +68,6 @@ export function PublicCourseDetailView({
 
   const feeAmount = Number(course.fee_amount || course.fee || course.price || 0);
 
-  const handleEnquirySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.name || !form.phone) {
-      toast.error("Please provide your name and contact phone number.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      toast.success("Admission enquiry submitted! The academic counselor will contact you shortly.");
-      setEnquiryOpen(false);
-    } catch {
-      toast.error("Failed to submit enquiry. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleShare = () => {
     if (typeof window !== "undefined" && navigator.share) {
       navigator.share({
@@ -107,7 +82,7 @@ export function PublicCourseDetailView({
   };
 
   return (
-    <div className="min-h-screen bg-muted/20 pb-16">
+    <div className="flex-1 bg-muted/20">
       {/* Breadcrumb Header */}
       <div className="border-b bg-card">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -127,7 +102,19 @@ export function PublicCourseDetailView({
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="course"
+          placement="top"
+          pageKind="detail"
+          city={course.city || institution?.city || null}
+          area={course.locality || institution?.locality || null}
+          businessCategoryId={institution?.category_id || course.business_category_id || null}
+          categoryId={course.category_id || null}
+          subcategoryId={course.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Course Content (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -260,12 +247,24 @@ export function PublicCourseDetailView({
                 ))}
               </CardContent>
             </Card>
+            <PortalBannerAd
+              section="course"
+              placement="middle"
+              pageKind="detail"
+              city={course.city || institution?.city || null}
+              area={course.locality || institution?.locality || null}
+              businessCategoryId={institution?.category_id || course.business_category_id || null}
+              categoryId={course.category_id || null}
+              subcategoryId={course.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Right Column: Admission & Fee Card */}
-          <div className="space-y-6">
-            <Card className="rounded-2xl border shadow-md bg-card sticky top-20 overflow-hidden">
-              <div className="p-6 space-y-6">
+          <div className="space-y-6 sticky-right-sidebar">
+            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card overflow-hidden">
+              <div className="p-5 space-y-4">
                 <div>
                   <span className="text-xs text-muted-foreground font-semibold">Course Fee</span>
                   <div className="flex items-baseline gap-2 mt-1">
@@ -290,179 +289,128 @@ export function PublicCourseDetailView({
                   </Button>
                 </div>
 
-                {/* Direct Contact Buttons */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                  >
-                    <a
-                      href={`https://wa.me/${instWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in admission for ${course.name || course.title}. Please share prospectus.`)}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                      }}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <MessageCircle className="size-3.5 mr-1 text-emerald-600" /> WhatsApp
-                    </a>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium"
-                  >
-                    <a
-                      href={`tel:${instPhone}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to call the campus", e)) return;
-                      }}
-                    >
-                      <Phone className="size-3.5 mr-1" /> Call Campus
-                    </a>
-                  </Button>
+                {/* Direct Contact & Add to Cart Buttons */}
+                <div className="pt-2 border-t">
+                  <ListingQuickActions
+                    phone={instPhone}
+                    whatsapp={instWhatsapp}
+                    email={institution?.email || course.email}
+                    whatsappText={`Hi, I am interested in admission for ${course.name || course.title}. Please share prospectus.`}
+                    emailSubject={`Course Enquiry: ${course.name || course.title}`}
+                    onEnquiryEmailFallback={() => setEnquiryOpen(true)}
+                    cartItem={{
+                      id: `course_${course.id}`,
+                      name: course.name || course.title,
+                      price: feeAmount,
+                      brand: instName,
+                      unit: "Course",
+                      institution_id: institution?.id || course.institution_id || null,
+                      business_id: institution?.business_id || course.business_id || null,
+                      business_name: instName,
+                      item_type: "service",
+                      vertical_type: "course",
+                    }}
+                  />
                 </div>
 
                 <div className="pt-2 border-t flex items-center justify-between text-xs text-muted-foreground">
                   <span>Share this course:</span>
                   <button
+                    type="button"
                     onClick={handleShare}
                     className="flex items-center gap-1 hover:text-primary font-semibold transition-colors cursor-pointer"
                   >
                     <Share2 className="size-3.5" /> Share
                   </button>
                 </div>
-              </div>
-            </Card>
 
-            {/* Institution Profile Card */}
-            <Card className="rounded-2xl border shadow-xs bg-card p-5 space-y-4">
-              <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
-                Offered By Institute
-              </span>
-              <div className="flex items-start gap-3">
-                {instUrl !== "#" ? (
-                  <Link href={instUrl} className="block cursor-pointer shrink-0" title={`Visit ${instName}`}>
-                    <div className="size-12 rounded-xl bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 transition-colors flex items-center justify-center font-bold text-base">
-                      <Building2 className="size-6" />
+                {/* Institution Profile Section */}
+                <div className="pt-4 border-t space-y-3">
+                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
+                    Offered By Institute
+                  </span>
+                  <div className="flex items-start gap-3">
+                    {instUrl !== "#" ? (
+                      <Link href={instUrl} className="block cursor-pointer shrink-0" title={`Visit ${instName}`}>
+                        <div className="size-11 rounded-xl bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 transition-colors flex items-center justify-center font-bold text-base">
+                          <Building2 className="size-5" />
+                        </div>
+                      </Link>
+                    ) : (
+                      <div className="size-11 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold text-base shrink-0">
+                        <Building2 className="size-5" />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      {instUrl !== "#" ? (
+                        <Link href={instUrl} className="block cursor-pointer group/inst" title={`Visit ${instName}`}>
+                          <h4 className="font-bold text-sm text-foreground group-hover/inst:text-amber-600 group-hover/inst:underline transition-colors truncate">
+                            {instName}
+                          </h4>
+                        </Link>
+                      ) : (
+                        <h4 className="font-bold text-sm text-foreground truncate">{instName}</h4>
+                      )}
+                      <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                        <MapPin className="size-3 text-primary shrink-0" />
+                        <span className="truncate">{instLocation}</span>
+                      </p>
+                      <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
+                        <ShieldCheck className="size-3 mr-1" /> Verified Institute
+                      </Badge>
                     </div>
-                  </Link>
-                ) : (
-                  <div className="size-12 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold text-base shrink-0">
-                    <Building2 className="size-6" />
                   </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  {instUrl !== "#" ? (
-                    <Link href={instUrl} className="block cursor-pointer group/inst" title={`Visit ${instName}`}>
-                      <h4 className="font-bold text-sm text-foreground group-hover/inst:text-amber-600 group-hover/inst:underline transition-colors truncate">
-                        {instName}
-                      </h4>
-                    </Link>
-                  ) : (
-                    <h4 className="font-bold text-sm text-foreground truncate">{instName}</h4>
+
+                  {institution?.about && (
+                    <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
+                      {institution.about}
+                    </p>
                   )}
-                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                    <MapPin className="size-3 text-primary shrink-0" />
-                    <span className="truncate">{instLocation}</span>
-                  </p>
-                  <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
-                    <ShieldCheck className="size-3 mr-1" /> Verified Institute
-                  </Badge>
+
+                  {instUrl !== "#" && (
+                    <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
+                      <Link href={instUrl}>
+                        View Institute Campus & All Courses <ArrowRight className="size-3.5 ml-1" />
+                      </Link>
+                    </Button>
+                  )}
                 </div>
               </div>
-
-              {institution?.about && (
-                <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
-                  {institution.about}
-                </p>
-              )}
-
-              {instUrl !== "#" && (
-                <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
-                  <Link href={instUrl}>
-                    View Institute Campus & All Courses <ArrowRight className="size-3.5 ml-1" />
-                  </Link>
-                </Button>
-              )}
             </Card>
+            <PortalBannerAd
+              section="course"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={course.city || institution?.city || null}
+              area={course.locality || institution?.locality || null}
+              businessCategoryId={institution?.category_id || course.business_category_id || null}
+              categoryId={course.category_id || null}
+              subcategoryId={course.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
       </div>
 
-      {/* Admission Enquiry Modal */}
-      <Dialog open={enquiryOpen} onOpenChange={setEnquiryOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold">
-              Admission Enquiry: {course.name || course.title}
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Fill in your details below. The admissions coordinator will contact you with fee structure and batch dates.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleEnquirySubmit} className="space-y-4 py-2">
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Student / Parent Name *
-              </label>
-              <Input
-                required
-                placeholder="Full Name"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Phone Number *
-              </label>
-              <Input
-                required
-                placeholder="+91 9876543210"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Email Address
-              </label>
-              <Input
-                type="email"
-                placeholder="email@example.com"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Query / Message
-              </label>
-              <Textarea
-                rows={3}
-                value={form.message}
-                onChange={(e) => setForm({ ...form, message: e.target.value })}
-                className="text-xs resize-none"
-              />
-            </div>
-            <DialogFooter className="gap-2 sm:gap-0 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setEnquiryOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={submitting} className="bg-[#d9232e] text-white">
-                {submitting ? "Submitting..." : "Submit Enquiry"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Admission & Counseling Booking Modal */}
+      <UnifiedActionDialog
+        open={enquiryOpen}
+        onOpenChange={setEnquiryOpen}
+        item={{
+          id: course.id,
+          name: course.name || course.title || "Course",
+          verticalType: "course",
+          price: feeAmount,
+          providerName: instName,
+          providerAddress: instLocation,
+          providerPhone: instPhone,
+          businessId: institution?.business_id || course.business_id || null,
+          institutionId: institution?.id || course.institution_id || null,
+          sellerUserId: institution?.user_id || course.user_id || null,
+          defaultNotes: `Hi, I am interested in admission for ${course.name || course.title}. Please share details and fee structure.`,
+        }}
+      />
     </div>
   );
 }

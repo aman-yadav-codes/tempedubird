@@ -214,6 +214,8 @@ export async function POST(req: Request) {
       institution_name: providedInstName,
       business_profile_id: providedBizId,
       professional_profile_id: providedProfId,
+      branch_id: providedBranchId,
+      branch_name: providedBranchName,
     } = body;
 
     if (!title || !title.trim()) {
@@ -257,6 +259,8 @@ export async function POST(req: Request) {
         institution_name,
         business_profile_id,
         professional_profile_id,
+        branch_id,
+        branch_name,
         badge_text,
         features,
         pricing_model,
@@ -275,7 +279,7 @@ export async function POST(req: Request) {
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-        $21, $22, $23, $24, $25, $26, $27, $28, $29, NOW(), NOW()
+        $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, NOW(), NOW()
       ) RETURNING *`,
       [
         title.trim(),
@@ -294,6 +298,8 @@ export async function POST(req: Request) {
         institutionName,
         businessProfileId,
         professionalProfileId,
+        providedBranchId ? String(providedBranchId).trim() : null,
+        providedBranchName ? String(providedBranchName).trim() : null,
         badge_text?.trim() || null,
         JSON.stringify(features || []),
         pricing_model || "fixed",
@@ -353,6 +359,8 @@ export async function PUT(req: Request) {
       is_featured,
       business_profile_id,
       professional_profile_id,
+      branch_id,
+      branch_name,
     } = body;
 
     if (!id) {
@@ -428,8 +436,10 @@ export async function PUT(req: Request) {
         variants = COALESCE($23, variants),
         business_profile_id = COALESCE($24, business_profile_id),
         professional_profile_id = COALESCE($25, professional_profile_id),
+        branch_id = $26,
+        branch_name = $27,
         updated_at = NOW()
-      WHERE id = $26
+      WHERE id = $28
       RETURNING *`,
       [
         title?.trim(),
@@ -457,6 +467,8 @@ export async function PUT(req: Request) {
         variants ? JSON.stringify(variants) : null,
         business_profile_id ? Number(business_profile_id) : null,
         professional_profile_id ? Number(professional_profile_id) : null,
+        branch_id ? String(branch_id).trim() : null,
+        branch_name ? String(branch_name).trim() : null,
         id,
       ]
     );

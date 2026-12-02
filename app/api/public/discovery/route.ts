@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { extractCleanCity } from "@/lib/utils/seo-slug";
 import { resolveValidListingType } from "@/lib/catalog/listing-types";
+import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 
 export async function GET(req: NextRequest) {
   try {
@@ -205,27 +206,37 @@ export async function GET(req: NextRequest) {
         );
         if (catRes.rows.length > 0) {
           const cat = catRes.rows[0];
+          const isPlacesSubcat =
+            cat.category_type === "places" ||
+            cat.category_type === "place" ||
+            Number(cat.parent_id) === 9652 ||
+            Number(cat.business_category_id) === 9652;
           const parentId = cat.parent_id;
           const bizCatId = cat.business_category_id;
           const words = (cat.name || "").split(/[\s,&-]+/).filter((w: string) => w.length >= 3);
           const firstWord = words[0];
 
-          const relatedCats = await db.query(
-            `SELECT id FROM categories
-             WHERE id = $1
-               OR parent_id = $1
-               ${parentId ? "OR id = $2 OR parent_id = $2" : ""}
-               ${bizCatId ? `OR id = ${Number(bizCatId)} OR business_category_id = ${Number(bizCatId)}` : `OR business_category_id = $1`}
-               ${firstWord ? `OR name ILIKE $${parentId ? 3 : 2}` : ""}
-            `,
-            parentId
-              ? (firstWord ? [categoryId, parentId, `%${firstWord}%`] : [categoryId, parentId])
-              : (firstWord ? [categoryId, `%${firstWord}%`] : [categoryId])
-          );
+          const relatedCats = isPlacesSubcat
+            ? await db.query(
+                `SELECT id FROM categories WHERE id = $1 OR parent_id = $1`,
+                [categoryId]
+              )
+            : await db.query(
+                `SELECT id FROM categories
+                 WHERE id = $1
+                   OR parent_id = $1
+                   ${parentId ? "OR id = $2 OR parent_id = $2" : ""}
+                   ${bizCatId ? `OR id = ${Number(bizCatId)} OR business_category_id = ${Number(bizCatId)}` : `OR business_category_id = $1`}
+                   ${firstWord ? `OR name ILIKE $${parentId ? 3 : 2}` : ""}
+                `,
+                parentId
+                  ? (firstWord ? [categoryId, parentId, `%${firstWord}%`] : [categoryId, parentId])
+                  : (firstWord ? [categoryId, `%${firstWord}%`] : [categoryId])
+              );
 
           categoryIds = Array.from(new Set(relatedCats.rows.map((r: any) => Number(r.id))));
 
-          if (cat.name) {
+          if (cat.name && !isPlacesSubcat) {
             resolvedCategoryName = cat.name;
             const mrRes = await db.query(
               `SELECT id FROM master_records WHERE name ILIKE $1 OR $2 ILIKE ('%' || name || '%')`,
@@ -234,11 +245,13 @@ export async function GET(req: NextRequest) {
             for (const mr of mrRes.rows) {
               categoryIds.push(Number(mr.id));
             }
+          } else if (cat.name) {
+            resolvedCategoryName = cat.name;
           }
         }
 
         const bizLinkRes = await db.query(
-          "SELECT id FROM business_profiles WHERE category_id = ANY($1::int[]) OR subcategory_id = ANY($1::int[])",
+          "SELECT id FROM business_profiles WHERE category_id = ANY($1::int[]) OR subcategory_id = ANY($1::int[]) OR (subcategory_ids IS NOT NULL AND subcategory_ids && $1::int[])",
           [categoryIds]
         );
         matchingBusinessIds = bizLinkRes.rows.map((r: any) => Number(r.id));
@@ -262,10 +275,16 @@ export async function GET(req: NextRequest) {
     }
     const uniqueCityTokens = Array.from(new Set(cityTokens));
 
-    // 1. Search Businesses
-    if (type === "all" || type === "business") {
+    // 1. Search Businesses (and Places to Visit)
+    if (type === "all" || type === "business" || type === "places" || type === "place") {
       const bConditions: string[] = ["COALESCE(bp.is_active, true) = true"];
       const bParams: any[] = [];
+
+      if ((type === "places" || type === "place") && categoryIds.length === 0) {
+        bConditions.push(
+          `(bp.category_id = 9652 OR bp.subcategory_id IN (SELECT id FROM categories WHERE parent_id = 9652 OR business_category_id = 9652))`
+        );
+      }
 
       // Business mode scope: only show the business that matches business_id
       if (scopedBusinessId) {
@@ -275,27 +294,141 @@ export async function GET(req: NextRequest) {
 
       if (likeQ) {
         bParams.push(likeQ);
-        bConditions.push(`(bp.name ILIKE $${bParams.length} OR bp.business_type ILIKE $${bParams.length} OR bp.about ILIKE $${bParams.length} OR bp.city ILIKE $${bParams.length} OR array_to_string(bp.synonyms, ' ') ILIKE $${bParams.length})`);
+        const qIdx = bParams.length;
+        bConditions.push(`(
+          bp.name ILIKE $${qIdx}
+          OR bp.business_type ILIKE $${qIdx}
+          OR bp.about ILIKE $${qIdx}
+          OR bp.city ILIKE $${qIdx}
+          OR array_to_string(bp.synonyms, ' ') ILIKE $${qIdx}
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+            WHERE COALESCE(br->>'city', '') ILIKE $${qIdx}
+               OR COALESCE(br->>'state', '') ILIKE $${qIdx}
+               OR COALESCE(br->>'locality', '') ILIKE $${qIdx}
+               OR COALESCE(br->>'address', '') ILIKE $${qIdx}
+               OR COALESCE(br->>'name', '') ILIKE $${qIdx}
+          )
+          OR EXISTS (
+            SELECT 1 FROM platform_branches pb
+            WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+              AND COALESCE(pb.status, 'active') = 'active'
+              AND (COALESCE(pb.city, '') ILIKE $${qIdx} OR COALESCE(pb.state, '') ILIKE $${qIdx} OR COALESCE(pb.address, '') ILIKE $${qIdx} OR COALESCE(pb.branch_name, '') ILIKE $${qIdx})
+          )
+        )`);
       }
       if (country && country.toUpperCase() !== "ALL") {
-        bParams.push(country.toUpperCase());
-        bConditions.push(`(bp.country_code = $${bParams.length} OR ($${bParams.length} = 'IN' AND bp.country_code IS NULL))`);
+        const normCountry = country.toUpperCase();
+        const countryFull = COUNTRY_NAMES[normCountry] || normCountry;
+        bParams.push(normCountry);
+        const cIdx = bParams.length;
+        bParams.push(`%${countryFull}%`);
+        const cNameIdx = bParams.length;
+        const countryAltLike = normCountry === "US" ? "%USA%" : normCountry === "GB" ? "%UK%" : `%${countryFull}%`;
+        bParams.push(countryAltLike);
+        const cAltIdx = bParams.length;
+        bConditions.push(`(
+          bp.country_code = $${cIdx}
+          OR ($${cIdx} = 'IN' AND bp.country_code IS NULL AND (bp.branches IS NULL OR jsonb_typeof(bp.branches) <> 'array' OR jsonb_array_length(bp.branches) = 0))
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+            WHERE UPPER(COALESCE(br->>'country_code', '')) = $${cIdx}
+               OR COALESCE(br->>'address', '') ILIKE $${cNameIdx}
+               OR COALESCE(br->>'state', '') ILIKE $${cNameIdx}
+               OR COALESCE(br->>'address', '') ILIKE $${cAltIdx}
+          )
+          OR EXISTS (
+            SELECT 1 FROM platform_branches pb
+            WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+              AND COALESCE(pb.status, 'active') = 'active'
+              AND (
+                UPPER(COALESCE(pb.country_code, '')) = $${cIdx}
+                OR COALESCE(pb.address, '') ILIKE $${cNameIdx}
+                OR COALESCE(pb.state, '') ILIKE $${cNameIdx}
+                OR COALESCE(pb.address, '') ILIKE $${cAltIdx}
+              )
+          )
+        )`);
       }
       if (uniqueCityTokens.length > 0) {
         bParams.push(uniqueCityTokens);
-        bConditions.push(`(bp.city ILIKE ANY($${bParams.length}::text[]) OR bp.locality ILIKE ANY($${bParams.length}::text[]) OR bp.address ILIKE ANY($${bParams.length}::text[]) OR bp.state ILIKE ANY($${bParams.length}::text[]))`);
+        const tIdx = bParams.length;
+        bConditions.push(`(
+          bp.city ILIKE ANY($${tIdx}::text[])
+          OR bp.locality ILIKE ANY($${tIdx}::text[])
+          OR bp.address ILIKE ANY($${tIdx}::text[])
+          OR bp.state ILIKE ANY($${tIdx}::text[])
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+            WHERE COALESCE(br->>'city', '') ILIKE ANY($${tIdx}::text[])
+               OR COALESCE(br->>'locality', '') ILIKE ANY($${tIdx}::text[])
+               OR COALESCE(br->>'address', '') ILIKE ANY($${tIdx}::text[])
+               OR COALESCE(br->>'state', '') ILIKE ANY($${tIdx}::text[])
+               OR COALESCE(br->>'district', '') ILIKE ANY($${tIdx}::text[])
+          )
+          OR EXISTS (
+            SELECT 1 FROM platform_branches pb
+            WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+              AND COALESCE(pb.status, 'active') = 'active'
+              AND (
+                COALESCE(pb.city, '') ILIKE ANY($${tIdx}::text[])
+                OR COALESCE(pb.locality, '') ILIKE ANY($${tIdx}::text[])
+                OR COALESCE(pb.address, '') ILIKE ANY($${tIdx}::text[])
+                OR COALESCE(pb.state, '') ILIKE ANY($${tIdx}::text[])
+              )
+          )
+        )`);
       }
       if (state) {
         bParams.push(`%${state}%`);
-        bConditions.push(`bp.state ILIKE $${bParams.length}`);
+        const sIdx = bParams.length;
+        bConditions.push(`(
+          bp.state ILIKE $${sIdx}
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+            WHERE COALESCE(br->>'state', '') ILIKE $${sIdx}
+          )
+          OR EXISTS (
+            SELECT 1 FROM platform_branches pb
+            WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+              AND COALESCE(pb.status, 'active') = 'active'
+              AND COALESCE(pb.state, '') ILIKE $${sIdx}
+          )
+        )`);
       }
       if (locality) {
         bParams.push(`%${locality}%`);
-        bConditions.push(`bp.locality ILIKE $${bParams.length}`);
+        const lIdx = bParams.length;
+        bConditions.push(`(
+          bp.locality ILIKE $${lIdx}
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+            WHERE COALESCE(br->>'locality', '') ILIKE $${lIdx} OR COALESCE(br->>'address', '') ILIKE $${lIdx}
+          )
+          OR EXISTS (
+            SELECT 1 FROM platform_branches pb
+            WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+              AND COALESCE(pb.status, 'active') = 'active'
+              AND (COALESCE(pb.locality, '') ILIKE $${lIdx} OR COALESCE(pb.address, '') ILIKE $${lIdx})
+          )
+        )`);
       }
       if (postalCode) {
         bParams.push(`%${postalCode}%`);
-        bConditions.push(`bp.postal_code ILIKE $${bParams.length}`);
+        const pcIdx = bParams.length;
+        bConditions.push(`(
+          bp.postal_code ILIKE $${pcIdx}
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+            WHERE COALESCE(br->>'postal_code', '') ILIKE $${pcIdx} OR COALESCE(br->>'pincode', '') ILIKE $${pcIdx}
+          )
+          OR EXISTS (
+            SELECT 1 FROM platform_branches pb
+            WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+              AND COALESCE(pb.status, 'active') = 'active'
+              AND COALESCE(pb.pincode, '') ILIKE $${pcIdx}
+          )
+        )`);
       }
       if (categoryIds.length > 0) {
         bParams.push(categoryIds);
@@ -333,6 +466,28 @@ export async function GET(req: NextRequest) {
           bp.subcategory_ids,
           bp.latitude,
           bp.longitude,
+          bp.branches,
+          COALESCE((
+            SELECT jsonb_agg(jsonb_build_object(
+              'id', pb.id,
+              'name', pb.branch_name,
+              'city', pb.city,
+              'state', pb.state,
+              'locality', pb.locality,
+              'postal_code', pb.pincode,
+              'country_code', pb.country_code,
+              'address', pb.address,
+              'latitude', pb.latitude,
+              'longitude', pb.longitude,
+              'map_url', pb.map_url,
+              'phone', pb.phone,
+              'email', pb.email,
+              'is_main', pb.is_headquarters
+            ))
+            FROM platform_branches pb
+            WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+              AND COALESCE(pb.status, 'active') = 'active'
+          ), '[]'::jsonb) AS platform_branches_list,
           bp.is_verified,
           bp.is_featured,
           c.name AS category_name,
@@ -351,7 +506,29 @@ export async function GET(req: NextRequest) {
       `;
 
       const bRes = await db.query(bQuery, [...bParams, limit, offset]);
-      businesses = bRes.rows.map((r) => ({ ...r, resultType: "business" }));
+      businesses = bRes.rows.map((r) => {
+        const allBranches = normalizeBusinessBranches(r, r.platform_branches_list);
+        const matchedBranch = pickBranchForContext(allBranches, {
+          countryCode: country && country.toUpperCase() !== "ALL" ? country.toUpperCase() : null,
+          city: city || null,
+          state: state || null,
+          location: locality || null,
+        });
+        return {
+          ...r,
+          city: matchedBranch?.city || r.city,
+          state: matchedBranch?.state || r.state,
+          locality: matchedBranch?.locality || r.locality,
+          address: matchedBranch?.address || r.address,
+          postal_code: matchedBranch?.postal_code || r.postal_code,
+          country_code: matchedBranch?.country_code || r.country_code,
+          latitude: matchedBranch?.latitude || r.latitude,
+          longitude: matchedBranch?.longitude || r.longitude,
+          matched_branch_name: matchedBranch?.name || null,
+          branches_count: allBranches.length,
+          resultType: "business",
+        };
+      });
     }
 
     // 2. Search Professionals
@@ -990,7 +1167,11 @@ export async function GET(req: NextRequest) {
               COALESCE(u.name, b.name, ip.name, 'Institution') AS university_name,
               'institution' AS authority_type,
               COALESCE(pt.name, 'Academic & Competitive Program') AS category_name,
-              COALESCE(iprog.seats_available, 60) AS seats_available
+              COALESCE(iprog.seats_available, 60) AS seats_available,
+              iprog.institution_id,
+              ip.phone,
+              ip.email,
+              ip.whatsapp
             FROM institution_programs iprog
             LEFT JOIN program_types pt ON pt.id = iprog.program_type_id
             LEFT JOIN universities u ON u.id = iprog.university_id
@@ -1040,7 +1221,13 @@ export async function GET(req: NextRequest) {
               COALESCE(bp.name, ip.name, 'Institution') AS university_name,
               'institution' AS authority_type,
               COALESCE(bc.stream, 'Academic & Competitive Program') AS category_name,
-              COALESCE(bc.seats_available, 60) AS seats_available
+              COALESCE(bc.seats_available, 60) AS seats_available,
+              bc.institution_id,
+              bp.id AS business_id,
+              bp.slug AS business_slug,
+              COALESCE(bp.phone, ip.phone) AS phone,
+              bp.whatsapp,
+              COALESCE(bp.email, ip.email) AS email
             FROM business_courses bc
             LEFT JOIN institution_profiles ip ON ip.id = bc.institution_id
             LEFT JOIN business_profiles bp ON bp.institution_profile_id = bc.institution_id
@@ -1321,9 +1508,9 @@ export async function GET(req: NextRequest) {
         if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
           const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
-          const isMainRealEstate = catSearch.includes("real-estate-and-construction") || catSearch.includes("real estate & construction") || catSearch.includes("real-estate") || catSearch.includes("real estate");
+          const isRes = words.includes("residential") || words.includes("apartment") || words.includes("apartments") || words.includes("flat") || words.includes("flats") || words.includes("villa") || words.includes("villas");
+          const isMainRealEstate = !isRes && (catSearch.includes("real-estate-and-construction") || catSearch.includes("real estate & construction") || catSearch.includes("real-estate") || catSearch.includes("real estate"));
           const isComm = !isMainRealEstate && (words.includes("commercial") || words.includes("showroom") || words.includes("office"));
-          const isRes = !isMainRealEstate && (words.includes("residential") || words.includes("apartment") || words.includes("apartments") || words.includes("flat") || words.includes("flats") || words.includes("villa") || words.includes("villas"));
           const isPlot = !isMainRealEstate && (words.includes("plot") || words.includes("plots") || words.includes("land") || words.includes("lands"));
           const isInd = !isMainRealEstate && (words.includes("industrial") || words.includes("warehouse") || words.includes("warehousing"));
 
@@ -1439,11 +1626,11 @@ export async function GET(req: NextRequest) {
         if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
           const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
-          const isMainAuto = catSearch.includes("automotive-and-transport") || catSearch.includes("automotive & transport") || catSearch.includes("automotive") || catSearch.includes("transport");
-          const isPass = !isMainAuto && (words.includes("passenger") || words.includes("car") || words.includes("cars") || words.includes("suv") || words.includes("sedan"));
-          const isComm = !isMainAuto && (words.includes("commercial") || words.includes("truck") || words.includes("trucks") || words.includes("bus") || words.includes("buses") || words.includes("van") || words.includes("pickup"));
-          const isBike = !isMainAuto && (words.includes("bike") || words.includes("bikes") || words.includes("motorcycle") || words.includes("motorcycles") || words.includes("scooter") || words.includes("scooters") || words.includes("two-wheeler"));
-          const isLux = !isMainAuto && (words.includes("luxury") || words.includes("exotic"));
+          const isPass = words.includes("passenger") || words.includes("car") || words.includes("cars") || words.includes("suv") || words.includes("sedan");
+          const isComm = words.includes("commercial") || words.includes("truck") || words.includes("trucks") || words.includes("bus") || words.includes("buses") || words.includes("van") || words.includes("pickup");
+          const isBike = words.includes("bike") || words.includes("bikes") || words.includes("motorcycle") || words.includes("motorcycles") || words.includes("scooter") || words.includes("scooters") || words.includes("two-wheeler");
+          const isLux = words.includes("luxury") || words.includes("exotic");
+          const isMainAuto = !isPass && !isComm && !isBike && !isLux && (catSearch.includes("automotive-and-transport") || catSearch.includes("automotive & transport") || catSearch.includes("automotive") || catSearch.includes("transport"));
 
           if (isPass) {
             vConditions.push(`(br.category_id IN (2, 4) OR br.title ILIKE '%scorpio%' OR br.title ILIKE '%thar%' OR br.title ILIKE '%xuv%' OR br.title ILIKE '%fortuner%' OR br.title ILIKE '%creta%' OR br.title ILIKE '%seltos%' OR br.title ILIKE '%city%' OR br.title ILIKE '%safari%' OR br.title ILIKE '%nexon%' OR br.title ILIKE '%vitara%')`);
@@ -1557,11 +1744,11 @@ export async function GET(req: NextRequest) {
         if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
           const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
-          const isMainHosp = catSearch.includes("hospitality-and-events") || catSearch.includes("hospitality & events") || catSearch.includes("hospitality") || catSearch.includes("events");
-          const isCorp = !isMainHosp && (words.includes("corporate") || words.includes("business") || words.includes("industry"));
-          const isWed = !isMainHosp && (words.includes("wedding") || words.includes("social") || words.includes("gala") || words.includes("celebration"));
-          const isEnt = !isMainHosp && (words.includes("entertainment") || words.includes("cultural") || words.includes("music") || words.includes("concert") || words.includes("show"));
-          const isSports = !isMainHosp && (words.includes("sports") || words.includes("fitness") || words.includes("tournament") || words.includes("marathon"));
+          const isCorp = words.includes("corporate") || words.includes("business") || words.includes("industry");
+          const isWed = words.includes("wedding") || words.includes("weddings") || words.includes("social") || words.includes("gala") || words.includes("galas") || words.includes("celebration");
+          const isEnt = words.includes("entertainment") || words.includes("cultural") || words.includes("music") || words.includes("concert") || words.includes("show") || words.includes("shows");
+          const isSports = words.includes("sports") || words.includes("fitness") || words.includes("tournament") || words.includes("tournaments") || words.includes("marathon");
+          const isMainHosp = !isCorp && !isWed && !isEnt && !isSports && (catSearch.includes("hospitality-and-events") || catSearch.includes("hospitality & events") || catSearch.includes("hospitality") || catSearch.includes("events"));
 
           if (isCorp) {
             eConditions.push(`(br.category_id = 350 OR br.title ILIKE '%tech%' OR br.title ILIKE '%summit%' OR br.title ILIKE '%conclave%' OR br.title ILIKE '%expo%' OR br.title ILIKE '%agritech%' OR br.title ILIKE '%handloom%')`);
@@ -1647,7 +1834,7 @@ export async function GET(req: NextRequest) {
     if (type === "all" || type === "dish" || type === "dishes") {
       try {
         const dConditions: string[] = [
-          "br.vertical_code = 'restaurants'",
+          "br.vertical_code IN ('restaurants', 'dishes', 'dish')",
           "(br.is_deleted IS NULL OR br.is_deleted = FALSE)",
           "(br.is_active = TRUE OR br.is_active IS NULL)"
         ];
@@ -1672,28 +1859,47 @@ export async function GET(req: NextRequest) {
           dConditions.push(`(bp.country_code = $${dParams.length} OR ($${dParams.length} = 'IN' AND bp.country_code IS NULL))`);
         }
 
-        if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
+        const dishCatSlugLower = (subcategoryParam || categoryParam || "").toLowerCase().trim();
+        const isAllDishesSelection =
+          !subcategoryParam &&
+          (
+            !categoryParam ||
+            dishCatSlugLower === "all-dishes" ||
+            dishCatSlugLower === "dishes" ||
+            dishCatSlugLower === "dish" ||
+            dishCatSlugLower === "food-dining-and-cafes" ||
+            (Boolean(businessCategoryId) && categoryId === businessCategoryId)
+          );
+
+        if (!isAllDishesSelection && (categoryParam || resolvedCategoryName || categoryIds.length > 0)) {
           const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
-          const isBakery = words.includes("bakery") || words.includes("dessert") || words.includes("desserts") || words.includes("confectionery") || words.includes("cake") || words.includes("pastry");
-          const isBev = words.includes("beverage") || words.includes("beverages") || words.includes("brew") || words.includes("brews") || words.includes("mocktail") || words.includes("mocktails") || words.includes("drink");
-          const isMain = words.includes("main") || words.includes("course") || words.includes("curry") || words.includes("curries") || words.includes("bread") || words.includes("breads") || words.includes("dal") || words.includes("paneer");
-          const isStarter = words.includes("starter") || words.includes("starters") || words.includes("appetizer") || words.includes("appetizers") || words.includes("tikka") || words.includes("snack");
+          const isMainFood =
+            catSearch.includes("food-dining-and-cafes") ||
+            catSearch.includes("food, dining") ||
+            catSearch.includes("food & dining");
 
-          if (isBakery) {
-            dConditions.push(`(br.title ILIKE '%bakery%' OR br.title ILIKE '%dessert%' OR br.title ILIKE '%cake%' OR br.title ILIKE '%sweet%' OR br.title ILIKE '%kulfi%' OR br.title ILIKE '%falooda%')`);
-          } else if (isBev) {
-            dConditions.push(`(br.title ILIKE '%beverage%' OR br.title ILIKE '%brew%' OR br.title ILIKE '%mocktail%' OR br.title ILIKE '%drink%' OR br.title ILIKE '%coffee%' OR br.title ILIKE '%tea%' OR br.title ILIKE '%shake%')`);
-          } else if (isMain) {
-            dConditions.push(`(br.title ILIKE '%curry%' OR br.title ILIKE '%bread%' OR br.title ILIKE '%dal%' OR br.title ILIKE '%roti%' OR br.title ILIKE '%naan%' OR br.title ILIKE '%makhani%' OR br.title ILIKE '%rice%')`);
-          } else if (isStarter) {
-            dConditions.push(`(br.title ILIKE '%starter%' OR br.title ILIKE '%tikka%' OR br.title ILIKE '%kebab%' OR br.title ILIKE '%angara%' OR br.title ILIKE '%snack%')`);
-          } else if (categoryIds.length > 0) {
-            dParams.push(categoryIds);
-            dConditions.push(`(
-              br.category_id = ANY($${dParams.length}::int[]) 
-              OR br.subcategory_id = ANY($${dParams.length}::int[])
-            )`);
+          if (!isMainFood) {
+            const isBakery = words.includes("bakery") || words.includes("dessert") || words.includes("desserts") || words.includes("confectionery") || words.includes("cake") || words.includes("cakes") || words.includes("pastry") || words.includes("pastries") || words.includes("sweet") || words.includes("sweets") || words.includes("halwa") || words.includes("waffle") || words.includes("waffles") || words.includes("gelato") || words.includes("sundae") || words.includes("sundaes");
+            const isBev = words.includes("beverage") || words.includes("beverages") || words.includes("brew") || words.includes("brews") || words.includes("mocktail") || words.includes("mocktails") || words.includes("drink") || words.includes("espresso") || words.includes("shake") || words.includes("shakes") || words.includes("smoothie") || words.includes("smoothies");
+            const isMain = words.includes("main") || words.includes("course") || words.includes("curry") || words.includes("curries") || words.includes("bread") || words.includes("breads") || words.includes("dal") || words.includes("paneer") || words.includes("gravy") || words.includes("gravies") || words.includes("biryani") || words.includes("biryanis") || words.includes("pulao") || words.includes("naan") || words.includes("naans") || words.includes("kulcha") || words.includes("kulchas") || words.includes("pasta") || words.includes("pastas") || words.includes("pizza") || words.includes("pizzas");
+            const isStarter = words.includes("starter") || words.includes("starters") || words.includes("appetizer") || words.includes("appetizers") || words.includes("tikka") || words.includes("snack") || words.includes("tandoori") || words.includes("grill") || words.includes("grills") || words.includes("soup") || words.includes("soups") || words.includes("momo") || words.includes("momos") || words.includes("dim");
+
+            if (isBakery) {
+              dConditions.push(`(br.title ILIKE '%bakery%' OR br.title ILIKE '%dessert%' OR br.title ILIKE '%cake%' OR br.title ILIKE '%sweet%' OR br.title ILIKE '%kulfi%' OR br.title ILIKE '%falooda%' OR br.title ILIKE '%halwa%' OR br.title ILIKE '%waffle%' OR br.title ILIKE '%gelato%' OR COALESCE(mc.name, '') ILIKE '%dessert%' OR COALESCE(c.name, '') ILIKE '%bakery%')`);
+            } else if (isBev) {
+              dConditions.push(`(br.title ILIKE '%beverage%' OR br.title ILIKE '%brew%' OR br.title ILIKE '%mocktail%' OR br.title ILIKE '%drink%' OR br.title ILIKE '%coffee%' OR br.title ILIKE '%tea%' OR br.title ILIKE '%shake%' OR br.title ILIKE '%smoothie%' OR br.title ILIKE '%espresso%' OR COALESCE(mc.name, '') ILIKE '%beverage%' OR COALESCE(mc.name, '') ILIKE '%shake%' OR COALESCE(c.name, '') ILIKE '%beverage%')`);
+            } else if (isMain) {
+              dConditions.push(`(br.title ILIKE '%curry%' OR br.title ILIKE '%bread%' OR br.title ILIKE '%dal%' OR br.title ILIKE '%roti%' OR br.title ILIKE '%naan%' OR br.title ILIKE '%makhani%' OR br.title ILIKE '%rice%' OR br.title ILIKE '%biryani%' OR br.title ILIKE '%pulao%' OR br.title ILIKE '%paneer%' OR br.title ILIKE '%pasta%' OR br.title ILIKE '%pizza%' OR COALESCE(mc.name, '') ILIKE '%main course%' OR COALESCE(c.name, '') ILIKE '%main course%')`);
+            } else if (isStarter) {
+              dConditions.push(`(br.title ILIKE '%starter%' OR br.title ILIKE '%tikka%' OR br.title ILIKE '%kebab%' OR br.title ILIKE '%angara%' OR br.title ILIKE '%snack%' OR br.title ILIKE '%soup%' OR br.title ILIKE '%momo%' OR br.title ILIKE '%dim sum%' OR COALESCE(mc.name, '') ILIKE '%starter%' OR COALESCE(c.name, '') ILIKE '%starter%')`);
+            } else if (categoryIds.length > 0) {
+              dParams.push(categoryIds);
+              dConditions.push(`(
+                br.category_id = ANY($${dParams.length}::int[]) 
+                OR br.subcategory_id = ANY($${dParams.length}::int[])
+              )`);
+            }
           }
         }
 
@@ -1728,13 +1934,14 @@ export async function GET(req: NextRequest) {
             COALESCE(bp.phone, '+91 94152 20303') AS phone,
             bp.whatsapp,
             bp.email,
-            c.name AS category_name,
+            COALESCE(c.name, mc.name) AS category_name,
             subc.name AS subcategory_name,
             d.spice_level,
             d.prep_time_minutes,
             d.is_available
           FROM business_records br
           LEFT JOIN dishes d ON d.record_id = br.id
+          LEFT JOIN menu_categories mc ON mc.id = d.menu_category_id
           LEFT JOIN business_profiles bp ON bp.id = br.business_id
           LEFT JOIN master_records c ON c.id = br.category_id
           LEFT JOIN master_records subc ON subc.id = br.subcategory_id

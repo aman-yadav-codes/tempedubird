@@ -662,6 +662,209 @@ export const KNOWN_CATEGORY_SLUG_LABELS: Record<string, string> = {
   "salons-and-personal-care": "Salons & Personal Care",
 };
 
+const VERTICAL_EXACT_SLUGS: Record<string, string> = {
+  // Property
+  property: "property",
+  properties: "property",
+  "all-properties": "property",
+  "commercial-properties": "property",
+  "residential-real-estate": "property",
+  "industrial-warehousing-estates": "property",
+  "plots-development-lands": "property",
+  "multi-storey-apartments-flats": "property",
+  "luxury-penthouses-sky-villas": "property",
+  "gated-community-independent-villas": "property",
+  "studio-apartments-builder-floors": "property",
+  "grade-a-corporate-office-spaces": "property",
+  "high-street-retail-showrooms-shops": "property",
+  "co-working-shared-office-desks": "property",
+  "mall-retail-outlets-food-court-units": "property",
+  "residential-freehold-plots": "property",
+  "commercial-highway-frontage-plots": "property",
+  "agricultural-farmhouse-land": "property",
+  "logistics-warehouses-cold-storages": "property",
+  "factory-sheds-industrial-plots": "property",
+  // Vehicle
+  vehicle: "vehicle",
+  vehicles: "vehicle",
+  "all-vehicles": "vehicle",
+  "commercial-transport-vehicles": "vehicle",
+  "commercial-and-transport-vehicles": "vehicle",
+  "luxury-exotic-automobiles": "vehicle",
+  "luxury-and-exotic-automobiles": "vehicle",
+  "passenger-cars-suvs": "vehicle",
+  "passenger-cars-and-suvs": "vehicle",
+  "two-wheelers-motorcycles": "vehicle",
+  "two-wheelers-and-motorcycles": "vehicle",
+  "commuter-and-economy-bikes": "vehicle",
+  "commuter-economy-bikes": "vehicle",
+  "compact-sedans-premium-saloons": "vehicle",
+  "sports-utility-vehicles-suv": "vehicle",
+  "hatchbacks-city-commuters": "vehicle",
+  "electric-hybrid-passenger-vehicles-ev": "vehicle",
+  "light-commercial-trucks-pickups": "vehicle",
+  "heavy-haulage-cargo-lorries": "vehicle",
+  "mini-passenger-vans-ambulances": "vehicle",
+  "intercity-travel-buses-coaches": "vehicle",
+  "high-performance-sports-bikes": "vehicle",
+  "cruisers-adventure-tourers": "vehicle",
+  "electric-scooters-smart-mopeds": "vehicle",
+  "supercars-grand-tourers": "vehicle",
+  "vintage-classic-collectibles": "vehicle",
+  // Events
+  event: "event",
+  "all-events": "event",
+  "corporate-industry-events": "event",
+  "corporate-and-industry-events": "event",
+  "live-entertainment-cultural-shows": "event",
+  "live-entertainment-and-cultural-shows": "event",
+  "sports-fitness-tournaments": "event",
+  "sports-and-fitness-tournaments": "event",
+  "weddings-social-galas": "event",
+  "weddings-and-social-galas": "event",
+  "annual-business-summits-conferences": "event",
+  "technical-workshops-hackathons": "event",
+  "product-launches-trade-expos": "event",
+  "executive-networking-dinners": "event",
+  "destination-royal-weddings": "event",
+  "engagement-sangeet-ceremonies": "event",
+  "anniversary-birthday-celebrations": "event",
+  "music-concerts-live-band-gigs": "event",
+  "stand-up-comedy-theatrical-plays": "event",
+  "art-exhibitions-literature-fests": "event",
+  "corporate-cricket-tournaments": "event",
+  "city-marathons-cyclothons": "event",
+  // Financial
+  financial: "financial",
+  "all-financial-services": "financial",
+  "auditing-chartered-accountancy": "financial",
+  "auditing-and-chartered-accountancy": "financial",
+  "commercial-business-loans": "financial",
+  "commercial-and-business-loans": "financial",
+  "insurance-risk-management": "financial",
+  "taxation-corporate-compliance": "financial",
+  "taxation-and-corporate-compliance": "financial",
+  "wealth-management-investment-advisory": "financial",
+  "wealth-management-and-investment-advisory": "financial",
+  // Dishes
+  dish: "dish",
+  dishes: "dish",
+  "all-dishes": "dish",
+  "bakery-desserts-and-confectionery": "dish",
+  "bakery-desserts-confectionery": "dish",
+  "beverages-brews-and-mocktails": "dish",
+  "beverages-brews-mocktails": "dish",
+  "main-course-curries-and-breads": "dish",
+  "main-course-curries-breads": "dish",
+  "starters-and-appetizers": "dish",
+  "starters-appetizers": "dish",
+  // Rooms
+  room: "room",
+  rooms: "room",
+  "all-rooms": "room",
+  "budget-and-dormitory-stays": "room",
+  "budget-dormitory-stays": "room",
+  "hotel-guest-rooms": "room",
+  "luxury-suites-and-penthouses": "room",
+  "luxury-suites-penthouses": "room",
+  "resort-cottages-and-heritage-chalets": "room",
+  "resort-cottages-heritage-chalets": "room",
+  "backpacker-mixed-bunk-dorms": "room",
+  // Places to Visit
+  places: "places",
+  place: "places",
+  "all-places-to-visit": "places",
+  "parks-and-gardens": "places",
+  "museums-and-galleries": "places",
+  "beaches-and-waterfalls": "places",
+};
+
+const VERTICAL_SLUG_PREFIXES: Array<[string, string]> = [
+  ["property-residential-real-estate", "property"],
+  ["property-commercial-properties", "property"],
+  ["property-plots-development-lands", "property"],
+  ["property-industrial-warehousing-estates", "property"],
+  ["all-properties", "property"],
+  ["vehicle-", "vehicle"],
+  ["all-vehicles", "vehicle"],
+  ["event-corporate-industry-events", "event"],
+  ["event-weddings-social-galas", "event"],
+  ["event-live-entertainment-cultural-shows", "event"],
+  ["event-sports-fitness-tournaments", "event"],
+  ["all-events", "event"],
+  ["finance-commercial-business-loans", "financial"],
+  ["finance-taxation-corporate-compliance", "financial"],
+  ["finance-wealth-management-investment-advisory", "financial"],
+  ["finance-insurance-risk-management", "financial"],
+  ["finance-auditing-chartered-accountancy", "financial"],
+  ["all-financial-services", "financial"],
+  ["dish-", "dish"],
+  ["all-dishes", "dish"],
+  ["room-", "room"],
+  ["all-rooms", "room"],
+  ["places-", "places"],
+  ["all-places-to-visit", "places"],
+  ["tourist-attractions", "places"],
+  ["historical-places", "places"],
+  ["religious-places", "places"],
+  ["parks", "places"],
+  ["museums", "places"],
+  ["beaches", "places"],
+  ["waterfalls", "places"],
+  ["adventure-destinations", "places"],
+  ["wildlife-sanctuaries", "places"],
+  ["heritage-sites", "places"],
+];
+
+const EXCLUDED_COLLISION_SLUGS = new Set([
+  "vehicle-maintenance-and-mobility-services",
+  "places-to-visit",
+]);
+
+/**
+ * Infers the canonical Listing Type ("property", "vehicle", "event", "financial", "dish", "room", "places")
+ * from a category slug (with or without "-in-<city>" suffix), or returns null if not a dedicated vertical slug.
+ */
+export function inferListingTypeFromCategorySlug(slug?: string | null): string | null {
+  if (!slug) return null;
+  const trimmed = slug.trim().toLowerCase();
+  if (!trimmed) return null;
+  const inIndex = trimmed.lastIndexOf("-in-");
+  const base = inIndex !== -1 ? trimmed.substring(0, inIndex) : trimmed;
+
+  if (EXCLUDED_COLLISION_SLUGS.has(base) || base.startsWith("finance-accounting")) {
+    return null;
+  }
+
+  if (VERTICAL_EXACT_SLUGS[base]) {
+    return VERTICAL_EXACT_SLUGS[base];
+  }
+
+  for (const [prefix, vertical] of VERTICAL_SLUG_PREFIXES) {
+    if (base === prefix || base.startsWith(`${prefix}-`) || (prefix.endsWith("-") && base.startsWith(prefix))) {
+      return vertical;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Returns true if the given category slug (with or without "-in-<city>" suffix)
+ * belongs to the Property vertical.
+ */
+export function isPropertyCategorySlug(slug?: string | null): boolean {
+  return inferListingTypeFromCategorySlug(slug) === "property";
+}
+
+/**
+ * Returns true if the given category slug (with or without "-in-<city>" suffix)
+ * belongs to the Vehicle vertical (excluding service categories like vehicle-maintenance-and-mobility-services).
+ */
+export function isVehicleCategorySlug(slug?: string | null): boolean {
+  return inferListingTypeFromCategorySlug(slug) === "vehicle";
+}
+
 /**
  * Format any category slug into a clean, human-readable display title.
  * E.g. "property-commercial-properties" -> "Commercial Properties"

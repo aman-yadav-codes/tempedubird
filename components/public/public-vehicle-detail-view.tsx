@@ -24,19 +24,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildDiscoverySeoUrl, slugify } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   vehicle: any;
@@ -47,14 +40,6 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
   const { user } = useAuthStore();
 
   const [enquiryOpen, setEnquiryOpen] = useState(false);
-  const [form, setForm] = useState({
-    name: user?.full_name || "",
-    email: user?.email || "",
-    phone: user?.phone || "",
-    preferredDate: "",
-    notes: `Hi, I am interested in "${vehicle.title || vehicle.name}". Please arrange a test drive and share pricing details.`,
-  });
-  const [submitting, setSubmitting] = useState(false);
 
   const ownerName =
     owner?.name ||
@@ -75,26 +60,6 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
 
   const price = Number(vehicle.price || 0);
 
-  const handleEnquirySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.name || !form.phone) {
-      toast.error("Please provide your name and phone number.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      toast.success(
-        "Enquiry submitted! The dealership team will contact you to schedule your test drive."
-      );
-      setEnquiryOpen(false);
-    } catch {
-      toast.error("Failed to submit enquiry. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleShare = () => {
     if (typeof window !== "undefined" && navigator.share) {
       navigator
@@ -111,7 +76,7 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-muted/20 pb-16">
+    <div className="flex-1 bg-muted/20">
       {/* Breadcrumb Header */}
       <div className="border-b bg-card">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -149,7 +114,19 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="vehicle"
+          placement="top"
+          pageKind="detail"
+          city={vehicle.city || owner?.city || null}
+          area={vehicle.locality || owner?.locality || null}
+          businessCategoryId={owner?.category_id || vehicle.business_category_id || null}
+          categoryId={vehicle.category_id || null}
+          subcategoryId={vehicle.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Vehicle Content (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -300,12 +277,24 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
                 </div>
               </CardContent>
             </Card>
+            <PortalBannerAd
+              section="vehicle"
+              placement="middle"
+              pageKind="detail"
+              city={vehicle.city || owner?.city || null}
+              area={vehicle.locality || owner?.locality || null}
+              businessCategoryId={owner?.category_id || vehicle.business_category_id || null}
+              categoryId={vehicle.category_id || null}
+              subcategoryId={vehicle.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Right Column (Pricing & Dealership) */}
-          <div className="space-y-6">
-            <Card className="rounded-2xl border shadow-md bg-card sticky top-20 overflow-hidden">
-              <div className="p-6 space-y-6">
+          <div className="space-y-6 sticky-right-sidebar">
+            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card overflow-hidden">
+              <div className="p-5 space-y-5">
                 <div>
                   <span className="text-xs text-muted-foreground font-semibold">
                     Showroom Price
@@ -332,44 +321,28 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
                   </Button>
                 </div>
 
-                {/* Direct Contact Buttons */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                  >
-                    <a
-                      href={`https://wa.me/${ownerWhatsapp}?text=${encodeURIComponent(
-                        `Hi, I am interested in inspecting "${vehicle.title || vehicle.name}" in ${vehicleLocation}.`
-                      )}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                      }}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <MessageCircle className="size-3.5 mr-1 text-emerald-600" />
-                      WhatsApp
-                    </a>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    <a
-                      href={`tel:${ownerPhone}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to call the dealer", e)) return;
-                      }}
-                    >
-                      <Phone className="size-3.5 mr-1 text-slate-600" />
-                      Call Dealer
-                    </a>
-                  </Button>
+                {/* Direct Contact & Add to Cart Buttons */}
+                <div className="pt-2 border-t">
+                  <ListingQuickActions
+                    phone={ownerPhone}
+                    whatsapp={ownerWhatsapp}
+                    email={owner?.email || vehicle.email}
+                    whatsappText={`Hi, I am interested in inspecting "${vehicle.title || vehicle.name}" in ${vehicleLocation}.`}
+                    emailSubject={`Vehicle Enquiry: ${vehicle.title || vehicle.name}`}
+                    onEnquiryEmailFallback={() => setEnquiryOpen(true)}
+                    cartItem={{
+                      id: `veh_${vehicle.id}`,
+                      name: vehicle.title || vehicle.name,
+                      price: price,
+                      brand: ownerName,
+                      unit: "Booking",
+                      business_id: owner?.id || vehicle.business_id || null,
+                      institution_id: owner?.institution_id || vehicle.institution_id || null,
+                      business_name: ownerName,
+                      item_type: "service",
+                      vertical_type: "vehicle",
+                    }}
+                  />
                 </div>
 
                 {/* Dealer Info Box */}
@@ -419,6 +392,18 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
                 </div>
               </div>
             </Card>
+            <PortalBannerAd
+              section="vehicle"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={vehicle.city || owner?.city || null}
+              area={vehicle.locality || owner?.locality || null}
+              businessCategoryId={owner?.category_id || vehicle.business_category_id || null}
+              categoryId={vehicle.category_id || null}
+              subcategoryId={vehicle.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
 
@@ -447,94 +432,24 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
         </div>
       </div>
 
-      {/* Enquiry Dialog */}
-      <Dialog open={enquiryOpen} onOpenChange={setEnquiryOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Book a Test Drive</DialogTitle>
-            <DialogDescription>
-              Submit your contact details for{" "}
-              <span className="font-semibold text-foreground">
-                {vehicle.title || vehicle.name}
-              </span>
-              .
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleEnquirySubmit} className="space-y-4 pt-2">
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Your Full Name *
-              </label>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Anand Sharma"
-                required
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Phone Number *
-              </label>
-              <Input
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                placeholder="+91..."
-                required
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Email Address
-              </label>
-              <Input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="your.email@example.com"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Preferred Test Drive Date
-              </label>
-              <Input
-                type="date"
-                value={form.preferredDate}
-                onChange={(e) =>
-                  setForm({ ...form, preferredDate: e.target.value })
-                }
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Message / Queries
-              </label>
-              <Textarea
-                rows={3}
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              />
-            </div>
-            <DialogFooter className="gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setEnquiryOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={submitting}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-bold"
-              >
-                {submitting ? "Submitting..." : "Schedule Test Drive"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Test Drive Booking Dialog */}
+      <UnifiedActionDialog
+        open={enquiryOpen}
+        onOpenChange={setEnquiryOpen}
+        item={{
+          id: vehicle.id,
+          name: vehicle.title || vehicle.name || "Vehicle",
+          verticalType: "vehicle",
+          price: price,
+          providerName: ownerName,
+          providerAddress: vehicleLocation,
+          providerPhone: ownerPhone,
+          businessId: owner?.id || vehicle.business_id || null,
+          institutionId: owner?.institution_id || vehicle.institution_id || null,
+          sellerUserId: owner?.user_id || vehicle.user_id || null,
+          defaultNotes: `Hi, I am interested in "${vehicle.title || vehicle.name}". Please arrange a test drive and share pricing details.`,
+        }}
+      />
     </div>
   );
 }

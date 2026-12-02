@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
+import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 
 export const COMMON_UOM_OPTIONS = [
   "Piece",
@@ -88,6 +89,8 @@ export interface ProductFormData {
   category_name?: string;
   business_profile_id?: number | string | null;
   professional_profile_id?: number | string | null;
+  branch_id?: string | number | null;
+  branch_name?: string | null;
   image_url?: string;
   gallery?: string[];
   attributes?: Record<string, string>;
@@ -192,6 +195,8 @@ export function ProductFormDialog({
   const [subcategoryId, setSubcategoryId] = useState<string>("");
   const [businessProfileId, setBusinessProfileId] = useState<string>("none");
   const [professionalProfileId, setProfessionalProfileId] = useState<string>("none");
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [branchName, setBranchName] = useState<string | null>(null);
   const [synonymsText, setSynonymsText] = useState("");
   const [defaultImageUrl, setDefaultImageUrl] = useState("");
   const [additionalImagesText, setAdditionalImagesText] = useState("");
@@ -312,6 +317,8 @@ export function ProductFormDialog({
       setSubcategoryId(product.subcategory_id ? String(product.subcategory_id) : "");
       setBusinessProfileId(product.business_profile_id ? String(product.business_profile_id) : "none");
       setProfessionalProfileId(product.professional_profile_id ? String(product.professional_profile_id) : "none");
+      setBranchId(product.branch_id ? String(product.branch_id) : null);
+      setBranchName(product.branch_name || null);
       setSynonymsText(Array.isArray(product.synonyms) ? product.synonyms.join(", ") : "");
       setDefaultImageUrl(product.image_url || "");
       setAdditionalImagesText(Array.isArray(product.gallery) ? product.gallery.join("\n") : "");
@@ -341,6 +348,8 @@ export function ProductFormDialog({
       setSubcategoryId("");
       setBusinessProfileId("none");
       setProfessionalProfileId("none");
+      setBranchId(null);
+      setBranchName(null);
       setSynonymsText("");
       setDefaultImageUrl("");
       setAdditionalImagesText("");
@@ -490,6 +499,8 @@ export function ProductFormDialog({
         subcategory_id: subcategoryId ? Number(subcategoryId) : null,
         business_profile_id: businessProfileId && businessProfileId !== "none" ? Number(businessProfileId) : null,
         professional_profile_id: professionalProfileId && professionalProfileId !== "none" ? Number(professionalProfileId) : null,
+        branch_id: branchId || null,
+        branch_name: branchName || null,
         image_url: defaultImageUrl.trim() || null,
         default_image_url: defaultImageUrl.trim() || null,
         gallery: galleryList,
@@ -762,6 +773,51 @@ export function ProductFormDialog({
                   className="text-xs"
                 />
               </div>
+
+              {(availableBusinesses.length > 0 || businessProfileId !== "none") && (
+                <div className="p-3 bg-muted/40 border border-muted/70 rounded-lg space-y-2.5">
+                  <div className="flex items-center gap-1.5 font-bold text-xs text-foreground">
+                    <Briefcase className="size-3.5 text-sky-600" />
+                    <span>Store &amp; Branch Assignment</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {availableBusinesses.length > 0 && (
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">Assigned Business / Store</Label>
+                        <Select
+                          value={businessProfileId}
+                          onValueChange={(val) => {
+                            setBusinessProfileId(val);
+                            setBranchId(null);
+                            setBranchName(null);
+                          }}
+                        >
+                          <SelectTrigger className="h-9 text-xs bg-background">
+                            <SelectValue placeholder="Unassigned / Current Store" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">Current Store / Unassigned</SelectItem>
+                            {availableBusinesses.map((b) => (
+                              <SelectItem key={b.id} value={String(b.id)}>
+                                {b.name} {b.city ? `(${b.city})` : ""}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+                    <BusinessBranchSelect
+                      businessId={businessProfileId !== "none" ? businessProfileId : undefined}
+                      value={branchId}
+                      onChange={(bId, bName) => {
+                        setBranchId(bId);
+                        setBranchName(bName);
+                      }}
+                      label="Product Branch Location"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between p-3 border rounded-lg bg-muted/20">
                 <div className="space-y-0.5">

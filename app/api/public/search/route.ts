@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { parseSearchIntent } from "@/lib/utils/search-intent";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 
 export async function GET(req: NextRequest) {
   try {
@@ -9,6 +10,7 @@ export async function GET(req: NextRequest) {
     const rawQuery = (searchParams.get("q") || searchParams.get("query") || searchParams.get("search") || "").trim();
     const rawLocation = (searchParams.get("location") || searchParams.get("city") || "").trim();
     const filterLocation = rawLocation && rawLocation.toLowerCase() !== "all locations" && rawLocation.toLowerCase() !== "all" ? rawLocation : "";
+    const filterCountry = (searchParams.get("country") || "").trim().toUpperCase();
 
     if (!rawQuery) {
       return NextResponse.json({
@@ -54,7 +56,45 @@ export async function GET(req: NextRequest) {
         let locFilter = "";
         if (filterLocation) {
           params.push(`%${filterLocation}%`);
-          locFilter = `AND (bp.city ILIKE $${params.length} OR bp.state ILIKE $${params.length} OR bp.locality ILIKE $${params.length})`;
+          const locIdx = params.length;
+          locFilter += `AND (
+            bp.city ILIKE $${locIdx}
+            OR bp.state ILIKE $${locIdx}
+            OR bp.locality ILIKE $${locIdx}
+            OR bp.address ILIKE $${locIdx}
+            OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+              WHERE COALESCE(br->>'city', '') ILIKE $${locIdx}
+                 OR COALESCE(br->>'state', '') ILIKE $${locIdx}
+                 OR COALESCE(br->>'locality', '') ILIKE $${locIdx}
+                 OR COALESCE(br->>'address', '') ILIKE $${locIdx}
+                 OR COALESCE(br->>'country_code', '') ILIKE $${locIdx}
+            )
+            OR EXISTS (
+              SELECT 1 FROM platform_branches pb
+              WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+                AND COALESCE(pb.status, 'active') = 'active'
+                AND (COALESCE(pb.city, '') ILIKE $${locIdx} OR COALESCE(pb.state, '') ILIKE $${locIdx} OR COALESCE(pb.address, '') ILIKE $${locIdx})
+            )
+          )`;
+        }
+        if (filterCountry && filterCountry !== "ALL") {
+          params.push(filterCountry);
+          const cIdx = params.length;
+          locFilter += ` AND (
+            bp.country_code = $${cIdx}
+            OR ($${cIdx} = 'IN' AND bp.country_code IS NULL)
+            OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+              WHERE UPPER(COALESCE(br->>'country_code', '')) = $${cIdx}
+            )
+            OR EXISTS (
+              SELECT 1 FROM platform_branches pb
+              WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+                AND COALESCE(pb.status, 'active') = 'active'
+                AND UPPER(COALESCE(pb.country_code, '')) = $${cIdx}
+            )
+          )`;
         }
         const res = await db.query(
           `SELECT
@@ -64,7 +104,19 @@ export async function GET(req: NextRequest) {
             bp.business_type,
             bp.city,
             bp.state,
+            bp.address,
+            bp.country_code,
+            bp.branches,
             bp.logo_url,
+            COALESCE((
+              SELECT jsonb_agg(jsonb_build_object(
+                'id', pb.id, 'name', pb.branch_name, 'city', pb.city, 'state', pb.state,
+                'country_code', pb.country_code, 'address', pb.address, 'is_main', pb.is_headquarters
+              ))
+              FROM platform_branches pb
+              WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+                AND COALESCE(pb.status, 'active') = 'active'
+            ), '[]'::jsonb) AS platform_branches_list,
             c.id AS category_id,
             c.name AS category_name,
             sc.id AS subcategory_id,
@@ -79,25 +131,39 @@ export async function GET(req: NextRequest) {
               OR array_to_string(bp.synonyms, ' ') ILIKE $1
               OR COALESCE(c.name, '') ILIKE $1 OR COALESCE(sc.name, '') ILIKE $1 OR array_to_string(c.synonyms, ' ') ILIKE $1 OR array_to_string(sc.synonyms, ' ') ILIKE $1
               OR bp.name ILIKE $2 OR COALESCE(bp.about, '') ILIKE $2 OR array_to_string(bp.synonyms, ' ') ILIKE $2
+              OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+                WHERE COALESCE(br->>'city', '') ILIKE $1 OR COALESCE(br->>'state', '') ILIKE $1 OR COALESCE(br->>'address', '') ILIKE $1 OR COALESCE(br->>'name', '') ILIKE $1
+              )
             )
             ${locFilter}
           ORDER BY bp.is_featured DESC, bp.id DESC
           LIMIT 6`,
           params
         );
-        return res.rows.map((r: any) => ({
-          id: r.id,
-          title: r.name,
-          category_name: r.category_name || r.business_type || "Business",
-          subcategory_name: r.subcategory_name,
-          subtitle: [r.category_name, r.subcategory_name, r.city, r.state].filter(Boolean).join(" • ") || r.business_type || "Business",
-          slug: r.slug,
-          href: `/business/${r.slug || r.id}`,
-          profileHref: `/business/${r.slug || r.id}`,
-          listingHref: `/explore?type=business&q=${encodeURIComponent(r.name)}`,
-          logo_url: r.logo_url,
-          type: "business",
-        }));
+        return res.rows.map((r: any) => {
+          const allBranches = normalizeBusinessBranches(r, r.platform_branches_list);
+          const matchedBranch = pickBranchForContext(allBranches, {
+            countryCode: filterCountry && filterCountry !== "ALL" ? filterCountry : null,
+            location: filterLocation || null,
+          });
+          const displayCity = matchedBranch?.city || r.city;
+          const displayState = matchedBranch?.state || r.state;
+          const branchBadge = allBranches.length > 1 ? `${allBranches.length} Branches` : null;
+          return {
+            id: r.id,
+            title: r.name,
+            category_name: r.category_name || r.business_type || "Business",
+            subcategory_name: r.subcategory_name,
+            subtitle: [r.category_name, r.subcategory_name, displayCity, displayState, branchBadge].filter(Boolean).join(" • ") || r.business_type || "Business",
+            slug: r.slug,
+            href: `/business/${r.slug || r.id}`,
+            profileHref: `/business/${r.slug || r.id}`,
+            listingHref: `/explore?type=business&q=${encodeURIComponent(r.name)}`,
+            logo_url: r.logo_url,
+            type: "business",
+          };
+        });
       } catch (err) {
         console.error("Business search query error:", err);
         return [];
@@ -280,8 +346,8 @@ export async function GET(req: NextRequest) {
           const storeUrl = bizSlug
             ? `/business/${bizSlug}?tab=services&highlight=${r.id}`
             : profSlug
-            ? `/professional/${profSlug}?tab=services&highlight=${r.id}`
-            : `/explore?type=service&q=${encodeURIComponent(r.name)}`;
+              ? `/professional/${profSlug}?tab=services&highlight=${r.id}`
+              : `/explore?type=service&q=${encodeURIComponent(r.name)}`;
 
           return {
             id: r.id,

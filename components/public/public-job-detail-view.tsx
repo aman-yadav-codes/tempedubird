@@ -22,12 +22,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   job: any;
@@ -38,16 +38,6 @@ export function PublicJobDetailView({ job, employer }: Props) {
   const { user } = useAuthStore();
 
   const [applyOpen, setApplyOpen] = useState(false);
-  const [form, setForm] = useState({
-    applicant_name: user?.full_name || "",
-    applicant_email: user?.email || "",
-    applicant_phone: user?.phone || "",
-    experience_years: job.experience_level || "2 Years",
-    current_organization: "",
-    resume_url: "",
-    cover_letter: "",
-  });
-  const [submitting, setSubmitting] = useState(false);
 
   const employerName = employer?.name || job.company_name || job.institution_name || "Maa Sharda Institute PVT LTD";
   const jobLocation = job.location || [employer?.locality, employer?.city, employer?.state].filter(Boolean).join(", ") || "Pandeypur, Varanasi";
@@ -68,24 +58,6 @@ export function PublicJobDetailView({ job, employer }: Props) {
     ? `/business/${job.business_id}`
     : "#";
 
-  const handleApplySubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.applicant_name || !form.applicant_phone) {
-      toast.error("Please provide your full name and contact phone number.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      toast.success("Application submitted successfully! The hiring manager will review your profile.");
-      setApplyOpen(false);
-    } catch {
-      toast.error("Failed to submit application. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleShare = () => {
     if (typeof window !== "undefined" && navigator.share) {
       navigator.share({
@@ -100,7 +72,7 @@ export function PublicJobDetailView({ job, employer }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-muted/20 pb-16">
+    <div className="flex-1 bg-muted/20">
       {/* Breadcrumb Header */}
       <div className="border-b bg-card">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -120,7 +92,19 @@ export function PublicJobDetailView({ job, employer }: Props) {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="job"
+          placement="top"
+          pageKind="detail"
+          city={job.city || employer?.city || null}
+          area={job.locality || employer?.locality || null}
+          businessCategoryId={employer?.category_id || job.business_category_id || null}
+          categoryId={job.category_id || null}
+          subcategoryId={job.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Job Content (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -238,12 +222,24 @@ export function PublicJobDetailView({ job, employer }: Props) {
                 </div>
               </div>
             </Card>
+            <PortalBannerAd
+              section="job"
+              placement="middle"
+              pageKind="detail"
+              city={job.city || employer?.city || null}
+              area={job.locality || employer?.locality || null}
+              businessCategoryId={employer?.category_id || job.business_category_id || null}
+              categoryId={job.category_id || null}
+              subcategoryId={job.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Right Column: Application Card */}
-          <div className="space-y-6">
-            <Card className="rounded-2xl border shadow-md bg-card sticky top-20 overflow-hidden">
-              <div className="p-6 space-y-6">
+          <div className="space-y-6 sticky-right-sidebar">
+            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card overflow-hidden">
+              <div className="p-5 space-y-4">
                 <div>
                   <span className="text-xs text-muted-foreground font-semibold">Compensation Package</span>
                   <div className="flex items-baseline gap-2 mt-1">
@@ -268,191 +264,126 @@ export function PublicJobDetailView({ job, employer }: Props) {
                   </Button>
                 </div>
 
-                {/* Direct Contact Buttons */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                  >
-                    <a
-                      href={`https://wa.me/${employerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in applying for the ${job.title || job.name} position at ${employerName}.`)}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to message HR on WhatsApp", e)) return;
-                      }}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <MessageCircle className="size-3.5 mr-1 text-emerald-600" /> WhatsApp HR
-                    </a>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium"
-                  >
-                    <a
-                      href={`tel:${employerPhone}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to call HR", e)) return;
-                      }}
-                    >
-                      <Phone className="size-3.5 mr-1" /> Call HR
-                    </a>
-                  </Button>
+                {/* Direct Contact & Quick Action Buttons */}
+                <div className="pt-2 border-t">
+                  <ListingQuickActions
+                    phone={employerPhone}
+                    whatsapp={employerWhatsapp}
+                    email={employer?.email || job.email}
+                    whatsappText={`Hi, I am interested in applying for the ${job.title || job.name} position at ${employerName}.`}
+                    emailSubject={`Job Application Query: ${job.title || job.name}`}
+                    onEnquiryEmailFallback={() => setApplyOpen(true)}
+                    cartItem={{
+                      id: `job_${job.id}`,
+                      name: job.title || job.name,
+                      price: 0,
+                      brand: employerName,
+                      unit: "Application",
+                      business_id: employer?.id || job.business_id || null,
+                      institution_id: job.institution_id || employer?.institution_id || null,
+                      business_name: employerName,
+                      item_type: "service",
+                      vertical_type: "service",
+                    }}
+                  />
                 </div>
 
                 <div className="pt-2 border-t flex items-center justify-between text-xs text-muted-foreground">
                   <span>Share this job opening:</span>
                   <button
+                    type="button"
                     onClick={handleShare}
                     className="flex items-center gap-1 hover:text-primary font-semibold transition-colors cursor-pointer"
                   >
                     <Share2 className="size-3.5" /> Share
                   </button>
                 </div>
-              </div>
-            </Card>
 
-            {/* Employer Profile Card */}
-            <Card className="rounded-2xl border shadow-xs bg-card p-5 space-y-4">
-              <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
-                Hiring Organization
-              </span>
-              <div className="flex items-start gap-3">
-                {employerUrl !== "#" ? (
-                  <Link href={employerUrl} className="block cursor-pointer shrink-0" title={`Visit ${employerName}`}>
-                    <div className="size-12 rounded-xl bg-blue-500/10 text-blue-600 hover:bg-blue-500/20 transition-colors flex items-center justify-center font-bold text-base">
-                      <Building2 className="size-6" />
+                {/* Employer Profile Section */}
+                <div className="pt-4 border-t space-y-3">
+                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
+                    Hiring Organization
+                  </span>
+                  <div className="flex items-start gap-3">
+                    {employerUrl !== "#" ? (
+                      <Link href={employerUrl} className="block cursor-pointer shrink-0" title={`Visit ${employerName}`}>
+                        <div className="size-11 rounded-xl bg-blue-500/10 text-blue-600 hover:bg-blue-500/20 transition-colors flex items-center justify-center font-bold text-base">
+                          <Building2 className="size-5" />
+                        </div>
+                      </Link>
+                    ) : (
+                      <div className="size-11 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold text-base shrink-0">
+                        <Building2 className="size-5" />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      {employerUrl !== "#" ? (
+                        <Link href={employerUrl} className="block cursor-pointer group/emp" title={`Visit ${employerName}`}>
+                          <h4 className="font-bold text-sm text-foreground group-hover/emp:text-blue-600 group-hover/emp:underline transition-colors truncate">
+                            {employerName}
+                          </h4>
+                        </Link>
+                      ) : (
+                        <h4 className="font-bold text-sm text-foreground truncate">{employerName}</h4>
+                      )}
+                      <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                        <MapPin className="size-3 text-primary shrink-0" />
+                        <span className="truncate">{jobLocation}</span>
+                      </p>
+                      <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
+                        <ShieldCheck className="size-3 mr-1" /> Verified Employer
+                      </Badge>
                     </div>
-                  </Link>
-                ) : (
-                  <div className="size-12 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold text-base shrink-0">
-                    <Building2 className="size-6" />
                   </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  {employerUrl !== "#" ? (
-                    <Link href={employerUrl} className="block cursor-pointer group/emp" title={`Visit ${employerName}`}>
-                      <h4 className="font-bold text-sm text-foreground group-hover/emp:text-blue-600 group-hover/emp:underline transition-colors truncate">
-                        {employerName}
-                      </h4>
-                    </Link>
-                  ) : (
-                    <h4 className="font-bold text-sm text-foreground truncate">{employerName}</h4>
+
+                  {employer?.about && (
+                    <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
+                      {employer.about}
+                    </p>
                   )}
-                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                    <MapPin className="size-3 text-primary shrink-0" />
-                    <span className="truncate">{jobLocation}</span>
-                  </p>
-                  <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
-                    <ShieldCheck className="size-3 mr-1" /> Verified Employer
-                  </Badge>
+
+                  {employerUrl !== "#" && (
+                    <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
+                      <Link href={employerUrl}>
+                        View Organization & All Vacancies <ArrowRight className="size-3.5 ml-1" />
+                      </Link>
+                    </Button>
+                  )}
                 </div>
               </div>
-
-              {employer?.about && (
-                <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
-                  {employer.about}
-                </p>
-              )}
-
-              {employerUrl !== "#" && (
-                <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
-                  <Link href={employerUrl}>
-                    View Organization & All Vacancies <ArrowRight className="size-3.5 ml-1" />
-                  </Link>
-                </Button>
-              )}
             </Card>
+            <PortalBannerAd
+              section="job"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={job.city || employer?.city || null}
+              area={job.locality || employer?.locality || null}
+              businessCategoryId={employer?.category_id || job.business_category_id || null}
+              categoryId={job.category_id || null}
+              subcategoryId={job.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
       </div>
 
-      {/* Application Dialog */}
-      <Dialog open={applyOpen} onOpenChange={setApplyOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold">
-              Apply for {job.title || job.name}
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Submit your resume and contact information to {employerName}.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleApplySubmit} className="space-y-4 py-2">
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Full Name *
-              </label>
-              <Input
-                required
-                placeholder="Full Name"
-                value={form.applicant_name}
-                onChange={(e) => setForm({ ...form, applicant_name: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Phone Number *
-              </label>
-              <Input
-                required
-                placeholder="+91 9876543210"
-                value={form.applicant_phone}
-                onChange={(e) => setForm({ ...form, applicant_phone: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Email Address
-              </label>
-              <Input
-                type="email"
-                placeholder="email@example.com"
-                value={form.applicant_email}
-                onChange={(e) => setForm({ ...form, applicant_email: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Resume Link (Google Drive / LinkedIn / Portfolio)
-              </label>
-              <Input
-                placeholder="https://drive.google.com/..."
-                value={form.resume_url}
-                onChange={(e) => setForm({ ...form, resume_url: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Brief Cover Letter / Introduction
-              </label>
-              <Textarea
-                rows={3}
-                placeholder="Highlight your relevant experience and why you are interested..."
-                value={form.cover_letter}
-                onChange={(e) => setForm({ ...form, cover_letter: e.target.value })}
-                className="text-xs resize-none"
-              />
-            </div>
-            <DialogFooter className="gap-2 sm:gap-0 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setApplyOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={submitting} className="bg-blue-600 text-white">
-                {submitting ? "Submitting..." : "Submit Application"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Job Application Dialog */}
+      <UnifiedActionDialog
+        open={applyOpen}
+        onOpenChange={setApplyOpen}
+        item={{
+          id: job.id,
+          name: job.title || job.name || "Job Position",
+          verticalType: "job",
+          providerName: employerName,
+          providerAddress: jobLocation,
+          providerPhone: employerPhone,
+          businessId: employer?.id || job.business_id || null,
+          institutionId: job.institution_id || employer?.institution_id || null,
+          sellerUserId: employer?.user_id || job.created_by || null,
+        }}
+      />
     </div>
   );
 }

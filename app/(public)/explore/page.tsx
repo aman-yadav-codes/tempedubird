@@ -70,7 +70,7 @@ import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { toast } from "sonner";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { buildBusinessSeoUrl, buildProfessionalSeoUrl, buildCourseSeoUrl, buildJobSeoUrl, buildDiscoverySeoUrl, slugify, extractCleanCity, formatCategorySlug } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, buildProfessionalSeoUrl, buildCourseSeoUrl, buildJobSeoUrl, buildDiscoverySeoUrl, slugify, extractCleanCity, formatCategorySlug, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
 import { getCatalogCountryMeta } from "@/lib/config/country-config";
 import { OrderCheckoutDialog, CheckoutItem } from "@/components/checkout/order-checkout-dialog";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
@@ -78,6 +78,8 @@ import { CartFloatingButton } from "@/components/checkout/cart-floating-button";
 import { ServiceBookingDialog, BookingServiceItem } from "@/components/checkout/service-booking-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd, type AdListingSection } from "@/components/public/portal-banner-ad";
 import {
   isListingTypeAllowedForBusinessCategory,
   resolveValidListingType,
@@ -398,29 +400,29 @@ function CustomerExplorePageContent({
   const searchParams = useSearchParams();
   const urlQ = searchParams?.get("q") || searchParams?.get("query") || searchParams?.get("search") || initialQuery || "";
   const rawCatParam = searchParams?.get("category") || searchParams?.get("category_slug") || initialCategory || "";
+  const rawSubcatParam = searchParams?.get("subcategory") || searchParams?.get("subcategory_slug") || initialSubcategory || "";
   const isAllCat = rawCatParam.toLowerCase().startsWith("all-") || rawCatParam.toLowerCase() === "all";
   const urlCategoryParam = isAllCat ? "" : rawCatParam;
-  const urlCatLower = urlCategoryParam.toLowerCase().trim();
   const inferredTypeFromCat =
-    urlCatLower.startsWith("property-") || ["commercial-properties", "residential-real-estate", "industrial-warehousing-estates", "plots-development-lands"].includes(urlCatLower)
-      ? "property"
-      : urlCatLower.startsWith("vehicle-")
-        ? "vehicle"
-        : urlCatLower.startsWith("dish-")
-          ? "dish"
-          : urlCatLower.startsWith("room-")
-            ? "room"
-            : urlCatLower.startsWith("event-")
-              ? "event"
-              : urlCatLower.startsWith("finance-")
-                ? "financial"
-                : null;
-  const rawType = (searchParams?.get("type") as any) || initialType || inferredTypeFromCat || "all";
-  const normalizedRawType = rawType === "finance" ? "financial" : rawType;
-  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places", "place"].includes(normalizedRawType) ? normalizedRawType : "all";
+    inferListingTypeFromCategorySlug(rawSubcatParam) ||
+    inferListingTypeFromCategorySlug(rawCatParam);
+  const rawType = inferredTypeFromCat || (searchParams?.get("type") as any) || initialType || "all";
+  const normalizeExploreType = (t?: string | null) => {
+    const v = (t || "").toLowerCase().trim();
+    if (v === "finance" || v === "financials") return "financial";
+    if (v === "properties") return "property";
+    if (v === "vehicles") return "vehicle";
+    if (v === "events") return "event";
+    if (v === "dishes") return "dish";
+    if (v === "rooms") return "room";
+    if (v === "place" || v === "places-to-visit") return "places";
+    return v || "all";
+  };
+  const normalizedRawType = normalizeExploreType(rawType);
+  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places"].includes(normalizedRawType) ? normalizedRawType : "all";
   const urlCountry = searchParams?.get("country") || "";
   const urlCity = searchParams?.get("city") || searchParams?.get("location") || initialCity || "";
-  const urlSubcategoryParam = searchParams?.get("subcategory") || searchParams?.get("subcategory_slug") || initialSubcategory || "";
+  const urlSubcategoryParam = rawSubcatParam;
   const urlCategory = isAllCat ? null : (searchParams?.get("categoryId") ? Number(searchParams.get("categoryId")) : null);
   const urlCategoryName = isAllCat ? "" : (searchParams?.get("categoryName") || initialCategoryName || formatCategorySlug(urlCategoryParam) || "");
 
@@ -434,6 +436,12 @@ function CustomerExplorePageContent({
 
   const [query, setQuery] = useState(urlQ);
   const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial" | "places" | "place">(urlType as any);
+  const adSection: AdListingSection =
+    activeType === "all"
+      ? "general"
+      : activeType === "place"
+      ? "places"
+      : (activeType as AdListingSection);
   const [country, setCountry] = useState<string>(urlCountry);
   const [city, setCity] = useState<string>(
     extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || ""
@@ -505,17 +513,17 @@ function CustomerExplorePageContent({
     let ignore = false;
     if (urlQ) setQuery(urlQ);
 
-    const effectiveType = (urlType && urlType !== "all") ? urlType : (initialType || urlType || "all");
-    let normalizedType = effectiveType === "finance" ? "financial" : effectiveType;
-    const cleanUrlCatLower = (urlCategoryParam || "").toLowerCase().trim();
-    if (
-      normalizedType === "all" &&
-      (cleanUrlCatLower.startsWith("property-") ||
-        ["commercial-properties", "residential-real-estate", "industrial-warehousing-estates", "plots-development-lands"].includes(cleanUrlCatLower))
-    ) {
-      normalizedType = "property";
-    }
-    if (["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places", "place"].includes(normalizedType)) {
+    const forcedCatVertical =
+      inferListingTypeFromCategorySlug(urlSubcategoryParam) ||
+      inferListingTypeFromCategorySlug(urlCategoryParam) ||
+      inferredTypeFromCat;
+    const effectiveType = forcedCatVertical
+      ? forcedCatVertical
+      : (urlType && urlType !== "all")
+        ? urlType
+        : (initialType || urlType || "all");
+    const normalizedType = normalizeExploreType(effectiveType);
+    if (["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places"].includes(normalizedType)) {
       setActiveType(normalizedType as any);
     }
 
@@ -524,14 +532,35 @@ function CustomerExplorePageContent({
       ? businessCategories.find((b) => b.slug === reqDefSlug || b.slug?.includes(reqDefSlug))
       : null;
 
+    const FORCED_VERTICAL_TYPES = new Set(["property", "vehicle", "event", "financial", "dish", "room", "places"]);
+
+    const applyCategoryVerticalType = (rawCatType?: string | null) => {
+      if (!rawCatType) return matchedReqBc;
+      const catVerticalType = normalizeExploreType(rawCatType);
+      if (
+        (FORCED_VERTICAL_TYPES.has(catVerticalType) || normalizedType === "all") &&
+        ["property", "vehicle", "dish", "room", "financial", "event", "places", "job", "course", "service", "product", "professional"].includes(catVerticalType)
+      ) {
+        setActiveType(catVerticalType as any);
+        const catDefSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[catVerticalType];
+        if (catDefSlug && businessCategories.length > 0) {
+          return businessCategories.find((b) => b.slug === catDefSlug || b.slug?.includes(catDefSlug)) || matchedReqBc;
+        }
+      }
+      return matchedReqBc;
+    };
+
     if (urlCategoryParam) {
       const cleanParamSlug = urlCategoryParam.toLowerCase().trim();
+      const inIdx = cleanParamSlug.lastIndexOf("-in-");
+      const lookupSlug = inIdx !== -1 ? cleanParamSlug.substring(0, inIdx) : cleanParamSlug;
       const matchedRootBc = businessCategories.length > 0
         ? businessCategories.find(
-            (b) =>
-              b.slug?.toLowerCase().trim() === cleanParamSlug ||
-              slugify(b.name) === cleanParamSlug
-          )
+          (b) =>
+            b.slug?.toLowerCase().trim() === cleanParamSlug ||
+            b.slug?.toLowerCase().trim() === lookupSlug ||
+            slugify(b.name) === cleanParamSlug
+        )
         : null;
 
       if (matchedRootBc) {
@@ -557,15 +586,15 @@ function CustomerExplorePageContent({
         setSelectedSubcategoryName("");
         setSelectedSubcategorySlug("");
       } else {
-        const typeParam = urlType && urlType !== "all" ? `&type=${urlType}` : "";
-        fetch(`/api/public/categories?slug=${encodeURIComponent(urlCategoryParam)}${typeParam}`)
+        const typeParam = normalizedType && normalizedType !== "all" ? `&type=${normalizedType}` : "";
+        fetch(`/api/public/categories?slug=${encodeURIComponent(lookupSlug)}${typeParam}`)
           .then((r) => r.json())
           .then(async (json) => {
             if (ignore) return;
             let cat = Array.isArray(json?.data) ? json.data[0] : json?.data;
             if (!cat && typeParam) {
               try {
-                const fallbackRes = await fetch(`/api/public/categories?slug=${encodeURIComponent(urlCategoryParam)}`);
+                const fallbackRes = await fetch(`/api/public/categories?slug=${encodeURIComponent(lookupSlug)}`);
                 const fallbackJson = await fallbackRes.json();
                 if (ignore) return;
                 cat = Array.isArray(fallbackJson?.data) ? fallbackJson.data[0] : fallbackJson?.data;
@@ -580,12 +609,13 @@ function CustomerExplorePageContent({
                   : null;
 
               if (cat.parent_id) {
+                const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
                 setSelectedCategoryId(Number(cat.parent_id));
                 setSelectedSubcategoryId(Number(cat.id));
                 setSelectedSubcategoryName(cat.name || "");
                 setSelectedSubcategorySlug(cat.slug || urlCategoryParam);
                 if (cat.parent_name) setSelectedCategoryName(cat.parent_name);
-                if (matchedReqBc) setSelectedBusinessCategoryId(matchedReqBc.id);
+                if (resolvedDefBc) setSelectedBusinessCategoryId(resolvedDefBc.id);
                 else if (bizCatId) setSelectedBusinessCategoryId(bizCatId);
               } else if (cat.category_type === "business") {
                 const catSlugLower = (cat.slug || urlCategoryParam).toLowerCase().trim();
@@ -610,15 +640,7 @@ function CustomerExplorePageContent({
                 setSelectedSubcategorySlug("");
               } else {
                 // Vertical-specific category (like dish, vehicle, property, course, job, finance, places, etc.)
-                const catVerticalType = cat.category_type === "finance" ? "financial" : cat.category_type;
-                let resolvedDefBc = matchedReqBc;
-                if (normalizedType === "all" && catVerticalType && ["property", "vehicle", "dish", "room", "financial", "event", "places", "place", "job", "course", "service", "product", "professional"].includes(catVerticalType)) {
-                  setActiveType(catVerticalType as any);
-                  const catDefSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[catVerticalType];
-                  if (catDefSlug && businessCategories.length > 0) {
-                    resolvedDefBc = businessCategories.find((b) => b.slug === catDefSlug || b.slug?.includes(catDefSlug)) || resolvedDefBc;
-                  }
-                }
+                const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
                 if (resolvedDefBc) {
                   setSelectedBusinessCategoryId(resolvedDefBc.id);
                   setSelectedCategoryId(resolvedDefBc.id);
@@ -661,12 +683,13 @@ function CustomerExplorePageContent({
               : null;
 
           if (cat && cat.parent_id) {
+            const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
             setSelectedCategoryId(Number(cat.parent_id));
             setSelectedSubcategoryId(Number(cat.id));
             setSelectedSubcategoryName(cat.name || "");
             setSelectedSubcategorySlug(cat.slug || "");
             if (cat.parent_name) setSelectedCategoryName(cat.parent_name);
-            if (matchedReqBc) setSelectedBusinessCategoryId(matchedReqBc.id);
+            if (resolvedDefBc) setSelectedBusinessCategoryId(resolvedDefBc.id);
             else if (bizCatId) setSelectedBusinessCategoryId(bizCatId);
           } else if (cat) {
             if (cat.category_type === "business") {
@@ -678,15 +701,7 @@ function CustomerExplorePageContent({
               setSelectedSubcategorySlug("");
               setSelectedBusinessCategoryId(Number(cat.id));
             } else {
-              const catVerticalType = cat.category_type === "finance" ? "financial" : cat.category_type;
-              let resolvedDefBc = matchedReqBc;
-              if (normalizedType === "all" && catVerticalType && ["property", "vehicle", "dish", "room", "financial", "event", "places", "place", "job", "course", "service", "product", "professional"].includes(catVerticalType)) {
-                setActiveType(catVerticalType as any);
-                const catDefSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[catVerticalType];
-                if (catDefSlug && businessCategories.length > 0) {
-                  resolvedDefBc = businessCategories.find((b) => b.slug === catDefSlug || b.slug?.includes(catDefSlug)) || resolvedDefBc;
-                }
-              }
+              const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
               if (resolvedDefBc) {
                 setSelectedBusinessCategoryId(resolvedDefBc.id);
                 setSelectedCategoryId(resolvedDefBc.id);
@@ -734,6 +749,10 @@ function CustomerExplorePageContent({
           if (ignore) return;
           const sub = Array.isArray(json?.data) ? json.data[0] : json?.data;
           if (sub) {
+            const resolvedDefBc = applyCategoryVerticalType(sub.category_type);
+            if (resolvedDefBc) {
+              setSelectedBusinessCategoryId(resolvedDefBc.id);
+            }
             setSelectedSubcategoryId(Number(sub.id));
             setSelectedSubcategoryName(sub.name || urlSubcategoryParam);
             setSelectedSubcategorySlug(sub.slug || urlSubcategoryParam);
@@ -749,7 +768,7 @@ function CustomerExplorePageContent({
     return () => {
       ignore = true;
     };
-  }, [urlQ, urlType, initialType, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation, businessCategories]);
+  }, [urlQ, urlType, initialType, inferredTypeFromCat, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation, businessCategories]);
 
   // Sync with global header location / country change events (e.g. Pin button in header)
   useEffect(() => {
@@ -1678,12 +1697,10 @@ function CustomerExplorePageContent({
           courseId: enquiryModalItem.resultType === "course" || (enquiryModalItem as any).courseId ? ((enquiryModalItem as any).courseId || enquiryModalItem.id) : undefined,
           itemTitle: enquiryModalItem.title || enquiryModalItem.name,
           sourceUrl: typeof window !== "undefined" ? window.location.href : undefined,
-          customerName: enquiryForm.name || user?.full_name || "Customer",
-          customerEmail: enquiryForm.email || user?.email,
-          customerPhone: enquiryForm.phone || user?.phone,
+          customerName: (user?.full_name || enquiryForm.name || "Customer").trim(),
+          customerEmail: user?.email || enquiryForm.email || undefined,
+          customerPhone: user?.phone || enquiryForm.phone || undefined,
           message: enquiryForm.message,
-          preferredDate: enquiryForm.preferredDate || undefined,
-          preferredTime: enquiryForm.preferredTime || undefined,
         }),
       });
 
@@ -2060,10 +2077,11 @@ function CustomerExplorePageContent({
                 setSelectedSubcategoryName("");
                 setSelectedSubcategorySlug("");
                 const bc = businessCategories.find((b) => b.id === effectiveBusinessCategoryId);
-                const baseSlug = bc?.slug || "";
+                const isDedicatedVertical = ["property", "vehicle", "event", "financial", "dish", "room", "places"].includes(activeType);
+                const baseSlug = isDedicatedVertical ? "" : (bc?.slug || "");
                 setSelectedCategoryId(effectiveBusinessCategoryId);
                 setSelectedCategorySlug(baseSlug);
-                setSelectedCategoryName(bc?.name || "");
+                setSelectedCategoryName(isDedicatedVertical ? "" : (bc?.name || ""));
                 syncUrlParams({ category: baseSlug || null, subcategory: null });
               }}
               className={cn(
@@ -2344,6 +2362,19 @@ function CustomerExplorePageContent({
         )}
       </div>
 
+      {/* 4. Top Listing Advertisement Spot */}
+      <PortalBannerAd
+        section={adSection}
+        placement="top"
+        pageKind="listing"
+        city={city || null}
+        area={locality || null}
+        businessCategoryId={selectedBusinessCategoryId}
+        categoryId={selectedCategoryId}
+        subcategoryId={selectedSubcategoryId}
+        hideFallback
+      />
+
       {/* 5. Two-Column Layout: Grid on Left, Filters Sidebar on Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Main Content Column */}
@@ -2380,13 +2411,19 @@ function CustomerExplorePageContent({
             </div>
           ) : (
             <div className="space-y-8">
-              {/* Section: Businesses */}
-              {(activeType === "all" || activeType === "business") && filteredBusinesses.length > 0 && (
+              {/* Section: Businesses & Places to Visit */}
+              {(activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0 && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      <Building2 className="size-5 text-blue-600" />
-                      Businesses & Establishments ({filteredBusinesses.length})
+                      {activeType === "places" || activeType === "place" ? (
+                        <MapPin className="size-5 text-blue-600" />
+                      ) : (
+                        <Building2 className="size-5 text-blue-600" />
+                      )}
+                      {activeType === "places" || activeType === "place"
+                        ? `Places to Visit (${filteredBusinesses.length})`
+                        : `Businesses & Establishments (${filteredBusinesses.length})`}
                     </h2>
                   </div>
 
@@ -2394,7 +2431,6 @@ function CustomerExplorePageContent({
                     {filteredBusinesses.map((biz) => {
                       const favKey = `business-${biz.id}`;
                       const isFavorited = favorites.has(favKey);
-                      const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${biz.name} ${biz.city || ""}`)}`;
                       const whatsappClean = (biz.whatsapp || biz.phone || "").replace(/[^0-9]/g, "");
                       const bizUrl = buildBusinessSeoUrl(biz);
 
@@ -2518,18 +2554,26 @@ function CustomerExplorePageContent({
                                 <span className="opacity-40 p-2 text-center text-slate-400"><Mail className="size-4 mx-auto" /></span>
                               )}
 
-                              <a
-                                href={mapsUrl}
+                              <button
+                                type="button"
                                 onClick={(e) => {
-                                  if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                                  setEnquiryModalItem({ ...biz, resultType: "business", businessId: biz.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi ${biz.name}, I would like to enquire about your products and services.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
                                 }}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors"
-                                title="Directions on Map"
+                                className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
+                                title="Send Enquiry"
                               >
-                                <Navigation className="size-4" />
-                              </a>
+                                <Send className="size-4" />
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -2554,9 +2598,6 @@ function CustomerExplorePageContent({
                       const favKey = `professional-${pro.id}`;
                       const isFavorited = favorites.has(favKey);
                       const proUrl = buildProfessionalSeoUrl(pro);
-                      const cleanPhone = pro.phone ? String(pro.phone).replace(/[^0-9+]/g, "") : "";
-                      const rawWhatsapp = pro.whatsapp || pro.phone || "";
-                      const cleanWhatsapp = rawWhatsapp ? String(rawWhatsapp).replace(/[^0-9]/g, "") : "";
 
                       return (
                         <div
@@ -2635,115 +2676,42 @@ function CustomerExplorePageContent({
                             </div>
                           </div>
 
-                          {/* Bottom Action Buttons: View Profile and Call, WhatsApp, Enquiry, Email */}
+                          {/* Bottom Action Buttons: Call, WhatsApp, Email, Add to Cart */}
                           <div className={cn(
                             "flex flex-col gap-2 border-t border-slate-100 pt-3 mt-3",
-                            viewMode === "list" ? "sm:border-t-0 sm:pt-0 sm:mt-0 sm:w-64 shrink-0" : "w-full"
+                            viewMode === "list" ? "sm:border-t-0 sm:pt-0 sm:mt-0 sm:w-56 shrink-0" : "w-full"
                           )}>
-                            <Link
-                              href={proUrl}
-                              onClick={(e) => e.stopPropagation()}
-                              className="w-full text-center py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1 border border-sky-100"
-                            >
-                              <span>View Profile</span>
-                              <ArrowRight className="size-3" />
-                            </Link>
-
-                            <div className="grid grid-cols-4 gap-1.5 w-full">
-                              {/* Call */}
-                              <a
-                                href={cleanPhone ? `tel:${cleanPhone}` : undefined}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to contact or call this professional", e)) return;
-                                  if (!cleanPhone) {
-                                    e.preventDefault();
-                                    toast.info("Phone number not provided");
-                                  }
-                                }}
-                                className={cn(
-                                  "flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg text-[10px] sm:text-[11px] font-semibold border transition-colors cursor-pointer",
-                                  cleanPhone
-                                    ? "bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-100"
-                                    : "bg-slate-50 text-slate-400 border-slate-100 opacity-60"
-                                )}
-                                title={cleanPhone ? `Call ${cleanPhone}` : "Phone not available"}
-                              >
-                                <Phone className="size-3 text-blue-600 shrink-0" />
-                                <span className="truncate">Call</span>
-                              </a>
-
-                              {/* WhatsApp */}
-                              <a
-                                href={cleanWhatsapp ? `https://wa.me/${cleanWhatsapp}` : undefined}
-                                target="_blank"
-                                rel="noreferrer"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                                  if (!cleanWhatsapp) {
-                                    e.preventDefault();
-                                    toast.info("WhatsApp number not provided");
-                                  }
-                                }}
-                                className={cn(
-                                  "flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg text-[10px] sm:text-[11px] font-semibold border transition-colors cursor-pointer",
-                                  cleanWhatsapp
-                                    ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100"
-                                    : "bg-slate-50 text-slate-400 border-slate-100 opacity-60"
-                                )}
-                                title={cleanWhatsapp ? `Chat on WhatsApp` : "WhatsApp not available"}
-                              >
-                                <MessageCircle className="size-3 text-emerald-600 shrink-0" />
-                                <span className="truncate">WhatsApp</span>
-                              </a>
-
-                              {/* Enquiry */}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
-                                  setEnquiryModalItem({ ...pro, resultType: "professional", professionalId: pro.id });
-                                  setEnquiryForm({
-                                    name: user?.full_name || "",
-                                    email: user?.email || "",
-                                    phone: user?.phone || "",
-                                    message: `Hi ${pro.name}, I would like to consult with you. Please share your availability and consultation details.`,
-                                    preferredDate: "",
-                                    preferredTime: "",
-                                  });
-                                }}
-                                className="flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] sm:text-[11px] font-semibold border border-rose-100 transition-colors cursor-pointer"
-                                title="Send Enquiry"
-                              >
-                                <Send className="size-3 text-rose-600 shrink-0" />
-                                <span className="truncate">Enquiry</span>
-                              </button>
-
-                              {/* Email */}
-                              <a
-                                href={pro.email ? `mailto:${pro.email}` : undefined}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to send an email", e)) return;
-                                  if (!pro.email) {
-                                    e.preventDefault();
-                                    toast.info("Email address not provided");
-                                  }
-                                }}
-                                className={cn(
-                                  "flex items-center justify-center gap-1 py-1.5 px-0.5 sm:px-1 rounded-lg text-[10px] sm:text-[11px] font-semibold border transition-colors cursor-pointer",
-                                  pro.email
-                                    ? "bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-100"
-                                    : "bg-slate-50 text-slate-400 border-slate-100 opacity-60"
-                                )}
-                                title={pro.email ? `Email ${pro.email}` : "Email not available"}
-                              >
-                                <Mail className="size-3 text-purple-600 shrink-0" />
-                                <span className="truncate">Email</span>
-                              </a>
-                            </div>
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={pro.phone}
+                              whatsapp={pro.whatsapp || pro.phone}
+                              email={pro.email}
+                              whatsappText={`Hi ${pro.name}, I would like to consult with you.`}
+                              emailSubject={`Consultation Enquiry: ${pro.name}`}
+                              onEnquiryEmailFallback={() => {
+                                setEnquiryModalItem({ ...pro, resultType: "professional", professionalId: pro.id });
+                                setEnquiryForm({
+                                  name: user?.full_name || "",
+                                  email: user?.email || "",
+                                  phone: user?.phone || "",
+                                  message: `Hi ${pro.name}, I would like to consult with you. Please share your availability and consultation details.`,
+                                  preferredDate: "",
+                                  preferredTime: "",
+                                });
+                              }}
+                              cartItem={{
+                                id: `pro_${pro.id}`,
+                                name: pro.name,
+                                price: Number(pro.price || 0),
+                                image_url: pro.avatar_url || pro.default_image_url,
+                                brand: pro.profession_type || pro.designation || "Professional Consultation",
+                                unit: "Session",
+                                professional_id: pro.id,
+                                business_name: pro.name,
+                                item_type: "service",
+                                vertical_type: "professional",
+                              }}
+                            />
                           </div>
                         </div>
                       );
@@ -2836,7 +2804,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={c.id}
                           onClick={() => router.push(courseUrl)}
-                          className="rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card cursor-pointer group"
+                          className="py-0 gap-0 rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card cursor-pointer group"
                         >
                           <CardHeader className="p-4 pb-2">
                             <div className="flex items-start justify-between gap-2">
@@ -2891,34 +2859,15 @@ function CustomerExplorePageContent({
                               )}
                             </div>
                           </CardContent>
-                          <CardFooter className="p-4 pt-0 border-t bg-muted/10 flex items-center justify-between gap-2">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to buy or enroll in this course", e)) return;
-                                setCheckoutItem({
-                                  id: c.id,
-                                  name: c.name,
-                                  type: "service",
-                                  price: Number(c.price || c.fee || c.annual_fee || 5000),
-                                  sale_price: Number(c.sale_price || c.discounted_price || c.price || c.fee || 5000),
-                                  institution_id: c.institution_id || c.institution_profile_id || null,
-                                  provider_name: c.university_name || c.institution_name || "Maa Sharda Institute",
-                                } as any);
-                                setCheckoutOpen(true);
-                              }}
-                              className="flex-1 text-xs font-semibold cursor-pointer border-slate-300 hover:bg-slate-100"
-                            >
-                              Buy Now
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="default"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to enquire for course admission", e)) return;
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={c.phone}
+                              whatsapp={c.whatsapp || c.phone}
+                              email={c.email}
+                              whatsappText={`Hi, I am interested in admission for ${c.name}.`}
+                              emailSubject={`Admission Enquiry: ${c.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...c, resultType: "course", courseId: c.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -2929,10 +2878,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                              className="flex-1 text-xs font-bold bg-[#d9232e] hover:bg-[#b81d26] text-white"
-                            >
-                              Enquire
-                            </Button>
+                              cartItem={{
+                                id: `course_${c.id}`,
+                                name: c.name,
+                                price: Number(c.price || (c as any).fee || (c as any).annual_fee || 0),
+                                image_url: c.thumbnail_url || c.icon_url,
+                                brand: c.university_name || (c as any).institution_name || "Course",
+                                unit: "Course",
+                                institution_id: c.institution_id || c.institution_profile_id ? Number(c.institution_id || c.institution_profile_id) || null : null,
+                                business_id: c.business_id ? Number(c.business_id) || null : null,
+                                business_name: c.university_name || (c as any).institution_name || "Institute",
+                                item_type: "service",
+                                vertical_type: "course",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3089,7 +3048,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={p.id}
                           onClick={() => router.push(propUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3162,25 +3121,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {p.phone && (
-                              <a
-                                href={`tel:${p.phone}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to contact or call about this property", e)) return;
-                                }}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Call
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to enquire about this property", e)) return;
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={p.phone}
+                              whatsapp={p.whatsapp || p.phone}
+                              email={p.email}
+                              whatsappText={`Hi, I am interested in "${p.title || p.name}".`}
+                              emailSubject={`Property Enquiry: ${p.title || p.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...p, resultType: "property", propertyId: p.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3191,9 +3140,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                            >
-                              Enquire Now
-                            </Button>
+                              cartItem={{
+                                id: `prop_${p.id}`,
+                                name: p.title || p.name,
+                                price: Number(p.price || p.rental_amount || 0),
+                                image_url: p.image_url || p.default_image_url,
+                                brand: p.business_name || "Property Visit",
+                                unit: "Site Visit",
+                                business_id: p.business_id || p.businessId || null,
+                                business_name: p.business_name || "Property Owner",
+                                business_slug: p.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "property",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3218,7 +3178,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={v.id}
                           onClick={() => router.push(vehUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3296,25 +3256,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {v.phone && (
-                              <a
-                                href={`tel:${v.phone}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to contact or call about this vehicle", e)) return;
-                                }}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Call Dealer
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to enquire or book a test drive", e)) return;
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={v.phone}
+                              whatsapp={v.whatsapp || v.phone}
+                              email={v.email}
+                              whatsappText={`Hi, I am interested in "${v.title || v.name}".`}
+                              emailSubject={`Vehicle Enquiry: ${v.title || v.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...v, resultType: "vehicle", vehicleId: v.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3325,9 +3275,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                            >
-                              Enquire Now
-                            </Button>
+                              cartItem={{
+                                id: `veh_${v.id}`,
+                                name: v.title || v.name,
+                                price: Number(v.price || 0),
+                                image_url: v.image_url || v.default_image_url,
+                                brand: v.business_name || v.brand_name || "Vehicle",
+                                unit: "Booking",
+                                business_id: v.business_id || v.businessId || null,
+                                business_name: v.business_name || "Vehicle Dealer",
+                                business_slug: v.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "vehicle",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3352,7 +3313,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={e.id}
                           onClick={() => router.push(eventUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3428,25 +3389,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {e.phone && (
-                              <a
-                                href={`tel:${e.phone}`}
-                                onClick={(ev) => {
-                                  ev.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to contact the event organizer", ev)) return;
-                                }}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Contact
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to register or book passes for this event", ev)) return;
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={e.phone}
+                              whatsapp={e.whatsapp || e.phone}
+                              email={e.email}
+                              whatsappText={`Hi, I have a query regarding "${e.title || e.name}".`}
+                              emailSubject={`Event Pass Enquiry: ${e.title || e.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...e, resultType: "event", eventId: e.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3457,9 +3408,20 @@ function CustomerExplorePageContent({
                                   preferredTime: e.start_time || "",
                                 });
                               }}
-                            >
-                              Register / Enquire
-                            </Button>
+                              cartItem={{
+                                id: `evt_${e.id}`,
+                                name: e.title || e.name,
+                                price: e.is_free ? 0 : Number(e.price || 0),
+                                image_url: e.image_url || e.default_image_url,
+                                brand: e.business_name || "Event Pass",
+                                unit: "Pass",
+                                business_id: e.business_id || e.businessId || null,
+                                business_name: e.business_name || "Event Organizer",
+                                business_slug: e.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "event",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3484,7 +3446,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={d.id}
                           onClick={() => router.push(dishUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3609,7 +3571,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={r.id}
                           onClick={() => router.push(roomUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3679,25 +3641,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {r.phone && (
-                              <a
-                                href={`tel:${r.phone}`}
-                                onClick={(ev) => {
-                                  ev.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to contact or call the hotel", ev)) return;
-                                }}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Call Hotel
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to book or enquire about this room", ev)) return;
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={r.phone}
+                              whatsapp={r.whatsapp || r.phone}
+                              email={r.email}
+                              whatsappText={`Hi, I would like to check availability for "${r.title || r.name}".`}
+                              emailSubject={`Room Booking Enquiry: ${r.title || r.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...r, resultType: "room", roomId: r.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3708,9 +3660,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                            >
-                              Book / Enquire
-                            </Button>
+                              cartItem={{
+                                id: `room_${r.id}`,
+                                name: r.title || r.name,
+                                price: Number(r.price || 0),
+                                image_url: r.image_url || r.default_image_url,
+                                brand: r.business_name || "Hotel Stay",
+                                unit: "Night",
+                                business_id: r.business_id || r.businessId || null,
+                                business_name: r.business_name || "Hotel & Stay",
+                                business_slug: r.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "room",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3757,13 +3720,38 @@ function CustomerExplorePageContent({
                   </Button>
                 </div>
               )}
+
+              <PortalBannerAd
+                section={adSection}
+                placement="middle"
+                pageKind="listing"
+                city={city || null}
+                area={locality || null}
+                businessCategoryId={selectedBusinessCategoryId}
+                categoryId={selectedCategoryId}
+                subcategoryId={selectedSubcategoryId}
+                spotIndex={1}
+                hideFallback
+              />
             </div>
           )}
         </div>
 
         {/* Right Column: Filters Sidebar (Desktop Only) */}
-        <aside className="hidden lg:block lg:col-span-4 xl:col-span-3">
+        <aside className="hidden lg:block lg:col-span-4 xl:col-span-3 space-y-6 sticky-right-sidebar">
           {renderFiltersContent(false)}
+          <PortalBannerAd
+            section={adSection}
+            placement="right_sidebar"
+            pageKind="listing"
+            city={city || null}
+            area={locality || null}
+            businessCategoryId={selectedBusinessCategoryId}
+            categoryId={selectedCategoryId}
+            subcategoryId={selectedSubcategoryId}
+            spotIndex={2}
+            hideFallback
+          />
         </aside>
       </div>
 
@@ -3812,59 +3800,42 @@ function CustomerExplorePageContent({
           </DialogHeader>
 
           <form onSubmit={handleEnquirySubmit} className="space-y-3 pt-2 text-xs">
-            <div>
-              <Label className="text-xs font-semibold">Your Full Name *</Label>
-              <Input
-                placeholder="e.g. John Doe"
-                value={enquiryForm.name}
-                onChange={(e) => setEnquiryForm({ ...enquiryForm, name: e.target.value })}
-                required
-                className="mt-1 h-9 text-xs"
-              />
-            </div>
+            {!user && (
+              <>
+                <div>
+                  <Label className="text-xs font-semibold">Your Full Name *</Label>
+                  <Input
+                    placeholder="e.g. John Doe"
+                    value={enquiryForm.name}
+                    onChange={(e) => setEnquiryForm({ ...enquiryForm, name: e.target.value })}
+                    required
+                    className="mt-1 h-9 text-xs"
+                  />
+                </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label className="text-xs font-semibold">Contact Phone</Label>
-                <Input
-                  placeholder="Mobile number"
-                  value={enquiryForm.phone}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, phone: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-              <div>
-                <Label className="text-xs font-semibold">Email Address</Label>
-                <Input
-                  type="email"
-                  placeholder="name@email.com"
-                  value={enquiryForm.email}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, email: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label className="text-xs font-semibold">Preferred Date</Label>
-                <Input
-                  type="date"
-                  value={enquiryForm.preferredDate}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, preferredDate: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-              <div>
-                <Label className="text-xs font-semibold">Preferred Time</Label>
-                <Input
-                  type="time"
-                  value={enquiryForm.preferredTime}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, preferredTime: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-            </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-xs font-semibold">Contact Phone</Label>
+                    <Input
+                      placeholder="Mobile number"
+                      value={enquiryForm.phone}
+                      onChange={(e) => setEnquiryForm({ ...enquiryForm, phone: e.target.value })}
+                      className="mt-1 h-9 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-semibold">Email Address</Label>
+                    <Input
+                      type="email"
+                      placeholder="name@email.com"
+                      value={enquiryForm.email}
+                      onChange={(e) => setEnquiryForm({ ...enquiryForm, email: e.target.value })}
+                      className="mt-1 h-9 text-xs"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div>
               <Label className="text-xs font-semibold">Your Message / Requirement *</Label>

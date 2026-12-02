@@ -21,6 +21,8 @@ async function fetchPropertyRecord(idOrSlug: string) {
     }
 
     if (
+      rawSlug === "property" ||
+      rawSlug === "properties" ||
       rawSlug.startsWith("in-") ||
       rawSlug.startsWith("all-") ||
       rawSlug.startsWith("property-") ||
@@ -175,13 +177,14 @@ export default async function PropertyAliasOrListingPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const isRootPropertyAlias = categorySlug === "property" || categorySlug === "properties";
 
   return (
     <CustomerExplorePage
       key={`property-${rawId}`}
       initialType="property"
-      initialCategory={categorySlug}
-      initialCategoryName={categoryName}
+      initialCategory={isRootPropertyAlias ? "" : categorySlug}
+      initialCategoryName={isRootPropertyAlias ? "" : categoryName}
       initialCity={city}
       initialQuery={query}
     />

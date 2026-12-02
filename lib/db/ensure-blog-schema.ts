@@ -62,12 +62,19 @@ export async function ensureBlogPostsTable() {
       ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS meta_description TEXT;
       ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS meta_keywords TEXT;
       ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS canonical_url TEXT;
+      ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS listing_type VARCHAR(100) DEFAULT 'general';
+      ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS business_category_id INTEGER NULL;
+      ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS business_category_name VARCHAR(255) NULL;
+      ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS category_id INTEGER NULL;
+      ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS subcategory_id INTEGER NULL;
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_blog_posts_slug ON blog_posts(slug) WHERE slug IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_blog_posts_institution_status ON blog_posts(institution_id, status, published_at DESC);
       CREATE INDEX IF NOT EXISTS idx_blog_posts_category ON blog_posts(category);
       CREATE INDEX IF NOT EXISTS idx_blog_posts_sub_category ON blog_posts(sub_category);
       CREATE INDEX IF NOT EXISTS idx_blog_posts_featured ON blog_posts(is_featured);
+      CREATE INDEX IF NOT EXISTS idx_blog_posts_listing_type ON blog_posts(listing_type);
+      CREATE INDEX IF NOT EXISTS idx_blog_posts_business_category_id ON blog_posts(business_category_id);
       CREATE INDEX IF NOT EXISTS idx_blog_categories_parent ON blog_categories(parent_id);
     `);
 

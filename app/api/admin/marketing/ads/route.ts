@@ -1,29 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
+import { isPlatformAdminUser, isPlatformFullAccess } from "@/lib/auth/permissions";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 
-const DEFAULT_INSTITUTIONS = [
-  { id: 101, name: "Maa Sharda Coaching & Institute", city: "Patna", state: "Bihar", logo_url: null },
-  { id: 102, name: "Allen Career Institute", city: "Kota", state: "Rajasthan", logo_url: null },
-  { id: 103, name: "Aakash Educational Services", city: "New Delhi", state: "Delhi", logo_url: null },
-  { id: 104, name: "FIITJEE Premier Center", city: "New Delhi", state: "Delhi", logo_url: null },
-  { id: 105, name: "Resonance Eduventures", city: "Kota", state: "Rajasthan", logo_url: null },
-  { id: 106, name: "Physics Wallah Vidyapeeth", city: "Noida", state: "Uttar Pradesh", logo_url: null },
-  { id: 107, name: "Delhi Public School (DPS)", city: "Delhi", state: "Delhi", logo_url: null },
-  { id: 108, name: "IIT Delhi Extension Center", city: "New Delhi", state: "Delhi", logo_url: null },
-  { id: 109, name: "Banaras Hindu University (BHU)", city: "Varanasi", state: "Uttar Pradesh", logo_url: null },
-  { id: 110, name: "EduBird Global Academy", city: "Bengaluru", state: "Karnataka", logo_url: null },
-  { id: 111, name: "Kendriya Vidyalaya Sangathan", city: "Lucknow", state: "Uttar Pradesh", logo_url: null },
-  { id: 112, name: "Chanakya IAS Academy", city: "Patna", state: "Bihar", logo_url: null },
-];
+function normalizeAdListingType(value?: string | null): string {
+  const v = String(value || "general").trim().toLowerCase();
+  const map: Record<string, string> = {
+    all: "general",
+    universal: "general",
+    properties: "property",
+    vehicles: "vehicle",
+    events: "event",
+    rooms: "room",
+    dishes: "dish",
+    courses: "course",
+    jobs: "job",
+    services: "service",
+    products: "product",
+    professionals: "professional",
+    businesses: "business",
+    finance: "financial",
+    place: "places",
+    institutes: "institute",
+    teachers: "teacher",
+    exams: "exam",
+    blogs: "blog",
+  };
+  return map[v] || v || "general";
+}
 
 export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     const user = await getAuthUser(req);
-    const { searchParams } = new URL(req.url);
+    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
+      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
+    }
 
+    const { searchParams } = new URL(req.url);
     const search = searchParams.get("search")?.trim();
     const adsType = searchParams.get("ads_type");
     const targetSection = searchParams.get("target_section");
@@ -31,21 +46,25 @@ export async function GET(req: NextRequest) {
     const institutionIdParam = searchParams.get("institution_id");
 
     const conditions: string[] = [];
-    const params: any[] = [];
+    const params: unknown[] = [];
 
     if (search) {
       params.push(`%${search}%`);
-      conditions.push(`(ac.title ILIKE $${params.length} OR ac.headline ILIKE $${params.length} OR ac.institution_name ILIKE $${params.length})`);
+      conditions.push(
+        `(ac.title ILIKE $${params.length} OR COALESCE(ac.headline, '') ILIKE $${params.length} OR COALESCE(ac.institution_name, '') ILIKE $${params.length})`
+      );
     }
 
     if (adsType && adsType !== "all") {
       params.push(adsType);
-      conditions.push(`ac.ads_type = $${params.length}`);
+      conditions.push(`COALESCE(ac.ads_type, ac.placement_zone) = $${params.length}`);
     }
 
     if (targetSection && targetSection !== "all") {
-      params.push(targetSection);
-      conditions.push(`(ac.target_section = $${params.length} OR ac.target_entity = $${params.length})`);
+      params.push(normalizeAdListingType(targetSection));
+      conditions.push(
+        `(LOWER(COALESCE(ac.target_section, ac.target_entity, 'general')) = $${params.length})`
+      );
     }
 
     if (status && status !== "all") {
@@ -60,7 +79,7 @@ export async function GET(req: NextRequest) {
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const query = `
-      SELECT 
+      SELECT
         ac.*,
         ip.name AS profile_institution_name,
         ip.logo_url AS institution_logo
@@ -73,8 +92,7 @@ export async function GET(req: NextRequest) {
     const res = await db.query(query, params);
     const ads = res.rows;
 
-    // Fetch institutions list for suggestion box
-    let institutions: any[] = [];
+    let institutions: { id: number; name: string; city?: string | null; state?: string | null; logo_url?: string | null }[] = [];
     try {
       const instRes = await db.query(`
         SELECT id, name, city, state, logo_url
@@ -82,32 +100,27 @@ export async function GET(req: NextRequest) {
         ORDER BY name ASC
         LIMIT 300
       `);
-      if (instRes.rows && instRes.rows.length > 0) {
-        institutions = instRes.rows;
-      }
-    } catch (e) {
-      console.warn("[Ads API] Fallback to default institutions list:", e);
+      institutions = instRes.rows || [];
+    } catch {
+      institutions = [];
     }
 
-    // Merge defaults if database has few
-    const combinedInsts = [...institutions];
-    for (const def of DEFAULT_INSTITUTIONS) {
-      if (!combinedInsts.some((i) => i.name.toLowerCase() === def.name.toLowerCase())) {
-        combinedInsts.push(def);
-      }
-    }
-
-    // Calculate Summary Stats
     const totalCampaigns = ads.length;
-    const activeCampaigns = ads.filter((a: any) => a.status === "active").length;
-    const totalImpressions = ads.reduce((sum: number, a: any) => sum + (parseInt(a.impressions) || 0), 0);
-    const totalClicks = ads.reduce((sum: number, a: any) => sum + (parseInt(a.clicks) || 0), 0);
+    const activeCampaigns = ads.filter((a: { status?: string }) => a.status === "active").length;
+    const totalImpressions = ads.reduce(
+      (sum: number, a: { impressions?: string | number }) => sum + (Number(a.impressions) || 0),
+      0
+    );
+    const totalClicks = ads.reduce(
+      (sum: number, a: { clicks?: string | number }) => sum + (Number(a.clicks) || 0),
+      0
+    );
     const averageCtr = totalImpressions > 0 ? ((totalClicks / totalImpressions) * 100).toFixed(2) : "0.00";
 
     return NextResponse.json({
       success: true,
       ads,
-      institutions: combinedInsts,
+      institutions,
       stats: {
         total: totalCampaigns,
         active: activeCampaigns,
@@ -116,9 +129,12 @@ export async function GET(req: NextRequest) {
         ctr: `${averageCtr}%`,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads API GET Error]:", error);
-    return NextResponse.json({ error: error.message || "Failed to fetch ad campaigns" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to fetch ad campaigns" },
+      { status: 500 }
+    );
   }
 }
 
@@ -126,6 +142,10 @@ export async function POST(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     const user = await getAuthUser(req);
+    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
+      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
+    }
+
     const body = await req.json();
 
     const {
@@ -133,7 +153,21 @@ export async function POST(req: NextRequest) {
       institution_id,
       institution_name,
       ads_type = "top",
-      target_section = "course",
+      target_section = "general",
+      appearance_scope = "all",
+      target_city,
+      target_area,
+      target_location_id,
+      target_location_label,
+      target_latitude,
+      target_longitude,
+      radius_km = 0,
+      target_business_category_id,
+      target_business_category_name,
+      target_category_id,
+      target_category_name,
+      target_subcategory_id,
+      target_subcategory_name,
       image_url,
       creative_url,
       headline,
@@ -152,9 +186,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Campaign title is required" }, { status: 400 });
     }
 
-    const finalImage = image_url?.trim() || creative_url?.trim() || "https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=1200&q=80";
+    const finalSection = normalizeAdListingType(target_section);
+    const finalImage =
+      image_url?.trim() ||
+      creative_url?.trim() ||
+      "https://images.unsplash.com/photo-1557804506-669a67965ba0?w=1200&q=80";
 
-    const insertQuery = `
+    const res = await db.query(
+      `
       INSERT INTO ads_campaigns (
         title,
         institution_id,
@@ -163,6 +202,20 @@ export async function POST(req: NextRequest) {
         placement_zone,
         target_section,
         target_entity,
+        appearance_scope,
+        target_city,
+        target_area,
+        target_location_id,
+        target_location_label,
+        target_latitude,
+        target_longitude,
+        radius_km,
+        target_business_category_id,
+        target_business_category_name,
+        target_category_id,
+        target_category_name,
+        target_subcategory_id,
+        target_subcategory_name,
         image_url,
         creative_url,
         headline,
@@ -182,39 +235,60 @@ export async function POST(req: NextRequest) {
         created_at,
         updated_at
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamp, $16::timestamp, $17::date, $18::date, $19, $20, 0, 0, $21, NOW(), NOW()
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
+        $22, $23, $24, $25, $26, $27, $28, $29::timestamp, $30::timestamp, $31::date, $32::date, $33, $34, 0, 0, $35, NOW(), NOW()
       ) RETURNING *;
-    `;
+      `,
+      [
+        title.trim(),
+        institution_id ? Number(institution_id) : null,
+        institution_name?.trim() || null,
+        ads_type || "top",
+        ads_type || "top",
+        finalSection,
+        finalSection,
+        appearance_scope || "all",
+        target_city?.trim() || null,
+        target_area?.trim() || null,
+        target_location_id ? Number(target_location_id) : null,
+        target_location_label?.trim() || null,
+        target_latitude !== undefined && target_latitude !== null && target_latitude !== ""
+          ? Number(target_latitude)
+          : null,
+        target_longitude !== undefined && target_longitude !== null && target_longitude !== ""
+          ? Number(target_longitude)
+          : null,
+        Number(radius_km) > 0 ? Number(radius_km) : 0,
+        target_business_category_id ? Number(target_business_category_id) : null,
+        target_business_category_name?.trim() || null,
+        target_category_id ? Number(target_category_id) : null,
+        target_category_name?.trim() || null,
+        target_subcategory_id ? Number(target_subcategory_id) : null,
+        target_subcategory_name?.trim() || null,
+        finalImage,
+        finalImage,
+        headline?.trim() || null,
+        description?.trim() || null,
+        cta_text?.trim() || "Learn More",
+        target_url?.trim() || "#",
+        Boolean(open_in_new_tab),
+        start_datetime ? new Date(start_datetime) : new Date(),
+        end_datetime ? new Date(end_datetime) : null,
+        start_datetime ? new Date(start_datetime) : new Date(),
+        end_datetime ? new Date(end_datetime) : null,
+        parseInt(String(max_impressions)) || 0,
+        parseInt(String(max_clicks)) || 0,
+        status || "active",
+      ]
+    );
 
-    const values = [
-      title.trim(),
-      institution_id ? Number(institution_id) : null,
-      institution_name?.trim() || null,
-      ads_type || "top",
-      ads_type || "top",
-      target_section || "course",
-      target_section || "course",
-      finalImage,
-      finalImage,
-      headline?.trim() || null,
-      description?.trim() || null,
-      cta_text?.trim() || "Learn More",
-      target_url?.trim() || "#",
-      Boolean(open_in_new_tab),
-      start_datetime ? new Date(start_datetime) : new Date(),
-      end_datetime ? new Date(end_datetime) : null,
-      start_datetime ? new Date(start_datetime) : new Date(),
-      end_datetime ? new Date(end_datetime) : null,
-      parseInt(max_impressions) || 0,
-      parseInt(max_clicks) || 0,
-      status || "active",
-    ];
-
-    const res = await db.query(insertQuery, values);
     return NextResponse.json({ success: true, ad: res.rows[0] });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads API POST Error]:", error);
-    return NextResponse.json({ error: error.message || "Failed to create ad campaign" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to create ad campaign" },
+      { status: 500 }
+    );
   }
 }
 
@@ -222,93 +296,179 @@ export async function PUT(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     const user = await getAuthUser(req);
-    const body = await req.json();
+    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
+      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
+    }
 
-    const {
-      id,
-      title,
-      institution_id,
-      institution_name,
-      ads_type = "top",
-      target_section = "course",
-      image_url,
-      creative_url,
-      headline,
-      description,
-      cta_text = "Learn More",
-      target_url,
-      open_in_new_tab = true,
-      start_datetime,
-      end_datetime,
-      max_impressions = 0,
-      max_clicks = 0,
-      status = "active",
-    } = body;
+    const body = await req.json();
+    const { id } = body;
 
     if (!id) {
       return NextResponse.json({ error: "Ad ID is required for update" }, { status: 400 });
     }
 
-    const finalImage = image_url?.trim() || creative_url?.trim();
-
-    const updateQuery = `
-      UPDATE ads_campaigns
-      SET
-        title = COALESCE($1, title),
-        institution_id = $2,
-        institution_name = $3,
-        ads_type = COALESCE($4, ads_type),
-        placement_zone = COALESCE($4, placement_zone),
-        target_section = COALESCE($5, target_section),
-        target_entity = COALESCE($5, target_entity),
-        image_url = COALESCE($6, image_url),
-        creative_url = COALESCE($6, creative_url),
-        headline = $7,
-        description = $8,
-        cta_text = COALESCE($9, cta_text),
-        target_url = COALESCE($10, target_url),
-        open_in_new_tab = $11,
-        start_datetime = $12::timestamp,
-        end_datetime = $13::timestamp,
-        start_date = $12::date,
-        end_date = $13::date,
-        max_impressions = $14,
-        max_clicks = $15,
-        status = COALESCE($16, status),
-        updated_at = NOW()
-      WHERE id = $17
-      RETURNING *;
-    `;
-
-    const values = [
-      title ? title.trim() : null,
-      institution_id ? Number(institution_id) : null,
-      institution_name?.trim() || null,
-      ads_type,
-      target_section || "course",
-      finalImage,
-      headline?.trim() || null,
-      description?.trim() || null,
-      cta_text?.trim() || "Learn More",
-      target_url?.trim() || "#",
-      Boolean(open_in_new_tab),
-      start_datetime ? new Date(start_datetime) : null,
-      end_datetime ? new Date(end_datetime) : null,
-      parseInt(max_impressions) || 0,
-      parseInt(max_clicks) || 0,
-      status,
-      Number(id),
-    ];
-
-    const res = await db.query(updateQuery, values);
-    if (res.rows.length === 0) {
+    const existingRes = await db.query(`SELECT * FROM ads_campaigns WHERE id = $1 LIMIT 1`, [Number(id)]);
+    if (existingRes.rows.length === 0) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
+    const existing = existingRes.rows[0];
+
+    const finalSection =
+      body.target_section !== undefined
+        ? normalizeAdListingType(body.target_section)
+        : existing.target_section || existing.target_entity || "general";
+    const finalAdsType = body.ads_type !== undefined ? body.ads_type : existing.ads_type || "top";
+    const finalImage =
+      body.image_url !== undefined || body.creative_url !== undefined
+        ? body.image_url?.trim() || body.creative_url?.trim() || existing.image_url
+        : existing.image_url || existing.creative_url;
+    const finalStart =
+      body.start_datetime !== undefined
+        ? body.start_datetime
+          ? new Date(body.start_datetime)
+          : null
+        : existing.start_datetime;
+    const finalEnd =
+      body.end_datetime !== undefined
+        ? body.end_datetime
+          ? new Date(body.end_datetime)
+          : null
+        : existing.end_datetime;
+
+    const res = await db.query(
+      `
+      UPDATE ads_campaigns
+      SET
+        title = $1,
+        institution_id = $2,
+        institution_name = $3,
+        ads_type = $4,
+        placement_zone = $5,
+        target_section = $6,
+        target_entity = $7,
+        appearance_scope = $8,
+        target_city = $9,
+        target_area = $10,
+        target_location_id = $11,
+        target_location_label = $12,
+        target_latitude = $13,
+        target_longitude = $14,
+        radius_km = $15,
+        target_business_category_id = $16,
+        target_business_category_name = $17,
+        target_category_id = $18,
+        target_category_name = $19,
+        target_subcategory_id = $20,
+        target_subcategory_name = $21,
+        image_url = $22,
+        creative_url = $23,
+        headline = $24,
+        description = $25,
+        cta_text = $26,
+        target_url = $27,
+        open_in_new_tab = $28,
+        start_datetime = $29::timestamp,
+        end_datetime = $30::timestamp,
+        start_date = $31::date,
+        end_date = $32::date,
+        max_impressions = $33,
+        max_clicks = $34,
+        status = $35,
+        updated_at = NOW()
+      WHERE id = $36
+      RETURNING *;
+      `,
+      [
+        body.title !== undefined ? String(body.title).trim() : existing.title,
+        body.institution_id !== undefined
+          ? body.institution_id
+            ? Number(body.institution_id)
+            : null
+          : existing.institution_id,
+        body.institution_name !== undefined
+          ? body.institution_name?.trim() || null
+          : existing.institution_name,
+        finalAdsType,
+        finalAdsType,
+        finalSection,
+        finalSection,
+        body.appearance_scope !== undefined ? body.appearance_scope || "all" : existing.appearance_scope || "all",
+        body.target_city !== undefined ? body.target_city?.trim() || null : existing.target_city,
+        body.target_area !== undefined ? body.target_area?.trim() || null : existing.target_area,
+        body.target_location_id !== undefined
+          ? body.target_location_id
+            ? Number(body.target_location_id)
+            : null
+          : existing.target_location_id,
+        body.target_location_label !== undefined
+          ? body.target_location_label?.trim() || null
+          : existing.target_location_label,
+        body.target_latitude !== undefined
+          ? body.target_latitude !== null && body.target_latitude !== ""
+            ? Number(body.target_latitude)
+            : null
+          : existing.target_latitude,
+        body.target_longitude !== undefined
+          ? body.target_longitude !== null && body.target_longitude !== ""
+            ? Number(body.target_longitude)
+            : null
+          : existing.target_longitude,
+        body.radius_km !== undefined
+          ? Number(body.radius_km) > 0
+            ? Number(body.radius_km)
+            : 0
+          : Number(existing.radius_km) || 0,
+        body.target_business_category_id !== undefined
+          ? body.target_business_category_id
+            ? Number(body.target_business_category_id)
+            : null
+          : existing.target_business_category_id,
+        body.target_business_category_name !== undefined
+          ? body.target_business_category_name?.trim() || null
+          : existing.target_business_category_name,
+        body.target_category_id !== undefined
+          ? body.target_category_id
+            ? Number(body.target_category_id)
+            : null
+          : existing.target_category_id,
+        body.target_category_name !== undefined
+          ? body.target_category_name?.trim() || null
+          : existing.target_category_name,
+        body.target_subcategory_id !== undefined
+          ? body.target_subcategory_id
+            ? Number(body.target_subcategory_id)
+            : null
+          : existing.target_subcategory_id,
+        body.target_subcategory_name !== undefined
+          ? body.target_subcategory_name?.trim() || null
+          : existing.target_subcategory_name,
+        finalImage,
+        finalImage,
+        body.headline !== undefined ? body.headline?.trim() || null : existing.headline,
+        body.description !== undefined ? body.description?.trim() || null : existing.description,
+        body.cta_text !== undefined ? body.cta_text?.trim() || "Learn More" : existing.cta_text,
+        body.target_url !== undefined ? body.target_url?.trim() || "#" : existing.target_url,
+        body.open_in_new_tab !== undefined ? Boolean(body.open_in_new_tab) : existing.open_in_new_tab,
+        finalStart,
+        finalEnd,
+        finalStart,
+        finalEnd,
+        body.max_impressions !== undefined
+          ? parseInt(String(body.max_impressions)) || 0
+          : existing.max_impressions,
+        body.max_clicks !== undefined ? parseInt(String(body.max_clicks)) || 0 : existing.max_clicks,
+        body.status !== undefined ? body.status : existing.status,
+        Number(id),
+      ]
+    );
 
     return NextResponse.json({ success: true, ad: res.rows[0] });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads API PUT Error]:", error);
-    return NextResponse.json({ error: error.message || "Failed to update ad campaign" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to update ad campaign" },
+      { status: 500 }
+    );
   }
 }
 
@@ -316,6 +476,10 @@ export async function DELETE(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     const user = await getAuthUser(req);
+    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
+      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
+    }
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
 
@@ -325,8 +489,11 @@ export async function DELETE(req: NextRequest) {
 
     await db.query("DELETE FROM ads_campaigns WHERE id = $1", [Number(id)]);
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads API DELETE Error]:", error);
-    return NextResponse.json({ error: error.message || "Failed to delete ad campaign" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to delete ad campaign" },
+      { status: 500 }
+    );
   }
 }

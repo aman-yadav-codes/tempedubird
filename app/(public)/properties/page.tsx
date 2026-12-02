@@ -31,6 +31,7 @@ export default async function PropertiesRootPage({
 
   return (
     <CustomerExplorePage
+      key={`properties-root-${category}-${city}`}
       initialType="property"
       initialCategory={category}
       initialCategoryName={formatCategorySlug(category)}

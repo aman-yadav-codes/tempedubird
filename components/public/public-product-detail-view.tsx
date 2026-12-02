@@ -26,6 +26,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   product: any;
@@ -123,7 +125,7 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
     : [selectedImg];
 
   return (
-    <div className="min-h-screen bg-muted/20 pb-16">
+    <div className="flex-1 bg-muted/20">
       {/* Breadcrumb Header */}
       <div className="border-b bg-card">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -143,7 +145,19 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="product"
+          placement="top"
+          pageKind="detail"
+          city={product.city || seller?.city || null}
+          area={product.locality || seller?.locality || null}
+          businessCategoryId={seller?.category_id || product.business_category_id || null}
+          categoryId={product.category_id || null}
+          subcategoryId={product.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Product Content (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -297,11 +311,23 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
                 ))}
               </CardContent>
             </Card>
+            <PortalBannerAd
+              section="product"
+              placement="middle"
+              pageKind="detail"
+              city={product.city || seller?.city || null}
+              area={product.locality || seller?.locality || null}
+              businessCategoryId={seller?.category_id || product.business_category_id || null}
+              categoryId={product.category_id || null}
+              subcategoryId={product.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Right Column (Seller Profile Card) */}
-          <div className="space-y-6">
-            <Card className="rounded-2xl border shadow-md bg-card p-6 space-y-5">
+          <div className="space-y-6 sticky-right-sidebar">
+            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card p-5 space-y-4">
               <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
                 Sold & Fulfilled By
               </span>
@@ -343,40 +369,29 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
                 </p>
               )}
 
-              {/* Direct Contact Buttons */}
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-                <Button
-                  asChild
-                  variant="outline"
-                  size="sm"
-                  className="text-xs font-medium text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                >
-                  <a
-                    href={`https://wa.me/${sellerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in purchasing ${product.name || product.title}.`)}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                    }}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <MessageCircle className="size-3.5 mr-1 text-emerald-600" /> WhatsApp
-                  </a>
-                </Button>
-                <Button
-                  asChild
-                  variant="outline"
-                  size="sm"
-                  className="text-xs font-medium"
-                >
-                  <a
-                    href={`tel:${sellerPhone}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to call the store", e)) return;
-                    }}
-                  >
-                    <Phone className="size-3.5 mr-1" /> Call Store
-                  </a>
-                </Button>
+              {/* Direct Contact & Add to Cart Buttons */}
+              <div className="pt-2 border-t">
+                <ListingQuickActions
+                  phone={sellerPhone}
+                  whatsapp={sellerWhatsapp}
+                  email={seller?.email || product.email}
+                  whatsappText={`Hi, I am interested in purchasing ${product.name || product.title}.`}
+                  emailSubject={`Product Enquiry: ${product.name || product.title}`}
+                  cartItem={{
+                    id: cartItemId,
+                    name: product.name || product.title,
+                    price: price,
+                    regular_price: regularPrice,
+                    image_url: selectedImg,
+                    brand: product.brand_name || product.brand || sellerName,
+                    unit: product.unit || "piece",
+                    business_id: seller?.id || null,
+                    business_name: sellerName,
+                    business_slug: seller?.slug || null,
+                    item_type: "product",
+                    vertical_type: "product",
+                  }}
+                />
               </div>
 
               {storeUrl !== "#" && (
@@ -397,6 +412,18 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
                 </button>
               </div>
             </Card>
+            <PortalBannerAd
+              section="product"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={product.city || seller?.city || null}
+              area={product.locality || seller?.locality || null}
+              businessCategoryId={seller?.category_id || product.business_category_id || null}
+              categoryId={product.category_id || null}
+              subcategoryId={product.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
       </div>

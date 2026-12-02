@@ -260,12 +260,13 @@ const navItems: SidebarItem[] = [
         icon: SlidersHorizontal,
     },
     {
-        title: "SEO, Marketing & Analytics",
+        title: "SEO & Marketing",
         url: "/platformadmin/seo-locations",
         icon: Globe,
         children: [
             { title: "SEO Locations", url: "/platformadmin/seo-locations", icon: MapPin },
             { title: "Page Creation with SEO Tags", url: "/platformadmin/marketing/seo", icon: Tags },
+            { title: "Advertisements", url: "/platformadmin/marketing/ads", icon: Megaphone },
             { title: "Analytics Overview", url: "/admin/analytics?tab=overview", permissionPath: "/admin/analytics", icon: BarChart3 },
             { title: "Option Clicks", url: "/admin/analytics?tab=clicks", permissionPath: "/admin/analytics", icon: MousePointerClick },
             { title: "Views", url: "/admin/analytics?tab=views", permissionPath: "/admin/analytics", icon: Eye },

@@ -2,15 +2,59 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
 import { ensureSalesOrdersTable } from "@/lib/queries/orders";
+import { createServiceBooking } from "@/lib/queries/bookings";
+
+const ORDER_VERTICALS = new Set(["product", "dish"]);
+const BOOKING_VERTICALS = new Set([
+  "service",
+  "vehicle",
+  "property",
+  "event",
+  "room",
+  "course",
+]);
+
+function resolveDefaultSourceUrl(params: {
+  sourceUrl?: string | null;
+  verticalType: string;
+  recordId?: number | null;
+  businessId?: number | null;
+  professionalId?: number | null;
+  institutionId?: number | null;
+}) {
+  if (params.sourceUrl && params.sourceUrl.trim()) return params.sourceUrl.trim();
+  if (params.recordId) {
+    switch (params.verticalType) {
+      case "dish":
+        return `/dishes/${params.recordId}`;
+      case "product":
+        return `/products/${params.recordId}`;
+      case "vehicle":
+        return `/vehicles/${params.recordId}`;
+      case "property":
+        return `/properties/${params.recordId}`;
+      case "event":
+        return `/events/${params.recordId}`;
+      case "room":
+        return `/rooms/${params.recordId}`;
+      case "course":
+        return `/courses/${params.recordId}`;
+      default:
+        return `/services/${params.recordId}`;
+    }
+  }
+  if (params.businessId) return `/business/${params.businessId}`;
+  if (params.professionalId) return `/professional/${params.professionalId}`;
+  if (params.institutionId) return `/institutes/${params.institutionId}`;
+  return "/explore";
+}
 
 export async function POST(req: Request) {
   try {
-    await ensureSalesOrdersTable();
-
     const authUser = await getAuthUser(req);
     if (!authUser?.id) {
       return NextResponse.json(
-        { error: "Registration required. You must register or log in first before purchasing products or booking appointments." },
+        { error: "Login required. Please sign in or register before ordering or booking." },
         { status: 401 }
       );
     }
@@ -19,14 +63,20 @@ export async function POST(req: Request) {
 
     const {
       itemName,
-      items, // Optional array of items from cart: [{ name, quantity, unitPrice, totalPrice, id }]
-      itemType = "product", // "product" | "service"
+      items,
+      itemType = "product",
+      verticalType,
+      recordId,
+      serviceId,
       quantity = 1,
       unitPrice = 0,
       totalAmount = 0,
-      fulfillmentType = "pickup", // "pickup" | "delivery" | "appointment"
+      fulfillmentType = "pickup",
+      bookingMode,
       scheduledDate,
+      checkOutDate,
       scheduledTime,
+      guestsOrAttendees,
       shippingAddress,
       paymentMethod = "Online (UPI / Card)",
       customerName,
@@ -37,118 +87,57 @@ export async function POST(req: Request) {
       businessId,
       professionalId,
       sellerUserId,
+      sourceUrl,
+      metadata,
     } = body;
+
+    const rawType = String(verticalType || itemType || "product").trim().toLowerCase();
+    const resolvedVerticalType =
+      rawType === "dishes" ? "dish"
+      : rawType === "products" ? "product"
+      : rawType === "services" ? "service"
+      : rawType === "vehicles" ? "vehicle"
+      : rawType === "properties" ? "property"
+      : rawType === "events" ? "event"
+      : rawType === "rooms" ? "room"
+      : rawType === "courses" ? "course"
+      : rawType;
+
+    const isOrder = ORDER_VERTICALS.has(resolvedVerticalType);
+    const isBooking = BOOKING_VERTICALS.has(resolvedVerticalType);
+
+    if (!isOrder && !isBooking) {
+      return NextResponse.json(
+        { error: "Unsupported vertical type for checkout or booking." },
+        { status: 400 }
+      );
+    }
 
     const hasMultiItems = Array.isArray(items) && items.length > 0;
     const resolvedItemName = hasMultiItems
       ? (items.length === 1 ? items[0].name : `${items[0].name} (+${items.length - 1} more items)`)
       : (itemName || "");
 
-    // Strict validation: at one time either products can be bought OR services booked
-    if (itemType !== "product" && itemType !== "service") {
+    const resolvedName = (customerName || authUser.full_name || "").trim();
+    const resolvedPhone = (customerPhone || authUser.phone || "").trim();
+    const resolvedEmail = (customerEmail || authUser.email || "").trim().toLowerCase();
+
+    if (!resolvedItemName || !resolvedName || (!resolvedPhone && !resolvedEmail)) {
       return NextResponse.json(
-        { error: "Invalid order type. You can only purchase products or book services separately." },
-        { status: 400 }
-      );
-    }
-
-    if (itemType === "service" && fulfillmentType !== "appointment") {
-      return NextResponse.json(
-        { error: "Service bookings must be scheduled as an appointment." },
-        { status: 400 }
-      );
-    }
-
-    if (itemType === "product" && fulfillmentType === "appointment") {
-      return NextResponse.json(
-        { error: "Products cannot be booked as an appointment. Please select store pickup or doorstep delivery." },
-        { status: 400 }
-      );
-    }
-
-    // Self-ordering prevention: providers / business owners cannot order from their own storefront or book their own service
-    const currentUserId = authUser?.id ? Number(authUser.id) : null;
-    const userInstId = (authUser as any)?.institution_id ? Number((authUser as any).institution_id) : null;
-
-    if (currentUserId) {
-      // 1. Direct sellerUserId check
-      if (sellerUserId && Number(sellerUserId) === currentUserId) {
-        return NextResponse.json(
-          { error: "Store Owner Restriction: You cannot order products or book services from your own store." },
-          { status: 403 }
-        );
-      }
-
-      // 2. Direct institutionId check
-      if (userInstId && institutionId && Number(institutionId) === userInstId) {
-        return NextResponse.json(
-          { error: "Store Owner Restriction: You cannot order products or book services from your own store." },
-          { status: 403 }
-        );
-      }
-
-      // 3. Collect all businessIds from request (single or multi-item cart)
-      const targetBusinessIds: number[] = [];
-      if (businessId) targetBusinessIds.push(Number(businessId));
-      if (Array.isArray(items)) {
-        items.forEach((it: any) => {
-          const bId = it.businessId || it.business_id;
-          if (bId && !targetBusinessIds.includes(Number(bId))) {
-            targetBusinessIds.push(Number(bId));
-          }
-        });
-      }
-
-      if (targetBusinessIds.length > 0) {
-        const ownBizCheck = await db.query(
-          `SELECT id, name FROM business_profiles 
-           WHERE id = ANY($1::int[]) 
-             AND (user_id = $2 OR institution_profile_id = $3)
-           LIMIT 1`,
-          [targetBusinessIds, currentUserId, userInstId || -1]
-        );
-        if (ownBizCheck.rows.length > 0) {
-          return NextResponse.json(
-            { error: `Store Owner Restriction: You cannot order products from your own store (${ownBizCheck.rows[0].name}).` },
-            { status: 403 }
-          );
-        }
-      }
-
-      // 4. Check professional profile ownership if professionalId is specified
-      if (professionalId) {
-        const ownProfCheck = await db.query(
-          `SELECT id, name FROM professional_profiles 
-           WHERE id = $1 AND (user_id = $2 OR institution_profile_id = $3)
-           LIMIT 1`,
-          [Number(professionalId), currentUserId, userInstId || -1]
-        );
-        if (ownProfCheck.rows.length > 0) {
-          return NextResponse.json(
-            { error: `Store Owner Restriction: You cannot book services or appointments on your own professional profile (${ownProfCheck.rows[0].name}).` },
-            { status: 403 }
-          );
-        }
-      }
-    }
-
-    if (!resolvedItemName || !customerName || (!customerPhone && !customerEmail)) {
-      return NextResponse.json(
-        { error: "Item name, customer name, and contact info (phone or email) are required." },
+        { error: "Item name, full name, and contact info (phone or email) are required." },
         { status: 400 }
       );
     }
 
     if (!scheduledDate) {
       return NextResponse.json(
-        { error: itemType === "service" ? "Appointment date is required." : "Date is required." },
+        { error: isBooking ? "Preferred date is required." : "Preferred delivery/pickup date is required." },
         { status: 400 }
       );
     }
 
-    // Generate readable order number
-    const randPart = Math.floor(Math.random() * 9000 + 1000);
-    const orderNumber = `ORD-${new Date().getFullYear()}-${randPart}`;
+    const currentUserId = Number(authUser.id);
+    const userInstId = (authUser as any)?.institution_id ? Number((authUser as any).institution_id) : null;
 
     const resolvedBusinessId = businessId
       ? Number(businessId)
@@ -157,63 +146,203 @@ export async function POST(req: Request) {
       : null;
 
     const resolvedProfId = professionalId ? Number(professionalId) : null;
-    let resolvedSellerUserId = sellerUserId ? Number(sellerUserId) : null;
-
-    if (!resolvedSellerUserId && resolvedBusinessId) {
-      const bOwner = await db.query(
-        "SELECT user_id, owner_id FROM business_profiles WHERE id = $1",
-        [resolvedBusinessId]
-      );
-      if (bOwner.rows.length > 0) {
-        resolvedSellerUserId = bOwner.rows[0].user_id || bOwner.rows[0].owner_id || null;
-      }
-    } else if (!resolvedSellerUserId && resolvedProfId) {
-      const pOwner = await db.query(
-        "SELECT user_id FROM professional_profiles WHERE id = $1",
-        [resolvedProfId]
-      );
-      if (pOwner.rows.length > 0) {
-        resolvedSellerUserId = pOwner.rows[0].user_id || null;
-      }
-    }
-
     const resolvedInstId = institutionId
       ? Number(institutionId)
       : Array.isArray(items) && items[0]?.institution_id
       ? Number(items[0].institution_id)
       : null;
 
-    // Compute address / fulfillment text
-    let formattedAddress = "";
-    // All newly made orders start in "Received" status until store owner accepts
-    const fulfillmentStatus: string = "Received";
-
-    if (itemType === "service") {
-      formattedAddress = `Appointment on ${scheduledDate} at ${scheduledTime || "Flexible"}`;
-    } else if (fulfillmentType === "pickup") {
-      formattedAddress = `🏪 Store Pickup scheduled for ${scheduledDate} at ${scheduledTime || "Store hours"}${shippingAddress ? ` (${shippingAddress})` : ""}`;
-    } else {
-      formattedAddress = `${shippingAddress || "Customer delivery address"} [Preferred Delivery: ${scheduledDate} at ${scheduledTime || "Anytime"}]`;
+    // Self-ordering / self-booking prevention
+    if (sellerUserId && Number(sellerUserId) === currentUserId) {
+      return NextResponse.json(
+        { error: "Store Owner Restriction: You cannot order or book from your own listing." },
+        { status: 403 }
+      );
     }
 
-    const isPaid = paymentMethod.toLowerCase().includes("online") || paymentMethod.toLowerCase().includes("upi") || paymentMethod.toLowerCase().includes("card");
-    const paymentStatus = isPaid ? "Paid" : "Pending";
+    if (userInstId && resolvedInstId && resolvedInstId === userInstId) {
+      return NextResponse.json(
+        { error: "Store Owner Restriction: You cannot order or book from your own institution store." },
+        { status: 403 }
+      );
+    }
+
+    const targetBusinessIds: number[] = [];
+    if (resolvedBusinessId) targetBusinessIds.push(resolvedBusinessId);
+    if (Array.isArray(items)) {
+      items.forEach((it: any) => {
+        const bId = it.businessId || it.business_id;
+        if (bId && !targetBusinessIds.includes(Number(bId))) {
+          targetBusinessIds.push(Number(bId));
+        }
+      });
+    }
+
+    if (targetBusinessIds.length > 0) {
+      const ownBizCheck = await db.query(
+        `SELECT id, name FROM business_profiles
+         WHERE id = ANY($1::int[])
+           AND (user_id = $2 OR ($3 > 0 AND institution_profile_id = $3))
+         LIMIT 1`,
+        [targetBusinessIds, currentUserId, userInstId || -1]
+      );
+      if (ownBizCheck.rows.length > 0) {
+        return NextResponse.json(
+          { error: `Store Owner Restriction: You cannot order or book from your own business (${ownBizCheck.rows[0].name}).` },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (resolvedProfId) {
+      const ownProfCheck = await db.query(
+        `SELECT id, name FROM professional_profiles
+         WHERE id = $1 AND (user_id = $2 OR ($3 > 0 AND institution_profile_id = $3))
+         LIMIT 1`,
+        [resolvedProfId, currentUserId, userInstId || -1]
+      );
+      if (ownProfCheck.rows.length > 0) {
+        return NextResponse.json(
+          { error: `Store Owner Restriction: You cannot book your own professional profile (${ownProfCheck.rows[0].name}).` },
+          { status: 403 }
+        );
+      }
+    }
+
+    let resolvedSellerUserId = sellerUserId ? Number(sellerUserId) : null;
+    if (!resolvedSellerUserId && resolvedBusinessId) {
+      const bOwner = await db.query(
+        "SELECT user_id, owner_id FROM business_profiles WHERE id = $1 LIMIT 1",
+        [resolvedBusinessId]
+      );
+      if (bOwner.rows.length > 0) {
+        resolvedSellerUserId = bOwner.rows[0].user_id || bOwner.rows[0].owner_id || null;
+      }
+    }
+    if (!resolvedSellerUserId && resolvedProfId) {
+      const pOwner = await db.query(
+        "SELECT user_id FROM professional_profiles WHERE id = $1 LIMIT 1",
+        [resolvedProfId]
+      );
+      if (pOwner.rows.length > 0) {
+        resolvedSellerUserId = pOwner.rows[0].user_id || null;
+      }
+    }
+    if (!resolvedSellerUserId && resolvedInstId) {
+      const iOwner = await db.query(
+        "SELECT user_id FROM institution_profiles WHERE id = $1 LIMIT 1",
+        [resolvedInstId]
+      ).catch(() => ({ rows: [] as any[] }));
+      if (iOwner.rows.length > 0) {
+        resolvedSellerUserId = iOwner.rows[0].user_id || null;
+      }
+    }
+
+    const numericRecordId = recordId ? Number(recordId) : (serviceId ? Number(serviceId) : null);
+    const resolvedSourceUrl = resolveDefaultSourceUrl({
+      sourceUrl,
+      verticalType: resolvedVerticalType,
+      recordId: numericRecordId,
+      businessId: resolvedBusinessId,
+      professionalId: resolvedProfId,
+      institutionId: resolvedInstId,
+    });
+
+    const isPaid =
+      String(paymentMethod || "").toLowerCase().includes("online") ||
+      String(paymentMethod || "").toLowerCase().includes("upi") ||
+      String(paymentMethod || "").toLowerCase().includes("card");
 
     const itemsSubtotal = hasMultiItems
-      ? items.reduce((sum: number, it: any) => sum + (Number(it.unitPrice || it.price || 0) * (Number(it.quantity) || 1)), 0)
+      ? items.reduce(
+          (sum: number, it: any) => sum + Number(it.unitPrice || it.price || 0) * Math.max(1, Number(it.quantity) || 1),
+          0
+        )
       : Number(unitPrice) * Math.max(1, Number(quantity));
 
     const computedTotal = Number(totalAmount) > 0 ? Number(totalAmount) : itemsSubtotal;
-    const subtotal = itemsSubtotal;
 
-    // Combine notes with fulfillment metadata
+    // ---------------------------------------------------------
+    // BRANCH 1: BOOKINGS -> save cleanly to `service_bookings`
+    // ---------------------------------------------------------
+    if (isBooking) {
+      const resolvedBookingMode = bookingMode || fulfillmentType || "In-Person";
+      const bookingNotes = [
+        resolvedBookingMode ? `Mode: ${resolvedBookingMode}` : null,
+        checkOutDate ? `Check-out: ${checkOutDate}` : null,
+        guestsOrAttendees ? `Count: ${guestsOrAttendees}` : null,
+        shippingAddress ? `Location: ${shippingAddress}` : null,
+        notes ? String(notes).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(" | ");
+
+      const createdBooking = await createServiceBooking({
+        customerUserId: currentUserId,
+        customerName: resolvedName,
+        customerEmail: resolvedEmail,
+        customerPhone: resolvedPhone,
+        businessId: resolvedBusinessId,
+        professionalId: resolvedProfId,
+        institutionId: resolvedInstId,
+        sellerUserId: resolvedSellerUserId,
+        serviceId: resolvedVerticalType === "service" ? (numericRecordId || null) : null,
+        recordId: numericRecordId,
+        verticalType: resolvedVerticalType,
+        serviceName: resolvedItemName,
+        bookingDate: scheduledDate,
+        checkOutDate: checkOutDate || null,
+        bookingTime: scheduledTime || null,
+        bookingMode: resolvedBookingMode,
+        guestsOrAttendees: guestsOrAttendees ? Number(guestsOrAttendees) : null,
+        notes: bookingNotes || null,
+        status: "pending",
+        totalPrice: computedTotal,
+        paymentStatus: computedTotal <= 0 ? "Free / On Request" : isPaid ? "Paid" : "Pending",
+        paymentMethod: computedTotal <= 0 ? "No Payment Required" : paymentMethod,
+        sourceUrl: resolvedSourceUrl,
+        metadata: metadata || {},
+      });
+
+      return NextResponse.json({
+        success: true,
+        kind: "booking",
+        message: "Booking confirmed! You can track it in your Bookings section.",
+        booking: createdBooking,
+        order: {
+          ...createdBooking,
+          order_number: createdBooking.booking_number,
+        },
+      });
+    }
+
+    // ---------------------------------------------------------
+    // BRANCH 2: ORDERS (product / dish) -> `sales_orders` + `sales_order_items`
+    // ---------------------------------------------------------
+    await ensureSalesOrdersTable();
+
+    if (fulfillmentType === "appointment") {
+      return NextResponse.json(
+        { error: "Orders must use pickup or delivery fulfillment." },
+        { status: 400 }
+      );
+    }
+
+    const randPart = Math.floor(Math.random() * 9000 + 1000);
+    const orderNumber = `ORD-${new Date().getFullYear()}-${randPart}`;
+
+    const formattedAddress =
+      fulfillmentType === "pickup"
+        ? `Store Pickup scheduled for ${scheduledDate} at ${scheduledTime || "Store hours"}${shippingAddress ? ` (${shippingAddress})` : ""}`
+        : `${shippingAddress || "Customer delivery address"} [Preferred Delivery: ${scheduledDate} at ${scheduledTime || "Anytime"}]`;
+
     const fullNotes = [
-      `Type: ${itemType === "service" ? "Service Booking" : `Product Order (${fulfillmentType === "pickup" ? "Store Pickup" : "Doorstep Delivery"})`}`,
+      `Type: ${resolvedVerticalType === "dish" ? "Dish Order" : "Product Order"} (${fulfillmentType === "pickup" ? "Store Pickup" : "Doorstep Delivery"})`,
       `Date & Time: ${scheduledDate} ${scheduledTime ? `@ ${scheduledTime}` : ""}`,
-      notes ? `Customer Note: ${notes}` : null,
-    ].filter(Boolean).join(" | ");
-
-    const userId = authUser?.id || null;
+      notes ? `Customer Note: ${String(notes).trim()}` : null,
+    ]
+      .filter(Boolean)
+      .join(" | ");
 
     const orderRes = await db.query(
       `INSERT INTO sales_orders (
@@ -221,35 +350,38 @@ export async function POST(req: Request) {
          subtotal_amount, discount_amount, tax_amount, total_amount,
          payment_status, payment_method, fulfillment_status,
          shipping_address, notes, created_by,
-         business_id, professional_id, seller_user_id, order_type
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+         business_id, professional_id, seller_user_id, order_type, vertical_type, record_id, source_url
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
        RETURNING *`,
       [
         orderNumber,
         resolvedInstId || null,
-        customerName.trim(),
-        (customerEmail || "").trim().toLowerCase(),
-        (customerPhone || "").trim(),
-        subtotal,
+        resolvedName,
+        resolvedEmail,
+        resolvedPhone,
+        itemsSubtotal,
         0,
         0,
         computedTotal,
-        paymentStatus,
+        isPaid ? "Paid" : "Pending",
         paymentMethod,
-        fulfillmentStatus,
+        "Received",
         formattedAddress,
         fullNotes,
         currentUserId,
         resolvedBusinessId || null,
         resolvedProfId || null,
         resolvedSellerUserId || null,
-        itemType,
+        resolvedVerticalType,
+        resolvedVerticalType,
+        numericRecordId || null,
+        resolvedSourceUrl,
       ]
     );
 
     const createdOrder = orderRes.rows[0];
+    const itemCode = resolvedVerticalType === "dish" ? "DISH-ORD" : "PRD-ORD";
 
-    // Insert order item(s)
     if (hasMultiItems) {
       for (const it of items) {
         const itQty = Math.max(1, Number(it.quantity) || 1);
@@ -258,14 +390,7 @@ export async function POST(req: Request) {
           `INSERT INTO sales_order_items (
              order_id, product_name, product_code, quantity, unit_price, total_price
            ) VALUES ($1, $2, $3, $4, $5, $6)`,
-          [
-            createdOrder.id,
-            it.name || "Product",
-            itemType === "service" ? "SRV-BOOK" : "PRD-ORD",
-            itQty,
-            itPrice,
-            itPrice * itQty,
-          ]
+          [createdOrder.id, it.name || "Item", itemCode, itQty, itPrice, itPrice * itQty]
         );
       }
     } else {
@@ -276,7 +401,7 @@ export async function POST(req: Request) {
         [
           createdOrder.id,
           resolvedItemName,
-          itemType === "service" ? "SRV-BOOK" : "PRD-ORD",
+          itemCode,
           Math.max(1, Number(quantity)),
           Number(unitPrice) || computedTotal,
           computedTotal,
@@ -286,7 +411,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       success: true,
-      message: itemType === "service" ? "Appointment booked successfully!" : "Order placed successfully!",
+      kind: "order",
+      message: "Order placed successfully!",
       order: {
         ...createdOrder,
         order_number: orderNumber,
@@ -295,20 +421,22 @@ export async function POST(req: Request) {
               product_name: it.name,
               quantity: Math.max(1, Number(it.quantity) || 1),
               unit_price: Number(it.unitPrice || it.price || 0),
-              total_price: (Number(it.unitPrice || it.price || 0)) * Math.max(1, Number(it.quantity) || 1),
+              total_price: Number(it.unitPrice || it.price || 0) * Math.max(1, Number(it.quantity) || 1),
             }))
-          : [{
-              product_name: resolvedItemName,
-              quantity: Math.max(1, Number(quantity)),
-              unit_price: Number(unitPrice),
-              total_price: computedTotal,
-            }],
+          : [
+              {
+                product_name: resolvedItemName,
+                quantity: Math.max(1, Number(quantity)),
+                unit_price: Number(unitPrice) || computedTotal,
+                total_price: computedTotal,
+              },
+            ],
       },
     });
   } catch (err: any) {
     console.error("[Checkout Order API] Error:", err);
     return NextResponse.json(
-      { error: err?.message || "Failed to process order" },
+      { error: err?.message || "Failed to process request" },
       { status: 500 }
     );
   }

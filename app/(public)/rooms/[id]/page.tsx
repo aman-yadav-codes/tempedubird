@@ -21,6 +21,8 @@ async function fetchRoomRecord(idOrSlug: string) {
     }
 
     if (
+      rawSlug === "room" ||
+      rawSlug === "rooms" ||
       rawSlug.startsWith("in-") ||
       rawSlug.startsWith("all-") ||
       rawSlug.startsWith("room-") ||
@@ -33,7 +35,10 @@ async function fetchRoomRecord(idOrSlug: string) {
 
     try {
       const catCheck = await db.query(
-        `SELECT 1 FROM categories WHERE slug = $1 OR slug = $2 LIMIT 1`,
+        `SELECT 1 FROM categories
+         WHERE slug = $1 OR slug = $2
+            OR (category_type IN ('room', 'rooms') AND (slug = ('room-' || $1) OR slug LIKE ('%-' || $1)))
+         LIMIT 1`,
         [withoutLocation, rawSlug]
       );
       if (catCheck.rows.length > 0) {
@@ -167,13 +172,14 @@ export default async function RoomAliasOrListingPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const isRootRoomAlias = categorySlug === "room" || categorySlug === "rooms";
 
   return (
     <CustomerExplorePage
       key={`room-${rawId}`}
       initialType="room"
-      initialCategory={categorySlug}
-      initialCategoryName={categoryName}
+      initialCategory={isRootRoomAlias ? "" : categorySlug}
+      initialCategoryName={isRootRoomAlias ? "" : categoryName}
       initialCity={city}
       initialQuery={query}
     />

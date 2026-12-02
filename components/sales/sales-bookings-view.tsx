@@ -59,21 +59,37 @@ interface Booking {
   customer_email?: string;
   customer_phone?: string;
   service_name: string;
+  vertical_type?: string;
   booking_date: string;
+  check_out_date?: string | null;
   booking_time?: string;
+  booking_mode?: string | null;
+  guests_or_attendees?: number | null;
   notes?: string;
   status: string;
   total_price: number;
   payment_status: string;
+  payment_method?: string;
   created_at: string;
   business_name?: string;
   business_city?: string;
   business_phone?: string;
   professional_name?: string;
+  institution_name?: string;
   store_name?: string;
   seller_name?: string;
   source_url?: string;
 }
+
+const BOOKING_VERTICAL_LABELS: Record<string, string> = {
+  service: "Service",
+  vehicle: "Test Drive",
+  property: "Site Visit",
+  event: "Event",
+  room: "Room Stay",
+  course: "Course / Admission",
+  job: "Job Application",
+};
 
 interface SalesBookingsViewProps {
   scope?: "admin" | "workspace";
@@ -307,7 +323,14 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
                       </div>
                     </TableCell>
                     <TableCell className="text-xs font-medium">
-                      {item.service_name}
+                      <div className="space-y-1">
+                        <span>{item.service_name}</span>
+                        {item.vertical_type && (
+                          <Badge variant="secondary" className="ml-1.5 text-[10px] font-semibold">
+                            {BOOKING_VERTICAL_LABELS[item.vertical_type] || item.vertical_type}
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs">
                       <div className="flex items-center gap-1.5 font-bold text-foreground">

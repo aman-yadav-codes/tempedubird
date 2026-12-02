@@ -20,6 +20,16 @@ export interface CartItem {
   currency?: string | null;
   unit?: string | null;
   item_type?: "product" | "service";
+  vertical_type?:
+    | "product"
+    | "dish"
+    | "service"
+    | "vehicle"
+    | "property"
+    | "event"
+    | "room"
+    | "course"
+    | "professional";
 }
 
 export interface CartConflictInfo {

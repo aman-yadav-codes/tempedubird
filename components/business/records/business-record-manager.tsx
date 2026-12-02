@@ -84,6 +84,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuthStore } from "@/store/slices/auth.store";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
+import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 
 export interface BusinessRecordManagerProps {
   vertical: "vehicles" | "properties" | "restaurants" | "hotels" | "events" | "education" | "healthcare" | "places";
@@ -149,6 +150,8 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
     description: "",
     category_id: "",
     subcategory_id: "",
+    branch_id: "" as string | null,
+    branch_name: "" as string | null,
     status: "published",
     is_active: true,
     is_featured: false,
@@ -256,6 +259,8 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
       description: "",
       category_id: "",
       subcategory_id: "",
+      branch_id: null,
+      branch_name: null,
       status: "published",
       is_active: true,
       is_featured: false,
@@ -302,6 +307,8 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
           description: full.description || "",
           category_id: full.category_id ? String(full.category_id) : "",
           subcategory_id: full.subcategory_id ? String(full.subcategory_id) : "",
+          branch_id: full.branch_id ? String(full.branch_id) : null,
+          branch_name: full.branch_name || null,
           status: full.status || "published",
           is_active: Boolean(full.is_active),
           is_featured: Boolean(full.is_featured),
@@ -1336,6 +1343,16 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                 </div>
               </div>
             </div>
+
+            {!isMasterCatalog && (
+              <BusinessBranchSelect
+                value={formData.branch_id}
+                onChange={(bId, bName) =>
+                  setFormData((prev) => ({ ...prev, branch_id: bId, branch_name: bName }))
+                }
+                label="Listing Branch Location"
+              />
+            )}
 
             {/* Section 1: Core Information */}
             <div className="space-y-4">

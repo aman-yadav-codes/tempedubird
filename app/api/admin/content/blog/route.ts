@@ -181,6 +181,17 @@ export async function POST(req: Request) {
       : typeof body.subCategory === "string" && body.subCategory.trim()
       ? body.subCategory.trim()
       : null;
+    const listingType =
+      typeof body.listing_type === "string" && body.listing_type.trim()
+        ? body.listing_type.trim().toLowerCase()
+        : "general";
+    const businessCategoryId = parsePositiveInteger(body.business_category_id ?? body.businessCategoryId);
+    const businessCategoryName =
+      typeof body.business_category_name === "string" && body.business_category_name.trim()
+        ? body.business_category_name.trim()
+        : null;
+    const categoryId = parsePositiveInteger(body.category_id ?? body.categoryId);
+    const subcategoryId = parsePositiveInteger(body.subcategory_id ?? body.subcategoryId);
     const coverImage = typeof body.cover_image === "string" ? body.cover_image.trim() : null;
     const videoUrl = typeof body.video_url === "string" ? body.video_url.trim() : null;
     const summary = typeof body.summary === "string" ? body.summary.trim() : null;
@@ -212,7 +223,12 @@ export async function POST(req: Request) {
           institution_id,
           title,
           slug,
+          listing_type,
+          business_category_id,
+          business_category_name,
+          category_id,
           category,
+          subcategory_id,
           sub_category,
           cover_image,
           video_url,
@@ -238,9 +254,9 @@ export async function POST(req: Request) {
           updated_at
         )
         VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-          CASE WHEN $12 = 'published' THEN CURRENT_TIMESTAMP ELSE NULL END,
-          $15, $15, CURRENT_TIMESTAMP
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
+          CASE WHEN $17 = 'published' THEN CURRENT_TIMESTAMP ELSE NULL END,
+          $20, $20, CURRENT_TIMESTAMP
         )
         RETURNING *
       `,
@@ -248,7 +264,12 @@ export async function POST(req: Request) {
         institutionId,
         title,
         slug,
+        listingType,
+        businessCategoryId,
+        businessCategoryName,
+        categoryId,
         category,
+        subcategoryId,
         subCategory,
         coverImage,
         videoUrl,

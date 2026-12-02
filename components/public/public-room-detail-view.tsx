@@ -23,12 +23,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   room: any;
@@ -39,16 +39,6 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
   const { user } = useAuthStore();
 
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
-  const [form, setForm] = useState({
-    name: user?.full_name || "",
-    email: user?.email || "",
-    phone: user?.phone || "",
-    checkInDate: "",
-    checkOutDate: "",
-    guests: "2",
-    notes: `Hi, I am interested in booking "${room.name || room.title}". Please confirm availability and tariff details.`,
-  });
-  const [submitting, setSubmitting] = useState(false);
 
   const price = Number(room.price || room.price_per_night || 0);
   const hotelName = hotel?.name || room.business_name || "Verified Local Hotel";
@@ -73,51 +63,8 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
     }
   };
 
-  const handleBookingSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.phone.trim()) {
-      toast.error("Please provide your phone number");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/public/enquiries", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          business_id: room.business_id || hotel?.id,
-          name: form.name.trim() || "Guest",
-          phone: form.phone.trim(),
-          email: form.email.trim() || undefined,
-          message: form.notes.trim(),
-          source: "room_detail_page",
-          metadata: {
-            room_id: room.id,
-            room_title: room.name || room.title,
-            price_per_night: price,
-            check_in: form.checkInDate,
-            check_out: form.checkOutDate,
-            guests: form.guests,
-          },
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && (data.success || data.id)) {
-        toast.success("Booking enquiry sent successfully! The hotel reservation team will contact you shortly.");
-        setBookingModalOpen(false);
-      } else {
-        toast.error(data.error || "Failed to submit enquiry. Please call directly.");
-      }
-    } catch {
-      toast.error("Network error. Please call the hotel directly.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
-    <div className="min-h-screen bg-slate-50/50 pb-16">
+    <div className="flex-1 bg-slate-50/50">
       {/* Top Breadcrumb */}
       <div className="bg-background border-b border-border/60 py-3 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex items-center flex-wrap gap-2 text-xs text-muted-foreground font-medium">
@@ -133,7 +80,19 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="room"
+          placement="top"
+          pageKind="detail"
+          city={room.business_city || hotel?.city || null}
+          area={room.locality || hotel?.locality || null}
+          businessCategoryId={hotel?.category_id || room.business_category_id || null}
+          categoryId={room.category_id || null}
+          subcategoryId={room.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           
           {/* LEFT COLUMN: Room Image & Highlights (5 cols) */}
@@ -235,53 +194,38 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <div className="space-y-3 pt-2">
               <Button
                 size="lg"
                 onClick={(e) => {
                   if (!checkAuthOrPrompt("Please sign in to book or enquire about this room", e)) return;
                   setBookingModalOpen(true);
                 }}
-                className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md h-12 gap-2"
+                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md h-12 gap-2"
               >
                 <BedDouble className="size-4" /> Book Room / Enquire
               </Button>
-              {hotelPhone && (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  asChild
-                  className="border-border hover:bg-muted/60 font-semibold text-sm h-12 gap-2"
-                >
-                  <a
-                    href={`tel:${hotelPhone}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to contact or call the hotel", e)) return;
-                    }}
-                  >
-                    <Phone className="size-4 text-emerald-600" /> Call Hotel
-                  </a>
-                </Button>
-              )}
-              {hotelWhatsapp && (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  asChild
-                  className="border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100/50 text-emerald-700 font-semibold text-sm h-12 gap-2"
-                >
-                  <a
-                    href={`https://wa.me/${hotelWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in booking "${room.name || room.title}".`)}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                    }}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <MessageCircle className="size-4 text-emerald-600" /> WhatsApp
-                  </a>
-                </Button>
-              )}
+              <ListingQuickActions
+                phone={hotelPhone}
+                whatsapp={hotelWhatsapp}
+                email={hotel?.email || room.business_email}
+                whatsappText={`Hi, I am interested in booking "${room.name || room.title}".`}
+                emailSubject={`Room Booking Enquiry: ${room.name || room.title}`}
+                onEnquiryEmailFallback={() => setBookingModalOpen(true)}
+                cartItem={{
+                  id: `room_${room.id}`,
+                  name: room.name || room.title,
+                  price: price,
+                  image_url: imageUrl,
+                  brand: hotelName,
+                  unit: "Night",
+                  business_id: room.business_id || hotel?.id || null,
+                  business_name: hotelName,
+                  business_slug: businessSlug ? String(businessSlug) : null,
+                  item_type: "service",
+                  vertical_type: "room",
+                }}
+              />
             </div>
 
             {/* Hotel Profile Card */}
@@ -310,101 +254,54 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
               </CardContent>
             </Card>
 
+            <PortalBannerAd
+              section="room"
+              placement="middle"
+              pageKind="detail"
+              city={room.business_city || hotel?.city || null}
+              area={room.locality || hotel?.locality || null}
+              businessCategoryId={hotel?.category_id || room.business_category_id || null}
+              categoryId={room.category_id || null}
+              subcategoryId={room.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+              className="mt-6"
+            />
+            <PortalBannerAd
+              section="room"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={room.business_city || hotel?.city || null}
+              area={room.locality || hotel?.locality || null}
+              businessCategoryId={hotel?.category_id || room.business_category_id || null}
+              categoryId={room.category_id || null}
+              subcategoryId={room.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+              className="mt-4"
+            />
           </div>
         </div>
       </div>
 
-      {/* Booking Dialog */}
-      <Dialog open={bookingModalOpen} onOpenChange={setBookingModalOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg">
-              <BedDouble className="size-5 text-indigo-600" />
-              Book / Enquire: {room.name || room.title}
-            </DialogTitle>
-            <DialogDescription>
-              Submit your booking enquiry to <strong>{hotelName}</strong>. The reservation desk will contact you to confirm.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleBookingSubmit} className="space-y-3.5 py-2">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Guest Full Name *</label>
-              <Input
-                placeholder="e.g. Rahul Sharma"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                required
-                className="text-xs h-9"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Phone Number *</label>
-                <Input
-                  type="tel"
-                  placeholder="e.g. 9876543210"
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  required
-                  className="text-xs h-9"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Number of Guests</label>
-                <Input
-                  type="number"
-                  min="1"
-                  value={form.guests}
-                  onChange={(e) => setForm({ ...form, guests: e.target.value })}
-                  className="text-xs h-9"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Check-in Date</label>
-                <Input
-                  type="date"
-                  value={form.checkInDate}
-                  onChange={(e) => setForm({ ...form, checkInDate: e.target.value })}
-                  className="text-xs h-9"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Check-out Date</label>
-                <Input
-                  type="date"
-                  value={form.checkOutDate}
-                  onChange={(e) => setForm({ ...form, checkOutDate: e.target.value })}
-                  className="text-xs h-9"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-foreground">Special Requests</label>
-              <Textarea
-                rows={3}
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className="text-xs resize-none"
-              />
-            </div>
-
-            <DialogFooter className="pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setBookingModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={submitting} className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-1.5">
-                {submitting ? "Sending..." : "Confirm & Send Enquiry"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Room Booking Dialog */}
+      <UnifiedActionDialog
+        open={bookingModalOpen}
+        onOpenChange={setBookingModalOpen}
+        item={{
+          id: room.id,
+          name: room.name || room.title || "Room",
+          verticalType: "room",
+          price: price,
+          providerName: hotelName,
+          providerAddress: hotelLocation,
+          providerPhone: hotelPhone,
+          businessId: room.business_id || hotel?.id || null,
+          institutionId: hotel?.institution_id || room.institution_id || null,
+          sellerUserId: hotel?.user_id || room.user_id || null,
+          defaultNotes: `Hi, I would like to book "${room.name || room.title}". Please confirm availability and tariff details.`,
+        }}
+      />
     </div>
   );
 }

@@ -22,19 +22,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildDiscoverySeoUrl, slugify } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   event: any;
@@ -45,14 +38,6 @@ export function PublicEventDetailView({ event, owner }: Props) {
   const { user } = useAuthStore();
 
   const [registerOpen, setRegisterOpen] = useState(false);
-  const [form, setForm] = useState({
-    name: user?.full_name || "",
-    email: user?.email || "",
-    phone: user?.phone || "",
-    attendees: "1",
-    notes: `Hi, I am interested in attending "${event.title || event.name}". Please confirm my registration and pass details.`,
-  });
-  const [submitting, setSubmitting] = useState(false);
 
   const ownerName =
     owner?.name ||
@@ -72,26 +57,6 @@ export function PublicEventDetailView({ event, owner }: Props) {
 
   const price = Number(event.price || 0);
   const isFree = Boolean(event.is_free || price === 0);
-
-  const handleRegisterSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.name || !form.phone) {
-      toast.error("Please provide your name and phone number.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      toast.success(
-        "Registration request submitted! The event organizer will contact you with pass confirmation."
-      );
-      setRegisterOpen(false);
-    } catch {
-      toast.error("Failed to register. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const handleShare = () => {
     if (typeof window !== "undefined" && navigator.share) {
@@ -118,7 +83,7 @@ export function PublicEventDetailView({ event, owner }: Props) {
     : null;
 
   return (
-    <div className="min-h-screen bg-muted/20 pb-16">
+    <div className="flex-1 bg-muted/20">
       {/* Breadcrumb Header */}
       <div className="border-b bg-card">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -156,7 +121,19 @@ export function PublicEventDetailView({ event, owner }: Props) {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="event"
+          placement="top"
+          pageKind="detail"
+          city={event.city || owner?.city || null}
+          area={event.locality || owner?.locality || null}
+          businessCategoryId={owner?.category_id || event.business_category_id || null}
+          categoryId={event.category_id || null}
+          subcategoryId={event.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Event Content (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -309,12 +286,24 @@ export function PublicEventDetailView({ event, owner }: Props) {
                 )}
               </CardContent>
             </Card>
+            <PortalBannerAd
+              section="event"
+              placement="middle"
+              pageKind="detail"
+              city={event.city || owner?.city || null}
+              area={event.locality || owner?.locality || null}
+              businessCategoryId={owner?.category_id || event.business_category_id || null}
+              categoryId={event.category_id || null}
+              subcategoryId={event.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Right Column (Registration & Organizer) */}
-          <div className="space-y-6">
-            <Card className="rounded-2xl border shadow-md bg-card sticky top-20 overflow-hidden">
-              <div className="p-6 space-y-6">
+          <div className="space-y-6 sticky-right-sidebar">
+            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card overflow-hidden">
+              <div className="p-5 space-y-5">
                 <div>
                   <span className="text-xs text-muted-foreground font-semibold">
                     Pass Price
@@ -351,44 +340,28 @@ export function PublicEventDetailView({ event, owner }: Props) {
                   </Button>
                 </div>
 
-                {/* Direct Contact Buttons */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                  >
-                    <a
-                      href={`https://wa.me/${ownerWhatsapp}?text=${encodeURIComponent(
-                        `Hi, I have a query regarding "${event.title || event.name}" at ${eventLocation}.`
-                      )}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                      }}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <MessageCircle className="size-3.5 mr-1 text-emerald-600" />
-                      WhatsApp
-                    </a>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    <a
-                      href={`tel:${ownerPhone}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to call the event organizer", e)) return;
-                      }}
-                    >
-                      <Phone className="size-3.5 mr-1 text-slate-600" />
-                      Call Organizer
-                    </a>
-                  </Button>
+                {/* Direct Contact & Add to Cart Buttons */}
+                <div className="pt-2 border-t">
+                  <ListingQuickActions
+                    phone={ownerPhone}
+                    whatsapp={ownerWhatsapp}
+                    email={owner?.email || event.email}
+                    whatsappText={`Hi, I have a query regarding "${event.title || event.name}" at ${eventLocation}.`}
+                    emailSubject={`Event Pass Enquiry: ${event.title || event.name}`}
+                    onEnquiryEmailFallback={() => setRegisterOpen(true)}
+                    cartItem={{
+                      id: `evt_${event.id}`,
+                      name: event.title || event.name,
+                      price: isFree ? 0 : price,
+                      brand: ownerName,
+                      unit: "Pass",
+                      business_id: owner?.id || event.business_id || null,
+                      institution_id: owner?.institution_id || event.institution_id || null,
+                      business_name: ownerName,
+                      item_type: "service",
+                      vertical_type: "event",
+                    }}
+                  />
                 </div>
 
                 {/* Organizer Info Box */}
@@ -438,6 +411,18 @@ export function PublicEventDetailView({ event, owner }: Props) {
                 </div>
               </div>
             </Card>
+            <PortalBannerAd
+              section="event"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={event.city || owner?.city || null}
+              area={event.locality || owner?.locality || null}
+              businessCategoryId={owner?.category_id || event.business_category_id || null}
+              categoryId={event.category_id || null}
+              subcategoryId={event.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
 
@@ -466,98 +451,24 @@ export function PublicEventDetailView({ event, owner }: Props) {
         </div>
       </div>
 
-      {/* Registration Dialog */}
-      <Dialog open={registerOpen} onOpenChange={setRegisterOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Register for Event</DialogTitle>
-            <DialogDescription>
-              Submit your details to receive entry confirmation for{" "}
-              <span className="font-semibold text-foreground">
-                {event.title || event.name}
-              </span>
-              .
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleRegisterSubmit} className="space-y-4 pt-2">
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Your Full Name *
-              </label>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Rahul Sharma"
-                required
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-foreground block mb-1">
-                  Phone Number *
-                </label>
-                <Input
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  placeholder="+91..."
-                  required
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-foreground block mb-1">
-                  Attendees
-                </label>
-                <Input
-                  type="number"
-                  min="1"
-                  max="10"
-                  value={form.attendees}
-                  onChange={(e) =>
-                    setForm({ ...form, attendees: e.target.value })
-                  }
-                />
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Email Address
-              </label>
-              <Input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="your.email@example.com"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">
-                Special Requests / Notes
-              </label>
-              <Textarea
-                rows={3}
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              />
-            </div>
-            <DialogFooter className="gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setRegisterOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={submitting}
-                className="bg-purple-600 hover:bg-purple-700 text-white font-bold"
-              >
-                {submitting ? "Submitting..." : "Confirm Registration"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Event Registration Dialog */}
+      <UnifiedActionDialog
+        open={registerOpen}
+        onOpenChange={setRegisterOpen}
+        item={{
+          id: event.id,
+          name: event.title || event.name || "Event",
+          verticalType: "event",
+          price: isFree ? 0 : price,
+          providerName: ownerName,
+          providerAddress: eventLocation,
+          providerPhone: ownerPhone,
+          businessId: owner?.id || event.business_id || null,
+          institutionId: owner?.institution_id || event.institution_id || null,
+          sellerUserId: owner?.user_id || event.user_id || null,
+          defaultNotes: `Hi, I am interested in attending "${event.title || event.name}". Please confirm my registration and pass details.`,
+        }}
+      />
     </div>
   );
 }

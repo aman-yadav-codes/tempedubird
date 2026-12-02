@@ -7,6 +7,8 @@ export type StaffJobPosting = {
   institution_slug?: string | null;
   business_id?: number | null;
   business_slug?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
   title: string;
   slug?: string | null;
   department: string;
@@ -455,6 +457,8 @@ export async function createJobPosting(data: {
   requirements?: string;
   benefits?: string;
   status?: string;
+  branch_id?: string | null;
+  branch_name?: string | null;
   created_by?: number | null;
 }) {
   await ensureJobTables();
@@ -466,14 +470,14 @@ export async function createJobPosting(data: {
 
   const query = `
     INSERT INTO staff_job_postings (
-      institution_id, title, slug, department, employment_type,
+      institution_id, branch_id, branch_name, title, slug, department, employment_type,
       experience_level, work_mode, location, salary_range, openings_count,
       deadline, description, requirements, benefits, status, created_by,
       created_at, updated_at
     ) VALUES (
-      $1, $2, $3, $4, $5,
-      $6, $7, $8, $9, $10,
-      $11, $12, $13, $14, $15, $16,
+      $1, $2, $3, $4, $5, $6, $7,
+      $8, $9, $10, $11, $12,
+      $13, $14, $15, $16, $17, $18,
       CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
     )
     RETURNING *;
@@ -481,6 +485,8 @@ export async function createJobPosting(data: {
 
   const values = [
     data.institution_id || null,
+    data.branch_id ? String(data.branch_id).trim() : null,
+    data.branch_name ? String(data.branch_name).trim() : null,
     data.title.trim(),
     slug,
     data.department.trim(),
@@ -519,6 +525,8 @@ export async function updateJobPosting(
     requirements: string;
     benefits: string;
     status: string;
+    branch_id: string | null;
+    branch_name: string | null;
   }>
 ) {
   await ensureJobTables();
@@ -537,6 +545,8 @@ export async function updateJobPosting(
     addField("slug", slug);
   }
   if (data.institution_id !== undefined) addField("institution_id", data.institution_id);
+  if (data.branch_id !== undefined) addField("branch_id", data.branch_id ? String(data.branch_id).trim() : null);
+  if (data.branch_name !== undefined) addField("branch_name", data.branch_name ? String(data.branch_name).trim() : null);
   if (data.department !== undefined) addField("department", data.department.trim());
   if (data.employment_type !== undefined) addField("employment_type", data.employment_type);
   if (data.experience_level !== undefined) addField("experience_level", data.experience_level);

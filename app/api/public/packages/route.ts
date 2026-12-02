@@ -48,10 +48,16 @@ export async function GET(req: Request) {
     `;
 
     const params: any[] = [];
+    const normalizedCategory =
+      category && category !== "all" && category !== "business_growth" && category !== "hosting_growth"
+        ? category
+        : null;
 
-    if (category && category !== "all" && category !== "business_growth" && category !== "hosting_growth") {
-      params.push(category);
+    if (normalizedCategory) {
+      params.push(normalizedCategory);
       query += ` AND package_category = $${params.length}`;
+    } else if (category !== "all") {
+      query += ` AND COALESCE(package_category, 'hosting_growth') <> 'advertisement'`;
     }
 
     if (tier) {
@@ -68,7 +74,14 @@ export async function GET(req: Request) {
 
     let res = await db.query(query, params);
 
-    // If filtered by country and returned 0 rows, fallback to India (or any active packages)
+    const fallbackCatSql = normalizedCategory
+      ? `AND package_category = $1`
+      : category !== "all"
+      ? `AND COALESCE(package_category, 'hosting_growth') <> 'advertisement'`
+      : ``;
+    const fallbackCatParams = normalizedCategory ? [normalizedCategory] : [];
+
+    // If filtered by country and returned 0 rows, fallback to India (or any active packages in category)
     if (res.rows.length === 0 && country && country !== "ALL") {
       const fallbackRes = await db.query(
         `SELECT 
@@ -87,8 +100,11 @@ export async function GET(req: Request) {
           auto_overage_enabled, trial_days, validity_count, validity_unit,
           is_custom_enterprise
         FROM sales_packages
-        WHERE COALESCE(is_deleted, FALSE) = FALSE AND UPPER(COALESCE(country_code, 'IN')) = 'IN'
-        ORDER BY COALESCE(price_monthly, price, 0) ASC, id ASC`
+        WHERE COALESCE(is_deleted, FALSE) = FALSE
+          AND UPPER(COALESCE(country_code, 'IN')) = 'IN'
+          ${fallbackCatSql}
+        ORDER BY COALESCE(price_monthly, price, 0) ASC, id ASC`,
+        fallbackCatParams
       );
       if (fallbackRes.rows.length > 0) {
         res = fallbackRes;
@@ -115,7 +131,9 @@ export async function GET(req: Request) {
           is_custom_enterprise
         FROM sales_packages
         WHERE COALESCE(is_deleted, FALSE) = FALSE
-        ORDER BY COALESCE(price_monthly, price, 0) ASC, id ASC`
+          ${fallbackCatSql}
+        ORDER BY COALESCE(price_monthly, price, 0) ASC, id ASC`,
+        fallbackCatParams
       );
     }
 

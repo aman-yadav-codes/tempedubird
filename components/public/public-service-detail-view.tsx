@@ -22,12 +22,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   service: any;
@@ -46,10 +46,6 @@ export function PublicServiceDetailView({
   const { addItem, setIsOpen } = useCartStore();
 
   const [bookingOpen, setBookingOpen] = useState(false);
-  const [bookingDate, setBookingDate] = useState("");
-  const [bookingTime, setBookingTime] = useState("");
-  const [notes, setNotes] = useState("");
-  const [submitting, setSubmitting] = useState(false);
 
   const price = Number(service.price || service.sale_price || service.regular_price || 0);
   const regularPrice = service.regular_price ? Number(service.regular_price) : null;
@@ -91,42 +87,6 @@ export function PublicServiceDetailView({
     }
   };
 
-  const handleConfirmDirectBooking = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bookingDate) {
-      toast.error("Please pick a preferred booking date.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/customer/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          businessId: service.business_id || service.businessId,
-          professionalId: service.professional_id || service.professionalId,
-          serviceId: service.id,
-          serviceName: service.name || service.title || "Service",
-          bookingDate,
-          bookingTime,
-          notes,
-          totalPrice: finalPrice,
-        }),
-      });
-      if (res.ok) {
-        toast.success("Booking request sent! The service provider will call to confirm your appointment.");
-        setBookingOpen(false);
-      } else {
-        const data = await res.json().catch(() => null);
-        toast.error(data?.error || "Failed to submit booking. Please try again.");
-      }
-    } catch {
-      toast.error("Failed to submit booking. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleShare = () => {
     if (typeof window !== "undefined" && navigator.share) {
       navigator.share({
@@ -141,7 +101,7 @@ export function PublicServiceDetailView({
   };
 
   return (
-    <div className="min-h-screen bg-muted/20 pb-16">
+    <div className="flex-1 bg-muted/20">
       {/* Breadcrumb Header */}
       <div className="border-b bg-card">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -161,7 +121,19 @@ export function PublicServiceDetailView({
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="service"
+          placement="top"
+          pageKind="detail"
+          city={service.city || provider?.city || null}
+          area={service.locality || provider?.locality || null}
+          businessCategoryId={provider?.category_id || service.business_category_id || null}
+          categoryId={service.category_id || null}
+          subcategoryId={service.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Service Content (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -302,13 +274,25 @@ export function PublicServiceDetailView({
                 ))}
               </CardContent>
             </Card>
+            <PortalBannerAd
+              section="service"
+              placement="middle"
+              pageKind="detail"
+              city={service.city || provider?.city || null}
+              area={service.locality || provider?.locality || null}
+              businessCategoryId={provider?.category_id || service.business_category_id || null}
+              categoryId={service.category_id || null}
+              subcategoryId={service.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Right Column (Booking, Pricing & Provider Card) */}
-          <div className="space-y-6">
+          <div className="space-y-6 sticky-right-sidebar">
             {/* Sticky Pricing & Booking Card */}
-            <Card className="rounded-2xl border shadow-md bg-card sticky top-20 overflow-hidden">
-              <div className="p-6 space-y-6">
+            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card overflow-hidden">
+              <div className="p-5 space-y-4">
                 <div>
                   <span className="text-xs text-muted-foreground font-semibold">Service Fee</span>
                   <div className="flex items-baseline gap-2 mt-1">
@@ -353,165 +337,130 @@ export function PublicServiceDetailView({
                   </Button>
                 </div>
 
-                {/* Direct Contact Buttons */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                  >
-                    <a
-                      href={`https://wa.me/${providerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in booking ${service.name || service.title}. Please share availability.`)}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                      }}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <MessageCircle className="size-3.5 mr-1 text-emerald-600" /> WhatsApp
-                    </a>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium"
-                  >
-                    <a
-                      href={`tel:${providerPhone}`}
-                      onClick={(e) => {
-                        if (!checkAuthOrPrompt("Please sign in to call the service provider", e)) return;
-                      }}
-                    >
-                      <Phone className="size-3.5 mr-1" /> Call Provider
-                    </a>
-                  </Button>
+                {/* Direct Contact & Add to Cart Buttons */}
+                <div className="pt-2 border-t">
+                  <ListingQuickActions
+                    phone={providerPhone}
+                    whatsapp={providerWhatsapp}
+                    email={provider?.email || service.email}
+                    whatsappText={`Hi, I am interested in booking ${service.name || service.title}. Please share availability.`}
+                    emailSubject={`Service Enquiry: ${service.name || service.title}`}
+                    onEnquiryEmailFallback={() => setBookingOpen(true)}
+                    cartItem={{
+                      id: `srv_${service.id}`,
+                      name: service.name || service.title,
+                      price: price,
+                      regular_price: regularPrice,
+                      image_url: service.default_image_url || service.image_url,
+                      brand: providerName,
+                      unit: service.pricing_model || "Service",
+                      business_id: provider?.id || service.business_id || null,
+                      business_name: providerName,
+                      business_slug: provider?.slug || null,
+                      item_type: "service",
+                      vertical_type: "service",
+                    }}
+                  />
                 </div>
 
                 <div className="pt-2 border-t flex items-center justify-between text-xs text-muted-foreground">
                   <span>Share this service:</span>
                   <button
+                    type="button"
                     onClick={handleShare}
                     className="flex items-center gap-1 hover:text-primary font-semibold transition-colors cursor-pointer"
                   >
                     <Share2 className="size-3.5" /> Share
                   </button>
                 </div>
-              </div>
-            </Card>
 
-            {/* Provider Info Card */}
-            <Card className="rounded-2xl border shadow-xs bg-card p-5 space-y-4">
-              <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
-                Offered By
-              </span>
-              <div className="flex items-start gap-3">
-                {providerUrl !== "#" ? (
-                  <Link href={providerUrl} className="block cursor-pointer shrink-0" title={`Visit ${providerName} Profile`}>
-                    <div className="size-12 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 flex items-center justify-center font-bold text-base transition-colors">
-                      {providerType === "professional" ? <Briefcase className="size-6" /> : <Store className="size-6" />}
+                {/* Provider Info Section */}
+                <div className="pt-4 border-t space-y-3">
+                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
+                    Offered By
+                  </span>
+                  <div className="flex items-start gap-3">
+                    {providerUrl !== "#" ? (
+                      <Link href={providerUrl} className="block cursor-pointer shrink-0" title={`Visit ${providerName} Profile`}>
+                        <div className="size-11 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 flex items-center justify-center font-bold text-base transition-colors">
+                          {providerType === "professional" ? <Briefcase className="size-5" /> : <Store className="size-5" />}
+                        </div>
+                      </Link>
+                    ) : (
+                      <div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold text-base shrink-0">
+                        {providerType === "professional" ? <Briefcase className="size-5" /> : <Store className="size-5" />}
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      {providerUrl !== "#" ? (
+                        <Link href={providerUrl} className="block cursor-pointer group/prov" title={`Visit ${providerName} Profile`}>
+                          <h4 className="font-bold text-sm text-foreground group-hover/prov:text-primary group-hover/prov:underline transition-colors truncate">
+                            {providerName}
+                          </h4>
+                        </Link>
+                      ) : (
+                        <h4 className="font-bold text-sm text-foreground truncate">{providerName}</h4>
+                      )}
+                      <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                        <MapPin className="size-3 text-primary shrink-0" />
+                        <span className="truncate">{providerLocation}</span>
+                      </p>
+                      <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
+                        <ShieldCheck className="size-3 mr-1" /> Verified Provider
+                      </Badge>
                     </div>
-                  </Link>
-                ) : (
-                  <div className="size-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold text-base shrink-0">
-                    {providerType === "professional" ? <Briefcase className="size-6" /> : <Store className="size-6" />}
                   </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  {providerUrl !== "#" ? (
-                    <Link href={providerUrl} className="block cursor-pointer group/prov" title={`Visit ${providerName} Profile`}>
-                      <h4 className="font-bold text-sm text-foreground group-hover/prov:text-primary group-hover/prov:underline transition-colors truncate">
-                        {providerName}
-                      </h4>
-                    </Link>
-                  ) : (
-                    <h4 className="font-bold text-sm text-foreground truncate">{providerName}</h4>
+
+                  {provider?.about && (
+                    <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
+                      {provider.about}
+                    </p>
                   )}
-                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                    <MapPin className="size-3 text-primary shrink-0" />
-                    <span className="truncate">{providerLocation}</span>
-                  </p>
-                  <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
-                    <ShieldCheck className="size-3 mr-1" /> Verified Provider
-                  </Badge>
+
+                  <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
+                    <Link href={providerUrl}>
+                      View Full Profile & All Listings <ArrowRight className="size-3.5 ml-1" />
+                    </Link>
+                  </Button>
                 </div>
               </div>
-
-              {provider?.about && (
-                <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
-                  {provider.about}
-                </p>
-              )}
-
-              <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
-                <Link href={providerUrl}>
-                  View Full Profile & All Listings <ArrowRight className="size-3.5 ml-1" />
-                </Link>
-              </Button>
             </Card>
+            <PortalBannerAd
+              section="service"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={service.city || provider?.city || null}
+              area={service.locality || provider?.locality || null}
+              businessCategoryId={provider?.category_id || service.business_category_id || null}
+              categoryId={service.category_id || null}
+              subcategoryId={service.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
       </div>
 
-      {/* Direct Booking Modal */}
-      <Dialog open={bookingOpen} onOpenChange={setBookingOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold">
-              Book Appointment: {service.name || service.title}
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Choose your preferred date and time. {providerName} will confirm your slot.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleConfirmDirectBooking} className="space-y-4 py-2">
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Preferred Date *
-              </label>
-              <Input
-                type="date"
-                required
-                value={bookingDate}
-                onChange={(e) => setBookingDate(e.target.value)}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Preferred Time Slot
-              </label>
-              <Input
-                type="time"
-                value={bookingTime}
-                onChange={(e) => setBookingTime(e.target.value)}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Special Instructions / Notes
-              </label>
-              <Textarea
-                placeholder="E.g. landmark, specific issue, urgent requirement..."
-                rows={3}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="text-xs resize-none"
-              />
-            </div>
-            <DialogFooter className="gap-2 sm:gap-0 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setBookingOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={submitting} className="bg-primary text-white">
-                {submitting ? "Booking..." : "Confirm Booking"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Booking Modal */}
+      <UnifiedActionDialog
+        open={bookingOpen}
+        onOpenChange={setBookingOpen}
+        item={{
+          id: service.id,
+          name: service.name || service.title || "Service",
+          verticalType: "service",
+          price: price,
+          regularPrice: regularPrice,
+          durationLabel: service.estimated_duration || (service.duration_minutes ? `${service.duration_minutes} mins` : null),
+          providerName: providerName,
+          providerAddress: providerLocation,
+          providerPhone: providerPhone,
+          businessId: providerType === "business" ? (provider?.id || service.business_id || service.businessId || null) : (service.business_id || null),
+          professionalId: providerType === "professional" ? (provider?.id || service.professional_id || service.professionalId || null) : (service.professional_id || null),
+          institutionId: provider?.institution_id || service.institution_id || null,
+          sellerUserId: provider?.user_id || service.user_id || null,
+        }}
+      />
     </div>
   );
 }

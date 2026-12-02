@@ -97,6 +97,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       gallerySettled,
       packagesSettled,
       recordsSettled,
+      branchesSettled,
     ] = await Promise.allSettled([
       // Products: Query store products first, falling back to / unioning master_products
       db.query(
@@ -118,7 +119,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           COALESCE(p.unit_quantity, 1) AS unit_quantity,
           COALESCE(pc.name, p.category, c.name, 'General') AS category_name,
           sc.name AS subcategory_name,
-          p.stock_quantity
+          p.stock_quantity,
+          p.branch_id,
+          p.branch_name
         FROM products p
         LEFT JOIN product_categories pc ON pc.id = p.category_id
         LEFT JOIN master_products mp ON mp.id = p.master_product_id
@@ -152,7 +155,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           COALESCE(s.duration_minutes || ' mins', ms.estimated_duration, '30 mins') AS estimated_duration,
           COALESCE(s.service_location, ms.service_location, 'At Center') AS service_location,
           COALESCE(sc.name, s.category, c.name, 'General') AS category_name,
-          ssc.name AS subcategory_name
+          ssc.name AS subcategory_name,
+          s.branch_id,
+          s.branch_name
         FROM services s
         LEFT JOIN service_categories sc ON sc.id = s.category_id
         LEFT JOIN master_services ms ON ms.id = s.master_service_id
@@ -182,6 +187,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
             COALESCE(pp.experience_years::text, '') AS experience_years,
             COALESCE(pp.city, '') AS city,
             COALESCE(pp.state, '') AS state,
+            pp.branch_id,
+            pp.branch_name,
             'professional' AS member_type,
             1 AS sort_order
           FROM professional_profiles pp
@@ -201,6 +208,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
             COALESCE(up.experience_years::text, '') AS experience_years,
             '' AS city,
             '' AS state,
+            NULL::text AS branch_id,
+            NULL::text AS branch_name,
             'staff' AS member_type,
             2 AS sort_order
           FROM users u
@@ -251,7 +260,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           COALESCE(c.name, mc_cat.name, 'Academic & Certification') AS category_name,
           COALESCE(ic.seats_available, mc.seats_available, 60) AS seats_available,
           COALESCE(ic.fee_amount, 0) AS fee_amount,
-          ic.price AS price_text
+          ic.price AS price_text,
+          ic.branch_id,
+          ic.branch_name
         FROM institution_courses ic
         LEFT JOIN master_courses mc ON mc.id = ic.master_course_id
         LEFT JOIN categories c ON c.id = ic.category_id
@@ -284,6 +295,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           sjp.benefits,
           sjp.status,
           sjp.created_at,
+          sjp.branch_id,
+          sjp.branch_name,
           COALESCE(sjp.department, 'Store Operations') AS category_name
         FROM staff_job_postings sjp
         WHERE (
@@ -372,6 +385,19 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           AND COALESCE(br.is_active, TRUE) = TRUE
           AND br.status = 'published'
         ORDER BY br.id DESC`,
+        [bizId, instId]
+      ),
+
+      // Platform / Institution Branches
+      db.query(
+        `SELECT id, branch_name AS name, city, state, locality, pincode AS postal_code,
+                COALESCE(NULLIF(TRIM(country_code), ''), 'IN') AS country_code,
+                address, latitude, longitude, map_url, phone, email, manager_name,
+                branch_type, is_headquarters AS is_main
+         FROM platform_branches
+         WHERE (business_id = $1 OR ($2 > 0 AND institution_id = $2))
+           AND COALESCE(status, 'active') = 'active'
+         ORDER BY is_headquarters DESC, id ASC`,
         [bizId, instId]
       ),
     ]);
@@ -496,6 +522,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       events: filteredBundle.events,
       dishes: filteredBundle.dishes,
       rooms: filteredBundle.rooms,
+      branches: branchesSettled.status === "fulfilled" ? branchesSettled.value.rows : [],
     };
   } catch (err: any) {
     console.error("fetchBusinessFullData error:", err?.message || err);
@@ -562,6 +589,7 @@ export default async function BusinessProfilePage({ params }: Props) {
         events={data.events || []}
         dishes={data.dishes || []}
         rooms={data.rooms || []}
+        branches={(data as any).branches || []}
       />
     </Suspense>
   );

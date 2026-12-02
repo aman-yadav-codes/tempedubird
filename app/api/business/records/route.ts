@@ -216,6 +216,8 @@ export async function POST(req: Request) {
       custom_attributes = {},
       media = [],
       details = {},
+      branch_id = null,
+      branch_name = null,
     } = body;
 
     if (!vertical_code) {
@@ -267,10 +269,10 @@ export async function POST(req: Request) {
     const insertRec = await db.query(`
       INSERT INTO business_records (
         business_id, institution_id, vertical_id, vertical_code, title, slug,
-        description, category_id, subcategory_id, status, is_active, is_featured,
+        description, category_id, subcategory_id, branch_id, branch_name, status, is_active, is_featured,
         currency, price, featured_image, metadata, created_by, updated_by
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19
       )
       RETURNING *
     `, [
@@ -283,6 +285,8 @@ export async function POST(req: Request) {
       description || null,
       category_id ? Number(category_id) : null,
       subcategory_id ? Number(subcategory_id) : null,
+      branch_id ? String(branch_id).trim() : null,
+      branch_name ? String(branch_name).trim() : null,
       status,
       Boolean(is_active),
       Boolean(is_featured),

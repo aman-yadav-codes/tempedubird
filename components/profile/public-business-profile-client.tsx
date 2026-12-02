@@ -85,6 +85,15 @@ import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
 import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
+import { useUserCountry, getCatalogCountryMeta } from "@/hooks/use-user-country";
+import { useUserLocation } from "@/hooks/use-user-location";
+import {
+  normalizeBusinessBranches,
+  pickBranchForContext,
+  formatBranchAddress,
+  buildBranchMapsUrl,
+} from "@/lib/utils/business-branches";
 
 interface BusinessProfileClientProps {
   business: any;
@@ -100,6 +109,7 @@ interface BusinessProfileClientProps {
   events?: any[];
   dishes?: any[];
   rooms?: any[];
+  branches?: any[];
   isHomePage?: boolean;
 }
 
@@ -117,18 +127,26 @@ export function PublicBusinessProfileClient({
   events = [],
   dishes = [],
   rooms = [],
+  branches = [],
   isHomePage = false,
 }: BusinessProfileClientProps) {
   const { user } = useAuthStore();
   const isOwner = useMemo(() => isUserStoreOwner(user, business), [user, business]);
+  const { countryCode: userCountryCode } = useUserCountry();
+  const { location: userLocation } = useUserLocation();
 
   const searchParams = useSearchParams();
   const urlTab = searchParams?.get("tab") || "";
+  const urlCountry = searchParams?.get("country") || "";
+  const urlCity = searchParams?.get("city") || "";
+  const urlBranchId = searchParams?.get("branch") || "";
   const highlightParam = searchParams?.get("highlight") || searchParams?.get("productId") || searchParams?.get("serviceId") || "";
   const highlightId = highlightParam ? Number(highlightParam) : null;
 
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<string>(() => {
-    if (urlTab && ["overview", "about", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
+    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
       return urlTab;
     }
     if (properties.length > 0 && products.length === 0 && services.length === 0) return "properties";
@@ -158,7 +176,7 @@ export function PublicBusinessProfileClient({
   }, [packages]);
 
   useEffect(() => {
-    if (urlTab && ["overview", "about", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery"].includes(urlTab)) {
+    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery"].includes(urlTab)) {
       setActiveTab(urlTab);
     }
   }, [urlTab]);
@@ -731,14 +749,49 @@ export function PublicBusinessProfileClient({
     "https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1400&q=80";
   const logoImg = business.logo_url;
 
-  const fullAddress = [business.address, business.locality, business.city, business.state, business.postal_code]
-    .filter(Boolean)
-    .join(", ");
-  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    `${business.name} ${fullAddress}`
-  )}`;
-  const cleanPhone = (business.phone || "").replace(/[^0-9]/g, "");
-  const cleanWhatsapp = (business.whatsapp || business.phone || "").replace(/[^0-9]/g, "");
+  const normalizedBranches = useMemo(
+    () => normalizeBusinessBranches(business, branches),
+    [business, branches]
+  );
+
+  const effectiveCountryCode = (urlCountry || userCountryCode || business.country_code || "IN").toUpperCase();
+
+  const activeBranch = useMemo(
+    () =>
+      pickBranchForContext(normalizedBranches, {
+        countryCode: effectiveCountryCode,
+        city: urlCity,
+        location: userLocation,
+        branchId: selectedBranchId || urlBranchId,
+      }),
+    [normalizedBranches, effectiveCountryCode, urlCity, userLocation, selectedBranchId, urlBranchId]
+  );
+
+  const activeBranchMeta = useMemo(
+    () => (activeBranch?.country_code ? getCatalogCountryMeta(activeBranch.country_code) : null),
+    [activeBranch]
+  );
+
+  const fullAddress = useMemo(() => {
+    if (activeBranch) {
+      const formatted = formatBranchAddress(activeBranch, true);
+      if (formatted) return formatted;
+    }
+    return [business.address, business.locality, business.city, business.state, business.postal_code]
+      .filter(Boolean)
+      .join(", ");
+  }, [activeBranch, business.address, business.locality, business.city, business.state, business.postal_code]);
+
+  const mapsUrl = useMemo(
+    () => buildBranchMapsUrl(activeBranch, business.name, fullAddress),
+    [activeBranch, business.name, fullAddress]
+  );
+
+  const displayPhone = activeBranch?.phone || business.phone || "";
+  const displayWhatsapp = activeBranch?.whatsapp || business.whatsapp || displayPhone;
+  const displayEmail = activeBranch?.email || business.email || "";
+  const cleanPhone = displayPhone.replace(/[^0-9]/g, "");
+  const cleanWhatsapp = displayWhatsapp.replace(/[^0-9]/g, "");
 
   // Local state for dynamically submitted reviews
   const [submittedReviews, setSubmittedReviews] = useState<any[]>([]);
@@ -875,6 +928,162 @@ export function PublicBusinessProfileClient({
       setEnquirySubmitting(false);
     }
   }
+
+  const renderBranchesSection = () => {
+    if (normalizedBranches.length === 0) return null;
+    return (
+      <Card className="rounded-2xl border shadow-xs">
+        <CardHeader className="pb-3 border-b bg-muted/20">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <MapPin className="size-4 text-primary" />
+                <span>All Branches &amp; Locations ({normalizedBranches.length})</span>
+              </CardTitle>
+              <CardDescription className="text-xs mt-0.5">
+                Showing {activeBranchMeta?.flag} {activeBranchMeta?.name || activeBranch?.country_code} branch direction on top based on your selected country.
+              </CardDescription>
+            </div>
+            {normalizedBranches.length > 1 && selectedBranchId && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedBranchId(null)}
+                className="h-8 text-xs font-semibold cursor-pointer"
+              >
+                Reset to Auto Country Match ({effectiveCountryCode})
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {normalizedBranches.map((branch) => {
+              const isSelectedTop = activeBranch?.id === branch.id;
+              const cMeta = getCatalogCountryMeta(branch.country_code);
+              const branchAddr = formatBranchAddress(branch, true);
+              const branchMapHref = buildBranchMapsUrl(branch, business.name, branchAddr);
+              const bPhoneClean = branch.phone.replace(/[^0-9]/g, "");
+              const bWhatsappClean = (branch.whatsapp || branch.phone).replace(/[^0-9]/g, "");
+
+              return (
+                <div
+                  key={branch.id}
+                  className={cn(
+                    "p-4 rounded-xl border bg-card flex flex-col justify-between gap-3 transition-all",
+                    isSelectedTop ? "border-primary/60 ring-1 ring-primary/20 bg-primary/[0.02]" : "hover:border-primary/40"
+                  )}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="font-bold text-sm text-foreground">{branch.name}</h4>
+                          {branch.is_main && (
+                            <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
+                              Main
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Badge variant="outline" className="text-[10px] font-semibold gap-1">
+                            <span>{cMeta.flag}</span>
+                            <span>{cMeta.name}</span>
+                          </Badge>
+                          {isSelectedTop && (
+                            <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white text-[10px] py-0 px-1.5">
+                              Active on Top
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {branchAddr || [branch.city, branch.state, cMeta.name].filter(Boolean).join(", ")}
+                    </p>
+
+                    <div className="space-y-1 text-xs">
+                      {branch.phone && (
+                        <a
+                          href={`tel:${bPhoneClean || branch.phone}`}
+                          onClick={(e) => {
+                            if (!checkAuthOrPrompt("Please sign in to call this branch", e)) return;
+                          }}
+                          className="flex items-center gap-1.5 text-muted-foreground hover:text-primary"
+                        >
+                          <Phone className="size-3.5 text-primary shrink-0" />
+                          <span>{branch.phone}</span>
+                        </a>
+                      )}
+                      {branch.email && (
+                        <a
+                          href={`mailto:${branch.email}`}
+                          className="flex items-center gap-1.5 text-muted-foreground hover:text-primary truncate"
+                        >
+                          <Mail className="size-3.5 text-primary shrink-0" />
+                          <span className="truncate">{branch.email}</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={branchMapHref}
+                        onClick={(e) => {
+                          if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                        }}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-bold transition-colors"
+                      >
+                        <Navigation className="size-3" />
+                        <span>Directions</span>
+                      </a>
+                      {bWhatsappClean && (
+                        <a
+                          href={`https://wa.me/${bWhatsappClean}`}
+                          onClick={(e) => {
+                            if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                          }}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center justify-center size-7 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400"
+                          title="WhatsApp Branch"
+                        >
+                          <MessageCircle className="size-3.5" />
+                        </a>
+                      )}
+                    </div>
+
+                    {normalizedBranches.length > 1 && !isSelectedTop && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedBranchId(branch.id);
+                          if (typeof window !== "undefined") {
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }
+                        }}
+                        className="h-7 px-2 text-[11px] font-semibold text-primary hover:bg-primary/10 cursor-pointer"
+                      >
+                        Show on Top
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-background pb-16">
@@ -1136,20 +1345,50 @@ export function PublicBusinessProfileClient({
                   )}
                 </div>
 
-                {/* Location */}
-                <a
-                  href={mapsUrl}
-                  onClick={(e) => {
-                    if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
-                  }}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors pt-1 group"
-                  title="View on Google Maps"
-                >
-                  <MapPin className="size-3.5 text-primary shrink-0 group-hover:scale-110 transition-transform" />
-                  <span className="hover:underline">{fullAddress || "Address provided upon enquiry"}</span>
-                </a>
+                {/* Country-Based Branch Location & Quick Jump */}
+                <div className="space-y-1.5 pt-1">
+                  {normalizedBranches.length > 1 && activeBranch && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] font-bold gap-1 px-2 py-0.5 bg-primary/10 text-primary border border-primary/20"
+                      >
+                        <span>{activeBranchMeta?.flag}</span>
+                        <span>
+                          {activeBranchMeta?.name || activeBranch.country_code} • {activeBranch.name}
+                        </span>
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isHomePage) {
+                            setActiveTab("branches");
+                          } else {
+                            document.getElementById("all-branches-section")?.scrollIntoView({ behavior: "smooth" });
+                          }
+                        }}
+                        className="text-[11px] font-bold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>View all {normalizedBranches.length} branches</span>
+                        <ChevronRight className="size-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  <a
+                    href={mapsUrl}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                    }}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors group"
+                    title="View on Google Maps"
+                  >
+                    <MapPin className="size-3.5 text-primary shrink-0 group-hover:scale-110 transition-transform" />
+                    <span className="hover:underline">{fullAddress || "Address provided upon enquiry"}</span>
+                  </a>
+                </div>
 
                 {/* Ratings */}
                 {reviewCount > 0 ? (
@@ -1225,9 +1464,9 @@ export function PublicBusinessProfileClient({
                     <MessageCircle className="size-5" />
                   </a>
                 )}
-                {business.phone && (
+                {displayPhone && (
                   <a
-                    href={`tel:${business.phone}`}
+                    href={`tel:${cleanPhone || displayPhone}`}
                     onClick={(e) => {
                       if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
                     }}
@@ -1237,9 +1476,9 @@ export function PublicBusinessProfileClient({
                     <Phone className="size-4" />
                   </a>
                 )}
-                {business.email && (
+                {displayEmail && (
                   <a
-                    href={`mailto:${business.email}`}
+                    href={`mailto:${displayEmail}`}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
                     title="Send Email"
                   >
@@ -1293,6 +1532,20 @@ export function PublicBusinessProfileClient({
 
         {/* ================= TABS & CONTENT SECTIONS ================= */}
         <div className={cn(isHomePage ? "mt-0" : "mt-8", totalCartCount > 0 ? "pb-32 sm:pb-24" : "pb-24 sm:pb-8")}>
+          {!isHomePage && (
+            <PortalBannerAd
+              section="business"
+              placement="top"
+              pageKind="detail"
+              city={business.city || null}
+              area={business.locality || null}
+              businessCategoryId={business.category_id || null}
+              categoryId={business.category_id || null}
+              subcategoryId={business.subcategory_id || null}
+              hideFallback
+              className="mb-5"
+            />
+          )}
           <Tabs value={isHomePage ? "overview" : activeTab} onValueChange={setActiveTab} className="w-full">
             {!isHomePage && (
               <div className="relative w-full my-1">
@@ -1366,6 +1619,12 @@ export function PublicBusinessProfileClient({
                         <Info className="size-4 shrink-0" />
                         <span>About</span>
                       </TabsTrigger>
+                      {normalizedBranches.length > 0 && (
+                        <TabsTrigger value="branches" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <MapPin className="size-4 shrink-0" />
+                          <span>Branches ({normalizedBranches.length})</span>
+                        </TabsTrigger>
+                      )}
                       {galleryImages.length > 0 && (
                         <TabsTrigger value="gallery" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
                           <Camera className="size-4 shrink-0" />
@@ -1962,10 +2221,24 @@ export function PublicBusinessProfileClient({
                       </div>
                     );
                   })()}
+                  {!isHomePage && (
+                    <PortalBannerAd
+                      section="business"
+                      placement="middle"
+                      pageKind="detail"
+                      city={business.city || null}
+                      area={business.locality || null}
+                      businessCategoryId={business.category_id || null}
+                      categoryId={business.category_id || null}
+                      subcategoryId={business.subcategory_id || null}
+                      spotIndex={1}
+                      hideFallback
+                    />
+                  )}
                 </div>
 
                 {/* Right 1 Col: Reviews & Business Hours */}
-                <div className="space-y-6">
+                <div className="space-y-6 sticky-right-sidebar">
                   {/* Latest Customer Reviews Card (Only if reviews exist) */}
                   {allReviews.length > 0 && (
                     <Card className="rounded-2xl border shadow-xs">
@@ -2219,8 +2492,27 @@ export function PublicBusinessProfileClient({
                       </CardContent>
                     </Card>
                   )}
+                  {!isHomePage && (
+                    <PortalBannerAd
+                      section="business"
+                      placement="right_sidebar"
+                      pageKind="detail"
+                      city={activeBranch?.city || business.city || null}
+                      area={activeBranch?.locality || business.locality || null}
+                      businessCategoryId={business.category_id || null}
+                      categoryId={business.category_id || null}
+                      subcategoryId={business.subcategory_id || null}
+                      spotIndex={2}
+                      hideFallback
+                    />
+                  )}
                 </div>
               </div>
+              {normalizedBranches.length > 1 && (
+                <div id="all-branches-section">
+                  {renderBranchesSection()}
+                </div>
+              )}
             </TabsContent>
 
             {/* ================= PROPERTIES TAB ================= */}
@@ -3534,6 +3826,13 @@ export function PublicBusinessProfileClient({
                                 </h4>
                               </Link>
 
+                              {c.branch_name && (
+                                <Badge variant="secondary" className="text-[10px] font-medium gap-1">
+                                  <MapPin className="size-2.5 text-primary" />
+                                  {c.branch_name}
+                                </Badge>
+                              )}
+
                               <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
                                 {c.description || "Comprehensive academic syllabus and live practical training."}
                               </p>
@@ -3848,6 +4147,13 @@ export function PublicBusinessProfileClient({
                                 </h4>
                               </Link>
 
+                              {j.branch_name && (
+                                <Badge variant="secondary" className="text-[10px] font-medium gap-1">
+                                  <MapPin className="size-2.5 text-primary" />
+                                  {j.branch_name}
+                                </Badge>
+                              )}
+
                               <p className="text-xs text-muted-foreground line-clamp-2">
                                 {j.description || "Exciting career opportunity at our store & operations network."}
                               </p>
@@ -3905,6 +4211,12 @@ export function PublicBusinessProfileClient({
                               {prof.name}
                             </h4>
                           </Link>
+                          {prof.branch_name && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary mt-0.5">
+                              <MapPin className="size-2.5 shrink-0" />
+                              <span className="truncate max-w-[140px]">{prof.branch_name}</span>
+                            </span>
+                          )}
                           <p className="text-xs text-muted-foreground line-clamp-1">
                             {prof.designation || prof.profession_type || "Staff Specialist"}
                           </p>
@@ -4072,9 +4384,11 @@ export function PublicBusinessProfileClient({
                         <div className="flex items-start gap-2.5">
                           <MapPin className="size-4 text-primary shrink-0 mt-0.5" />
                           <div>
-                            <span className="font-bold text-foreground block">Address</span>
+                            <span className="font-bold text-foreground block">
+                              {activeBranch ? `${activeBranch.name} (${activeBranchMeta?.name || activeBranch.country_code})` : "Address"}
+                            </span>
                             <span className="text-muted-foreground">{fullAddress}</span>
-                            <div className="pt-1.5">
+                            <div className="pt-1.5 flex flex-wrap items-center gap-3">
                               <a
                                 href={mapsUrl}
                                 onClick={(e) => {
@@ -4086,28 +4400,37 @@ export function PublicBusinessProfileClient({
                               >
                                 <Navigation className="size-3" /> Get Directions
                               </a>
+                              {normalizedBranches.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab("branches")}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                                >
+                                  View all {normalizedBranches.length} branches →
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
                       )}
-                      {business.phone && (
+                      {displayPhone && (
                         <div className="flex items-center gap-2.5 pt-1 border-t">
                           <Phone className="size-4 text-primary shrink-0" />
                           <div>
                             <span className="font-bold text-foreground block">Phone</span>
                             <a
-                              href={`tel:${cleanPhone}`}
+                              href={`tel:${cleanPhone || displayPhone}`}
                               onClick={(e) => {
                                 if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
                               }}
                               className="text-primary hover:underline font-medium"
                             >
-                              {business.phone}
+                              {displayPhone}
                             </a>
                           </div>
                         </div>
                       )}
-                      {business.whatsapp && (
+                      {displayWhatsapp && (
                         <div className="flex items-center gap-2.5 pt-1 border-t">
                           <MessageCircle className="size-4 text-emerald-600 shrink-0" />
                           <div>
@@ -4335,6 +4658,13 @@ export function PublicBusinessProfileClient({
                 </CardContent>
               </Card>
             </TabsContent>
+
+            {/* ================= BRANCHES TAB ================= */}
+            {normalizedBranches.length > 0 && (
+              <TabsContent value="branches" className="mt-6 space-y-6">
+                {renderBranchesSection()}
+              </TabsContent>
+            )}
 
           </Tabs>
         </div>
