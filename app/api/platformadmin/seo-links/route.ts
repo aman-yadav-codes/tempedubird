@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { ensureAnalyticsSchema } from "@/lib/db/ensure-analytics-schema";
 import { ensureSeoLinkStatesTable, ensureSeoTextContentTable, normalizeSeoPageUrl } from "@/lib/db/ensure-seo-text-content";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import { slugify } from "@/lib/utils/seo-slug";
 
 export const dynamic = "force-dynamic";
@@ -72,7 +73,15 @@ function buildCanonicalSeoPath(meta: VerticalMeta, catSlug?: string, locSlug?: s
 export async function GET(req: NextRequest) {
   try {
     await requireBusinessOrPlatformAdmin(req);
-    await Promise.all([ensureAnalyticsSchema(), ensureSeoTextContentTable(), ensureSeoLinkStatesTable()]);
+    await Promise.all([
+      ensureAnalyticsSchema(),
+      ensureSeoTextContentTable(),
+      ensureSeoLinkStatesTable(),
+      db.query(`ALTER TABLE seo_meta_tags ADD COLUMN IF NOT EXISTS business_id INTEGER`).catch(() => {}),
+    ]);
+    const scope = await resolveBusinessScopeContext(db);
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    const scopedBusinessId = isScopedBusiness ? scope.businessId! : null;
 
     const { searchParams } = new URL(req.url);
     const detailUrl = searchParams.get("detailUrl")?.trim() || "";
@@ -84,14 +93,21 @@ export async function GET(req: NextRequest) {
       const normalizedDetail = normalizeSeoPageUrl(detailUrl);
       const [pathOnly] = normalizedDetail.split("?");
 
+      const scopeAnalyticsParams = isScopedBusiness ? [scope.scopeIds, String(scopedBusinessId)] : [];
+      const scopeAnalyticsClause = isScopedBusiness
+        ? ` AND (ae.institution_id = ANY($3::int[]) OR (ae.metadata->>'business_id') = $4)`
+        : "";
+
       // Match events whose normalized path matches exact URL or starts with host + exact URL
       const targetUrlClause = `
         (
           LOWER(TRIM(COALESCE(ae.page_url, ''))) = $1
           OR LOWER(REGEXP_REPLACE(COALESCE(ae.page_url, ''), '^https?://[^/]+', '')) = $1
           OR ($2 <> '/explore' AND LOWER(REGEXP_REPLACE(SPLIT_PART(COALESCE(ae.page_url, ''), '?', 1), '^https?://[^/]+', '')) = $2)
-        )
+        )${scopeAnalyticsClause}
       `;
+
+      const detailParams = [normalizedDetail, pathOnly, ...scopeAnalyticsParams];
 
       const [totalsRes, buttonClicksRes, locationsRes, recentEventsRes] = await Promise.all([
         db.query(
@@ -103,7 +119,7 @@ export async function GET(req: NextRequest) {
              COUNT(DISTINCT ae.anonymous_id)::INT AS unique_visitors
            FROM analytics_events ae
            WHERE ${targetUrlClause}`,
-          [normalizedDetail, pathOnly]
+          detailParams
         ),
         db.query(
           `SELECT COALESCE(ae.button_name, 'General Click') AS button_name, COUNT(*)::INT AS count
@@ -112,7 +128,7 @@ export async function GET(req: NextRequest) {
            GROUP BY COALESCE(ae.button_name, 'General Click')
            ORDER BY count DESC
            LIMIT 20`,
-          [normalizedDetail, pathOnly]
+          detailParams
         ),
         db.query(
           `SELECT COALESCE(NULLIF(TRIM(ae.location), ''), 'Unknown') AS location, COUNT(*)::INT AS count
@@ -121,7 +137,7 @@ export async function GET(req: NextRequest) {
            GROUP BY COALESCE(NULLIF(TRIM(ae.location), ''), 'Unknown')
            ORDER BY count DESC
            LIMIT 15`,
-          [normalizedDetail, pathOnly]
+          detailParams
         ),
         db.query(
           `SELECT ae.id, ae.event_type, ae.page_name, ae.page_url, ae.button_name, ae.keywords, ae.location, ae.anonymous_id, ae.created_at
@@ -129,7 +145,7 @@ export async function GET(req: NextRequest) {
            WHERE ${targetUrlClause}
            ORDER BY ae.created_at DESC
            LIMIT 50`,
-          [normalizedDetail, pathOnly]
+          detailParams
         ),
       ]);
 
@@ -159,6 +175,25 @@ export async function GET(req: NextRequest) {
     const page = Math.max(1, Number(searchParams.get("page")) || 1);
     const limit = Math.min(100, Math.max(10, Number(searchParams.get("limit")) || 50));
 
+    const catScopeWhere = isScopedBusiness
+      ? ` AND (id = ANY($1::int[]) OR parent_id = ANY($1::int[]) OR business_subcategory_id = ANY($1::int[]) OR business_category_id = ANY($2::int[]))`
+      : "";
+    const catScopeParams = isScopedBusiness ? [scope.categoryIds, scope.businessCategoryIds] : [];
+
+    const locTerms = isScopedBusiness
+      ? Array.from(
+          new Set(
+            scope.locationNames.flatMap((name) => {
+              const clean = name.trim().toLowerCase();
+              const slug = slugify(clean);
+              return slug && slug !== clean ? [clean, slug] : [clean];
+            })
+          )
+        ).filter(Boolean)
+      : [];
+    const locScopeWhere = isScopedBusiness ? ` AND (LOWER(name) = ANY($1::text[]) OR LOWER(slug) = ANY($1::text[]))` : "";
+    const locScopeParams = isScopedBusiness ? [locTerms] : [];
+
     const [catRes, locRes, seoRes, contentRes, linkStatesRes, analyticsRes] = await Promise.all([
       db
         .query(
@@ -168,8 +203,9 @@ export async function GET(req: NextRequest) {
              AND COALESCE(is_active, TRUE) = TRUE
              AND COALESCE(is_seo_active, TRUE) = TRUE
              AND NULLIF(TRIM(slug), '') IS NOT NULL
-             AND (parent_id IS NULL OR (category_type = 'places' AND parent_id = 9652))
-           ORDER BY name ASC`
+             AND (parent_id IS NULL OR (category_type = 'places' AND parent_id = 9652))${catScopeWhere}
+           ORDER BY name ASC`,
+          catScopeParams
         )
         .catch(() => ({ rows: [] as Array<{ id: number; name: string; slug: string; category_type: string; parent_id: number | null }> })),
       db
@@ -179,31 +215,60 @@ export async function GET(req: NextRequest) {
            WHERE COALESCE(is_deleted, FALSE) = FALSE
              AND COALESCE(is_active, TRUE) = TRUE
              AND COALESCE(is_seo_active, TRUE) = TRUE
-             AND type IN ('state', 'city')
-           ORDER BY CASE WHEN type = 'city' THEN 1 ELSE 2 END, name ASC`
+             AND type IN ('state', 'city')${locScopeWhere}
+           ORDER BY CASE WHEN type = 'city' THEN 1 ELSE 2 END, name ASC`,
+          locScopeParams
         )
         .catch(() => ({ rows: [] as Array<{ id: number; name: string; slug: string; type: string }> })),
       db
-        .query(`SELECT id, page_path, template_name, page_type, entity_type, meta_title, meta_description, keywords, og_title, og_description, og_image, og_url, canonical_url, robots_directive, schema_markup_type, is_active FROM seo_meta_tags`)
+        .query(
+          isScopedBusiness
+            ? `SELECT id, page_path, template_name, page_type, entity_type, meta_title, meta_description, keywords, og_title, og_description, og_image, og_url, canonical_url, robots_directive, schema_markup_type, is_active FROM seo_meta_tags WHERE business_id = $1`
+            : `SELECT id, page_path, template_name, page_type, entity_type, meta_title, meta_description, keywords, og_title, og_description, og_image, og_url, canonical_url, robots_directive, schema_markup_type, is_active FROM seo_meta_tags WHERE business_id IS NULL`,
+          isScopedBusiness ? [scopedBusinessId] : []
+        )
         .catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
       db
-        .query(`SELECT id, page_url, normalized_url, heading, content, is_active FROM seo_page_text_contents`)
+        .query(
+          isScopedBusiness
+            ? `SELECT id, page_url, normalized_url, heading, content, is_active FROM seo_page_text_contents WHERE business_id = $1`
+            : `SELECT id, page_url, normalized_url, heading, content, is_active FROM seo_page_text_contents WHERE business_id IS NULL`,
+          isScopedBusiness ? [scopedBusinessId] : []
+        )
         .catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
       db
-        .query(`SELECT normalized_url, is_active FROM seo_link_states`)
+        .query(
+          isScopedBusiness
+            ? `SELECT normalized_url, is_active FROM seo_link_states WHERE business_id = $1`
+            : `SELECT normalized_url, is_active FROM seo_link_states WHERE business_id = 0`,
+          isScopedBusiness ? [scopedBusinessId] : []
+        )
         .catch(() => ({ rows: [] as Array<{ normalized_url: string; is_active: boolean }> })),
       db
         .query(
-          `SELECT
-             LOWER(REGEXP_REPLACE(COALESCE(page_url, ''), '^https?://[^/]+', '')) AS clean_url,
-             COUNT(*) FILTER (WHERE event_type = 'click')::INT AS clicks,
-             COUNT(*) FILTER (WHERE event_type = 'view')::INT AS views,
-             COUNT(*) FILTER (WHERE event_type = 'impression')::INT AS impressions,
-             COUNT(*) FILTER (WHERE event_type = 'search')::INT AS searches,
-             COUNT(DISTINCT anonymous_id)::INT AS unique_visitors
-           FROM analytics_events
-           WHERE COALESCE(page_url, '') <> ''
-           GROUP BY clean_url`
+          isScopedBusiness
+            ? `SELECT
+                 LOWER(REGEXP_REPLACE(COALESCE(page_url, ''), '^https?://[^/]+', '')) AS clean_url,
+                 COUNT(*) FILTER (WHERE event_type = 'click')::INT AS clicks,
+                 COUNT(*) FILTER (WHERE event_type = 'view')::INT AS views,
+                 COUNT(*) FILTER (WHERE event_type = 'impression')::INT AS impressions,
+                 COUNT(*) FILTER (WHERE event_type = 'search')::INT AS searches,
+                 COUNT(DISTINCT anonymous_id)::INT AS unique_visitors
+               FROM analytics_events
+               WHERE COALESCE(page_url, '') <> ''
+                 AND (institution_id = ANY($1::int[]) OR (metadata->>'business_id') = $2)
+               GROUP BY clean_url`
+            : `SELECT
+                 LOWER(REGEXP_REPLACE(COALESCE(page_url, ''), '^https?://[^/]+', '')) AS clean_url,
+                 COUNT(*) FILTER (WHERE event_type = 'click')::INT AS clicks,
+                 COUNT(*) FILTER (WHERE event_type = 'view')::INT AS views,
+                 COUNT(*) FILTER (WHERE event_type = 'impression')::INT AS impressions,
+                 COUNT(*) FILTER (WHERE event_type = 'search')::INT AS searches,
+                 COUNT(DISTINCT anonymous_id)::INT AS unique_visitors
+               FROM analytics_events
+               WHERE COALESCE(page_url, '') <> ''
+               GROUP BY clean_url`,
+          isScopedBusiness ? [scope.scopeIds, String(scopedBusinessId)] : []
         )
         .catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
     ]);
@@ -290,8 +355,19 @@ export async function GET(req: NextRequest) {
       allLinks.push(entry);
     };
 
+    // Determine allowed verticals in business mode based on this business's categories
+    const allowedBusinessVerticals = isScopedBusiness ? new Set<string>(["business"]) : null;
+    if (allowedBusinessVerticals) {
+      for (const cat of catRes.rows) {
+        const rawType = String(cat.category_type || "business").toLowerCase().trim();
+        const vMeta = VERTICAL_MAP[rawType] || (cat.parent_id === 9652 ? VERTICAL_MAP.places : VERTICAL_MAP.business);
+        allowedBusinessVerticals.add(vMeta.key);
+      }
+    }
+
     // 1. Core Vertical Pages
     for (const vp of CORE_VERTICAL_PAGES) {
+      if (allowedBusinessVerticals && !allowedBusinessVerticals.has(vp.vertical)) continue;
       pushLink({
         url: vp.url,
         normalizedUrl: normalizeSeoPageUrl(vp.url),
@@ -334,7 +410,9 @@ export async function GET(req: NextRequest) {
 
     // 3. Active Vertical x Location URLs
     const locationVerticals = Object.values(VERTICAL_MAP).filter(
-      (v, idx, arr) => arr.findIndex((x) => x.key === v.key) === idx
+      (v, idx, arr) =>
+        arr.findIndex((x) => x.key === v.key) === idx &&
+        (!allowedBusinessVerticals || allowedBusinessVerticals.has(v.key))
     );
     for (const vMeta of locationVerticals) {
       for (const loc of cleanLocations) {
@@ -446,6 +524,8 @@ export async function PATCH(req: NextRequest) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoLinkStatesTable();
+    const scope = await resolveBusinessScopeContext(db);
+    const stateScopeId = scope.isBusinessMode && scope.businessId ? scope.businessId : 0;
 
     const body = await req.json();
     const rawUrl = String(body.url || "").trim();
@@ -464,14 +544,14 @@ export async function PATCH(req: NextRequest) {
     }
 
     await db.query(
-      `INSERT INTO seo_link_states (normalized_url, url, is_active, updated_at)
-       VALUES ($1, $2, $3, NOW())
-       ON CONFLICT (normalized_url)
+      `INSERT INTO seo_link_states (business_id, normalized_url, url, is_active, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (business_id, normalized_url)
        DO UPDATE SET
          url = EXCLUDED.url,
          is_active = EXCLUDED.is_active,
          updated_at = NOW()`,
-      [normalizedUrl, rawUrl, isActive]
+      [stateScopeId, normalizedUrl, rawUrl, isActive]
     );
 
     return NextResponse.json({

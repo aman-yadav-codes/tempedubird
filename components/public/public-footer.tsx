@@ -14,5 +14,11 @@ export function PublicFooter({
   configuredInstitutionId?: number | null;
   companyContact?: FooterCompanyContact | null;
 } = {}) {
-  return <PlatformAdminFooter companyContact={companyContact} />;
+  const mergedContact = companyContact
+    ? {
+        ...companyContact,
+        businessId: companyContact.businessId ?? configuredInstitutionId ?? null,
+      }
+    : undefined;
+  return <PlatformAdminFooter companyContact={mergedContact} />;
 }

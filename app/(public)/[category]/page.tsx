@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
+import CustomerExplorePage from "@/app/(public)/explore/page";
 
 type Props = {
   params: Promise<{ category: string }>;
@@ -72,12 +73,26 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
         "places", "place", "all-places-to-visit",
       ]);
       const catSlug = topLevelAliases.has(rawCat) ? "" : rawCat;
-      redirect(
-        buildDiscoverySeoUrl({
-          type: inferredVertical,
-          category: catSlug,
-          location: loc,
-        })
+      const dest = buildDiscoverySeoUrl({
+        type: inferredVertical,
+        category: catSlug,
+        location: loc,
+      });
+      if (dest !== `/${rawCat}` && !loc) {
+        redirect(dest);
+      }
+      if (loc && dest !== `/${rawCat}`) {
+        redirect(dest);
+      }
+      const queryStr = sp?.q && typeof sp.q === "string" ? sp.q : "";
+      return (
+        <CustomerExplorePage
+          key={`cat-root-${inferredVertical}-${catSlug}-${loc || ""}`}
+          initialType={inferredVertical}
+          initialCategory={catSlug}
+          initialCity={loc || ""}
+          initialQuery={queryStr}
+        />
       );
     }
 
@@ -263,7 +278,7 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
             <h2 className="text-xl font-bold tracking-tight">Top Businesses in {config.countryName}</h2>
             <p className="text-xs text-muted-foreground">Local retailers, stores, clinics, and firms</p>
           </div>
-          <Link href={`/explore?country=${upper}&type=business`} className="text-xs font-semibold text-primary hover:underline">
+          <Link href={`/businesses?country=${upper}`} className="text-xs font-semibold text-primary hover:underline">
             View All Businesses →
           </Link>
         </div>
@@ -335,7 +350,7 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
             <h2 className="text-xl font-bold tracking-tight">Certified Professionals in {config.countryName}</h2>
             <p className="text-xs text-muted-foreground">Lawyers, accountants, engineers, tutors, and consultants</p>
           </div>
-          <Link href={`/explore?country=${upper}&type=professional`} className="text-xs font-semibold text-primary hover:underline">
+          <Link href={`/professionals?country=${upper}`} className="text-xs font-semibold text-primary hover:underline">
             View All Professionals →
           </Link>
         </div>

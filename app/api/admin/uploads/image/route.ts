@@ -16,6 +16,8 @@ const ACCEPTED_IMAGE_TYPES = new Set([
   "image/gif",
   "image/avif",
   "image/svg+xml",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
 ]);
 const ACCEPTED_VIDEO_TYPES = new Set([
   "video/mp4",
@@ -55,7 +57,7 @@ function getErrorMessage(err: unknown) {
 }
 
 function getMediaKind(file: File) {
-  if (ACCEPTED_IMAGE_TYPES.has(file.type)) return "image";
+  if (ACCEPTED_IMAGE_TYPES.has(file.type) || file.name.toLowerCase().endsWith(".ico")) return "image";
   if (ACCEPTED_VIDEO_TYPES.has(file.type)) return "video";
   if (ACCEPTED_DOCUMENT_TYPES.has(file.type)) return "file";
   return null;

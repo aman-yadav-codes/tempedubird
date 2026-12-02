@@ -221,7 +221,8 @@ export async function ensureCompanyTables(db: Queryable): Promise<void> {
   await db.query(`
     CREATE TABLE IF NOT EXISTS company_pages (
       id SERIAL PRIMARY KEY,
-      slug VARCHAR(100) UNIQUE NOT NULL,
+      business_id INTEGER NULL,
+      slug VARCHAR(100) NOT NULL,
       title TEXT NOT NULL,
       subtitle TEXT NULL,
       content TEXT NOT NULL DEFAULT '',
@@ -232,6 +233,13 @@ export async function ensureCompanyTables(db: Queryable): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  await db.query(`ALTER TABLE company_pages ADD COLUMN IF NOT EXISTS business_id INTEGER NULL;`);
+  await db.query(`ALTER TABLE company_pages DROP CONSTRAINT IF EXISTS company_pages_slug_key;`);
+  await db.query(`DROP INDEX IF EXISTS company_pages_slug_key;`);
+  await db.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS uq_company_pages_scope_slug ON company_pages ((COALESCE(business_id, 0)), slug);`
+  );
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS company_faqs (
@@ -246,13 +254,13 @@ export async function ensureCompanyTables(db: Queryable): Promise<void> {
     );
   `);
 
-  // Seed default pages if not existing
+  // Seed default platform pages (business_id IS NULL) if not existing
   for (const page of DEFAULT_PAGES) {
     await db.query(
       `
-      INSERT INTO company_pages (slug, title, subtitle, content, metadata, is_published)
-      VALUES ($1, $2, $3, $4, $5, true)
-      ON CONFLICT (slug) DO NOTHING;
+      INSERT INTO company_pages (business_id, slug, title, subtitle, content, metadata, is_published)
+      VALUES (NULL, $1, $2, $3, $4, $5, true)
+      ON CONFLICT ((COALESCE(business_id, 0)), slug) DO NOTHING;
       `,
       [page.slug, page.title, page.subtitle, page.content, JSON.stringify(page.metadata)]
     );
@@ -273,19 +281,46 @@ export async function ensureCompanyTables(db: Queryable): Promise<void> {
   }
 }
 
-export async function getAllCompanyPages(db: Queryable): Promise<CompanyPageRow[]> {
+export async function getAllCompanyPages(db: Queryable, businessId?: number | null): Promise<CompanyPageRow[]> {
   await ensureCompanyTables(db);
+  if (businessId && businessId > 0) {
+    const bizRes = await db.query(
+      `SELECT * FROM company_pages WHERE business_id = $1 ORDER BY id ASC;`,
+      [businessId]
+    );
+    const platformRes = await db.query(
+      `SELECT * FROM company_pages WHERE business_id IS NULL ORDER BY id ASC;`
+    );
+    const bySlug = new Map<string, CompanyPageRow>();
+    for (const row of platformRes.rows) bySlug.set(row.slug, row);
+    for (const row of bizRes.rows) bySlug.set(row.slug, row);
+    return Array.from(bySlug.values());
+  }
   const result = await db.query(`
-    SELECT * FROM company_pages ORDER BY id ASC;
+    SELECT * FROM company_pages WHERE business_id IS NULL ORDER BY id ASC;
   `);
   return result.rows;
 }
 
-export async function getCompanyPageBySlug(db: Queryable, slug: string): Promise<CompanyPageRow | null> {
+export async function getCompanyPageBySlug(
+  db: Queryable,
+  slug: string,
+  businessId?: number | null
+): Promise<CompanyPageRow | null> {
   try {
     await ensureCompanyTables(db);
+    if (businessId && businessId > 0) {
+      const result = await db.query(
+        `SELECT * FROM company_pages
+         WHERE slug = $1 AND (business_id = $2 OR business_id IS NULL)
+         ORDER BY (business_id = $2) DESC
+         LIMIT 1;`,
+        [slug, businessId]
+      );
+      return result.rows[0] ?? null;
+    }
     const result = await db.query(
-      `SELECT * FROM company_pages WHERE slug = $1 LIMIT 1;`,
+      `SELECT * FROM company_pages WHERE slug = $1 AND business_id IS NULL LIMIT 1;`,
       [slug]
     );
     return result.rows[0] ?? null;
@@ -305,33 +340,39 @@ export async function updateCompanyPage(
     metadata?: Record<string, any>;
     is_published?: boolean;
     updated_by?: number | null;
-  }
+  },
+  businessId?: number | null
 ): Promise<CompanyPageRow | null> {
   await ensureCompanyTables(db);
-  const existing = await getCompanyPageBySlug(db, slug);
-  if (!existing) return null;
+  const scopeBizId = businessId && businessId > 0 ? businessId : null;
+  const existing = await getCompanyPageBySlug(db, slug, scopeBizId);
+  const templateFallback = DEFAULT_PAGES.find((p) => p.slug === slug);
 
-  const title = data.title ?? existing.title;
-  const subtitle = data.subtitle !== undefined ? data.subtitle : existing.subtitle;
-  const content = data.content ?? existing.content;
-  const metadata = data.metadata ? JSON.stringify(data.metadata) : JSON.stringify(existing.metadata);
-  const is_published = data.is_published !== undefined ? data.is_published : existing.is_published;
+  const title = data.title ?? existing?.title ?? templateFallback?.title ?? slug;
+  const subtitle = data.subtitle !== undefined ? data.subtitle : (existing?.subtitle ?? templateFallback?.subtitle ?? null);
+  const content = data.content ?? existing?.content ?? templateFallback?.content ?? "";
+  const metadata = data.metadata
+    ? JSON.stringify(data.metadata)
+    : JSON.stringify(existing?.metadata ?? templateFallback?.metadata ?? {});
+  const is_published = data.is_published !== undefined ? data.is_published : (existing?.is_published ?? true);
   const updated_by = data.updated_by ?? null;
 
   const result = await db.query(
     `
-    UPDATE company_pages
-    SET title = $1,
-        subtitle = $2,
-        content = $3,
-        metadata = $4,
-        is_published = $5,
-        updated_by = $6,
-        updated_at = CURRENT_TIMESTAMP
-    WHERE slug = $7
+    INSERT INTO company_pages (business_id, slug, title, subtitle, content, metadata, is_published, updated_by, updated_at)
+    VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, CURRENT_TIMESTAMP)
+    ON CONFLICT ((COALESCE(business_id, 0)), slug)
+    DO UPDATE SET
+      title = EXCLUDED.title,
+      subtitle = EXCLUDED.subtitle,
+      content = EXCLUDED.content,
+      metadata = EXCLUDED.metadata,
+      is_published = EXCLUDED.is_published,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = CURRENT_TIMESTAMP
     RETURNING *;
     `,
-    [title, subtitle, content, metadata, is_published, updated_by, slug]
+    [scopeBizId, slug, title, subtitle, content, metadata, is_published, updated_by]
   );
 
   return result.rows[0] ?? null;

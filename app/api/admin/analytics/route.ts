@@ -1,14 +1,58 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureAnalyticsSchema } from "@/lib/db/ensure-analytics-schema";
 import { getRequestedInstitutionId } from "@/lib/auth/institution-scope";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+
+type AnalyticsScopeFilter = {
+  clause: string;
+  params: unknown[];
+};
+
+function buildEventScopeFilter(
+  startIndex: number,
+  ids: number[],
+  fallbackInstId: number | null,
+  isScopedBusiness: boolean
+): AnalyticsScopeFilter {
+  if (isScopedBusiness && ids.length > 0) {
+    const p1 = startIndex;
+    const p2 = startIndex + 1;
+    return {
+      clause: ` AND (
+        ae.institution_id = ANY($${p1}::int[])
+        OR ae.metadata->>'institution_id' = ANY($${p2}::text[])
+        OR ae.metadata->>'institutionId' = ANY($${p2}::text[])
+        OR ae.metadata->>'business_id' = ANY($${p2}::text[])
+        OR ae.metadata->>'businessId' = ANY($${p2}::text[])
+      )`,
+      params: [ids, ids.map(String)],
+    };
+  }
+  if (fallbackInstId) {
+    const p1 = startIndex;
+    return {
+      clause: ` AND (
+        ae.institution_id = $${p1}
+        OR ae.metadata->>'institution_id' = '${fallbackInstId}'
+        OR ae.metadata->>'institutionId' = '${fallbackInstId}'
+        OR ae.page_url ILIKE '%/institutes/' || $${p1} || '%'
+        OR ae.page_url ILIKE '%/courses/' || $${p1} || '%'
+      )`,
+      params: [fallbackInstId],
+    };
+  }
+  return { clause: "", params: [] };
+}
 
 export async function GET(req: Request) {
   try {
     const currentUser = await requireAdmin(req);
     await ensureAnalyticsSchema();
+    const businessScope = await resolveBusinessScopeContext(db);
+    const isScopedBusiness = Boolean(businessScope.isBusinessMode && businessScope.businessId);
 
     const url = new URL(req.url);
     const tab = url.searchParams.get("tab") || "overview";
@@ -20,43 +64,37 @@ export async function GET(req: Request) {
     const requestedInstId = getRequestedInstitutionId(url.searchParams);
 
     const isPlatformAdmin = isPlatformAdminUser(currentUser);
-    const isInstitutionAdmin = isInstitutionAdminUser(currentUser);
 
-    // Scoping: If institution admin, restrict to their institution's institutes, courses, exams, notes, etc.
-    let institutionFilter = "";
-    const params: unknown[] = [];
-    let scopedInstId: number | null = null;
+    // Scoping: Business mode enforces business ID even for platform admin; otherwise restrict institution admins.
+    let scopedInstId: number | null = isScopedBusiness ? businessScope.businessId : null;
+    let scopedIds: number[] = isScopedBusiness ? businessScope.scopeIds : [];
 
-    if (!isPlatformAdmin) {
-      const userInstIds = (currentUser.memberships ?? [])
-        .map((m) => m.institution_id)
-        .filter((id): id is number => Number.isInteger(id) && id > 0);
+    if (!isScopedBusiness) {
+      if (!isPlatformAdmin) {
+        const userInstIds = (currentUser.memberships ?? [])
+          .map((m) => m.institution_id)
+          .filter((id): id is number => Number.isInteger(id) && id > 0);
 
-      const ownedInstRes = await db.query<{ id: number }>(`
-        SELECT id FROM institution_profiles WHERE user_id = $1
-      `, [currentUser.id]);
-      const ownedIds = ownedInstRes.rows.map((r) => r.id);
-      const allInstIds = Array.from(new Set([...userInstIds, ...ownedIds]));
+        const ownedInstRes = await db.query<{ id: number }>(
+          `SELECT id FROM institution_profiles WHERE user_id = $1`,
+          [currentUser.id]
+        );
+        const ownedIds = ownedInstRes.rows.map((r) => r.id);
+        const allInstIds = Array.from(new Set([...userInstIds, ...ownedIds]));
 
-      scopedInstId = requestedInstId && allInstIds.includes(requestedInstId)
-        ? requestedInstId
-        : (allInstIds[0] || requestedInstId || 1);
-
-      if (scopedInstId) {
-        params.push(scopedInstId);
-        institutionFilter = ` AND (
-          ae.institution_id = $${params.length}
-          OR ae.metadata->>'institution_id' = '${scopedInstId}'
-          OR ae.metadata->>'institutionId' = '${scopedInstId}'
-          OR ae.page_url ILIKE '%/institutes/' || $${params.length} || '%'
-          OR ae.page_url ILIKE '%/courses/' || $${params.length} || '%'
-        )`;
+        scopedInstId = requestedInstId && allInstIds.includes(requestedInstId)
+          ? requestedInstId
+          : (allInstIds[0] || requestedInstId || 1);
+        scopedIds = scopedInstId ? [scopedInstId] : [];
+      } else if (requestedInstId) {
+        scopedInstId = requestedInstId;
+        scopedIds = [requestedInstId];
       }
-    } else if (requestedInstId) {
-      scopedInstId = requestedInstId;
-      params.push(requestedInstId);
-      institutionFilter = ` AND ae.institution_id = $${params.length}`;
     }
+
+    const baseScope = buildEventScopeFilter(1, scopedIds, scopedInstId, isScopedBusiness);
+    const institutionFilter = baseScope.clause;
+    const params: unknown[] = [...baseScope.params];
 
     // 1. OVERVIEW TAB
     if (tab === "overview") {
@@ -125,7 +163,7 @@ export async function GET(req: Request) {
       let where = `WHERE 1=1`;
       const journeyParams = [...params];
 
-      if (!isPlatformAdmin && institutionFilter) {
+      if (institutionFilter) {
         where += ` AND v.anonymous_id IN (
           SELECT DISTINCT ae.anonymous_id FROM analytics_events ae WHERE 1=1 ${institutionFilter}
         )`;
@@ -160,10 +198,10 @@ export async function GET(req: Request) {
             (
               SELECT json_agg(steps ORDER BY steps.created_at ASC)
               FROM (
-                SELECT event_type, page_name, page_url, button_name, keywords, created_at
-                FROM analytics_events
-                WHERE anonymous_id = v.anonymous_id
-                ORDER BY created_at ASC
+                SELECT ae.event_type, ae.page_name, ae.page_url, ae.button_name, ae.keywords, ae.created_at
+                FROM analytics_events ae
+                WHERE ae.anonymous_id = v.anonymous_id ${institutionFilter}
+                ORDER BY ae.created_at ASC
                 LIMIT 15
               ) steps
             ) AS recent_steps
@@ -188,14 +226,25 @@ export async function GET(req: Request) {
         return NextResponse.json({ error: "anonymousId is required" }, { status: 400 });
       }
 
+      const detailScope = buildEventScopeFilter(2, scopedIds, scopedInstId, isScopedBusiness);
+      const detailParams = [anonymousId, ...detailScope.params];
+
       const [visitorRes, timelineRes] = await Promise.all([
-        db.query(`SELECT * FROM analytics_visitors WHERE anonymous_id = $1 LIMIT 1`, [anonymousId]),
+        db.query(
+          detailScope.clause
+            ? `SELECT v.* FROM analytics_visitors v
+               WHERE v.anonymous_id = $1
+                 AND EXISTS (SELECT 1 FROM analytics_events ae WHERE ae.anonymous_id = v.anonymous_id ${detailScope.clause})
+               LIMIT 1`
+            : `SELECT * FROM analytics_visitors WHERE anonymous_id = $1 LIMIT 1`,
+          detailParams
+        ),
         db.query(`
-          SELECT *
-          FROM analytics_events
-          WHERE anonymous_id = $1
-          ORDER BY created_at ASC
-        `, [anonymousId]),
+          SELECT ae.*
+          FROM analytics_events ae
+          WHERE ae.anonymous_id = $1 ${detailScope.clause}
+          ORDER BY ae.created_at ASC
+        `, detailParams),
       ]);
 
       return NextResponse.json({
@@ -214,8 +263,11 @@ export async function GET(req: Request) {
       const whereConditions: string[] = [];
       const enquiryParams: unknown[] = [];
 
-      // If user filtered by specific institution
-      if (selectedInstId && selectedInstId !== "all") {
+      // Enforce business scope when business mode is active; otherwise honor filter/role scope
+      if (isScopedBusiness) {
+        enquiryParams.push(scopedIds);
+        whereConditions.push(`ce.institution_id = ANY($${enquiryParams.length}::int[])`);
+      } else if (selectedInstId && selectedInstId !== "all") {
         if (selectedInstId === "platform" || selectedInstId === "edubird") {
           whereConditions.push(`ce.institution_id IS NULL`);
         } else if (!isNaN(Number(selectedInstId))) {
@@ -383,21 +435,46 @@ export async function GET(req: Request) {
           ORDER BY ce.created_at DESC
           LIMIT $${enquiryParams.length + 1} OFFSET $${enquiryParams.length + 2}
         `, [...enquiryParams, limit, offset]),
-        db.query(`
-          ${baseCte}
-          SELECT
-            COUNT(*)::int AS total_enquiries,
-            COUNT(DISTINCT ce.institution_id)::int AS total_institutions,
-            COUNT(*) FILTER (WHERE ce.status ILIKE '%new%' OR ce.status ILIKE '%lead%')::int AS new_enquiries,
-            COUNT(*) FILTER (WHERE ce.status ILIKE '%contact%' OR ce.status ILIKE '%progress%' OR ce.status ILIKE '%call%')::int AS in_progress,
-            COUNT(*) FILTER (WHERE ce.status ILIKE '%enroll%' OR ce.status ILIKE '%paid%' OR ce.status ILIKE '%won%')::int AS admissions_taken
-          FROM combined_enquiries ce
-        `),
-        db.query(`
-          SELECT DISTINCT ip.id, ip.name
-          FROM institution_profiles ip
-          ORDER BY ip.name ASC
-        `),
+        db.query(
+          isScopedBusiness
+            ? `
+              ${baseCte}
+              SELECT
+                COUNT(*)::int AS total_enquiries,
+                COUNT(DISTINCT ce.institution_id)::int AS total_institutions,
+                COUNT(*) FILTER (WHERE ce.status ILIKE '%new%' OR ce.status ILIKE '%lead%')::int AS new_enquiries,
+                COUNT(*) FILTER (WHERE ce.status ILIKE '%contact%' OR ce.status ILIKE '%progress%' OR ce.status ILIKE '%call%')::int AS in_progress,
+                COUNT(*) FILTER (WHERE ce.status ILIKE '%enroll%' OR ce.status ILIKE '%paid%' OR ce.status ILIKE '%won%')::int AS admissions_taken
+              FROM combined_enquiries ce
+              WHERE ce.institution_id = ANY($1::int[])
+            `
+            : `
+              ${baseCte}
+              SELECT
+                COUNT(*)::int AS total_enquiries,
+                COUNT(DISTINCT ce.institution_id)::int AS total_institutions,
+                COUNT(*) FILTER (WHERE ce.status ILIKE '%new%' OR ce.status ILIKE '%lead%')::int AS new_enquiries,
+                COUNT(*) FILTER (WHERE ce.status ILIKE '%contact%' OR ce.status ILIKE '%progress%' OR ce.status ILIKE '%call%')::int AS in_progress,
+                COUNT(*) FILTER (WHERE ce.status ILIKE '%enroll%' OR ce.status ILIKE '%paid%' OR ce.status ILIKE '%won%')::int AS admissions_taken
+              FROM combined_enquiries ce
+            `,
+          isScopedBusiness ? [scopedIds] : []
+        ),
+        db.query(
+          isScopedBusiness
+            ? `
+              SELECT DISTINCT ip.id, ip.name
+              FROM institution_profiles ip
+              WHERE ip.id = ANY($1::int[])
+              ORDER BY ip.name ASC
+            `
+            : `
+              SELECT DISTINCT ip.id, ip.name
+              FROM institution_profiles ip
+              ORDER BY ip.name ASC
+            `,
+          isScopedBusiness ? [scopedIds] : []
+        ),
       ]);
 
       const total = Number(countRes.rows[0]?.count || 0);

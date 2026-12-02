@@ -49,9 +49,12 @@ export function AboutPageView({ initialProfile, companyPage }: AboutPageViewProp
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    const instId = initialProfile?.id || defaultEnvInstitutionId;
-    const url = instId
-      ? `/api/public/institution/info?institutionId=${instId}`
+    const isBizEnv = process.env.NEXT_PUBLIC_APP_MODE?.trim().toLowerCase() === "business";
+    const targetId = isBizEnv
+      ? (initialProfile?.business_id || defaultEnvInstitutionId || initialProfile?.id)
+      : (initialProfile?.id || defaultEnvInstitutionId);
+    const url = targetId
+      ? `/api/public/institution/info?${isBizEnv ? "businessId" : "institutionId"}=${targetId}`
       : "/api/public/institution/info";
 
     fetch(url)
@@ -62,7 +65,7 @@ export function AboutPageView({ initialProfile, companyPage }: AboutPageViewProp
         }
       })
       .catch(() => undefined);
-  }, [defaultEnvInstitutionId, initialProfile]);
+  }, [defaultEnvInstitutionId, initialProfile?.id, initialProfile?.business_id]);
 
   const name = profile?.name || (defaultEnvInstitutionId ? "Institution" : companyPage?.title || "EduBird");
   const typeLabel = [profile?.type_name, profile?.subtype_name].filter(Boolean).join(" / ") || profile?.business_type || "Organization & Enterprise";

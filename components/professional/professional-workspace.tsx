@@ -118,7 +118,7 @@ export function ProfessionalWorkspace() {
       .then((data) => {
         if (data.categories) setCategories(data.categories);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -346,7 +346,7 @@ export function ProfessionalWorkspace() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => window.open(`/explore?type=professional&q=${encodeURIComponent(profile.name)}`, "_blank")}
+            onClick={() => window.open(`/professionals?q=${encodeURIComponent(profile.name)}`, "_blank")}
           >
             <ExternalLink className="size-3.5 mr-1.5" />
             View Profile Page

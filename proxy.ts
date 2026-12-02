@@ -109,6 +109,62 @@ export async function proxy(request: NextRequest) {
     const segments = pathname.split("/").filter(Boolean);
     const firstSegment = segments[0] ?? "";
 
+    // Enforce Force HTTPS & Preferred Domain (www / non-www) on public production hosts
+    if (
+        !pathname.startsWith("/api/") &&
+        !pathname.startsWith("/_next") &&
+        firstSegment !== "uploads" &&
+        (request.method === "GET" || request.method === "HEAD")
+    ) {
+        const rawHost = (request.headers.get("x-forwarded-host") || request.headers.get("host") || "").split(",")[0].trim();
+        const hostname = rawHost.split(":")[0].toLowerCase();
+        const isLocalOrIp =
+            !hostname ||
+            hostname === "localhost" ||
+            hostname === "127.0.0.1" ||
+            hostname.endsWith(".localhost") ||
+            /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname);
+
+        if (!isLocalOrIp) {
+            try {
+                const port = process.env.PORT || "3000";
+                const defaultsRes = await fetch(`http://127.0.0.1:${port}/api/public/seo-defaults`, {
+                    cache: "no-store",
+                    signal: AbortSignal.timeout(350),
+                });
+                if (defaultsRes.ok) {
+                    const defaultsJson = await defaultsRes.json();
+                    const forceHttps = Boolean(defaultsJson?.data?.force_https);
+                    const preferredDomain = String(defaultsJson?.data?.preferred_domain || "default");
+                    const proto = (request.headers.get("x-forwarded-proto") || request.nextUrl.protocol.replace(":", "")).split(",")[0].trim().toLowerCase();
+
+                    let nextProto = proto || "https";
+                    let nextHost = rawHost;
+                    let needsRedirect = false;
+
+                    if (forceHttps && proto === "http") {
+                        nextProto = "https";
+                        needsRedirect = true;
+                    }
+                    if (preferredDomain === "www" && !hostname.startsWith("www.")) {
+                        nextHost = `www.${rawHost}`;
+                        needsRedirect = true;
+                    } else if (preferredDomain === "non-www" && hostname.startsWith("www.")) {
+                        nextHost = rawHost.replace(/^www\./i, "");
+                        needsRedirect = true;
+                    }
+
+                    if (needsRedirect) {
+                        const targetUrl = new URL(`${nextProto}://${nextHost}${pathname}${request.nextUrl.search}`);
+                        return NextResponse.redirect(targetUrl, 308);
+                    }
+                }
+            } catch {
+                // Fail open if SEO defaults fetch times out
+            }
+        }
+    }
+
     if (
         pathname === "/admin/login" ||
         pathname.startsWith("/admin/login") ||
@@ -220,5 +276,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-    matcher: ["/api/:path*", "/:portal/:path*"],
+    matcher: ["/", "/api/:path*", "/:portal/:path*"],
 };

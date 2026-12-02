@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { ensureAnalyticsSchema } from "@/lib/db/ensure-analytics-schema";
+import { getFrontendConfig } from "@/lib/config/frontend-config";
 
 function extractClientIp(req: Request): string {
   const forwarded = req.headers.get("x-forwarded-for");
@@ -49,6 +50,14 @@ export async function POST(req: Request) {
     const ipAddress = extractClientIp(req);
     const location = resolveLocationFromIp(ipAddress, clientLocation);
     const userAgent = req.headers.get("user-agent") || "Unknown";
+    const frontendConfig = getFrontendConfig();
+    const defaultBizId =
+      frontendConfig.mode === "business" ? (frontendConfig.businessId ?? frontendConfig.institutionId) : null;
+    const effectiveInstitutionId = institution_id || defaultBizId || null;
+    const effectiveMetadata =
+      defaultBizId && frontendConfig.mode === "business"
+        ? { ...(metadata || {}), business_id: frontendConfig.businessId ?? defaultBizId }
+        : (metadata || {});
 
     // 1. Upsert Visitor Session
     await db.query(`
@@ -98,7 +107,7 @@ export async function POST(req: Request) {
     `, [
       anonymous_id,
       user_id || null,
-      institution_id || null,
+      effectiveInstitutionId,
       event_type,
       page_url,
       page_name || null,
@@ -108,7 +117,7 @@ export async function POST(req: Request) {
       ipAddress,
       location,
       device_type || "desktop",
-      JSON.stringify(metadata || {}),
+      JSON.stringify(effectiveMetadata),
     ]);
 
     return NextResponse.json({ success: true });

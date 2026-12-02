@@ -81,7 +81,8 @@ export async function GET(req: NextRequest) {
         }
       }
     }
-    let categoryId = searchParams.get("categoryId") ? Number(searchParams.get("categoryId")) : null;
+    const rawCategoryId = searchParams.get("categoryId") ? Number(searchParams.get("categoryId")) : null;
+    let categoryId = rawCategoryId && Number.isFinite(rawCategoryId) && rawCategoryId > 0 ? rawCategoryId : null;
     const bizCatParam = searchParams.get("businessCategoryId") || searchParams.get("business_category_id");
     const businessCategoryId = bizCatParam && /^\d+$/.test(bizCatParam) ? Number(bizCatParam) : null;
     if (!categoryId && businessCategoryId) {
@@ -118,6 +119,9 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    let resolvedCategoryType: string | null = null;
+    const masterRecordIds: number[] = [];
+
     if (!categoryId && (subcategoryParam || categoryParam)) {
       try {
         const targetStr = subcategoryParam || categoryParam;
@@ -144,6 +148,23 @@ export async function GET(req: NextRequest) {
         );
         if (catLookup.rows.length > 0) {
           categoryId = Number(catLookup.rows[0].id);
+          resolvedCategoryType = catLookup.rows[0].category_type || null;
+        } else {
+          const tokens = cleanSlug.split("-").filter((t) => t && t !== "and");
+          const wildcard = tokens.length > 0 ? `%${tokens.join("%")}%` : `%${cleanSlug}%`;
+          const mrLookup = await db.query(
+            `SELECT id, name FROM master_records
+             WHERE TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(name, '&', 'and')), '[^a-z0-9]+', '-', 'g')) = $1
+                OR LOWER(name) = LOWER($2)
+                OR name ILIKE $3
+             LIMIT 15`,
+            [cleanSlug, targetStr.replace(/-/g, " "), wildcard]
+          );
+          if (mrLookup.rows.length > 0) {
+            for (const mr of mrLookup.rows) {
+              masterRecordIds.push(Number(mr.id));
+            }
+          }
         }
       } catch (err) {
         console.error("Error resolving string category in discovery:", err);
@@ -207,6 +228,7 @@ export async function GET(req: NextRequest) {
         );
         if (catRes.rows.length > 0) {
           const cat = catRes.rows[0];
+          resolvedCategoryType = cat.category_type || resolvedCategoryType;
           const isPlacesSubcat =
             cat.category_type === "places" ||
             cat.category_type === "place" ||
@@ -219,21 +241,21 @@ export async function GET(req: NextRequest) {
 
           const relatedCats = isPlacesSubcat
             ? await db.query(
-                `SELECT id FROM categories WHERE id = $1 OR parent_id = $1`,
-                [categoryId]
-              )
+              `SELECT id FROM categories WHERE id = $1 OR parent_id = $1`,
+              [categoryId]
+            )
             : await db.query(
-                `SELECT id FROM categories
+              `SELECT id FROM categories
                  WHERE id = $1
                    OR parent_id = $1
                    ${parentId ? "OR id = $2 OR parent_id = $2" : ""}
                    ${bizCatId ? `OR id = ${Number(bizCatId)} OR business_category_id = ${Number(bizCatId)}` : `OR business_category_id = $1`}
                    ${firstWord ? `OR name ILIKE $${parentId ? 3 : 2}` : ""}
                 `,
-                parentId
-                  ? (firstWord ? [categoryId, parentId, `%${firstWord}%`] : [categoryId, parentId])
-                  : (firstWord ? [categoryId, `%${firstWord}%`] : [categoryId])
-              );
+              parentId
+                ? (firstWord ? [categoryId, parentId, `%${firstWord}%`] : [categoryId, parentId])
+                : (firstWord ? [categoryId, `%${firstWord}%`] : [categoryId])
+            );
 
           categoryIds = Array.from(new Set(relatedCats.rows.map((r: any) => Number(r.id))));
 
@@ -245,6 +267,7 @@ export async function GET(req: NextRequest) {
             );
             for (const mr of mrRes.rows) {
               categoryIds.push(Number(mr.id));
+              masterRecordIds.push(Number(mr.id));
             }
           } else if (cat.name) {
             resolvedCategoryName = cat.name;
@@ -275,6 +298,20 @@ export async function GET(req: NextRequest) {
       }
     }
     const uniqueCityTokens = Array.from(new Set(cityTokens));
+
+    const activeCatFilterRaw = (subcategoryParam || resolvedCategoryName || categoryParam || "").trim();
+    const activeCatFilterSlug = activeCatFilterRaw
+      .toLowerCase()
+      .replace(/&/g, "and")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const activeCatTokens = activeCatFilterSlug.split("-").filter((t) => t && t !== "and");
+    const activeCatWildcard = activeCatTokens.length > 0 ? `%${activeCatTokens.join("%")}%` : (activeCatFilterRaw ? `%${activeCatFilterRaw}%` : "");
+    const isExplicitSubcatOrVerticalFilter =
+      Boolean(activeCatFilterSlug) &&
+      !activeCatFilterSlug.startsWith("all-") &&
+      activeCatFilterSlug !== "all" &&
+      !(resolvedCategoryType === "business" && !subcategoryParam && !(businessCategoryId && businessCategoryId !== categoryId));
 
     // 1. Search Businesses (and Places to Visit)
     if (type === "all" || type === "business" || type === "places" || type === "place") {
@@ -588,6 +625,13 @@ export async function GET(req: NextRequest) {
         } else {
           pConditions.push(`(pp.category_id = ANY($${pParams.length}::int[]) OR pp.subcategory_id = ANY($${pParams.length}::int[]))`);
         }
+      } else if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "professionals" && activeCatFilterSlug !== "professional") {
+        pParams.push(activeCatFilterSlug, activeCatWildcard);
+        pConditions.push(`(
+          TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(pp.profession_type, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = $${pParams.length - 1}
+          OR COALESCE(pp.profession_type, '') ILIKE $${pParams.length}
+          OR COALESCE(pp.designation, '') ILIKE $${pParams.length}
+        )`);
       }
 
       const pQuery = `
@@ -643,6 +687,16 @@ export async function GET(req: NextRequest) {
           staffFilterSql += ` AND (
             u.full_name ILIKE $${staffParams.length}
             OR u.email ILIKE $${staffParams.length}
+            OR r.name ILIKE $${staffParams.length}
+            OR COALESCE(d.name, '') ILIKE $${staffParams.length}
+            OR COALESCE(up.designation, '') ILIKE $${staffParams.length}
+          )`;
+        }
+
+        if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "professionals" && activeCatFilterSlug !== "professional") {
+          staffParams.push(activeCatFilterSlug, activeCatWildcard);
+          staffFilterSql += ` AND (
+            TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(r.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = $${staffParams.length - 1}
             OR r.name ILIKE $${staffParams.length}
             OR COALESCE(d.name, '') ILIKE $${staffParams.length}
             OR COALESCE(up.designation, '') ILIKE $${staffParams.length}
@@ -1025,6 +1079,13 @@ export async function GET(req: NextRequest) {
               cParams.push(likeQ);
               cWhere += ` AND (iprog.title ILIKE $${cParams.length} OR COALESCE(iprog.about, '') ILIKE $${cParams.length})`;
             }
+            if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "courses") {
+              cParams.push(activeCatFilterSlug, activeCatWildcard);
+              cWhere += ` AND (
+                TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(pt.name, 'Program'), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = $${cParams.length - 1}
+                OR COALESCE(pt.name, 'Program') ILIKE $${cParams.length}
+              )`;
+            }
 
             const cQuery = `
               SELECT
@@ -1256,6 +1317,14 @@ export async function GET(req: NextRequest) {
             if (likeQ) {
               jParams.push(likeQ);
               jWhere += ` AND (sjp.title ILIKE $${jParams.length} OR COALESCE(sjp.description, '') ILIKE $${jParams.length})`;
+            }
+            if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "jobs" && activeCatFilterSlug !== "job") {
+              jParams.push(activeCatFilterSlug, activeCatWildcard);
+              jWhere += ` AND (
+                TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(NULLIF(TRIM(sjp.department), ''), NULLIF(TRIM(sjp.employment_type), ''), 'General'), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = $${jParams.length - 1}
+                OR COALESCE(sjp.department, '') ILIKE $${jParams.length}
+                OR COALESCE(sjp.employment_type, '') ILIKE $${jParams.length}
+              )`;
             }
 
             const jQuery = `
@@ -1506,8 +1575,8 @@ export async function GET(req: NextRequest) {
           pConditions.push(`(bp.country_code = $${pParams.length} OR ($${pParams.length} = 'IN' AND bp.country_code IS NULL))`);
         }
 
-        if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
-          const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
+        if (categoryParam || resolvedCategoryName || categoryIds.length > 0 || masterRecordIds.length > 0) {
+          const catSearch = `${subcategoryParam || ""} ${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
           const isRes = words.includes("residential") || words.includes("apartment") || words.includes("apartments") || words.includes("flat") || words.includes("flats") || words.includes("villa") || words.includes("villas");
           const isMainRealEstate = !isRes && (catSearch.includes("real-estate-and-construction") || catSearch.includes("real estate & construction") || catSearch.includes("real-estate") || catSearch.includes("real estate"));
@@ -1523,18 +1592,24 @@ export async function GET(req: NextRequest) {
             pConditions.push(`(br.category_id = 51 OR br.title ILIKE '%plot%' OR br.title ILIKE '%land%')`);
           } else if (isInd) {
             pConditions.push(`(br.category_id = 52 OR br.title ILIKE '%industrial%' OR br.title ILIKE '%warehouse%')`);
-          } else if (categoryIds.length > 0) {
-            pParams.push(categoryIds);
-            pConditions.push(`(
-              br.category_id = ANY($${pParams.length}::int[]) 
-              OR br.subcategory_id = ANY($${pParams.length}::int[])
-              OR (br.business_id IS NOT NULL AND br.business_id IN (
-                SELECT id FROM business_profiles 
-                WHERE category_id = ANY($${pParams.length}::int[]) 
-                   OR subcategory_id = ANY($${pParams.length}::int[])
-                   OR (subcategory_ids IS NOT NULL AND subcategory_ids && $${pParams.length}::int[])
-              ))
-            )`);
+          } else if (!isMainRealEstate && (masterRecordIds.length > 0 || categoryIds.length > 0 || isExplicitSubcatOrVerticalFilter)) {
+            const combinedRecIds = Array.from(new Set([...categoryIds, ...masterRecordIds]));
+            if (combinedRecIds.length > 0) {
+              pParams.push(combinedRecIds);
+              pConditions.push(`(
+                br.category_id = ANY($${pParams.length}::int[])
+                OR br.subcategory_id = ANY($${pParams.length}::int[])
+                ${categoryIds.length > 0 ? `OR (br.business_id IS NOT NULL AND br.business_id IN (
+                  SELECT id FROM business_profiles
+                  WHERE category_id = ANY($${pParams.length}::int[])
+                     OR subcategory_id = ANY($${pParams.length}::int[])
+                     OR (subcategory_ids IS NOT NULL AND subcategory_ids && $${pParams.length}::int[])
+                ))` : ""}
+              )`);
+            } else if (activeCatWildcard) {
+              pParams.push(activeCatWildcard);
+              pConditions.push(`(COALESCE(c.name, '') ILIKE $${pParams.length} OR COALESCE(subc.name, '') ILIKE $${pParams.length})`);
+            }
           }
         }
 
@@ -1624,8 +1699,8 @@ export async function GET(req: NextRequest) {
           vConditions.push(`(bp.country_code = $${vParams.length} OR ($${vParams.length} = 'IN' AND bp.country_code IS NULL))`);
         }
 
-        if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
-          const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
+        if (categoryParam || resolvedCategoryName || categoryIds.length > 0 || masterRecordIds.length > 0) {
+          const catSearch = `${subcategoryParam || ""} ${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
           const isPass = words.includes("passenger") || words.includes("car") || words.includes("cars") || words.includes("suv") || words.includes("sedan");
           const isComm = words.includes("commercial") || words.includes("truck") || words.includes("trucks") || words.includes("bus") || words.includes("buses") || words.includes("van") || words.includes("pickup");
@@ -1641,18 +1716,24 @@ export async function GET(req: NextRequest) {
             vConditions.push(`(br.category_id = 5 OR br.title ILIKE '%classic 350%' OR br.title ILIKE '%hunter%' OR br.title ILIKE '%ola%' OR br.title ILIKE '%ather%' OR br.title ILIKE '%enfield%' OR br.title ILIKE '%scooter%')`);
           } else if (isLux) {
             vConditions.push(`(br.category_id = 4 OR br.title ILIKE '%luxury%' OR br.title ILIKE '%exotic%' OR br.title ILIKE '%fortuner%' OR br.title ILIKE '%safari%')`);
-          } else if (categoryIds.length > 0) {
-            vParams.push(categoryIds);
-            vConditions.push(`(
-              br.category_id = ANY($${vParams.length}::int[]) 
-              OR br.subcategory_id = ANY($${vParams.length}::int[])
-              OR (br.business_id IS NOT NULL AND br.business_id IN (
-                SELECT id FROM business_profiles 
-                WHERE category_id = ANY($${vParams.length}::int[]) 
-                   OR subcategory_id = ANY($${vParams.length}::int[])
-                   OR (subcategory_ids IS NOT NULL AND subcategory_ids && $${vParams.length}::int[])
-              ))
-            )`);
+          } else if (!isMainAuto && (masterRecordIds.length > 0 || categoryIds.length > 0 || isExplicitSubcatOrVerticalFilter)) {
+            const combinedRecIds = Array.from(new Set([...categoryIds, ...masterRecordIds]));
+            if (combinedRecIds.length > 0) {
+              vParams.push(combinedRecIds);
+              vConditions.push(`(
+                br.category_id = ANY($${vParams.length}::int[])
+                OR br.subcategory_id = ANY($${vParams.length}::int[])
+                ${categoryIds.length > 0 ? `OR (br.business_id IS NOT NULL AND br.business_id IN (
+                  SELECT id FROM business_profiles
+                  WHERE category_id = ANY($${vParams.length}::int[])
+                     OR subcategory_id = ANY($${vParams.length}::int[])
+                     OR (subcategory_ids IS NOT NULL AND subcategory_ids && $${vParams.length}::int[])
+                ))` : ""}
+              )`);
+            } else if (activeCatWildcard) {
+              vParams.push(activeCatWildcard);
+              vConditions.push(`(COALESCE(c.name, '') ILIKE $${vParams.length} OR COALESCE(subc.name, '') ILIKE $${vParams.length})`);
+            }
           }
         }
 
@@ -1742,8 +1823,8 @@ export async function GET(req: NextRequest) {
           eConditions.push(`(bp.country_code = $${eParams.length} OR ($${eParams.length} = 'IN' AND bp.country_code IS NULL))`);
         }
 
-        if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
-          const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
+        if (categoryParam || resolvedCategoryName || categoryIds.length > 0 || masterRecordIds.length > 0) {
+          const catSearch = `${subcategoryParam || ""} ${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
           const isCorp = words.includes("corporate") || words.includes("business") || words.includes("industry");
           const isWed = words.includes("wedding") || words.includes("weddings") || words.includes("social") || words.includes("gala") || words.includes("galas") || words.includes("celebration");
@@ -1759,18 +1840,24 @@ export async function GET(req: NextRequest) {
             eConditions.push(`(br.category_id = 351 OR br.title ILIKE '%mahotsav%' OR br.title ILIKE '%music%' OR br.title ILIKE '%litfest%' OR br.title ILIKE '%food%' OR br.title ILIKE '%carnival%' OR br.title ILIKE '%dhrupad%')`);
           } else if (isSports) {
             eConditions.push(`(br.category_id = 354 OR br.title ILIKE '%marathon%' OR br.title ILIKE '%sports%' OR br.title ILIKE '%cricket%' OR br.title ILIKE '%run%')`);
-          } else if (categoryIds.length > 0) {
-            eParams.push(categoryIds);
-            eConditions.push(`(
-              br.category_id = ANY($${eParams.length}::int[]) 
-              OR br.subcategory_id = ANY($${eParams.length}::int[])
-              OR (br.business_id IS NOT NULL AND br.business_id IN (
-                SELECT id FROM business_profiles 
-                WHERE category_id = ANY($${eParams.length}::int[]) 
-                   OR subcategory_id = ANY($${eParams.length}::int[])
-                   OR (subcategory_ids IS NOT NULL AND subcategory_ids && $${eParams.length}::int[])
-              ))
-            )`);
+          } else if (!isMainHosp && (masterRecordIds.length > 0 || categoryIds.length > 0 || isExplicitSubcatOrVerticalFilter)) {
+            const combinedRecIds = Array.from(new Set([...categoryIds, ...masterRecordIds]));
+            if (combinedRecIds.length > 0) {
+              eParams.push(combinedRecIds);
+              eConditions.push(`(
+                br.category_id = ANY($${eParams.length}::int[])
+                OR br.subcategory_id = ANY($${eParams.length}::int[])
+                ${categoryIds.length > 0 ? `OR (br.business_id IS NOT NULL AND br.business_id IN (
+                  SELECT id FROM business_profiles
+                  WHERE category_id = ANY($${eParams.length}::int[])
+                     OR subcategory_id = ANY($${eParams.length}::int[])
+                     OR (subcategory_ids IS NOT NULL AND subcategory_ids && $${eParams.length}::int[])
+                ))` : ""}
+              )`);
+            } else if (activeCatWildcard) {
+              eParams.push(activeCatWildcard);
+              eConditions.push(`(COALESCE(c.name, '') ILIKE $${eParams.length} OR COALESCE(subc.name, '') ILIKE $${eParams.length})`);
+            }
           }
         }
 
@@ -1872,8 +1959,8 @@ export async function GET(req: NextRequest) {
             (Boolean(businessCategoryId) && categoryId === businessCategoryId)
           );
 
-        if (!isAllDishesSelection && (categoryParam || resolvedCategoryName || categoryIds.length > 0)) {
-          const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
+        if (!isAllDishesSelection && (categoryParam || resolvedCategoryName || categoryIds.length > 0 || masterRecordIds.length > 0)) {
+          const catSearch = `${subcategoryParam || ""} ${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
           const isMainFood =
             catSearch.includes("food-dining-and-cafes") ||
@@ -1894,12 +1981,18 @@ export async function GET(req: NextRequest) {
               dConditions.push(`(br.title ILIKE '%curry%' OR br.title ILIKE '%bread%' OR br.title ILIKE '%dal%' OR br.title ILIKE '%roti%' OR br.title ILIKE '%naan%' OR br.title ILIKE '%makhani%' OR br.title ILIKE '%rice%' OR br.title ILIKE '%biryani%' OR br.title ILIKE '%pulao%' OR br.title ILIKE '%paneer%' OR br.title ILIKE '%pasta%' OR br.title ILIKE '%pizza%' OR COALESCE(mc.name, '') ILIKE '%main course%' OR COALESCE(c.name, '') ILIKE '%main course%')`);
             } else if (isStarter) {
               dConditions.push(`(br.title ILIKE '%starter%' OR br.title ILIKE '%tikka%' OR br.title ILIKE '%kebab%' OR br.title ILIKE '%angara%' OR br.title ILIKE '%snack%' OR br.title ILIKE '%soup%' OR br.title ILIKE '%momo%' OR br.title ILIKE '%dim sum%' OR COALESCE(mc.name, '') ILIKE '%starter%' OR COALESCE(c.name, '') ILIKE '%starter%')`);
-            } else if (categoryIds.length > 0) {
-              dParams.push(categoryIds);
-              dConditions.push(`(
-                br.category_id = ANY($${dParams.length}::int[]) 
-                OR br.subcategory_id = ANY($${dParams.length}::int[])
-              )`);
+            } else if (masterRecordIds.length > 0 || categoryIds.length > 0 || isExplicitSubcatOrVerticalFilter) {
+              const combinedRecIds = Array.from(new Set([...categoryIds, ...masterRecordIds]));
+              if (combinedRecIds.length > 0) {
+                dParams.push(combinedRecIds);
+                dConditions.push(`(
+                  br.category_id = ANY($${dParams.length}::int[])
+                  OR br.subcategory_id = ANY($${dParams.length}::int[])
+                )`);
+              } else if (activeCatWildcard) {
+                dParams.push(activeCatWildcard);
+                dConditions.push(`(COALESCE(c.name, '') ILIKE $${dParams.length} OR COALESCE(subc.name, '') ILIKE $${dParams.length} OR COALESCE(mc.name, '') ILIKE $${dParams.length})`);
+              }
             }
           }
         }
@@ -1986,8 +2079,8 @@ export async function GET(req: NextRequest) {
           rConditions.push(`(bp.country_code = $${rParams.length} OR ($${rParams.length} = 'IN' AND bp.country_code IS NULL))`);
         }
 
-        if (categoryParam || resolvedCategoryName || categoryIds.length > 0) {
-          const catSearch = `${categoryParam} ${resolvedCategoryName}`.toLowerCase();
+        if (categoryParam || resolvedCategoryName || categoryIds.length > 0 || masterRecordIds.length > 0) {
+          const catSearch = `${subcategoryParam || ""} ${categoryParam} ${resolvedCategoryName}`.toLowerCase();
           const words = catSearch.split(/[^a-z0-9]+/);
           const isBudget = words.includes("budget") || words.includes("dormitory") || words.includes("dorm") || words.includes("economy") || words.includes("hostel") || words.includes("backpacker") || words.includes("bunk");
           const isHotel = words.includes("guest") || words.includes("deluxe") || words.includes("hotel") || words.includes("king") || words.includes("room") || words.includes("executive");
@@ -2005,12 +2098,18 @@ export async function GET(req: NextRequest) {
             rConditions.push(`(br.title ILIKE '%resort%' OR br.title ILIKE '%cottage%' OR br.title ILIKE '%heritage%' OR br.title ILIKE '%chalet%' OR br.title ILIKE '%retreat%')`);
           } else if (isHotel) {
             rConditions.push(`(br.title ILIKE '%deluxe%' OR br.title ILIKE '%king%' OR br.title ILIKE '%room%' OR br.title ILIKE '%hotel%' OR br.title ILIKE '%residency%' OR br.title ILIKE '%haveli%' OR br.title ILIKE '%stay%')`);
-          } else if (categoryIds.length > 0) {
-            rParams.push(categoryIds);
-            rConditions.push(`(
-              br.category_id = ANY($${rParams.length}::int[]) 
-              OR br.subcategory_id = ANY($${rParams.length}::int[])
-            )`);
+          } else if (masterRecordIds.length > 0 || categoryIds.length > 0 || isExplicitSubcatOrVerticalFilter) {
+            const combinedRecIds = Array.from(new Set([...categoryIds, ...masterRecordIds]));
+            if (combinedRecIds.length > 0) {
+              rParams.push(combinedRecIds);
+              rConditions.push(`(
+                br.category_id = ANY($${rParams.length}::int[])
+                OR br.subcategory_id = ANY($${rParams.length}::int[])
+              )`);
+            } else if (activeCatWildcard) {
+              rParams.push(activeCatWildcard);
+              rConditions.push(`(COALESCE(c.name, '') ILIKE $${rParams.length} OR COALESCE(subc.name, '') ILIKE $${rParams.length})`);
+            }
           }
         }
 

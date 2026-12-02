@@ -59,19 +59,31 @@ export type ContactBranch = {
   branch_name?: string;
   name?: string;
   address?: string;
+  locality?: string;
   city?: string;
   state?: string;
   pincode?: string;
+  postal_code?: string;
   working_hours?: string;
+  phone?: string;
+  whatsapp?: string;
+  email?: string;
+  map_url?: string;
+  manager_name?: string;
+  branch_type?: string;
   phones?: BranchPhone[];
   emails?: BranchEmail[];
   is_primary?: boolean;
+  is_main?: boolean;
+  is_headquarters?: boolean;
 };
 
 export type ContactPageViewProps = {
   initialInstitutionInfo?: any;
   initialCompanyPage?: any;
   initialPrograms?: any[];
+  isBusinessMode?: boolean;
+  configuredBusinessId?: number | null;
 };
 
 const ENQUIRY_TYPE_OPTIONS = [
@@ -118,10 +130,21 @@ export function ContactPageView({
   initialInstitutionInfo,
   initialCompanyPage,
   initialPrograms,
+  isBusinessMode: isBusinessModeProp,
+  configuredBusinessId: configuredBusinessIdProp,
 }: ContactPageViewProps = {}) {
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
-  const { activeInstitutionId, defaultEnvInstitutionId } = useActiveInstitution();
+  const { defaultEnvInstitutionId } = useActiveInstitution();
+
+  const isBusinessMode =
+    isBusinessModeProp ??
+    process.env.NEXT_PUBLIC_APP_MODE?.trim().toLowerCase() === "business";
+
+  const envBusinessId = process.env.NEXT_PUBLIC_BUSINESS_ID?.trim();
+  const configuredBusinessId =
+    configuredBusinessIdProp ??
+    (envBusinessId && /^\d+$/.test(envBusinessId) ? Number(envBusinessId) : null);
 
   const enquiryParam = searchParams.get("enquiry");
   const spotParam = searchParams.get("spot");
@@ -129,10 +152,14 @@ export function ContactPageView({
   const packageParam = searchParams.get("package");
   const { countryCode } = useUserCountry();
 
+  const bizIdParam = searchParams.get("businessId") || searchParams.get("business_id");
   const instIdParam = searchParams.get("institutionId") || searchParams.get("inst");
-  const resolvedInstId = instIdParam
-    ? Number(instIdParam)
-    : (initialInstitutionInfo?.id || defaultEnvInstitutionId || null);
+  const explicitParamId = bizIdParam || instIdParam;
+  const resolvedInstId = explicitParamId
+    ? Number(explicitParamId)
+    : isBusinessMode
+      ? (configuredBusinessId || initialInstitutionInfo?.business_id || initialInstitutionInfo?.id || defaultEnvInstitutionId || null)
+      : (initialInstitutionInfo?.id || defaultEnvInstitutionId || null);
 
   const [institutionInfo, setInstitutionInfo] = useState<any>(initialInstitutionInfo ?? null);
   const [institutionPrograms, setInstitutionPrograms] = useState<any[]>(initialPrograms ?? []);
@@ -168,7 +195,7 @@ export function ContactPageView({
           setAdPackages(data.packages);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       active = false;
     };
@@ -190,28 +217,44 @@ export function ContactPageView({
 
   useEffect(() => {
     async function loadData() {
-      // If we already have server-rendered data for this exact institution, don't trigger loading screen
+      // If we already have server-rendered data for this exact business/institution, don't trigger loading screen
       if (!initialInstitutionInfo && !initialCompanyPage) {
         setLoading(true);
       }
       try {
+        const infoMatchesTarget = Boolean(
+          institutionInfo &&
+          resolvedInstId &&
+          (institutionInfo.business_id === resolvedInstId || institutionInfo.id === resolvedInstId),
+        );
+        const infoQueryParam =
+          resolvedInstId && (isBusinessMode || bizIdParam)
+            ? `businessId=${resolvedInstId}`
+            : resolvedInstId
+              ? `institutionId=${resolvedInstId}`
+              : null;
+
+        const programTargetInstId =
+          institutionInfo?.institution_profile_id ||
+          (!isBusinessMode ? resolvedInstId : null);
+
         const [compRes, instRes, progRes] = await Promise.all([
-          !companyPage
+          !companyPage && !isBusinessMode
             ? fetch("/api/public/company/pages/contact-us").then((r) => (r.ok ? r.json() : null)).catch(() => null)
             : Promise.resolve(null),
-          resolvedInstId && (!institutionInfo || institutionInfo.id !== resolvedInstId)
-            ? fetch(`/api/public/institution/info?institutionId=${resolvedInstId}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          resolvedInstId && !infoMatchesTarget && infoQueryParam
+            ? fetch(`/api/public/institution/info?${infoQueryParam}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
             : !institutionInfo
               ? fetch(`/api/public/institution/info`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
               : Promise.resolve(null),
-          resolvedInstId && institutionPrograms.length === 0
-            ? fetch(`/api/public/courses?limit=50&institutionId=${resolvedInstId}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-            : institutionPrograms.length === 0
+          programTargetInstId && institutionPrograms.length === 0
+            ? fetch(`/api/public/courses?limit=50&institutionId=${programTargetInstId}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+            : !isBusinessMode && institutionPrograms.length === 0
               ? fetch("/api/public/courses?limit=20").then((r) => (r.ok ? r.json() : null)).catch(() => null)
               : Promise.resolve(null),
         ]);
 
-        if (compRes?.data) setCompanyPage(compRes.data);
+        if (!isBusinessMode && compRes?.data) setCompanyPage(compRes.data);
         if (instRes?.data) setInstitutionInfo(instRes.data);
         if (progRes?.data && Array.isArray(progRes.data) && progRes.data.length > 0) {
           setInstitutionPrograms(progRes.data);
@@ -229,15 +272,19 @@ export function ContactPageView({
       }
     }
     loadData();
-  }, [resolvedInstId]);
+  }, [resolvedInstId, isBusinessMode]);
 
-  const isInstMode = Boolean(institutionInfo);
+  const isInstMode = Boolean(institutionInfo || isBusinessMode);
   const isCourseEnquiry =
     enquirySource === "Programs & Training" || enquirySource === "Website Course Inquiry";
-  const displayName = isInstMode ? institutionInfo.name : companyPage?.title || "EduBird Platform";
-  const displaySubtitle = isInstMode
-    ? institutionInfo.about || "Reach out to our campus admission desks, faculty offices, and student support centers."
-    : companyPage?.subtitle || "Reach out for course details, admission guidance, partnership requests, or technical support.";
+  const displayName = institutionInfo?.name || (!isBusinessMode ? companyPage?.title : null) || "Official Support";
+  const displaySubtitle = institutionInfo?.about
+    ? institutionInfo.about
+    : isBusinessMode
+      ? "Reach out to our offices, branches, and dedicated customer support desks."
+      : institutionInfo
+        ? "Reach out to our campus admission desks, faculty offices, and student support centers."
+        : companyPage?.subtitle || "Reach out for course details, admission guidance, partnership requests, or technical support.";
 
   // Update prefilled inquiry details when enquiry type, spot, package, or program changes
   useEffect(() => {
@@ -315,7 +362,8 @@ export function ContactPageView({
           email: emailAddress.trim(),
           preferred_program: isCourseEnquiry ? selectedProgramTitle : enquirySource,
           program_id: isCourseEnquiry && selectedProgramId !== "default" ? Number(selectedProgramId) : null,
-          institution_id: resolvedInstId || institutionInfo?.id || null,
+          business_id: institutionInfo?.business_id || configuredBusinessId || null,
+          institution_id: institutionInfo?.institution_profile_id || resolvedInstId || institutionInfo?.id || null,
           source: enquirySource,
           notes: inquiryDetails.trim(),
           user_id: user?.id || null,
@@ -358,7 +406,7 @@ export function ContactPageView({
 
   const branches: ContactBranch[] = Array.isArray(institutionInfo?.branches) && institutionInfo.branches.length > 0
     ? institutionInfo.branches
-    : Array.isArray(companyPage?.metadata?.branches) && companyPage.metadata.branches.length > 0
+    : !isBusinessMode && Array.isArray(companyPage?.metadata?.branches) && companyPage.metadata.branches.length > 0
       ? companyPage.metadata.branches
       : [];
 
@@ -366,14 +414,22 @@ export function ContactPageView({
 
   const primaryEmail =
     resolveEmail(institutionInfo?.email) ||
+    resolveEmail(primaryBranch?.email) ||
     resolveEmail(primaryBranch?.emails?.[0]) ||
-    companyPage?.metadata?.email ||
+    (!isBusinessMode ? companyPage?.metadata?.email : "") ||
     "";
 
   const primaryPhone =
     resolvePhone(institutionInfo?.phone) ||
+    resolvePhone(primaryBranch?.phone) ||
     resolvePhone(primaryBranch?.phones?.[0]) ||
-    companyPage?.metadata?.phone ||
+    (!isBusinessMode ? companyPage?.metadata?.phone : "") ||
+    "";
+
+  const whatsappPhone =
+    resolvePhone(institutionInfo?.whatsapp) ||
+    resolvePhone(institutionInfo?.social_links?.whatsapp) ||
+    resolvePhone(primaryBranch?.whatsapp) ||
     "";
 
   const tollFreePhone = String(institutionInfo?.toll_free || "").trim();
@@ -384,9 +440,10 @@ export function ContactPageView({
 
   const hqAddressParts = [
     institutionInfo?.headquarters_address || institutionInfo?.address,
+    institutionInfo?.locality,
     institutionInfo?.city,
     institutionInfo?.state,
-    institutionInfo?.pincode,
+    institutionInfo?.pincode || institutionInfo?.postal_code,
   ]
     .filter(Boolean)
     .join(", ");
@@ -395,13 +452,21 @@ export function ContactPageView({
     hqAddressParts ||
     institutionInfo?.full_address ||
     (primaryBranch?.address
-      ? [primaryBranch.address, primaryBranch.city, primaryBranch.state, primaryBranch.pincode].filter(Boolean).join(", ")
-      : institutionInfo?.location_name || companyPage?.metadata?.address || "");
+      ? [
+        primaryBranch.address,
+        primaryBranch.locality,
+        primaryBranch.city,
+        primaryBranch.state,
+        primaryBranch.pincode || primaryBranch.postal_code,
+      ]
+        .filter(Boolean)
+        .join(", ")
+      : institutionInfo?.location_name || (!isBusinessMode ? companyPage?.metadata?.address : "") || "");
 
   const workingHours =
     (typeof institutionInfo?.working_hours === "string" && institutionInfo.working_hours.trim()) ||
     primaryBranch?.working_hours ||
-    companyPage?.metadata?.working_hours ||
+    (!isBusinessMode ? companyPage?.metadata?.working_hours : "") ||
     "Monday - Saturday: 9:00 AM - 6:00 PM IST";
 
   const openingHoursMap =
@@ -444,7 +509,8 @@ export function ContactPageView({
       <section className="container mx-auto px-4 py-12 grid gap-10 lg:grid-cols-12">
         {/* Left Column: Headquarters Details + Branch Locations + About */}
         <div className="lg:col-span-7 space-y-8">
-          {/* Headquarters & Direct Contact Details */}
+          {/* Headquarters & Direct Contact Details (Platform Mode only) */}
+          {!isBusinessMode && (
           <div className="rounded-2xl border border-border/80 bg-card p-6 shadow-xs space-y-5">
             <div className="border-b border-border/60 pb-3.5 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -512,6 +578,25 @@ export function ContactPageView({
                     </span>
                     <span className="text-sm font-bold text-foreground font-mono block mt-0.5 truncate">
                       {primaryPhone}
+                    </span>
+                  </div>
+                </a>
+              )}
+
+              {whatsappPhone && (
+                <a
+                  href={`https://wa.me/${whatsappPhone.replace(/[^0-9]/g, "")}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3.5 rounded-xl bg-muted/30 hover:bg-emerald-500/5 border border-border/60 flex items-start gap-2.5 transition-colors"
+                >
+                  <MessageCircle className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground block">
+                      WhatsApp Desk
+                    </span>
+                    <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 font-mono block mt-0.5 truncate">
+                      {whatsappPhone}
                     </span>
                   </div>
                 </a>
@@ -626,6 +711,7 @@ export function ContactPageView({
               </div>
             )}
           </div>
+          )}
           {/* Branch Offices and Locations List */}
           {branches.length > 0 && (
             <div className="space-y-6">
@@ -647,8 +733,32 @@ export function ContactPageView({
               <div className="grid gap-6 sm:grid-cols-2">
                 {branches.map((branch, bIdx) => {
                   const bName = branch.branch_name || branch.name || `Branch Office ${bIdx + 1}`;
-                  const bPhones = branch.phones || [];
-                  const bEmails = branch.emails || [];
+                  const isPrimary = Boolean(branch.is_primary || branch.is_main || branch.is_headquarters);
+                  const bPincode = branch.pincode || branch.postal_code;
+                  const bFullAddress = [
+                    branch.address,
+                    branch.locality,
+                    branch.city,
+                    branch.state,
+                    bPincode,
+                  ]
+                    .filter(Boolean)
+                    .join(", ");
+                  const bPhones: BranchPhone[] =
+                    Array.isArray(branch.phones) && branch.phones.length > 0
+                      ? branch.phones
+                      : [
+                        ...(branch.phone ? [{ id: "phone", title: "Phone", phone: branch.phone, type: "phone" as const }] : []),
+                        ...(branch.whatsapp && branch.whatsapp !== branch.phone
+                          ? [{ id: "wa", title: "WhatsApp", phone: branch.whatsapp, type: "whatsapp" as const }]
+                          : []),
+                      ];
+                  const bEmails: BranchEmail[] =
+                    Array.isArray(branch.emails) && branch.emails.length > 0
+                      ? branch.emails
+                      : branch.email
+                        ? [{ id: "email", title: "Email", email: branch.email }]
+                        : [];
 
                   return (
                     <div
@@ -658,22 +768,28 @@ export function ContactPageView({
                       <div className="space-y-3.5">
                         <div className="flex items-start justify-between gap-2 border-b border-border/60 pb-3">
                           <h3 className="text-base font-bold text-foreground leading-snug">{bName}</h3>
-                          {branch.is_primary && (
+                          {isPrimary && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-600 border border-amber-500/20 shrink-0">
                               <Star className="h-3 w-3 fill-amber-500 text-amber-500" /> Main Office
                             </span>
                           )}
                         </div>
 
-                        {branch.address && (
-                          <div className="flex items-start gap-2.5 text-xs text-muted-foreground">
-                            <MapPin className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                            <span className="leading-relaxed font-medium">
-                              {branch.address}
-                              {branch.city ? `, ${branch.city}` : ""}
-                              {branch.state ? `, ${branch.state}` : ""}
-                              {branch.pincode ? ` - ${branch.pincode}` : ""}
-                            </span>
+                        {bFullAddress && (
+                          <div className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
+                            <div className="flex items-start gap-2.5">
+                              <MapPin className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                              <span className="leading-relaxed font-medium">{bFullAddress}</span>
+                            </div>
+                            <a
+                              href={branch.map_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(bFullAddress)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline shrink-0"
+                            >
+                              <span>Map</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
                           </div>
                         )}
 
@@ -757,7 +873,7 @@ export function ContactPageView({
 
 
           {/* Custom Page HTML Content (if configured in Company & Legal editor) */}
-          {companyPage?.content && (
+          {!isBusinessMode && companyPage?.content && (
             <div
               className="prose prose-slate dark:prose-invert max-w-none rounded-2xl border border-border bg-card p-6 shadow-xs"
               dangerouslySetInnerHTML={{ __html: companyPage.content }}
@@ -778,11 +894,15 @@ export function ContactPageView({
                       ? "Advertisement Spot Enquiry"
                       : isCourseEnquiry
                         ? "Course Counseling Enquiry"
-                        : "Submit Business & Platform Enquiry"}
+                        : isBusinessMode
+                          ? "Submit Enquiry"
+                          : "Submit Business & Platform Enquiry"}
                   </span>
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  Choose your enquiry category and connect directly with our dedicated desk.
+                  {isBusinessMode
+                    ? "Share your details and connect directly with our dedicated desk."
+                    : "Choose your enquiry category and connect directly with our dedicated desk."}
                 </p>
               </div>
               <Badge variant="secondary" className="text-[10px] bg-rose-50 text-rose-700 border border-rose-200 font-bold shrink-0">
@@ -813,7 +933,8 @@ export function ContactPageView({
               </div>
             ) : (
               <form onSubmit={handleEnquirySubmit} className="space-y-4">
-                {/* Enquiry Type Selector (Prominent Top Field) */}
+                {/* Enquiry Type Selector (Prominent Top Field - Platform Mode only) */}
+                {!isBusinessMode && (
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-foreground flex items-center gap-1">
                     Enquiry For <span className="text-rose-600 font-bold">*</span>
@@ -831,6 +952,7 @@ export function ContactPageView({
                     </SelectContent>
                   </Select>
                 </div>
+                )}
 
                 {/* Ad Spot & Packages Context when Advertising Enquiry is Selected */}
                 {enquirySource === "Advertisement & Ad Spot" && (
@@ -869,11 +991,10 @@ export function ContactPageView({
                               key={pkg.id}
                               type="button"
                               onClick={() => setSelectedAdPackage(label)}
-                              className={`text-left p-2.5 rounded-lg border transition-all cursor-pointer ${
-                                active
-                                  ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                                  : "bg-background hover:border-primary/40"
-                              }`}
+                              className={`text-left p-2.5 rounded-lg border transition-all cursor-pointer ${active
+                                ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                                : "bg-background hover:border-primary/40"
+                                }`}
                             >
                               <div className="flex items-center justify-between gap-1 font-bold text-foreground">
                                 <span className="truncate">{pkg.name}</span>

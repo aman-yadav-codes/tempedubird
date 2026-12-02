@@ -445,6 +445,7 @@ export function buildDiscoverySeoUrl({
   type,
   category,
   subcategory,
+  businessCategory,
   location,
   city,
   locality,
@@ -452,6 +453,7 @@ export function buildDiscoverySeoUrl({
   type?: string | null;
   category?: string | null;
   subcategory?: string | null;
+  businessCategory?: string | null;
   location?: string | null;
   city?: string | null;
   locality?: string | null;
@@ -467,45 +469,41 @@ export function buildDiscoverySeoUrl({
   else if (normType === "job" || normType === "jobs") prefix = "/jobs";
   else if (normType === "business" || normType === "businesses" || normType === "category" || normType === "categories") prefix = "/businesses";
   else if (normType === "service" || normType === "services") prefix = "/services";
-  else if (isFinancial) prefix = "/services";
+  else if (isFinancial) prefix = "/financial";
   else if (normType === "property" || normType === "properties") prefix = "/properties";
   else if (normType === "vehicle" || normType === "vehicles") prefix = "/vehicles";
   else if (normType === "event" || normType === "events") prefix = "/events";
   else if (normType === "dish" || normType === "dishes") prefix = "/dishes";
   else if (normType === "room" || normType === "rooms") prefix = "/rooms";
-  else if (isPlaces) prefix = "/explore";
+  else if (isPlaces) prefix = "/places";
   else if (!normType || normType === "all") {
     prefix = "/businesses";
   }
 
-  const rawCat = subcategory || category || "";
-  let catSlug = slugify(rawCat);
+  let bizCatSlug = slugify(businessCategory || "");
+  if (bizCatSlug.startsWith("all-")) bizCatSlug = "";
+
+  const rawSubOrCat = subcategory || category || "";
+  let catSlug = slugify(rawSubOrCat);
   if (catSlug.startsWith("all-")) catSlug = "";
 
   const locRaw = city || location || [locality, city].filter(Boolean).join(" ") || locality || "";
   const locSlug = extractCanonicalCitySlug(locRaw);
 
-  const extraQuery = isFinancial ? "type=financial" : isPlaces ? "type=places" : "";
-
-  if (prefix === "/explore") {
-    const qParts = [];
-    if (extraQuery) qParts.push(extraQuery);
-    if (catSlug) qParts.push(`category=${encodeURIComponent(catSlug)}`);
-    if (locSlug) qParts.push(`city=${encodeURIComponent(locSlug)}`);
-    return qParts.length > 0 ? `/explore?${qParts.join("&")}` : "/explore";
+  if (bizCatSlug && catSlug && bizCatSlug !== catSlug && subcategory) {
+    return locSlug
+      ? `${prefix}/${bizCatSlug}/${catSlug}-in-${locSlug}`
+      : `${prefix}/${bizCatSlug}/${catSlug}`;
   }
 
+  const effectiveCatSlug = catSlug || bizCatSlug;
   let basePath = prefix;
-  if (catSlug && locSlug) {
-    basePath = `${prefix}/${catSlug}-in-${locSlug}`;
-  } else if (catSlug) {
-    basePath = `${prefix}/${catSlug}`;
+  if (effectiveCatSlug && locSlug) {
+    basePath = `${prefix}/${effectiveCatSlug}-in-${locSlug}`;
+  } else if (effectiveCatSlug) {
+    basePath = `${prefix}/${effectiveCatSlug}`;
   } else if (locSlug) {
     basePath = `${prefix}/in-${locSlug}`;
-  }
-
-  if (extraQuery) {
-    basePath = `${basePath}?${extraQuery}`;
   }
 
   return basePath;

@@ -12,8 +12,8 @@ export default async function PublicTeachersRedirectPage({ searchParams }: Props
   const queryStr = Array.isArray(search) ? search[0] : search;
 
   if (queryStr && queryStr.trim()) {
-    redirect(`/explore?q=${encodeURIComponent(queryStr.trim())}`);
+    redirect(`/professionals?q=${encodeURIComponent(queryStr.trim())}`);
   }
 
-  redirect("/explore?type=professional");
+  redirect("/professionals");
 }

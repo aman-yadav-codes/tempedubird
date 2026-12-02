@@ -39,7 +39,9 @@ interface Props {
 const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: string[]) => {
   try {
     const rawCategory = (categoryParam || "").toLowerCase().trim();
+    const firstSlugSeg = slugSegments[0]?.toLowerCase().trim() || "";
     const targetSlug = slugSegments[slugSegments.length - 1]?.toLowerCase().trim() || "";
+    const hasParentCategorySegment = slugSegments.length >= 2 && firstSlugSeg !== targetSlug;
     const fullJoinedSlug = slugSegments.join("-").toLowerCase().trim();
     let withoutLocation = targetSlug;
     const lastInIndex = targetSlug.lastIndexOf("-in-");
@@ -52,6 +54,23 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
     const { id: rawNumId } = extractIdFromSlug(targetSlug);
     const { id: withoutLocId } = extractIdFromSlug(withoutLocation);
     const numId = rawNumId || withoutLocId || 0;
+
+    if (hasParentCategorySegment) {
+      const cityPart = targetSlug.startsWith("in-")
+        ? targetSlug.replace(/^in-/, "")
+        : targetSlug.includes("-in-")
+          ? targetSlug.split("-in-").pop() || ""
+          : "";
+      const verticalFromRaw = inferListingTypeFromCategorySlug(rawCategory) || rawCategory;
+      return {
+        type: "explore" as const,
+        category: firstSlugSeg,
+        subcategory: targetSlug.startsWith("in-") ? "" : withoutLocation,
+        categoryName: undefined,
+        categoryType: verticalFromRaw,
+        city: cityPart,
+      };
+    }
 
     // 0a. Check if this path represents a Category Listing or Location Filter route
     const isLocationFilter = targetSlug.startsWith("in-");
@@ -1318,6 +1337,32 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       // ignore
     }
 
+    const verticalRoutePrefixes = new Set([
+      "businesses", "business",
+      "professionals", "professional",
+      "products", "product",
+      "services", "service",
+      "courses", "course",
+      "jobs", "job",
+      "properties", "property",
+      "vehicles", "vehicle",
+      "events", "event",
+      "dishes", "dish",
+      "rooms", "room",
+      "financial", "finance",
+      "places", "place",
+    ]);
+    if (numId === 0 && verticalRoutePrefixes.has(rawCategory) && withoutLocation) {
+      const cityPart = targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() || "" : "";
+      return {
+        type: "explore" as const,
+        category: withoutLocation,
+        categoryName: KNOWN_CATEGORY_SLUG_LABELS[withoutLocation] || undefined,
+        categoryType: rawCategory,
+        city: cityPart,
+      };
+    }
+
     return null;
   } catch (error) {
     console.error("fetchSeoProfileData error:", error);
@@ -1523,10 +1568,11 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
 
     return (
       <CustomerExplorePage
-        key={`explore-${rawCat}-${(data as any).city || ""}`}
+        key={`explore-${rawCat}-${(data as any).subcategory || ""}-${(data as any).city || ""}`}
         initialType={catType}
         initialCategory={isTopLevelVertical ? "" : (data as any).category}
         initialCategoryName={isTopLevelVertical ? "" : (data as any).categoryName}
+        initialSubcategory={(data as any).subcategory || ""}
         initialCity={(data as any).city}
       />
     );

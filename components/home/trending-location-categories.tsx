@@ -88,7 +88,7 @@ const VERTICAL_CONFIGS = {
     borderHover: "hover:border-amber-500/40",
     btnColor: "text-amber-600 hover:text-amber-700 dark:text-amber-400",
     badgeLabel: "Service Category",
-    exploreAllUrl: "/explore?type=service",
+    exploreAllUrl: "/services",
   },
   professional: {
     label: "Expert",
@@ -98,7 +98,7 @@ const VERTICAL_CONFIGS = {
     borderHover: "hover:border-sky-500/40",
     btnColor: "text-sky-600 hover:text-sky-700 dark:text-sky-400",
     badgeLabel: "Verified Expert",
-    exploreAllUrl: "/explore?type=professional",
+    exploreAllUrl: "/professionals",
   },
   course: {
     label: "Program",
@@ -287,7 +287,7 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
               asChild
               className="text-xs font-bold gap-1.5 rounded-xl border-border/70 hover:border-primary/50 shadow-2xs"
             >
-              <Link href={`/explore?location=${encodeURIComponent(effectiveLoc)}`}>
+              <Link href={`/businesses/in-${effectiveLoc.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-")}`}>
                 <span>Explore All in {effectiveLoc}</span>
                 <ArrowRight className="size-3.5 text-primary" />
               </Link>
@@ -300,20 +300,18 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("businesses")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "businesses"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "businesses"
                 ? "bg-primary text-primary-foreground shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <Building2 className="size-3.5" />
             <span>Business</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "businesses"
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "businesses"
                   ? "bg-primary-foreground/20 text-primary-foreground"
                   : "bg-muted text-foreground"
-              }`}
+                }`}
             >
               {counts.businesses}
             </span>
@@ -322,18 +320,16 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("products")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "products"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "products"
                 ? "bg-rose-600 text-white shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <Package className="size-3.5 text-rose-500" />
             <span>Products</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "products" ? "bg-white/20 text-white" : "bg-muted text-foreground"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "products" ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                }`}
             >
               {counts.products}
             </span>
@@ -342,18 +338,16 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("professionals")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "professionals"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "professionals"
                 ? "bg-sky-600 text-white shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <UserCheck className="size-3.5 text-sky-500" />
             <span>Professionals</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "professionals" ? "bg-white/20 text-white" : "bg-muted text-foreground"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "professionals" ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                }`}
             >
               {counts.professionals}
             </span>
@@ -362,18 +356,16 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("courses")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "courses"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "courses"
                 ? "bg-emerald-600 text-white shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <GraduationCap className="size-3.5 text-emerald-500" />
             <span>Courses</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "courses" ? "bg-white/20 text-white" : "bg-muted text-foreground"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "courses" ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                }`}
             >
               {counts.courses}
             </span>
@@ -382,18 +374,16 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("jobs")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "jobs"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "jobs"
                 ? "bg-purple-600 text-white shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <Briefcase className="size-3.5 text-purple-500" />
             <span>Jobs</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "jobs" ? "bg-white/20 text-white" : "bg-muted text-foreground"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "jobs" ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                }`}
             >
               {counts.jobs}
             </span>
@@ -402,18 +392,16 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("properties")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "properties"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "properties"
                 ? "bg-cyan-600 text-white shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <Building className="size-3.5 text-cyan-500" />
             <span>Property</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "properties" ? "bg-white/20 text-white" : "bg-muted text-foreground"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "properties" ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                }`}
             >
               {counts.properties}
             </span>
@@ -422,18 +410,16 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("vehicles")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "vehicles"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "vehicles"
                 ? "bg-blue-600 text-white shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <Car className="size-3.5 text-blue-500" />
             <span>Vehicles</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "vehicles" ? "bg-white/20 text-white" : "bg-muted text-foreground"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "vehicles" ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                }`}
             >
               {counts.vehicles}
             </span>
@@ -442,18 +428,16 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
           <button
             type="button"
             onClick={() => setActiveTab("events")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab === "events"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${activeTab === "events"
                 ? "bg-rose-600 text-white shadow-xs"
                 : "bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
+              }`}
           >
             <Calendar className="size-3.5 text-rose-500" />
             <span>Events</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                activeTab === "events" ? "bg-white/20 text-white" : "bg-muted text-foreground"
-              }`}
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${activeTab === "events" ? "bg-white/20 text-white" : "bg-muted text-foreground"
+                }`}
             >
               {counts.events}
             </span>

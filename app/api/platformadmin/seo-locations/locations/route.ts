@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
+import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,44 @@ function toSlug(text: string) {
     .replace(/^-+|-+$/g, "");
 }
 
+async function resolveScopedLocationIds(scope: BusinessScopeContext): Promise<number[] | null> {
+  if (!scope.isBusinessMode || !scope.businessId) return null;
+  if (scope.locationNames.length === 0) return [];
+
+  const terms = Array.from(
+    new Set(
+      scope.locationNames.flatMap((name) => {
+        const clean = name.trim().toLowerCase();
+        const slug = toSlug(clean);
+        return slug && slug !== clean ? [clean, slug] : [clean];
+      })
+    )
+  ).filter(Boolean);
+
+  if (terms.length === 0) return [];
+
+  const res = await db.query<{ id: number }>(
+    `WITH RECURSIVE matched AS (
+      SELECT id, parent_id
+      FROM locations
+      WHERE is_deleted = FALSE
+        AND (LOWER(name) = ANY($1::text[]) OR LOWER(slug) = ANY($1::text[]))
+    ),
+    ancestors AS (
+      SELECT id, parent_id FROM matched
+      UNION
+      SELECT p.id, p.parent_id
+      FROM locations p
+      JOIN ancestors a ON a.parent_id = p.id
+      WHERE p.is_deleted = FALSE
+    )
+    SELECT DISTINCT id FROM ancestors`,
+    [terms]
+  );
+
+  return res.rows.map((r) => Number(r.id));
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
@@ -20,14 +59,24 @@ export async function GET(req: NextRequest) {
     const parentId = parentIdParam && /^\d+$/.test(parentIdParam) ? Number(parentIdParam) : null;
     const search = searchParams.get("search")?.trim() || "";
 
+    const scope = await resolveBusinessScopeContext(db);
+    const scopedLocationIds = await resolveScopedLocationIds(scope);
+
     // 1. Overall Summary Stats for Locations
-    const summaryRes = await db.query(`
-      SELECT 
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
-        COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
-      FROM locations
-    `);
+    const summaryRes = await db.query(
+      scopedLocationIds !== null
+        ? `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
+          FROM locations`
+        : `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
+          FROM locations`,
+      scopedLocationIds !== null ? [scopedLocationIds] : []
+    );
 
     const summary = {
       seoActive: Number(summaryRes.rows[0]?.active_count || 0),
@@ -78,6 +127,14 @@ export async function GET(req: NextRequest) {
     // 3. Query Locations at Current Level
     const conditions: string[] = ["l.is_deleted = FALSE"];
     const params: any[] = [];
+    let childCountScopeSql = "";
+
+    if (scopedLocationIds !== null) {
+      params.push(scopedLocationIds);
+      const scopeIdx = params.length;
+      conditions.push(`l.id = ANY($${scopeIdx}::int[])`);
+      childCountScopeSql = ` AND child.id = ANY($${scopeIdx}::int[])`;
+    }
 
     if (parentId !== null) {
       params.push(parentId);
@@ -105,7 +162,7 @@ export async function GET(req: NextRequest) {
         (
           SELECT COUNT(*)::INT 
           FROM locations child 
-          WHERE child.parent_id = l.id AND child.is_deleted = FALSE
+          WHERE child.parent_id = l.id AND child.is_deleted = FALSE${childCountScopeSql}
         ) AS children_count
       FROM locations l
       WHERE ${conditions.join(" AND ")}
@@ -189,13 +246,22 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Refresh summary
-    const summaryRes = await db.query(`
-      SELECT 
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
-        COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
-      FROM locations
-    `);
+    const scope = await resolveBusinessScopeContext(db);
+    const scopedLocationIds = await resolveScopedLocationIds(scope);
+    const summaryRes = await db.query(
+      scopedLocationIds !== null
+        ? `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
+          FROM locations`
+        : `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
+          FROM locations`,
+      scopedLocationIds !== null ? [scopedLocationIds] : []
+    );
 
     const summary = {
       seoActive: Number(summaryRes.rows[0]?.active_count || 0),

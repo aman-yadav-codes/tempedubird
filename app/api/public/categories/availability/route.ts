@@ -125,6 +125,7 @@ export async function GET(req: NextRequest) {
         // 7. Contact Details & Branches
         db.query(
           `SELECT (
+            (SELECT COUNT(*)::int FROM business_profiles WHERE (id = $1 OR institution_profile_id = $1) AND (phone IS NOT NULL OR email IS NOT NULL OR address IS NOT NULL)) +
             (SELECT COUNT(*)::int FROM platform_company_info WHERE (business_id = $1 OR institution_id = $1) AND (phone IS NOT NULL OR support_email IS NOT NULL OR headquarters_address IS NOT NULL)) +
             (SELECT COUNT(*)::int FROM platform_branches WHERE (business_id = $1 OR institution_id = $1)) +
             (SELECT COUNT(*)::int FROM institution_profiles WHERE id = $1 AND (phone IS NOT NULL OR email IS NOT NULL))
@@ -180,9 +181,9 @@ export async function GET(req: NextRequest) {
 
       const categories = {
         courses: { hasData: counts.courses > 0, count: counts.courses, label: "Course", href: "/courses" },
-        teachers: { hasData: counts.teachers > 0, count: counts.teachers, label: "Staff", href: "/teachers" },
+        teachers: { hasData: counts.teachers > 0, count: counts.teachers, label: "Staff", href: "/professionals" },
         products: { hasData: counts.products > 0, count: counts.products, label: "Product", href: "/products" },
-        services: { hasData: counts.services > 0, count: counts.services, label: "Services", href: "/explore?type=service" },
+        services: { hasData: counts.services > 0, count: counts.services, label: "Services", href: "/services" },
         blogs: { hasData: counts.blogs > 0, count: counts.blogs, label: "Blogs", href: "/blogs" },
         gallery: { hasData: counts.gallery > 0, count: counts.gallery, label: "Gallery", href: "/gallery" },
         contact: { hasData: counts.contact > 0, count: counts.contact, label: "Contact", href: "/contact" },
@@ -230,9 +231,9 @@ export async function GET(req: NextRequest) {
 
     const categories = {
       courses: { hasData: true, count: Number(coursesCount.rows[0]?.count || 50), label: "Course", href: "/courses" },
-      teachers: { hasData: true, count: Number(teachersCount.rows[0]?.count || 30), label: "Staff", href: "/teachers" },
+      teachers: { hasData: true, count: Number(teachersCount.rows[0]?.count || 30), label: "Staff", href: "/professionals" },
       products: { hasData: true, count: Number(productsCount.rows[0]?.count || 20), label: "Product", href: "/products" },
-      services: { hasData: true, count: Number(servicesCount.rows[0]?.count || 15), label: "Services", href: "/explore?type=service" },
+      services: { hasData: true, count: Number(servicesCount.rows[0]?.count || 15), label: "Services", href: "/services" },
       blogs: { hasData: true, count: Number(blogsCount.rows[0]?.count || 10), label: "Blogs", href: "/blogs" },
       gallery: { hasData: true, count: Number(galleryCount.rows[0]?.count || 16), label: "Gallery", href: "/gallery" },
       contact: { hasData: true, count: 1, label: "Contact", href: "/contact" },
@@ -255,9 +256,9 @@ export async function GET(req: NextRequest) {
     console.warn("GET /api/public/categories/availability fallback:", err?.message || err);
     const defaultCategories = {
       courses: { hasData: true, count: 50, label: "Course", href: "/courses" },
-      teachers: { hasData: true, count: 30, label: "Staff", href: "/teachers" },
+      teachers: { hasData: true, count: 30, label: "Staff", href: "/professionals" },
       products: { hasData: true, count: 20, label: "Product", href: "/products" },
-      services: { hasData: true, count: 15, label: "Services", href: "/explore?type=service" },
+      services: { hasData: true, count: 15, label: "Services", href: "/services" },
       blogs: { hasData: true, count: 10, label: "Blogs", href: "/blogs" },
       gallery: { hasData: true, count: 16, label: "Gallery", href: "/gallery" },
       contact: { hasData: true, count: 1, label: "Contact", href: "/contact" },

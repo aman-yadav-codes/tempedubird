@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
+import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 
 function parseLocationTokens(locationStr: string | null | undefined): string[] {
   if (!locationStr || typeof locationStr !== "string") return [];
@@ -134,11 +135,10 @@ export async function GET(req: NextRequest) {
             LEFT JOIN business_profiles bp2 ON bp2.id = s2.business_profile_id
             LEFT JOIN professional_profiles pp2 ON pp2.id = s2.professional_profile_id
             WHERE s2.category_id = c.id
-              AND ${
-                hasLocation
-                  ? `((${buildLocClause("bp2", ["city", "locality", "address", "state"], 1)}) OR (${buildLocClause("pp2", ["city", "locality", "address", "state"], 1)}))`
-                  : "TRUE"
-              }
+              AND ${hasLocation
+        ? `((${buildLocClause("bp2", ["city", "locality", "address", "state"], 1)}) OR (${buildLocClause("pp2", ["city", "locality", "address", "state"], 1)}))`
+        : "TRUE"
+      }
             LIMIT 3
           ) sub
         ) AS sample_items
@@ -276,11 +276,10 @@ export async function GET(req: NextRequest) {
             LEFT JOIN institution_profiles inst2 ON inst2.id = ip2.institution_id
             LEFT JOIN locations loc2 ON loc2.id = inst2.location_id
             WHERE pc2.category_id = c.id
-              AND ${
-                hasLocation
-                  ? `(${buildLocClause("loc2", ["city", "name", "state"], 1)} OR ${buildLocClause("inst2", ["name"], 1)})`
-                  : "TRUE"
-              }
+              AND ${hasLocation
+        ? `(${buildLocClause("loc2", ["city", "name", "state"], 1)} OR ${buildLocClause("inst2", ["name"], 1)})`
+        : "TRUE"
+      }
             LIMIT 3
           ) sub
         ) AS sample_items
@@ -605,23 +604,13 @@ export async function GET(req: NextRequest) {
       [...vehParams, limit]
     );
 
-    // Format output with navigation links
+    // Format output with structured navigation links
     const formatCategories = (rows: any[], verticalType: string) => {
       return rows.map((r) => {
-        let href = `/explore?type=${verticalType}&categoryId=${r.id}&categoryName=${encodeURIComponent(r.name)}`;
-        if (verticalType === "course") {
-          href = `/courses/${r.slug || encodeURIComponent(r.name)}`;
-        } else if (verticalType === "job") {
-          href = `/jobs/${r.slug || encodeURIComponent(r.name)}`;
-        } else if (verticalType === "business") {
-          href = `/businesses/${r.slug || encodeURIComponent(r.name)}`;
-        } else if (verticalType === "property") {
-          href = `/properties/${r.slug || encodeURIComponent(r.name)}`;
-        } else if (verticalType === "event") {
-          href = `/events/${r.slug || encodeURIComponent(r.name)}`;
-        } else if (verticalType === "vehicle") {
-          href = `/vehicles/${r.slug || encodeURIComponent(r.name)}`;
-        }
+        const href = buildDiscoverySeoUrl({
+          type: verticalType,
+          category: r.slug || r.name,
+        });
 
         return {
           id: r.id,

@@ -11,5 +11,5 @@ export default async function PublicTeacherDetailRedirectPage({ params }: Props)
   if (resolved?.id) {
     redirect(`/professionals/${resolved.id}`);
   }
-  redirect("/explore?type=professional");
+  redirect("/professionals");
 }

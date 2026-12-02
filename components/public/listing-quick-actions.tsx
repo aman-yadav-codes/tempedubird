@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Check, Mail, MessageCircle, Phone, ShoppingCart } from "lucide-react";
+import { Check, Mail, MessageCircle, Phone, Send, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { checkAuthOrPrompt, useCartStore } from "@/store";
 import { cn } from "@/lib/utils";
@@ -41,6 +41,7 @@ interface ListingQuickActionsProps {
   cartItem: ListingQuickActionCartItem;
   stopPropagation?: boolean;
   className?: string;
+  onEnquiry?: () => void;
   onEnquiryEmailFallback?: () => void;
 }
 
@@ -53,6 +54,7 @@ export function ListingQuickActions({
   cartItem,
   stopPropagation = false,
   className,
+  onEnquiry,
   onEnquiryEmailFallback,
 }: ListingQuickActionsProps) {
   const { addItem, setIsOpen, getItemQuantity } = useCartStore();
@@ -204,27 +206,43 @@ export function ListingQuickActions({
         </button>
       )}
 
-      {/* 4. Add to Cart (Replaces Direction button) */}
-      <button
-        type="button"
-        onClick={handleAddToCart}
-        className={cn(
-          "inline-flex items-center justify-center gap-1 p-2 rounded-lg transition-colors cursor-pointer",
-          inCartQty > 0
-            ? "bg-emerald-600 text-white hover:bg-emerald-700"
-            : "bg-amber-50 text-amber-600 hover:bg-amber-100"
-        )}
-        title={inCartQty > 0 ? `In Cart (${inCartQty})` : "Add to Cart"}
-      >
-        {inCartQty > 0 ? (
-          <>
-            <Check className="size-4" />
-            <span className="text-[10px] font-bold">{inCartQty}</span>
-          </>
-        ) : (
-          <ShoppingCart className="size-4" />
-        )}
-      </button>
+      {/* 4. Enquiry (for professionals or explicit onEnquiry) vs Add to Cart */}
+      {onEnquiry || (cartItem.vertical_type === "professional" && onEnquiryEmailFallback) ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            handleStop(e);
+            if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+            (onEnquiry ?? onEnquiryEmailFallback)?.();
+          }}
+          className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
+          title="Send Enquiry"
+          aria-label="Send Enquiry"
+        >
+          <Send className="size-4" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={handleAddToCart}
+          className={cn(
+            "inline-flex items-center justify-center gap-1 p-2 rounded-lg transition-colors cursor-pointer",
+            inCartQty > 0
+              ? "bg-emerald-600 text-white hover:bg-emerald-700"
+              : "bg-amber-50 text-amber-600 hover:bg-amber-100"
+          )}
+          title={inCartQty > 0 ? `In Cart (${inCartQty})` : "Add to Cart"}
+        >
+          {inCartQty > 0 ? (
+            <>
+              <Check className="size-4" />
+              <span className="text-[10px] font-bold">{inCartQty}</span>
+            </>
+          ) : (
+            <ShoppingCart className="size-4" />
+          )}
+        </button>
+      )}
     </div>
   );
 }

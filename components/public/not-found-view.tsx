@@ -5,19 +5,25 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BedDouble,
+  BookOpen,
   Briefcase,
   Building2,
   CalendarDays,
   Car,
   GraduationCap,
   Home,
+  Image as ImageIcon,
+  Info,
   Landmark,
   LayoutGrid,
   MapPin,
+  PhoneCall,
   ShoppingBag,
+  ShoppingCart,
   UserCheck,
   UtensilsCrossed,
 } from "lucide-react";
+import { useCategoryAvailability, type CategoryKey } from "@/hooks/use-category-availability";
 
 const LISTING_TYPE_CARDS = [
   {
@@ -88,20 +94,96 @@ const LISTING_TYPE_CARDS = [
   },
   {
     label: "Finance",
-    href: "/explore?type=financial",
+    href: "/financial",
     icon: Landmark,
     iconColor: "text-teal-400",
   },
   {
     label: "Places",
-    href: "/explore?type=places",
+    href: "/places",
     icon: MapPin,
     iconColor: "text-rose-400",
   },
 ] as const;
 
-export function NotFoundView() {
+const BUSINESS_MENU_CARDS: ReadonlyArray<{
+  key: "about" | CategoryKey;
+  label: string;
+  href: string;
+  icon: typeof Info;
+  iconColor: string;
+}> = [
+  {
+    key: "about",
+    label: "About Us",
+    href: "/about",
+    icon: Info,
+    iconColor: "text-sky-400",
+  },
+  {
+    key: "courses",
+    label: "Courses",
+    href: "/courses",
+    icon: BookOpen,
+    iconColor: "text-amber-400",
+  },
+  {
+    key: "products",
+    label: "Product",
+    href: "/products",
+    icon: ShoppingCart,
+    iconColor: "text-orange-400",
+  },
+  {
+    key: "teachers",
+    label: "Staff",
+    href: "/teachers",
+    icon: UserCheck,
+    iconColor: "text-violet-400",
+  },
+  {
+    key: "gallery",
+    label: "Gallery",
+    href: "/gallery",
+    icon: ImageIcon,
+    iconColor: "text-emerald-400",
+  },
+  {
+    key: "contact",
+    label: "Contact Us",
+    href: "/contact",
+    icon: PhoneCall,
+    iconColor: "text-rose-400",
+  },
+];
+
+type NotFoundViewProps = {
+  isBusinessMode?: boolean;
+  businessId?: number | null;
+  businessName?: string | null;
+};
+
+export function NotFoundView({
+  isBusinessMode: isBusinessModeProp,
+  businessId: businessIdProp,
+  businessName: businessNameProp,
+}: NotFoundViewProps = {}) {
   const router = useRouter();
+  const { categories, isCategoryVisible, activeInstitutionName } = useCategoryAvailability();
+
+  const isBusinessMode =
+    isBusinessModeProp ??
+    process.env.NEXT_PUBLIC_APP_MODE?.trim().toLowerCase() === "business";
+  const resolvedBizName = businessNameProp || activeInstitutionName || null;
+  const hasScopedBusiness = isBusinessMode || Boolean(businessIdProp || process.env.NEXT_PUBLIC_BUSINESS_ID);
+
+  const visibleCards = hasScopedBusiness
+    ? BUSINESS_MENU_CARDS.filter((item) => {
+        if (item.key === "about") return true;
+        if (!categories) return true;
+        return isCategoryVisible(item.key);
+      })
+    : LISTING_TYPE_CARDS;
 
   const handleGoBack = () => {
     if (typeof window !== "undefined" && window.history.length > 1) {
@@ -272,7 +354,10 @@ export function NotFoundView() {
         <p className="mt-3 text-xs sm:text-sm text-slate-300/90 max-w-lg leading-relaxed">
           The link may have changed, been removed, or is temporarily unavailable.
           <br className="hidden sm:block" />
-          {" "}Let&apos;s get you back to discovering more listings on 143Panda.
+          {" "}
+          {hasScopedBusiness
+            ? `Let's get you back to exploring ${resolvedBizName || "our portal"}.`
+            : "Let's get you back to discovering more listings on 143Panda."}
         </p>
 
         {/* Action Buttons */}
@@ -299,14 +384,14 @@ export function NotFoundView() {
         <div className="w-full max-w-3xl flex items-center gap-4 my-8">
           <div className="flex-1 h-px bg-white/10" />
           <span className="text-[11px] sm:text-xs font-medium text-slate-400 whitespace-nowrap">
-            Or explore all listing types
+            {hasScopedBusiness ? "Or explore available pages" : "Or explore all listing types"}
           </span>
           <div className="flex-1 h-px bg-white/10" />
         </div>
 
-        {/* All Listing Type Quick Cards */}
+        {/* Quick Navigation Cards */}
         <div className="w-full flex flex-wrap items-center justify-center gap-3">
-          {LISTING_TYPE_CARDS.map((item) => {
+          {visibleCards.map((item) => {
             const Icon = item.icon;
             return (
               <Link

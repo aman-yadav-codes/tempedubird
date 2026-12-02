@@ -429,6 +429,16 @@ function CustomerExplorePageContent({
 
   const urlBiz = searchParams?.get("businessId") || searchParams?.get("business_id");
   const activeBusinessId = urlBiz && /^\d+$/.test(urlBiz.trim()) ? Number(urlBiz.trim()) : null;
+  const envBusinessIdNum =
+    process.env.NEXT_PUBLIC_BUSINESS_ID && /^\d+$/.test(process.env.NEXT_PUBLIC_BUSINESS_ID.trim())
+      ? Number(process.env.NEXT_PUBLIC_BUSINESS_ID.trim())
+      : null;
+  const isBusinessMode = Boolean(
+    activeBusinessId ||
+    process.env.NEXT_PUBLIC_APP_MODE === "business" ||
+    process.env.NEXT_PUBLIC_APP_MODE === "institution"
+  );
+  const scopedBusinessId = activeBusinessId || (isBusinessMode ? envBusinessIdNum : null);
 
   const urlBizCatParam = searchParams?.get("businessCategoryId") || searchParams?.get("business_category_id");
   const urlBizCat = urlBizCatParam && /^\d+$/.test(urlBizCatParam.trim()) ? Number(urlBizCatParam.trim()) : null;
@@ -441,8 +451,8 @@ function CustomerExplorePageContent({
     activeType === "all"
       ? "general"
       : activeType === "place"
-      ? "places"
-      : (activeType as AdListingSection);
+        ? "places"
+        : (activeType as AdListingSection);
   const [country, setCountry] = useState<string>(urlCountry);
   const normalizedUrlCity = urlCity && !["all", "all locations", "worldwide", "india", "united states", "usa", "us", "south africa", "za"].includes(urlCity.trim().toLowerCase()) ? urlCity.trim() : "";
   const [city, setCity] = useState<string>(
@@ -480,6 +490,7 @@ function CustomerExplorePageContent({
       city?: string;
       category?: string | null;
       subcategory?: string | null;
+      businessCategory?: string | null;
       q?: string;
       brand?: string;
     }) => {
@@ -489,11 +500,18 @@ function CustomerExplorePageContent({
       const targetCity = overrides?.city !== undefined ? overrides.city : city;
       const targetCat = overrides?.category !== undefined ? overrides.category : (selectedCategorySlug || selectedCategoryName);
       const targetSubcat = overrides?.subcategory !== undefined ? overrides.subcategory : (selectedSubcategorySlug || selectedSubcategoryName);
+      const activeBcObj = selectedBusinessCategoryId ? businessCategories.find((b) => b.id === selectedBusinessCategoryId) : null;
+      const resolvedBizCatSlug = isBusinessMode
+        ? null
+        : overrides?.businessCategory !== undefined
+          ? overrides.businessCategory
+          : (activeBcObj?.slug || (activeBcObj?.name ? slugify(activeBcObj.name) : null));
       const targetQ = overrides?.q !== undefined ? overrides.q : query;
 
       const newBasePath = buildDiscoverySeoUrl({
         type: targetType,
-        category: targetCat,
+        businessCategory: resolvedBizCatSlug,
+        category: isBusinessMode && !targetSubcat ? null : targetCat,
         subcategory: targetSubcat,
         city: targetCity,
       });
@@ -507,8 +525,56 @@ function CustomerExplorePageContent({
         window.history.replaceState(null, "", finalUrl);
       }
     },
-    [activeType, city, selectedCategorySlug, selectedCategoryName, selectedSubcategorySlug, selectedSubcategoryName, query]
+    [activeType, city, selectedCategorySlug, selectedCategoryName, selectedSubcategorySlug, selectedSubcategoryName, selectedBusinessCategoryId, businessCategories, isBusinessMode, query]
   );
+
+  // Canonicalize any legacy /explore?type=... or query-string type/category/subcategory URLs into structured paths
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const hasLegacyQueryFilter =
+      window.location.pathname === "/explore" ||
+      sp.has("type") ||
+      sp.has("category") ||
+      sp.has("category_slug") ||
+      sp.has("categoryId") ||
+      sp.has("categoryName") ||
+      sp.has("subcategory") ||
+      sp.has("subcategory_slug") ||
+      sp.has("businessCategoryId") ||
+      sp.has("business_category_id");
+
+    if (!hasLegacyQueryFilter) return;
+
+    const canonicalBase = buildDiscoverySeoUrl({
+      type: activeType,
+      businessCategory: isBusinessMode
+        ? null
+        : (businessCategories.find((b) => b.id === selectedBusinessCategoryId)?.slug || null),
+      category: isBusinessMode && !selectedSubcategorySlug ? null : (selectedCategorySlug || urlCategoryParam || selectedCategoryName),
+      subcategory: selectedSubcategorySlug || urlSubcategoryParam || selectedSubcategoryName,
+      city: city || urlCity,
+    });
+    const qParam = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+    const canonicalUrl = `${canonicalBase}${qParam}`;
+    if (window.location.pathname + window.location.search !== canonicalUrl) {
+      window.history.replaceState(null, "", canonicalUrl);
+    }
+  }, [
+    activeType,
+    isBusinessMode,
+    businessCategories,
+    selectedBusinessCategoryId,
+    selectedCategorySlug,
+    selectedCategoryName,
+    selectedSubcategorySlug,
+    selectedSubcategoryName,
+    urlCategoryParam,
+    urlSubcategoryParam,
+    city,
+    urlCity,
+    query,
+  ]);
 
   // Sync state if URL search parameters change
   useEffect(() => {
@@ -853,10 +919,11 @@ function CustomerExplorePageContent({
       setLoadingCategories(true);
       try {
         const typeParam = activeType === "all" ? "" : `type=${activeType}&`;
-        const bizParam = activeBusinessId ? `businessId=${activeBusinessId}&` : "";
-        const bizCatParam = selectedBusinessCategoryId ? `businessCategoryId=${selectedBusinessCategoryId}&` : "";
-        const rootParam = selectedBusinessCategoryId ? "" : "onlyRoot=true&";
-        const res = await fetch(`/api/public/categories?${typeParam}${bizParam}${bizCatParam}${rootParam}limit=300`);
+        const bizParam = scopedBusinessId ? `businessId=${scopedBusinessId}&` : "";
+        const usedParam = isBusinessMode && scopedBusinessId ? "onlyUsed=true&" : "";
+        const bizCatParam = !isBusinessMode && selectedBusinessCategoryId ? `businessCategoryId=${selectedBusinessCategoryId}&` : "";
+        const rootParam = !isBusinessMode && selectedBusinessCategoryId ? "" : "onlyRoot=true&";
+        const res = await fetch(`/api/public/categories?${typeParam}${bizParam}${usedParam}${bizCatParam}${rootParam}limit=300`);
         const json = await res.json();
         if (!ignore && json?.data) {
           setCategories(json.data);
@@ -869,10 +936,14 @@ function CustomerExplorePageContent({
     }
     loadTypeCategories();
     return () => { ignore = true; };
-  }, [activeType, activeBusinessId, selectedBusinessCategoryId]);
+  }, [activeType, scopedBusinessId, isBusinessMode, selectedBusinessCategoryId]);
 
-  // Load Main Business Categories
+  // Load Main Business Categories (Platform mode only)
   useEffect(() => {
+    if (isBusinessMode) {
+      setBusinessCategories([]);
+      return;
+    }
     fetch(`/api/public/categories?type=business&onlyRoot=true&limit=100`)
       .then((r) => r.json())
       .then((d) => {
@@ -882,14 +953,14 @@ function CustomerExplorePageContent({
         }
       })
       .catch(() => { });
-  }, []);
+  }, [isBusinessMode]);
 
   // Reference to track activeType changes for vertical switching
   const prevActiveTypeRef = useRef<string>(activeType);
 
-  // Auto-select natural business category for vertical when listing type changes or categories load
+  // Auto-select natural business category for vertical when listing type changes or categories load (Platform mode only)
   useEffect(() => {
-    if (businessCategories.length === 0) return;
+    if (isBusinessMode || businessCategories.length === 0) return;
 
     const typeChanged = prevActiveTypeRef.current !== activeType;
     prevActiveTypeRef.current = activeType;
@@ -1026,7 +1097,9 @@ function CustomerExplorePageContent({
         const bizCatId = effectiveBusinessCategoryId;
         let url = "";
 
-        if ((activeType === "business" || activeType === "places" || activeType === "place") && bizCatId) {
+        if (isBusinessMode && scopedBusinessId) {
+          url = `/api/public/categories?type=${activeType}&businessId=${scopedBusinessId}&onlyUsed=true&limit=300`;
+        } else if ((activeType === "business" || activeType === "places" || activeType === "place") && bizCatId) {
           url = `/api/public/categories?parentId=${bizCatId}&limit=300`;
         } else if (activeType === "places" || activeType === "place") {
           url = `/api/public/categories?parentId=9652&limit=300`;
@@ -1044,7 +1117,7 @@ function CustomerExplorePageContent({
         const json = await res.json();
         let list = Array.isArray(json?.data) ? json.data : [];
 
-        if (list.length === 0 && activeType !== "business" && bizCatId) {
+        if (!isBusinessMode && list.length === 0 && activeType !== "business" && bizCatId) {
           const fallbackRes = await fetch(`/api/public/categories?type=${activeType}&limit=300`);
           const fallbackJson = await fallbackRes.json();
           if (Array.isArray(fallbackJson?.data) && fallbackJson.data.length > 0) {
@@ -1064,7 +1137,7 @@ function CustomerExplorePageContent({
 
     loadTypeCategoriesForActiveVertical();
     return () => { ignore = true; };
-  }, [activeType, effectiveBusinessCategoryId]);
+  }, [activeType, effectiveBusinessCategoryId, isBusinessMode, scopedBusinessId]);
 
   // Load subcategories dynamically based on selected Category
   useEffect(() => {
@@ -1586,14 +1659,17 @@ function CustomerExplorePageContent({
       if (city.trim()) params.set("city", city.trim());
       if (locality.trim()) params.set("locality", locality.trim());
       if (postalCode.trim()) params.set("postalCode", postalCode.trim());
-      if (selectedBusinessCategoryId) params.set("businessCategoryId", String(selectedBusinessCategoryId));
+      if (!isBusinessMode && selectedBusinessCategoryId) params.set("businessCategoryId", String(selectedBusinessCategoryId));
 
-      const effectiveCatId = selectedSubcategoryId || selectedCategoryId;
-      if (effectiveCatId) params.set("categoryId", String(effectiveCatId));
+      const effectiveCatId = selectedSubcategoryId || (isBusinessMode ? null : selectedCategoryId);
+      if (effectiveCatId && effectiveCatId > 0) params.set("categoryId", String(effectiveCatId));
 
       const effectiveCatSlug = selectedSubcategorySlug || selectedCategorySlug;
       if (effectiveCatSlug) params.set("category", effectiveCatSlug);
       else if (selectedSubcategoryName || selectedCategoryName) params.set("category", selectedSubcategoryName || selectedCategoryName);
+      if (selectedSubcategorySlug || selectedSubcategoryName) {
+        params.set("subcategory", selectedSubcategorySlug || selectedSubcategoryName);
+      }
 
       const res = await fetch(`/api/public/discovery?${params.toString()}`);
       const data = await res.json();
@@ -1617,7 +1693,7 @@ function CustomerExplorePageContent({
     } finally {
       setLoading(false);
     }
-  }, [activeBusinessId, query, activeType, country, city, locality, postalCode, selectedBusinessCategoryId, selectedCategoryId, selectedSubcategoryId, selectedCategorySlug, selectedCategoryName, selectedSubcategorySlug, selectedSubcategoryName]);
+  }, [activeBusinessId, isBusinessMode, query, activeType, country, city, locality, postalCode, selectedBusinessCategoryId, selectedCategoryId, selectedSubcategoryId, selectedCategorySlug, selectedCategoryName, selectedSubcategorySlug, selectedSubcategoryName]);
 
   useEffect(() => {
     performSearch();
@@ -1792,12 +1868,6 @@ function CustomerExplorePageContent({
     }
   };
 
-  const isBusinessMode = Boolean(
-    activeBusinessId ||
-    process.env.NEXT_PUBLIC_APP_MODE === "business" ||
-    process.env.NEXT_PUBLIC_APP_MODE === "institution"
-  );
-
   const formatLocationAreaAndCity = (loc?: string | null) => {
     if (!loc || loc === "All Locations" || loc === "all") return "";
     let trimmed = loc.trim();
@@ -1874,26 +1944,26 @@ function CustomerExplorePageContent({
     (activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0
       ? "business"
       : (activeType === "all" || activeType === "professional") && filteredProfessionals.length > 0
-      ? "professional"
-      : (activeType === "all" || activeType === "product") && filteredProducts.length > 0
-      ? "product"
-      : (activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0
-      ? "service"
-      : (activeType === "all" || activeType === "course") && filteredCourses.length > 0
-      ? "course"
-      : (activeType === "all" || activeType === "job") && filteredJobs.length > 0
-      ? "job"
-      : (activeType === "all" || activeType === "property") && filteredProperties.length > 0
-      ? "property"
-      : (activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0
-      ? "vehicle"
-      : (activeType === "all" || activeType === "event") && filteredEvents.length > 0
-      ? "event"
-      : (activeType === "all" || activeType === "dish") && filteredDishes.length > 0
-      ? "dish"
-      : (activeType === "all" || activeType === "room") && filteredRooms.length > 0
-      ? "room"
-      : null;
+        ? "professional"
+        : (activeType === "all" || activeType === "product") && filteredProducts.length > 0
+          ? "product"
+          : (activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0
+            ? "service"
+            : (activeType === "all" || activeType === "course") && filteredCourses.length > 0
+              ? "course"
+              : (activeType === "all" || activeType === "job") && filteredJobs.length > 0
+                ? "job"
+                : (activeType === "all" || activeType === "property") && filteredProperties.length > 0
+                  ? "property"
+                  : (activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0
+                    ? "vehicle"
+                    : (activeType === "all" || activeType === "event") && filteredEvents.length > 0
+                      ? "event"
+                      : (activeType === "all" || activeType === "dish") && filteredDishes.length > 0
+                        ? "dish"
+                        : (activeType === "all" || activeType === "room") && filteredRooms.length > 0
+                          ? "room"
+                          : null;
 
   const matchingCountBadge = loading ? (
     <div className="h-5 w-36 bg-slate-200 animate-pulse rounded-md" />
@@ -1904,26 +1974,26 @@ function CustomerExplorePageContent({
       {activeType === "business"
         ? "businesses"
         : activeType === "service"
-        ? "services"
-        : activeType === "product"
-        ? "products"
-        : activeType === "course"
-        ? "courses"
-        : activeType === "job"
-        ? "jobs"
-        : activeType === "property"
-        ? "properties"
-        : activeType === "vehicle"
-        ? "vehicles"
-        : activeType === "event"
-        ? "events"
-        : activeType === "dish"
-        ? "dishes"
-        : activeType === "room"
-        ? "rooms"
-        : activeType === "professional"
-        ? "professionals"
-        : "listings"}
+          ? "services"
+          : activeType === "product"
+            ? "products"
+            : activeType === "course"
+              ? "courses"
+              : activeType === "job"
+                ? "jobs"
+                : activeType === "property"
+                  ? "properties"
+                  : activeType === "vehicle"
+                    ? "vehicles"
+                    : activeType === "event"
+                      ? "events"
+                      : activeType === "dish"
+                        ? "dishes"
+                        : activeType === "room"
+                          ? "rooms"
+                          : activeType === "professional"
+                            ? "professionals"
+                            : "listings"}
     </div>
   );
 
@@ -2015,76 +2085,78 @@ function CustomerExplorePageContent({
         </div>
       </div>
 
-      {/* 2. Business Category Filter - Filtered strictly by selected listing type */}
-      <div className="space-y-2 pt-2 border-t border-slate-200">
-        <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
-          <span>Business Category</span>
-          {availableBusinessCategories.length === 1 && (
-            <span className="text-[10px] text-emerald-600 font-semibold">
-              {DEFAULT_ALL_VERTICALS.find((v) => v.type === activeType)?.label || activeType} Only
-            </span>
-          )}
-        </label>
-        <div className="relative">
-          {loadingCategories && businessCategories.length === 0 ? (
-            <div className="w-full h-10 rounded-xl bg-slate-100 border border-slate-200 animate-pulse flex items-center px-3 text-xs text-slate-400 font-medium">
-              Loading categories...
-            </div>
-          ) : (
-            <>
-              <select
-                value={effectiveBusinessCategoryId || ""}
-                onChange={(e) => {
-                  const val = e.target.value ? Number(e.target.value) : null;
-                  setSelectedBusinessCategoryId(val);
-                  setSelectedCategoryId(val);
-                  setSelectedSubcategoryId(null);
-                  setSelectedSubcategoryName("");
-                  setSelectedSubcategorySlug("");
-                  if (val) {
-                    const cat = businessCategories.find((c) => c.id === val);
-                    const catName = cat ? cat.name : "";
-                    const catSlug = cat ? (cat.slug || cat.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")) : "";
-                    setSelectedCategoryName(catName);
-                    setSelectedCategorySlug(catSlug);
+      {/* 2. Business Category Filter - Platform mode only */}
+      {!isBusinessMode && (
+        <div className="space-y-2 pt-2 border-t border-slate-200">
+          <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
+            <span>Business Category</span>
+            {availableBusinessCategories.length === 1 && (
+              <span className="text-[10px] text-emerald-600 font-semibold">
+                {DEFAULT_ALL_VERTICALS.find((v) => v.type === activeType)?.label || activeType} Only
+              </span>
+            )}
+          </label>
+          <div className="relative">
+            {loadingCategories && businessCategories.length === 0 ? (
+              <div className="w-full h-10 rounded-xl bg-slate-100 border border-slate-200 animate-pulse flex items-center px-3 text-xs text-slate-400 font-medium">
+                Loading categories...
+              </div>
+            ) : (
+              <>
+                <select
+                  value={effectiveBusinessCategoryId || ""}
+                  onChange={(e) => {
+                    const val = e.target.value ? Number(e.target.value) : null;
+                    setSelectedBusinessCategoryId(val);
+                    setSelectedCategoryId(val);
+                    setSelectedSubcategoryId(null);
+                    setSelectedSubcategoryName("");
+                    setSelectedSubcategorySlug("");
+                    if (val) {
+                      const cat = businessCategories.find((c) => c.id === val);
+                      const catName = cat ? cat.name : "";
+                      const catSlug = cat ? (cat.slug || cat.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")) : "";
+                      setSelectedCategoryName(catName);
+                      setSelectedCategorySlug(catSlug);
 
-                    // Rules 2-6: Check if current activeType is restricted and incompatible with this business category.
-                    // If incompatible, automatically change Listing Type to Business ("business")!
-                    let nextType = activeType;
-                    if (
-                      activeType !== "all" &&
-                      !isListingTypeAllowedForBusinessCategory(activeType, catSlug)
-                    ) {
-                      nextType = "business";
-                      setActiveType("business");
+                      // Rules 2-6: Check if current activeType is restricted and incompatible with this business category.
+                      // If incompatible, automatically change Listing Type to Business ("business")!
+                      let nextType = activeType;
+                      if (
+                        activeType !== "all" &&
+                        !isListingTypeAllowedForBusinessCategory(activeType, catSlug)
+                      ) {
+                        nextType = "business";
+                        setActiveType("business");
+                      }
+                      syncUrlParams({ type: nextType, businessCategory: catSlug || catName, category: catSlug || catName, subcategory: null });
+                    } else {
+                      setSelectedCategoryName("");
+                      setSelectedCategorySlug("");
+                      syncUrlParams({ businessCategory: null, category: null, subcategory: null });
                     }
-                    syncUrlParams({ type: nextType, category: catSlug || catName, subcategory: null });
-                  } else {
-                    setSelectedCategoryName("");
-                    setSelectedCategorySlug("");
-                    syncUrlParams({ category: null, subcategory: null });
-                  }
-                }}
-                className="w-full h-10 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white cursor-pointer appearance-none font-medium"
-              >
-                {availableBusinessCategories.length > 1 && (
-                  <option value="">
-                    {availableBusinessCategories.length > 0
-                      ? `All Business Categories (${availableBusinessCategories.length})`
-                      : "All Business Categories"}
-                  </option>
-                )}
-                {availableBusinessCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400 pointer-events-none" />
-            </>
-          )}
+                  }}
+                  className="w-full h-10 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white cursor-pointer appearance-none font-medium"
+                >
+                  {availableBusinessCategories.length > 1 && (
+                    <option value="">
+                      {availableBusinessCategories.length > 0
+                        ? `All Business Categories (${availableBusinessCategories.length})`
+                        : "All Business Categories"}
+                    </option>
+                  )}
+                  {availableBusinessCategories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400 pointer-events-none" />
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 3. Category / Subcategory Filter for Selected Listing Type */}
       <div className="space-y-2 pt-2 border-t border-slate-200">
@@ -2135,17 +2207,17 @@ function CustomerExplorePageContent({
                 setSelectedSubcategoryId(null);
                 setSelectedSubcategoryName("");
                 setSelectedSubcategorySlug("");
-                const bc = businessCategories.find((b) => b.id === effectiveBusinessCategoryId);
+                const bc = isBusinessMode ? undefined : businessCategories.find((b) => b.id === effectiveBusinessCategoryId);
                 const isDedicatedVertical = ["property", "vehicle", "event", "financial", "dish", "room", "places"].includes(activeType);
-                const baseSlug = isDedicatedVertical ? "" : (bc?.slug || "");
-                setSelectedCategoryId(effectiveBusinessCategoryId);
+                const baseSlug = isBusinessMode || isDedicatedVertical ? "" : (bc?.slug || "");
+                setSelectedCategoryId(isBusinessMode ? null : effectiveBusinessCategoryId);
                 setSelectedCategorySlug(baseSlug);
-                setSelectedCategoryName(isDedicatedVertical ? "" : (bc?.name || ""));
+                setSelectedCategoryName(isBusinessMode || isDedicatedVertical ? "" : (bc?.name || ""));
                 syncUrlParams({ category: baseSlug || null, subcategory: null });
               }}
               className={cn(
                 "w-full text-left text-xs px-3 py-1.5 rounded-lg transition-colors flex items-center justify-between cursor-pointer",
-                !selectedSubcategoryId
+                !selectedSubcategoryId && !selectedSubcategorySlug && !(selectedCategorySlug && (isBusinessMode || selectedCategoryId !== effectiveBusinessCategoryId))
                   ? "bg-amber-100 text-amber-900 font-semibold"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               )}
@@ -2246,1582 +2318,1590 @@ function CustomerExplorePageContent({
   return (
     <div className="min-h-screen bg-slate-50/50 text-slate-900 flex flex-col">
       <div className="w-full py-6 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-6 flex-1">
-      {/* 1. Hero Section with Panoramic Skyline & Floating Search Bar */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-sky-100/90 via-sky-50 to-blue-100/70 border border-sky-200/70 p-6 sm:p-10 shadow-xs">
-        {/* Right scenic overlay */}
-        <div className="absolute right-0 top-0 bottom-0 w-2/5 opacity-25 pointer-events-none overflow-hidden hidden md:block">
-          <div className="absolute inset-0 bg-gradient-to-r from-sky-50 via-transparent to-transparent z-10" />
-          <img
-            src="/images/hero-books.jpg"
-            alt="Scenic Skyline"
-            className="w-full h-full object-cover object-right"
-          />
+        {/* 1. Hero Section with Panoramic Skyline & Floating Search Bar */}
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-sky-100/90 via-sky-50 to-blue-100/70 border border-sky-200/70 p-6 sm:p-10 shadow-xs">
+          {/* Right scenic overlay */}
+          <div className="absolute right-0 top-0 bottom-0 w-2/5 opacity-25 pointer-events-none overflow-hidden hidden md:block">
+            <div className="absolute inset-0 bg-gradient-to-r from-sky-50 via-transparent to-transparent z-10" />
+            <img
+              src="/images/hero-books.jpg"
+              alt="Scenic Skyline"
+              className="w-full h-full object-cover object-right"
+            />
+          </div>
+
+          <div className="relative z-10 max-w-4xl lg:max-w-5xl space-y-2">
+            {/* Breadcrumbs */}
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
+              <Link href="/" className="hover:text-blue-600 transition-colors">Home</Link>
+              <ChevronRight className="size-3 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveType("all");
+                  setSelectedBusinessCategoryId(null);
+                  setSelectedCategoryId(null);
+                  setSelectedCategoryName("");
+                  setSelectedCategorySlug("");
+                  setSelectedSubcategoryId(null);
+                  setSelectedSubcategoryName("");
+                  setSelectedSubcategorySlug("");
+                  syncUrlParams({ type: "all", category: null, subcategory: null });
+                }}
+                className="hover:text-blue-600 transition-colors capitalize font-medium cursor-pointer"
+              >
+                {getVerticalLabel(activeType)}
+              </button>
+              {effectiveFullLocation && (
+                <>
+                  <ChevronRight className="size-3 text-slate-400" />
+                  <span className="text-slate-700 font-medium">{effectiveFullLocation}</span>
+                </>
+              )}
+              {(selectedCategoryName || selectedSubcategoryName) && (
+                <>
+                  <ChevronRight className="size-3 text-slate-400" />
+                  <span className="text-blue-600 font-bold">{selectedSubcategoryName || selectedCategoryName}</span>
+                </>
+              )}
+            </nav>
+
+            <h1 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-black text-slate-900 tracking-tight leading-tight sm:whitespace-nowrap truncate">
+              {selectedSubcategoryName || selectedCategoryName || getVerticalLabel(activeType)}
+              {effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}
+            </h1>
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              {getSubtitle()}
+            </p>
+          </div>
         </div>
 
-        <div className="relative z-10 max-w-4xl lg:max-w-5xl space-y-2">
-          {/* Breadcrumbs */}
-          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
-            <Link href="/" className="hover:text-blue-600 transition-colors">Home</Link>
-            <ChevronRight className="size-3 text-slate-400" />
+        {/* 2. Unified 1-Row Search & Filter Controls Bar (Hidden on Professionals view) */}
+        {activeType !== "professional" && (
+          <div className="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-2 flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap items-center gap-2">
+            {/* 1. First: Keyword Search Box */}
+            <div className="relative flex-1 w-full min-w-[200px]">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
+              <input
+                type="text"
+                placeholder={`Search ${activeType === "product" ? "products, brands or stores..." : activeType === "job" ? "jobs, roles or companies..." : activeType === "course" ? "courses, subjects or institutes..." : "all listings, products, services..."}`}
+                value={productNameSearch}
+                onChange={(e) => setProductNameSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    syncUrlParams({ q: productNameSearch });
+                    performSearch();
+                  }
+                }}
+                className="w-full h-10 pl-10 pr-3 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none font-medium"
+              />
+            </div>
+
+            {/* 2. Location Selector */}
+            <div className="flex items-center gap-1.5 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 w-full sm:w-auto">
+              <MapPin className="size-3.5 text-blue-600 shrink-0" />
+              <select
+                value={city}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCity(val);
+                  syncUrlParams({ city: val });
+                }}
+                className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-4"
+              >
+                <option value="">All Locations</option>
+                {availableLocations.map((loc) => (
+                  <option key={loc.id} value={loc.name}>
+                    {loc.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-3.5" />
+            </div>
+
+            {/* 3. Radius Filter */}
+            <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
+              <span className="text-slate-400 font-normal text-xs">Radius</span>
+              <select
+                value={radius}
+                onChange={(e) => setRadius(e.target.value)}
+                className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-3 text-xs"
+              >
+                <option value="no_radius">No radius</option>
+                <option value="5">5 km</option>
+                <option value="10">10 km</option>
+                <option value="25">25 km</option>
+                <option value="50">50 km</option>
+              </select>
+              <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
+            </div>
+
+            {/* 4. Rating Filter */}
+            <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
+              <span className="text-slate-400 font-normal text-xs">Rating</span>
+              <select
+                value={minRating}
+                onChange={(e) => setMinRating(Number(e.target.value))}
+                className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-3 text-xs"
+              >
+                <option value="0">All</option>
+                <option value="4.5">4.5+ ★</option>
+                <option value="4.0">4.0+ ★</option>
+                <option value="3.5">3.5+ ★</option>
+              </select>
+              <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
+            </div>
+
+            {/* 5. Sort Filter */}
+            <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-3 text-xs"
+              >
+                <option value="featured">Sort: Name / Featured</option>
+                <option value="name_asc">Name (A-Z)</option>
+                <option value="name_desc">Name (Z-A)</option>
+                <option value="rating_desc">Highest Rated</option>
+                <option value="newest">Newest</option>
+                <option value="price_asc">Price: Low to High</option>
+                <option value="price_desc">Price: High to Low</option>
+              </select>
+              <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
+            </div>
+
+            {/* 6. Blue Search Button */}
             <button
               type="button"
               onClick={() => {
-                setActiveType("all");
-                setSelectedBusinessCategoryId(null);
-                setSelectedCategoryId(null);
-                setSelectedCategoryName("");
-                setSelectedCategorySlug("");
-                setSelectedSubcategoryId(null);
-                setSelectedSubcategoryName("");
-                setSelectedSubcategorySlug("");
-                syncUrlParams({ type: "all", category: null, subcategory: null });
-              }}
-              className="hover:text-blue-600 transition-colors capitalize font-medium cursor-pointer"
-            >
-              {getVerticalLabel(activeType)}
-            </button>
-            {effectiveFullLocation && (
-              <>
-                <ChevronRight className="size-3 text-slate-400" />
-                <span className="text-slate-700 font-medium">{effectiveFullLocation}</span>
-              </>
-            )}
-            {(selectedCategoryName || selectedSubcategoryName) && (
-              <>
-                <ChevronRight className="size-3 text-slate-400" />
-                <span className="text-blue-600 font-bold">{selectedSubcategoryName || selectedCategoryName}</span>
-              </>
-            )}
-          </nav>
-
-          <h1 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-black text-slate-900 tracking-tight leading-tight sm:whitespace-nowrap truncate">
-            {selectedSubcategoryName || selectedCategoryName || getVerticalLabel(activeType)}
-            {effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}
-          </h1>
-          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            {getSubtitle()}
-          </p>
-        </div>
-      </div>
-
-      {/* 2. Unified 1-Row Search & Filter Controls Bar */}
-      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-2 flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap items-center gap-2">
-        {/* 1. First: Keyword Search Box */}
-        <div className="relative flex-1 w-full min-w-[200px]">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder={`Search ${activeType === "professional" ? "professionals, services or skills..." : activeType === "product" ? "products, brands or stores..." : activeType === "job" ? "jobs, roles or companies..." : activeType === "course" ? "courses, subjects or institutes..." : "all listings, products, services..."}`}
-            value={productNameSearch}
-            onChange={(e) => setProductNameSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
                 syncUrlParams({ q: productNameSearch });
                 performSearch();
-              }
-            }}
-            className="w-full h-10 pl-10 pr-3 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none font-medium"
-          />
-        </div>
+              }}
+              className="h-10 px-5 rounded-xl bg-[#0070f3] hover:bg-blue-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all shadow-xs shrink-0 w-full sm:w-auto cursor-pointer"
+            >
+              <Search className="size-3.5" />
+              <span>Search</span>
+            </button>
+          </div>
+        )}
 
-        {/* 2. Location Selector */}
-        <div className="flex items-center gap-1.5 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 w-full sm:w-auto">
-          <MapPin className="size-3.5 text-blue-600 shrink-0" />
-          <select
-            value={city}
-            onChange={(e) => {
-              const val = e.target.value;
-              setCity(val);
-              syncUrlParams({ city: val });
-            }}
-            className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-4"
-          >
-            <option value="">All Locations</option>
-            {availableLocations.map((loc) => (
-              <option key={loc.id} value={loc.name}>
-                {loc.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-3.5" />
-        </div>
+        {/* 3. Top Listing Advertisement Spot */}
+        <PortalBannerAd
+          section={adSection}
+          placement="top"
+          pageKind="listing"
+          city={city || null}
+          area={locality || null}
+          businessCategoryId={selectedBusinessCategoryId}
+          categoryId={selectedCategoryId}
+          subcategoryId={selectedSubcategoryId}
+          hideFallback
+        />
 
-        {/* 3. Radius Filter */}
-        <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
-          <span className="text-slate-400 font-normal text-xs">Radius</span>
-          <select
-            value={radius}
-            onChange={(e) => setRadius(e.target.value)}
-            className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-3 text-xs"
-          >
-            <option value="no_radius">No radius</option>
-            <option value="5">5 km</option>
-            <option value="10">10 km</option>
-            <option value="25">25 km</option>
-            <option value="50">50 km</option>
-          </select>
-          <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
-        </div>
+        {/* 5. Two-Column Layout: Grid on Left, Filters Sidebar on Right */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Main Content Column */}
+          <div className="lg:col-span-8 xl:col-span-9 space-y-8">
 
-        {/* 4. Rating Filter */}
-        <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
-          <span className="text-slate-400 font-normal text-xs">Rating</span>
-          <select
-            value={minRating}
-            onChange={(e) => setMinRating(Number(e.target.value))}
-            className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-3 text-xs"
-          >
-            <option value="0">All</option>
-            <option value="4.5">4.5+ ★</option>
-            <option value="4.0">4.0+ ★</option>
-            <option value="3.5">3.5+ ★</option>
-          </select>
-          <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
-        </div>
-
-        {/* 5. Sort Filter */}
-        <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-3 text-xs"
-          >
-            <option value="featured">Sort: Name / Featured</option>
-            <option value="name_asc">Name (A-Z)</option>
-            <option value="name_desc">Name (Z-A)</option>
-            <option value="rating_desc">Highest Rated</option>
-            <option value="newest">Newest</option>
-            <option value="price_asc">Price: Low to High</option>
-            <option value="price_desc">Price: High to Low</option>
-          </select>
-          <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
-        </div>
-
-        {/* 6. Blue Search Button */}
-        <button
-          type="button"
-          onClick={() => {
-            syncUrlParams({ q: productNameSearch });
-            performSearch();
-          }}
-          className="h-10 px-5 rounded-xl bg-[#0070f3] hover:bg-blue-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all shadow-xs shrink-0 w-full sm:w-auto cursor-pointer"
-        >
-          <Search className="size-3.5" />
-          <span>Search</span>
-        </button>
-      </div>
-
-      {/* 3. Top Listing Advertisement Spot */}
-      <PortalBannerAd
-        section={adSection}
-        placement="top"
-        pageKind="listing"
-        city={city || null}
-        area={locality || null}
-        businessCategoryId={selectedBusinessCategoryId}
-        categoryId={selectedCategoryId}
-        subcategoryId={selectedSubcategoryId}
-        hideFallback
-      />
-
-      {/* 5. Two-Column Layout: Grid on Left, Filters Sidebar on Right */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Main Content Column */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-8">
-
-          {/* Results Content */}
-          {loading ? (
-            <div className="space-y-6">
-              <div className="h-6 w-56 bg-slate-200 animate-pulse rounded-md" />
-              <div className={viewMode === "grid" ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" : "grid grid-cols-1 gap-4"}>
-                {[1, 2, 3, 4, 5, 6].map((i) => (
-                  <div
-                    key={i}
-                    className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs animate-pulse flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="h-44 w-full bg-slate-200" />
-                      <div className="p-4 space-y-3">
-                        <div className="h-4 bg-slate-200 rounded-md w-3/4" />
-                        <div className="h-3 bg-slate-100 rounded-md w-1/2" />
-                        <div className="flex items-center gap-2 pt-1">
-                          <div className="h-4 w-12 bg-amber-100 rounded-md" />
-                          <div className="h-3 w-20 bg-slate-100 rounded-md" />
+            {/* Results Content */}
+            {loading ? (
+              <div className="space-y-6">
+                <div className="h-6 w-56 bg-slate-200 animate-pulse rounded-md" />
+                <div className={viewMode === "grid" ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" : "grid grid-cols-1 gap-4"}>
+                  {[1, 2, 3, 4, 5, 6].map((i) => (
+                    <div
+                      key={i}
+                      className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs animate-pulse flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="h-44 w-full bg-slate-200" />
+                        <div className="p-4 space-y-3">
+                          <div className="h-4 bg-slate-200 rounded-md w-3/4" />
+                          <div className="h-3 bg-slate-100 rounded-md w-1/2" />
+                          <div className="flex items-center gap-2 pt-1">
+                            <div className="h-4 w-12 bg-amber-100 rounded-md" />
+                            <div className="h-3 w-20 bg-slate-100 rounded-md" />
+                          </div>
                         </div>
                       </div>
+                      <div className="p-4 pt-0 border-t border-slate-100 flex items-center justify-between gap-2 mt-2">
+                        <div className="h-9 w-full bg-slate-100 rounded-xl" />
+                        <div className="h-9 w-20 bg-slate-200 rounded-xl" />
+                      </div>
                     </div>
-                    <div className="p-4 pt-0 border-t border-slate-100 flex items-center justify-between gap-2 mt-2">
-                      <div className="h-9 w-full bg-slate-100 rounded-xl" />
-                      <div className="h-9 w-20 bg-slate-200 rounded-xl" />
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="space-y-8">
-              {/* Section: Businesses & Places to Visit */}
-              {(activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      {activeType === "places" || activeType === "place" ? (
-                        <MapPin className="size-5 text-blue-600" />
-                      ) : (
-                        <Building2 className="size-5 text-blue-600" />
-                      )}
-                      {activeType === "places" || activeType === "place"
-                        ? `Places to Visit (${filteredBusinesses.length})`
-                        : `Businesses & Establishments (${filteredBusinesses.length})`}
-                    </h2>
-                    {firstVisibleSection === "business" && matchingCountBadge}
-                  </div>
+            ) : (
+              <div className="space-y-8">
+                {/* Section: Businesses & Places to Visit */}
+                {(activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                        {activeType === "places" || activeType === "place" ? (
+                          <MapPin className="size-5 text-blue-600" />
+                        ) : (
+                          <Building2 className="size-5 text-blue-600" />
+                        )}
+                        {activeType === "places" || activeType === "place"
+                          ? `Places to Visit (${filteredBusinesses.length})`
+                          : `Businesses & Establishments (${filteredBusinesses.length})`}
+                      </h2>
+                      {firstVisibleSection === "business" && matchingCountBadge}
+                    </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {filteredBusinesses.map((biz) => {
-                      const favKey = `business-${biz.id}`;
-                      const isFavorited = favorites.has(favKey);
-                      const whatsappClean = (biz.whatsapp || biz.phone || "").replace(/[^0-9]/g, "");
-                      const bizUrl = buildBusinessSeoUrl(biz);
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {filteredBusinesses.map((biz) => {
+                        const favKey = `business-${biz.id}`;
+                        const isFavorited = favorites.has(favKey);
+                        const whatsappClean = (biz.whatsapp || biz.phone || "").replace(/[^0-9]/g, "");
+                        const bizUrl = buildBusinessSeoUrl(biz);
 
-                      return (
-                        <div
-                          key={biz.id}
-                          onClick={() => router.push(bizUrl)}
-                          className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
-                        >
-                          <div>
-                            {/* Top Image Banner with Category Badge */}
-                            <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                              <Link href={bizUrl} className="block w-full h-full">
-                                <img
-                                  src={(biz as any).cover_url || (biz as any).banner_url || biz.logo_url || biz.default_image_url || "/images/hero-deer.jpg"}
-                                  alt={biz.name}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                />
-                              </Link>
-                              <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
-                              <div className="absolute bottom-3 left-3 bg-white/90 backdrop-blur-md text-slate-800 text-[11px] font-semibold px-2.5 py-1 rounded-full border border-slate-200 shadow-xs">
-                                {biz.category_name || biz.business_type || "Business"}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleFavorite(biz);
-                                }}
-                                className={`absolute top-3 right-3 p-1.5 rounded-full backdrop-blur-md transition-colors cursor-pointer ${isFavorited
-                                  ? "bg-rose-50 text-rose-600 border border-rose-200"
-                                  : "bg-white/80 text-slate-600 hover:text-rose-600 border border-slate-200"
-                                  }`}
-                                title={isFavorited ? "Remove from favorites" : "Save to favorites"}
-                              >
-                                <Heart className={`size-4 ${isFavorited ? "fill-rose-600" : ""}`} />
-                              </button>
-                            </div>
-
-                            {/* Body Info */}
-                            <div className="p-4 space-y-2.5">
-                              <div className="flex items-start justify-between gap-2">
-                                <Link href={buildBusinessSeoUrl(biz)} className="flex-1 min-w-0">
-                                  <h3 className="text-base font-bold text-slate-900 group-hover:text-amber-600 transition-colors cursor-pointer truncate">
-                                    {biz.name}
-                                  </h3>
+                        return (
+                          <div
+                            key={biz.id}
+                            onClick={() => router.push(bizUrl)}
+                            className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between group cursor-pointer"
+                          >
+                            <div>
+                              {/* Top Image Banner with Category Badge */}
+                              <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                                <Link href={bizUrl} className="block w-full h-full">
+                                  <img
+                                    src={(biz as any).cover_url || (biz as any).banner_url || biz.logo_url || biz.default_image_url || "/images/hero-deer.jpg"}
+                                    alt={biz.name}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                  />
                                 </Link>
-                                {biz.is_verified && (
-                                  <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] px-1.5 py-0 shrink-0">
-                                    <ShieldCheck className="size-3 mr-0.5 text-emerald-600" /> Verified
-                                  </Badge>
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
+                                <div className="absolute bottom-3 left-3 bg-white/90 backdrop-blur-md text-slate-800 text-[11px] font-semibold px-2.5 py-1 rounded-full border border-slate-200 shadow-xs">
+                                  {biz.category_name || biz.business_type || "Business"}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleFavorite(biz);
+                                  }}
+                                  className={`absolute top-3 right-3 p-1.5 rounded-full backdrop-blur-md transition-colors cursor-pointer ${isFavorited
+                                    ? "bg-rose-50 text-rose-600 border border-rose-200"
+                                    : "bg-white/80 text-slate-600 hover:text-rose-600 border border-slate-200"
+                                    }`}
+                                  title={isFavorited ? "Remove from favorites" : "Save to favorites"}
+                                >
+                                  <Heart className={`size-4 ${isFavorited ? "fill-rose-600" : ""}`} />
+                                </button>
+                              </div>
+
+                              {/* Body Info */}
+                              <div className="p-4 space-y-2.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <Link href={buildBusinessSeoUrl(biz)} className="flex-1 min-w-0">
+                                    <h3 className="text-base font-bold text-slate-900 group-hover:text-amber-600 transition-colors cursor-pointer truncate">
+                                      {biz.name}
+                                    </h3>
+                                  </Link>
+                                  {biz.is_verified && (
+                                    <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] px-1.5 py-0 shrink-0">
+                                      <ShieldCheck className="size-3 mr-0.5 text-emerald-600" /> Verified
+                                    </Badge>
+                                  )}
+                                </div>
+
+                                {/* Rating & Reviews */}
+                                <div className="flex items-center justify-between text-xs text-slate-500">
+                                  <div className="flex items-center gap-1">
+                                    <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                                    <span className="font-bold text-slate-900">{Number(biz.avg_rating) > 0 ? biz.avg_rating : "4.8"}</span>
+                                    <span className="text-slate-500">({Number(biz.review_count) > 0 ? biz.review_count : 12} reviews)</span>
+                                  </div>
+                                  <div className="flex items-center gap-1 text-slate-500 text-xs">
+                                    <MapPin className="size-3 text-amber-500 shrink-0" />
+                                    <span className="truncate max-w-[120px]">{biz.city || "Available"}</span>
+                                  </div>
+                                </div>
+
+                                {/* About snippet */}
+                                {biz.about && (
+                                  <p className="text-slate-600 text-xs line-clamp-2">
+                                    {biz.about}
+                                  </p>
                                 )}
                               </div>
+                            </div>
 
-                              {/* Rating & Reviews */}
-                              <div className="flex items-center justify-between text-xs text-slate-500">
-                                <div className="flex items-center gap-1">
-                                  <Star className="size-3.5 fill-amber-400 text-amber-400" />
-                                  <span className="font-bold text-slate-900">{Number(biz.avg_rating) > 0 ? biz.avg_rating : "4.8"}</span>
-                                  <span className="text-slate-500">({Number(biz.review_count) > 0 ? biz.review_count : 12} reviews)</span>
-                                </div>
-                                <div className="flex items-center gap-1 text-slate-500 text-xs">
-                                  <MapPin className="size-3 text-amber-500 shrink-0" />
-                                  <span className="truncate max-w-[120px]">{biz.city || "Available"}</span>
-                                </div>
+                            {/* Footer Actions */}
+                            <div className="p-4 pt-0 border-t border-slate-100 mt-2 flex flex-col gap-2">
+                              <div className="grid grid-cols-4 gap-1.5 w-full pt-3">
+                                {biz.phone ? (
+                                  <a
+                                    href={`tel:${biz.phone}`}
+                                    onClick={(e) => {
+                                      if (!checkAuthOrPrompt("Please sign in to contact or call this business", e)) return;
+                                    }}
+                                    className="inline-flex items-center justify-center p-2 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
+                                    title="Call Business"
+                                  >
+                                    <Phone className="size-4" />
+                                  </a>
+                                ) : (
+                                  <span className="opacity-40 p-2 text-center text-slate-400"><Phone className="size-4 mx-auto" /></span>
+                                )}
+
+                                {whatsappClean ? (
+                                  <a
+                                    href={`https://wa.me/${whatsappClean}`}
+                                    onClick={(e) => {
+                                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                                    }}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors"
+                                    title="Chat on WhatsApp"
+                                  >
+                                    <MessageCircle className="size-4" />
+                                  </a>
+                                ) : (
+                                  <span className="opacity-40 p-2 text-center text-slate-400"><MessageCircle className="size-4 mx-auto" /></span>
+                                )}
+
+                                {biz.email ? (
+                                  <a
+                                    href={`mailto:${biz.email}`}
+                                    className="inline-flex items-center justify-center p-2 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors"
+                                    title="Send Email"
+                                  >
+                                    <Mail className="size-4" />
+                                  </a>
+                                ) : (
+                                  <span className="opacity-40 p-2 text-center text-slate-400"><Mail className="size-4 mx-auto" /></span>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                                    setEnquiryModalItem({ ...biz, resultType: "business", businessId: biz.id });
+                                    setEnquiryForm({
+                                      name: user?.full_name || "",
+                                      email: user?.email || "",
+                                      phone: user?.phone || "",
+                                      message: `Hi ${biz.name}, I would like to enquire about your products and services.`,
+                                      preferredDate: "",
+                                      preferredTime: "",
+                                    });
+                                  }}
+                                  className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
+                                  title="Send Enquiry"
+                                >
+                                  <Send className="size-4" />
+                                </button>
                               </div>
-
-                              {/* About snippet */}
-                              {biz.about && (
-                                <p className="text-slate-600 text-xs line-clamp-2">
-                                  {biz.about}
-                                </p>
-                              )}
                             </div>
                           </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-                          {/* Footer Actions */}
-                          <div className="p-4 pt-0 border-t border-slate-100 mt-2 flex flex-col gap-2">
-                            <div className="grid grid-cols-4 gap-1.5 w-full pt-3">
-                              {biz.phone ? (
-                                <a
-                                  href={`tel:${biz.phone}`}
+                {/* Section: Professionals */}
+                {(activeType === "all" || activeType === "professional") && filteredProfessionals.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                        <Briefcase className="size-5 text-purple-600" />
+                        Top Professionals & Consultants ({filteredProfessionals.length})
+                      </h2>
+                      {firstVisibleSection === "professional" && matchingCountBadge}
+                    </div>
+
+                    <div className={viewMode === "grid" ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" : "grid grid-cols-1 gap-4"}>
+                      {filteredProfessionals.map((pro) => {
+                        const favKey = `professional-${pro.id}`;
+                        const isFavorited = favorites.has(favKey);
+                        const proUrl = buildProfessionalSeoUrl(pro);
+
+                        return (
+                          <div
+                            key={pro.id}
+                            onClick={() => router.push(proUrl)}
+                            className={cn(
+                              "bg-white border border-slate-200 hover:border-blue-400 rounded-2xl p-4 shadow-xs hover:shadow-md transition-all flex justify-between group cursor-pointer",
+                              viewMode === "grid" ? "flex-col" : "flex-col sm:flex-row sm:items-center gap-4"
+                            )}
+                          >
+                            <div className={cn("min-w-0", viewMode === "list" && "flex-1")}>
+                              {/* Top row: Avatar + Info + Heart */}
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                  {/* Circular Avatar */}
+                                  <Link href={proUrl} onClick={(e) => e.stopPropagation()} className="shrink-0">
+                                    {pro.avatar_url ? (
+                                      <img
+                                        src={pro.avatar_url}
+                                        alt={pro.name}
+                                        className="size-14 rounded-full object-cover border-2 border-white shadow-xs shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="size-14 rounded-full bg-rose-100 text-rose-600 font-bold flex items-center justify-center shrink-0 text-base shadow-xs">
+                                        {pro.name.slice(0, 2).toUpperCase()}
+                                      </div>
+                                    )}
+                                  </Link>
+
+                                  {/* Name & Badges */}
+                                  <div className="min-w-0 flex-1">
+                                    <Link href={proUrl} onClick={(e) => e.stopPropagation()}>
+                                      <h3 className="text-base font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
+                                        {pro.name}
+                                      </h3>
+                                    </Link>
+
+                                    {/* Verified Badge */}
+                                    {pro.is_verified && (
+                                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[10px] font-semibold mt-1">
+                                        <CheckCircle2 className="size-3 text-emerald-600 fill-emerald-100" />
+                                        <span>Verified</span>
+                                      </div>
+                                    )}
+
+                                    {/* Profession & Experience */}
+                                    <div className="flex items-center gap-1.5 text-xs text-purple-700 font-medium mt-1.5 truncate">
+                                      <Briefcase className="size-3.5 text-purple-600 shrink-0" />
+                                      <span className="truncate">
+                                        {pro.profession_type || pro.designation || "Professional"}
+                                        {pro.experience_years ? ` • ${pro.experience_years} Years Experience` : ""}
+                                      </span>
+                                    </div>
+
+                                    {/* Rating */}
+                                    <div className="flex items-center gap-1 text-xs text-slate-500 font-medium mt-1">
+                                      <Star className="size-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                                      <span className="font-bold text-slate-800">{pro.avg_rating || "0.0"}</span>
+                                      <span className="text-slate-400">({pro.review_count || 0} reviews)</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Favorite Heart Button */}
+                                <button
+                                  type="button"
                                   onClick={(e) => {
-                                    if (!checkAuthOrPrompt("Please sign in to contact or call this business", e)) return;
+                                    e.stopPropagation();
+                                    handleToggleFavorite(pro);
                                   }}
-                                  className="inline-flex items-center justify-center p-2 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
-                                  title="Call Business"
+                                  className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0 cursor-pointer"
+                                  title={isFavorited ? "Remove from favorites" : "Save to favorites"}
                                 >
-                                  <Phone className="size-4" />
-                                </a>
-                              ) : (
-                                <span className="opacity-40 p-2 text-center text-slate-400"><Phone className="size-4 mx-auto" /></span>
-                              )}
+                                  <Heart className={cn("size-4.5", isFavorited && "fill-rose-600 text-rose-600")} />
+                                </button>
+                              </div>
+                            </div>
 
-                              {whatsappClean ? (
-                                <a
-                                  href={`https://wa.me/${whatsappClean}`}
-                                  onClick={(e) => {
-                                    if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                                  }}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors"
-                                  title="Chat on WhatsApp"
-                                >
-                                  <MessageCircle className="size-4" />
-                                </a>
-                              ) : (
-                                <span className="opacity-40 p-2 text-center text-slate-400"><MessageCircle className="size-4 mx-auto" /></span>
-                              )}
-
-                              {biz.email ? (
-                                <a
-                                  href={`mailto:${biz.email}`}
-                                  className="inline-flex items-center justify-center p-2 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors"
-                                  title="Send Email"
-                                >
-                                  <Mail className="size-4" />
-                                </a>
-                              ) : (
-                                <span className="opacity-40 p-2 text-center text-slate-400"><Mail className="size-4 mx-auto" /></span>
-                              )}
-
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
-                                  setEnquiryModalItem({ ...biz, resultType: "business", businessId: biz.id });
+                            {/* Bottom Action Buttons: Call, WhatsApp, Email, Send Enquiry */}
+                            <div className={cn(
+                              "flex flex-col gap-2 border-t border-slate-100 pt-3 mt-3",
+                              viewMode === "list" ? "sm:border-t-0 sm:pt-0 sm:mt-0 sm:w-56 shrink-0" : "w-full"
+                            )}>
+                              {(() => {
+                                const openProEnquiry = () => {
+                                  setEnquiryModalItem({ ...pro, resultType: "professional", professionalId: pro.id });
                                   setEnquiryForm({
                                     name: user?.full_name || "",
                                     email: user?.email || "",
                                     phone: user?.phone || "",
-                                    message: `Hi ${biz.name}, I would like to enquire about your products and services.`,
+                                    message: `Hi ${pro.name}, I would like to consult with you. Please share your availability and consultation details.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                };
+                                return (
+                                  <ListingQuickActions
+                                    stopPropagation
+                                    phone={pro.phone}
+                                    whatsapp={pro.whatsapp || pro.phone}
+                                    email={pro.email}
+                                    whatsappText={`Hi ${pro.name}, I would like to consult with you.`}
+                                    emailSubject={`Consultation Enquiry: ${pro.name}`}
+                                    onEnquiry={openProEnquiry}
+                                    onEnquiryEmailFallback={openProEnquiry}
+                                    cartItem={{
+                                      id: `pro_${pro.id}`,
+                                      name: pro.name,
+                                      price: Number(pro.price || 0),
+                                      image_url: pro.avatar_url || pro.default_image_url,
+                                      brand: pro.profession_type || pro.designation || "Professional Consultation",
+                                      unit: "Session",
+                                      professional_id: pro.id,
+                                      business_name: pro.name,
+                                      item_type: "service",
+                                      vertical_type: "professional",
+                                    }}
+                                  />
+                                );
+                              })()}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Section: Products */}
+                {(activeType === "all" || activeType === "product") && filteredProducts.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                        <Package className="size-5 text-indigo-600" />
+                        Featured Products & Master Catalog ({filteredProducts.length})
+                      </h2>
+                      {firstVisibleSection === "product" && matchingCountBadge}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      {filteredProducts.map((prod) => (
+                        <CompactProductCard
+                          key={prod.id}
+                          product={prod}
+                          business={prod.seller_info ? {
+                            id: prod.seller_info.business_id,
+                            name: prod.seller_info.business_name,
+                            slug: prod.seller_info.business_slug,
+                            institution_profile_id: prod.seller_info.institution_id,
+                            user_id: prod.seller_info.user_id,
+                          } : undefined}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Section: Services */}
+                {(activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                        <Sparkles className="size-5 text-emerald-600" />
+                        {activeType === "financial" ? `Financial Services (${filteredServices.length})` : `Featured Services & Master Services (${filteredServices.length})`}
+                      </h2>
+                      {firstVisibleSection === "service" && matchingCountBadge}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      {filteredServices.map((srv) => (
+                        <CompactServiceCard
+                          key={srv.id}
+                          service={srv}
+                          business={srv.seller_info ? {
+                            id: srv.seller_info.business_id,
+                            name: srv.seller_info.business_name,
+                            slug: srv.seller_info.business_slug,
+                            institution_profile_id: srv.seller_info.institution_id,
+                            user_id: srv.seller_info.user_id,
+                          } : undefined}
+                          onBook={(s) => {
+                            setSelectedBookingService({
+                              id: s.id,
+                              name: s.name,
+                              price: (s as any).suggested_price_inr || (s as any).price || 0,
+                              regular_price: (s as any).regular_price ? Number((s as any).regular_price) : null,
+                              pricing_model: s.pricing_model,
+                              estimated_duration: (s as any).estimated_duration || `${(s as any).duration_minutes || 60} mins`,
+                              service_location: (s as any).service_location || "In-Person & Online",
+                              default_image_url: s.default_image_url,
+                              provider_name: (s as any).provider_name || s.seller_info?.business_name || "Service Provider",
+                              business_id: (s as any).business_id || s.seller_info?.business_id || null,
+                              professional_id: (s as any).professional_id || null,
+                              institution_id: (s as any).institution_id || null,
+                            });
+                            setBookingDialogOpen(true);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Section: Courses */}
+                {(activeType === "all" || activeType === "course") && filteredCourses.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                        <BookOpen className="size-5 text-amber-600" />
+                        Featured Academic Courses & Programs ({filteredCourses.length})
+                      </h2>
+                      {firstVisibleSection === "course" && matchingCountBadge}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredCourses.map((c) => {
+                        const courseUrl = buildCourseSeoUrl(c);
+                        return (
+                          <Card
+                            key={c.id}
+                            onClick={() => router.push(courseUrl)}
+                            className="py-0 gap-0 rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card cursor-pointer group"
+                          >
+                            <CardHeader className="p-4 pb-2">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex-1 min-w-0">
+                                  {c.category_name && (
+                                    <Badge variant="secondary" className="text-[10px] font-bold px-2 py-0.5 mb-1 bg-amber-50 text-amber-700 border-amber-200">
+                                      {c.category_name}
+                                    </Badge>
+                                  )}
+                                  <Link href={courseUrl} className="group-hover:text-primary transition-colors cursor-pointer block">
+                                    <h3 className="font-bold text-sm text-foreground leading-snug line-clamp-2">
+                                      {c.name}
+                                    </h3>
+                                  </Link>
+                                  {c.code && (
+                                    <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
+                                      Code: {c.code}
+                                    </p>
+                                  )}
+                                </div>
+                                <Link
+                                  href={courseUrl}
+                                  className="size-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors"
+                                >
+                                  <BookOpen className="size-4.5" />
+                                </Link>
+                              </div>
+                            </CardHeader>
+                            <CardContent className="p-4 pt-1 pb-3 text-xs space-y-2 flex-1">
+                              {c.description && (
+                                <p className="text-muted-foreground text-[11px] line-clamp-2">
+                                  {c.description}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-muted-foreground">
+                                {c.duration_value && (
+                                  <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
+                                    <Clock className="size-3 text-primary" />
+                                    {c.duration_value} {c.duration_unit || "Months"}
+                                  </span>
+                                )}
+                                {c.university_name && (
+                                  <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
+                                    <Building2 className="size-3 text-primary" />
+                                    {c.university_name}
+                                  </span>
+                                )}
+                                {c.seats_available !== undefined && (
+                                  <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
+                                    {c.seats_available} Seats Available
+                                  </span>
+                                )}
+                              </div>
+                            </CardContent>
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={c.phone}
+                                whatsapp={c.whatsapp || c.phone}
+                                email={c.email}
+                                whatsappText={`Hi, I am interested in admission for ${c.name}.`}
+                                emailSubject={`Admission Enquiry: ${c.name}`}
+                                onEnquiryEmailFallback={() => {
+                                  setEnquiryModalItem({ ...c, resultType: "course", courseId: c.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi, I am interested in admission for ${c.name}. Please share details and fee structure.`,
                                     preferredDate: "",
                                     preferredTime: "",
                                   });
                                 }}
-                                className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
-                                title="Send Enquiry"
-                              >
-                                <Send className="size-4" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Section: Professionals */}
-              {(activeType === "all" || activeType === "professional") && filteredProfessionals.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      <Briefcase className="size-5 text-purple-600" />
-                      Top Professionals & Consultants ({filteredProfessionals.length})
-                    </h2>
-                    {firstVisibleSection === "professional" && matchingCountBadge}
-                  </div>
-
-                  <div className={viewMode === "grid" ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" : "grid grid-cols-1 gap-4"}>
-                    {filteredProfessionals.map((pro) => {
-                      const favKey = `professional-${pro.id}`;
-                      const isFavorited = favorites.has(favKey);
-                      const proUrl = buildProfessionalSeoUrl(pro);
-
-                      return (
-                        <div
-                          key={pro.id}
-                          onClick={() => router.push(proUrl)}
-                          className={cn(
-                            "bg-white border border-slate-200 hover:border-blue-400 rounded-2xl p-4 shadow-xs hover:shadow-md transition-all flex justify-between group cursor-pointer",
-                            viewMode === "grid" ? "flex-col" : "flex-col sm:flex-row sm:items-center gap-4"
-                          )}
-                        >
-                          <div className={cn("min-w-0", viewMode === "list" && "flex-1")}>
-                            {/* Top row: Avatar + Info + Heart */}
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-start gap-3 min-w-0 flex-1">
-                                {/* Circular Avatar */}
-                                <Link href={proUrl} onClick={(e) => e.stopPropagation()} className="shrink-0">
-                                  {pro.avatar_url ? (
-                                    <img
-                                      src={pro.avatar_url}
-                                      alt={pro.name}
-                                      className="size-14 rounded-full object-cover border-2 border-white shadow-xs shrink-0"
-                                    />
-                                  ) : (
-                                    <div className="size-14 rounded-full bg-rose-100 text-rose-600 font-bold flex items-center justify-center shrink-0 text-base shadow-xs">
-                                      {pro.name.slice(0, 2).toUpperCase()}
-                                    </div>
-                                  )}
-                                </Link>
-
-                                {/* Name & Badges */}
-                                <div className="min-w-0 flex-1">
-                                  <Link href={proUrl} onClick={(e) => e.stopPropagation()}>
-                                    <h3 className="text-base font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
-                                      {pro.name}
-                                    </h3>
-                                  </Link>
-
-                                  {/* Verified Badge */}
-                                  {pro.is_verified && (
-                                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[10px] font-semibold mt-1">
-                                      <CheckCircle2 className="size-3 text-emerald-600 fill-emerald-100" />
-                                      <span>Verified</span>
-                                    </div>
-                                  )}
-
-                                  {/* Profession & Experience */}
-                                  <div className="flex items-center gap-1.5 text-xs text-purple-700 font-medium mt-1.5 truncate">
-                                    <Briefcase className="size-3.5 text-purple-600 shrink-0" />
-                                    <span className="truncate">
-                                      {pro.profession_type || pro.designation || "Professional"}
-                                      {pro.experience_years ? ` • ${pro.experience_years} Years Experience` : ""}
-                                    </span>
-                                  </div>
-
-                                  {/* Rating */}
-                                  <div className="flex items-center gap-1 text-xs text-slate-500 font-medium mt-1">
-                                    <Star className="size-3.5 fill-amber-400 text-amber-400 shrink-0" />
-                                    <span className="font-bold text-slate-800">{pro.avg_rating || "0.0"}</span>
-                                    <span className="text-slate-400">({pro.review_count || 0} reviews)</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Favorite Heart Button */}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleFavorite(pro);
+                                cartItem={{
+                                  id: `course_${c.id}`,
+                                  name: c.name,
+                                  price: Number(c.price || (c as any).fee || (c as any).annual_fee || 0),
+                                  image_url: c.thumbnail_url || c.icon_url,
+                                  brand: c.university_name || (c as any).institution_name || "Course",
+                                  unit: "Course",
+                                  institution_id: c.institution_id || c.institution_profile_id ? Number(c.institution_id || c.institution_profile_id) || null : null,
+                                  business_id: c.business_id ? Number(c.business_id) || null : null,
+                                  business_name: c.university_name || (c as any).institution_name || "Institute",
+                                  item_type: "service",
+                                  vertical_type: "course",
                                 }}
-                                className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0 cursor-pointer"
-                                title={isFavorited ? "Remove from favorites" : "Save to favorites"}
-                              >
-                                <Heart className={cn("size-4.5", isFavorited && "fill-rose-600 text-rose-600")} />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Bottom Action Buttons: Call, WhatsApp, Email, Add to Cart */}
-                          <div className={cn(
-                            "flex flex-col gap-2 border-t border-slate-100 pt-3 mt-3",
-                            viewMode === "list" ? "sm:border-t-0 sm:pt-0 sm:mt-0 sm:w-56 shrink-0" : "w-full"
-                          )}>
-                            <ListingQuickActions
-                              stopPropagation
-                              phone={pro.phone}
-                              whatsapp={pro.whatsapp || pro.phone}
-                              email={pro.email}
-                              whatsappText={`Hi ${pro.name}, I would like to consult with you.`}
-                              emailSubject={`Consultation Enquiry: ${pro.name}`}
-                              onEnquiryEmailFallback={() => {
-                                setEnquiryModalItem({ ...pro, resultType: "professional", professionalId: pro.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi ${pro.name}, I would like to consult with you. Please share your availability and consultation details.`,
-                                  preferredDate: "",
-                                  preferredTime: "",
-                                });
-                              }}
-                              cartItem={{
-                                id: `pro_${pro.id}`,
-                                name: pro.name,
-                                price: Number(pro.price || 0),
-                                image_url: pro.avatar_url || pro.default_image_url,
-                                brand: pro.profession_type || pro.designation || "Professional Consultation",
-                                unit: "Session",
-                                professional_id: pro.id,
-                                business_name: pro.name,
-                                item_type: "service",
-                                vertical_type: "professional",
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                              />
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Section: Products */}
-              {(activeType === "all" || activeType === "product") && filteredProducts.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      <Package className="size-5 text-indigo-600" />
-                      Featured Products & Master Catalog ({filteredProducts.length})
-                    </h2>
-                    {firstVisibleSection === "product" && matchingCountBadge}
-                  </div>
+                {/* Section: Jobs */}
+                {(activeType === "all" || activeType === "job") && filteredJobs.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                        <Briefcase className="size-5 text-blue-600" />
+                        Featured Job Openings & Vacancies ({filteredJobs.length})
+                      </h2>
+                      {firstVisibleSection === "job" && matchingCountBadge}
+                    </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                    {filteredProducts.map((prod) => (
-                      <CompactProductCard
-                        key={prod.id}
-                        product={prod}
-                        business={prod.seller_info ? {
-                          id: prod.seller_info.business_id,
-                          name: prod.seller_info.business_name,
-                          slug: prod.seller_info.business_slug,
-                          institution_profile_id: prod.seller_info.institution_id,
-                          user_id: prod.seller_info.user_id,
-                        } : undefined}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Section: Services */}
-              {(activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      <Sparkles className="size-5 text-emerald-600" />
-                      {activeType === "financial" ? `Financial Services (${filteredServices.length})` : `Featured Services & Master Services (${filteredServices.length})`}
-                    </h2>
-                    {firstVisibleSection === "service" && matchingCountBadge}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                    {filteredServices.map((srv) => (
-                      <CompactServiceCard
-                        key={srv.id}
-                        service={srv}
-                        business={srv.seller_info ? {
-                          id: srv.seller_info.business_id,
-                          name: srv.seller_info.business_name,
-                          slug: srv.seller_info.business_slug,
-                          institution_profile_id: srv.seller_info.institution_id,
-                          user_id: srv.seller_info.user_id,
-                        } : undefined}
-                        onBook={(s) => {
-                          setSelectedBookingService({
-                            id: s.id,
-                            name: s.name,
-                            price: (s as any).suggested_price_inr || (s as any).price || 0,
-                            regular_price: (s as any).regular_price ? Number((s as any).regular_price) : null,
-                            pricing_model: s.pricing_model,
-                            estimated_duration: (s as any).estimated_duration || `${(s as any).duration_minutes || 60} mins`,
-                            service_location: (s as any).service_location || "In-Person & Online",
-                            default_image_url: s.default_image_url,
-                            provider_name: (s as any).provider_name || s.seller_info?.business_name || "Service Provider",
-                            business_id: (s as any).business_id || s.seller_info?.business_id || null,
-                            professional_id: (s as any).professional_id || null,
-                            institution_id: (s as any).institution_id || null,
-                          });
-                          setBookingDialogOpen(true);
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Section: Courses */}
-              {(activeType === "all" || activeType === "course") && filteredCourses.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      <BookOpen className="size-5 text-amber-600" />
-                      Featured Academic Courses & Programs ({filteredCourses.length})
-                    </h2>
-                    {firstVisibleSection === "course" && matchingCountBadge}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredCourses.map((c) => {
-                      const courseUrl = buildCourseSeoUrl(c);
-                      return (
-                        <Card
-                          key={c.id}
-                          onClick={() => router.push(courseUrl)}
-                          className="py-0 gap-0 rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card cursor-pointer group"
-                        >
-                          <CardHeader className="p-4 pb-2">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex-1 min-w-0">
-                                {c.category_name && (
-                                  <Badge variant="secondary" className="text-[10px] font-bold px-2 py-0.5 mb-1 bg-amber-50 text-amber-700 border-amber-200">
-                                    {c.category_name}
-                                  </Badge>
-                                )}
-                                <Link href={courseUrl} className="group-hover:text-primary transition-colors cursor-pointer block">
-                                  <h3 className="font-bold text-sm text-foreground leading-snug line-clamp-2">
-                                    {c.name}
-                                  </h3>
-                                </Link>
-                                {c.code && (
-                                  <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
-                                    Code: {c.code}
-                                  </p>
-                                )}
-                              </div>
-                              <Link
-                                href={courseUrl}
-                                className="size-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors"
-                              >
-                                <BookOpen className="size-4.5" />
-                              </Link>
-                            </div>
-                          </CardHeader>
-                          <CardContent className="p-4 pt-1 pb-3 text-xs space-y-2 flex-1">
-                            {c.description && (
-                              <p className="text-muted-foreground text-[11px] line-clamp-2">
-                                {c.description}
-                              </p>
-                            )}
-                            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-muted-foreground">
-                              {c.duration_value && (
-                                <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
-                                  <Clock className="size-3 text-primary" />
-                                  {c.duration_value} {c.duration_unit || "Months"}
-                                </span>
-                              )}
-                              {c.university_name && (
-                                <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
-                                  <Building2 className="size-3 text-primary" />
-                                  {c.university_name}
-                                </span>
-                              )}
-                              {c.seats_available !== undefined && (
-                                <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
-                                  {c.seats_available} Seats Available
-                                </span>
-                              )}
-                            </div>
-                          </CardContent>
-                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
-                            <ListingQuickActions
-                              stopPropagation
-                              phone={c.phone}
-                              whatsapp={c.whatsapp || c.phone}
-                              email={c.email}
-                              whatsappText={`Hi, I am interested in admission for ${c.name}.`}
-                              emailSubject={`Admission Enquiry: ${c.name}`}
-                              onEnquiryEmailFallback={() => {
-                                setEnquiryModalItem({ ...c, resultType: "course", courseId: c.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi, I am interested in admission for ${c.name}. Please share details and fee structure.`,
-                                  preferredDate: "",
-                                  preferredTime: "",
-                                });
-                              }}
-                              cartItem={{
-                                id: `course_${c.id}`,
-                                name: c.name,
-                                price: Number(c.price || (c as any).fee || (c as any).annual_fee || 0),
-                                image_url: c.thumbnail_url || c.icon_url,
-                                brand: c.university_name || (c as any).institution_name || "Course",
-                                unit: "Course",
-                                institution_id: c.institution_id || c.institution_profile_id ? Number(c.institution_id || c.institution_profile_id) || null : null,
-                                business_id: c.business_id ? Number(c.business_id) || null : null,
-                                business_name: c.university_name || (c as any).institution_name || "Institute",
-                                item_type: "service",
-                                vertical_type: "course",
-                              }}
-                            />
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Section: Jobs */}
-              {(activeType === "all" || activeType === "job") && filteredJobs.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      <Briefcase className="size-5 text-blue-600" />
-                      Featured Job Openings & Vacancies ({filteredJobs.length})
-                    </h2>
-                    {firstVisibleSection === "job" && matchingCountBadge}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredJobs.map((j) => {
-                      const jobUrl = buildJobSeoUrl(j);
-                      const employerHref = j.institution_slug
-                        ? `/institutes/${j.institution_slug}`
-                        : j.business_slug
-                          ? `/business/${j.business_slug}`
-                          : j.institution_id
-                            ? `/institutes/${j.institution_id}`
-                            : j.business_id
-                              ? `/business/${j.business_id}`
-                              : null;
-                      const employerName = j.company_name || j.institution_name;
-                      return (
-                        <Card
-                          key={j.id}
-                          onClick={() => router.push(jobUrl)}
-                          className="rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card group cursor-pointer"
-                        >
-                          <CardHeader className="p-4 pb-2">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex-1 min-w-0">
-                                {j.department && (
-                                  <Badge variant="secondary" className="text-[10px] font-bold px-2 py-0.5 mb-1 bg-blue-50 text-blue-700 border-blue-200">
-                                    {j.department}
-                                  </Badge>
-                                )}
-                                <h3 className="font-bold text-sm text-foreground leading-snug line-clamp-2 group-hover:text-primary transition-colors">
-                                  <Link href={jobUrl} className="hover:text-primary">
-                                    {j.title || j.name}
-                                  </Link>
-                                </h3>
-                                {employerName && (
-                                  employerHref ? (
-                                    <Link
-                                      href={employerHref}
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="text-xs text-muted-foreground font-semibold mt-0.5 hover:text-primary hover:underline truncate block transition-colors"
-                                    >
-                                      {employerName}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredJobs.map((j) => {
+                        const jobUrl = buildJobSeoUrl(j);
+                        const employerHref = j.institution_slug
+                          ? `/institutes/${j.institution_slug}`
+                          : j.business_slug
+                            ? `/business/${j.business_slug}`
+                            : j.institution_id
+                              ? `/institutes/${j.institution_id}`
+                              : j.business_id
+                                ? `/business/${j.business_id}`
+                                : null;
+                        const employerName = j.company_name || j.institution_name;
+                        return (
+                          <Card
+                            key={j.id}
+                            onClick={() => router.push(jobUrl)}
+                            className="rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card group cursor-pointer"
+                          >
+                            <CardHeader className="p-4 pb-2">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex-1 min-w-0">
+                                  {j.department && (
+                                    <Badge variant="secondary" className="text-[10px] font-bold px-2 py-0.5 mb-1 bg-blue-50 text-blue-700 border-blue-200">
+                                      {j.department}
+                                    </Badge>
+                                  )}
+                                  <h3 className="font-bold text-sm text-foreground leading-snug line-clamp-2 group-hover:text-primary transition-colors">
+                                    <Link href={jobUrl} className="hover:text-primary">
+                                      {j.title || j.name}
                                     </Link>
-                                  ) : (
-                                    <p className="text-xs text-muted-foreground font-semibold mt-0.5 truncate">
-                                      {employerName}
-                                    </p>
-                                  )
+                                  </h3>
+                                  {employerName && (
+                                    employerHref ? (
+                                      <Link
+                                        href={employerHref}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="text-xs text-muted-foreground font-semibold mt-0.5 hover:text-primary hover:underline truncate block transition-colors"
+                                      >
+                                        {employerName}
+                                      </Link>
+                                    ) : (
+                                      <p className="text-xs text-muted-foreground font-semibold mt-0.5 truncate">
+                                        {employerName}
+                                      </p>
+                                    )
+                                  )}
+                                </div>
+                                <Link
+                                  href={jobUrl}
+                                  className="size-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0 hover:bg-blue-500/20 transition-colors"
+                                >
+                                  <Briefcase className="size-4.5" />
+                                </Link>
+                              </div>
+                            </CardHeader>
+                            <CardContent className="p-4 pt-1 pb-3 text-xs space-y-2 flex-1">
+                              {j.description && (
+                                <p className="text-muted-foreground text-[11px] line-clamp-2">
+                                  {j.description}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-muted-foreground">
+                                {j.location && (
+                                  <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
+                                    <MapPin className="size-3 text-primary" />
+                                    {j.location}
+                                  </span>
+                                )}
+                                {j.employment_type && (
+                                  <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
+                                    {j.employment_type}
+                                  </span>
+                                )}
+                                {j.work_mode && (
+                                  <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md capitalize">
+                                    {j.work_mode}
+                                  </span>
+                                )}
+                                {j.salary_range && (
+                                  <span className="flex items-center gap-1 font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md">
+                                    {j.salary_range}
+                                  </span>
                                 )}
                               </div>
-                              <Link
-                                href={jobUrl}
-                                className="size-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0 hover:bg-blue-500/20 transition-colors"
-                              >
-                                <Briefcase className="size-4.5" />
+                            </CardContent>
+                            <CardFooter className="p-4 pt-0 border-t bg-muted/10 flex items-center justify-between gap-2">
+                              <Link href={jobUrl} className="flex-1" onClick={(e) => e.stopPropagation()}>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="w-full text-xs font-semibold cursor-pointer"
+                                >
+                                  View Details
+                                </Button>
                               </Link>
-                            </div>
-                          </CardHeader>
-                          <CardContent className="p-4 pt-1 pb-3 text-xs space-y-2 flex-1">
-                            {j.description && (
-                              <p className="text-muted-foreground text-[11px] line-clamp-2">
-                                {j.description}
-                              </p>
-                            )}
-                            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-muted-foreground">
-                              {j.location && (
-                                <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
-                                  <MapPin className="size-3 text-primary" />
-                                  {j.location}
-                                </span>
-                              )}
-                              {j.employment_type && (
-                                <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md">
-                                  {j.employment_type}
-                                </span>
-                              )}
-                              {j.work_mode && (
-                                <span className="flex items-center gap-1 font-medium bg-muted/60 px-2 py-0.5 rounded-md capitalize">
-                                  {j.work_mode}
-                                </span>
-                              )}
-                              {j.salary_range && (
-                                <span className="flex items-center gap-1 font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md">
-                                  {j.salary_range}
-                                </span>
-                              )}
-                            </div>
-                          </CardContent>
-                          <CardFooter className="p-4 pt-0 border-t bg-muted/10 flex items-center justify-between gap-2">
-                            <Link href={jobUrl} className="flex-1" onClick={(e) => e.stopPropagation()}>
                               <Button
                                 size="sm"
-                                variant="outline"
-                                className="w-full text-xs font-semibold cursor-pointer"
+                                variant="default"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to apply for this job opening", e)) return;
+                                  setEnquiryModalItem({ ...j, resultType: "job", jobId: j.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi, I would like to apply for the ${j.title || j.name} position. Please review my candidacy.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                }}
+                                className="flex-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
                               >
-                                View Details
+                                Apply Now
                               </Button>
-                            </Link>
-                            <Button
-                              size="sm"
-                              variant="default"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to apply for this job opening", e)) return;
-                                setEnquiryModalItem({ ...j, resultType: "job", jobId: j.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi, I would like to apply for the ${j.title || j.name} position. Please review my candidacy.`,
-                                  preferredDate: "",
-                                  preferredTime: "",
-                                });
-                              }}
-                              className="flex-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
-                            >
-                              Apply Now
-                            </Button>
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Properties Section */}
-              {(activeType === "all" || activeType === "property") && filteredProperties.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <Home className="size-4 text-emerald-600" />
-                      Featured Properties & Real Estate ({filteredProperties.length})
-                    </h2>
-                    {firstVisibleSection === "property" && matchingCountBadge}
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredProperties.map((p) => {
-                      const propUrl = `/properties/${p.slug || p.id}`;
-                      return (
-                        <Card
-                          key={p.id}
-                          onClick={() => router.push(propUrl)}
-                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
-                        >
-                          <div>
-                            <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                              <Link href={propUrl} className="block w-full h-full">
-                                {p.image_url || p.default_image_url ? (
-                                  <img
-                                    src={p.image_url || p.default_image_url || ""}
-                                    alt={p.title || p.name}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-emerald-50 text-emerald-600">
-                                    <Home className="size-12 opacity-60" />
-                                  </div>
-                                )}
-                              </Link>
-                              <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                <Badge className="bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5">
-                                  {p.rental_amount ? `₹${Number(p.rental_amount).toLocaleString()}/mo` : p.price ? `₹${Number(p.price).toLocaleString()}` : "Price on Request"}
-                                </Badge>
-                              </div>
-                              {p.city && (
-                                <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
-                                  <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
-                                    <MapPin className="size-2.5" />
-                                    {p.city}
+                {/* Properties Section */}
+                {(activeType === "all" || activeType === "property") && filteredProperties.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <Home className="size-4 text-emerald-600" />
+                        Featured Properties & Real Estate ({filteredProperties.length})
+                      </h2>
+                      {firstVisibleSection === "property" && matchingCountBadge}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredProperties.map((p) => {
+                        const propUrl = `/properties/${p.slug || p.id}`;
+                        return (
+                          <Card
+                            key={p.id}
+                            onClick={() => router.push(propUrl)}
+                            className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          >
+                            <div>
+                              <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                                <Link href={propUrl} className="block w-full h-full">
+                                  {p.image_url || p.default_image_url ? (
+                                    <img
+                                      src={p.image_url || p.default_image_url || ""}
+                                      alt={p.title || p.name}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center bg-emerald-50 text-emerald-600">
+                                      <Home className="size-12 opacity-60" />
+                                    </div>
+                                  )}
+                                </Link>
+                                <div className="absolute top-2.5 right-2.5 pointer-events-none">
+                                  <Badge className="bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5">
+                                    {p.rental_amount ? `₹${Number(p.rental_amount).toLocaleString()}/mo` : p.price ? `₹${Number(p.price).toLocaleString()}` : "Price on Request"}
                                   </Badge>
                                 </div>
-                              )}
-                            </div>
-                            <CardContent className="p-4 space-y-2">
-                              <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-emerald-600 transition-colors">
-                                <Link href={propUrl}>
-                                  {p.title || p.name}
-                                </Link>
-                              </h3>
-                              {p.business_name && (
-                                <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                                  <Building2 className="size-3 text-slate-400 shrink-0" />
-                                  <Link
-                                    href={p.business_slug ? `/business/${p.business_slug}` : p.business_id ? `/business/${p.business_id}` : "#"}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="truncate font-medium text-slate-700 hover:text-emerald-600 hover:underline transition-colors"
-                                  >
-                                    {p.business_name}
-                                  </Link>
-                                </div>
-                              )}
-                              {p.description && (
-                                <p className="text-xs text-slate-600 line-clamp-2">
-                                  {p.description}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
-                                {p.bedrooms ? (
-                                  <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
-                                    {p.bedrooms} BHK
-                                  </span>
-                                ) : null}
-                                {p.built_up_area ? (
-                                  <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
-                                    {p.built_up_area} {p.area_unit || "sq ft"}
-                                  </span>
-                                ) : null}
-                                {p.address && (
-                                  <span className="text-[10px] text-slate-400 truncate max-w-[200px]">
-                                    {p.address}
-                                  </span>
-                                )}
-                              </div>
-                            </CardContent>
-                          </div>
-                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
-                            <ListingQuickActions
-                              stopPropagation
-                              phone={p.phone}
-                              whatsapp={p.whatsapp || p.phone}
-                              email={p.email}
-                              whatsappText={`Hi, I am interested in "${p.title || p.name}".`}
-                              emailSubject={`Property Enquiry: ${p.title || p.name}`}
-                              onEnquiryEmailFallback={() => {
-                                setEnquiryModalItem({ ...p, resultType: "property", propertyId: p.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi, I am interested in "${p.title || p.name}". Please share more details and arrange a site visit.`,
-                                  preferredDate: "",
-                                  preferredTime: "",
-                                });
-                              }}
-                              cartItem={{
-                                id: `prop_${p.id}`,
-                                name: p.title || p.name,
-                                price: Number(p.price || p.rental_amount || 0),
-                                image_url: p.image_url || p.default_image_url,
-                                brand: p.business_name || "Property Visit",
-                                unit: "Site Visit",
-                                business_id: p.business_id || p.businessId || null,
-                                business_name: p.business_name || "Property Owner",
-                                business_slug: p.business_slug || null,
-                                item_type: "service",
-                                vertical_type: "property",
-                              }}
-                            />
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Vehicles Section */}
-              {(activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <Car className="size-4 text-blue-600" />
-                      Featured Vehicles & Mobility ({filteredVehicles.length})
-                    </h2>
-                    {firstVisibleSection === "vehicle" && matchingCountBadge}
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredVehicles.map((v) => {
-                      const vehUrl = `/vehicles/${v.slug || v.id}`;
-                      return (
-                        <Card
-                          key={v.id}
-                          onClick={() => router.push(vehUrl)}
-                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
-                        >
-                          <div>
-                            <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                              <Link href={vehUrl} className="block w-full h-full">
-                                {v.image_url || v.default_image_url ? (
-                                  <img
-                                    src={v.image_url || v.default_image_url || ""}
-                                    alt={v.title || v.name}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-blue-50 text-blue-600">
-                                    <Car className="size-12 opacity-60" />
+                                {p.city && (
+                                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                    <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
+                                      <MapPin className="size-2.5" />
+                                      {p.city}
+                                    </Badge>
                                   </div>
                                 )}
-                              </Link>
-                              <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                <Badge className="bg-blue-600 text-white font-bold text-[10px] px-2 py-0.5">
-                                  {v.price ? `₹${Number(v.price).toLocaleString()}` : "Price on Request"}
-                                </Badge>
                               </div>
-                              {v.city && (
-                                <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
-                                  <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
-                                    <MapPin className="size-2.5" />
-                                    {v.city}
-                                  </Badge>
-                                </div>
-                              )}
-                            </div>
-                            <CardContent className="p-4 space-y-2">
-                              <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-blue-600 transition-colors">
-                                <Link href={vehUrl}>
-                                  {v.title || v.name}
-                                </Link>
-                              </h3>
-                              {v.business_name && (
-                                <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                                  <Building2 className="size-3 text-slate-400 shrink-0" />
-                                  <Link
-                                    href={v.business_slug ? `/business/${v.business_slug}` : v.business_id ? `/business/${v.business_id}` : "#"}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="truncate font-medium text-slate-700 hover:text-blue-600 hover:underline transition-colors"
-                                  >
-                                    {v.business_name}
+                              <CardContent className="p-4 space-y-2">
+                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-emerald-600 transition-colors">
+                                  <Link href={propUrl}>
+                                    {p.title || p.name}
                                   </Link>
-                                </div>
-                              )}
-                              {v.description && (
-                                <p className="text-xs text-slate-600 line-clamp-2">
-                                  {v.description}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
-                                {v.manufacturing_year ? (
-                                  <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
-                                    {v.manufacturing_year}
-                                  </span>
-                                ) : null}
-                                {v.color ? (
-                                  <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
-                                    {v.color}
-                                  </span>
-                                ) : null}
-                                {v.mileage ? (
-                                  <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
-                                    {v.mileage}
-                                  </span>
-                                ) : null}
-                                {v.kilometers_driven ? (
-                                  <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
-                                    {Number(v.kilometers_driven).toLocaleString()} km
-                                  </span>
-                                ) : null}
-                              </div>
-                            </CardContent>
-                          </div>
-                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
-                            <ListingQuickActions
-                              stopPropagation
-                              phone={v.phone}
-                              whatsapp={v.whatsapp || v.phone}
-                              email={v.email}
-                              whatsappText={`Hi, I am interested in "${v.title || v.name}".`}
-                              emailSubject={`Vehicle Enquiry: ${v.title || v.name}`}
-                              onEnquiryEmailFallback={() => {
-                                setEnquiryModalItem({ ...v, resultType: "vehicle", vehicleId: v.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi, I am interested in purchasing "${v.title || v.name}". Please share test drive and best price details.`,
-                                  preferredDate: "",
-                                  preferredTime: "",
-                                });
-                              }}
-                              cartItem={{
-                                id: `veh_${v.id}`,
-                                name: v.title || v.name,
-                                price: Number(v.price || 0),
-                                image_url: v.image_url || v.default_image_url,
-                                brand: v.business_name || v.brand_name || "Vehicle",
-                                unit: "Booking",
-                                business_id: v.business_id || v.businessId || null,
-                                business_name: v.business_name || "Vehicle Dealer",
-                                business_slug: v.business_slug || null,
-                                item_type: "service",
-                                vertical_type: "vehicle",
-                              }}
-                            />
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Events Section */}
-              {(activeType === "all" || activeType === "event") && filteredEvents.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <Calendar className="size-4 text-purple-600" />
-                      Upcoming Events & Expos ({filteredEvents.length})
-                    </h2>
-                    {firstVisibleSection === "event" && matchingCountBadge}
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredEvents.map((e) => {
-                      const eventUrl = `/events/${e.slug || e.id}`;
-                      return (
-                        <Card
-                          key={e.id}
-                          onClick={() => router.push(eventUrl)}
-                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
-                        >
-                          <div>
-                            <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                              <Link href={eventUrl} className="block w-full h-full">
-                                {e.image_url || e.default_image_url ? (
-                                  <img
-                                    src={e.image_url || e.default_image_url || ""}
-                                    alt={e.title || e.name}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-purple-50 text-purple-600">
-                                    <Calendar className="size-12 opacity-60" />
+                                </h3>
+                                {p.business_name && (
+                                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                                    <Building2 className="size-3 text-slate-400 shrink-0" />
+                                    <Link
+                                      href={p.business_slug ? `/business/${p.business_slug}` : p.business_id ? `/business/${p.business_id}` : "#"}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="truncate font-medium text-slate-700 hover:text-emerald-600 hover:underline transition-colors"
+                                    >
+                                      {p.business_name}
+                                    </Link>
                                   </div>
                                 )}
-                              </Link>
-                              <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                <Badge className={e.is_free ? "bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5" : "bg-purple-600 text-white font-bold text-[10px] px-2 py-0.5"}>
-                                  {e.is_free ? "Free Entry" : e.price ? `₹${Number(e.price).toLocaleString()}` : "Pass Required"}
-                                </Badge>
-                              </div>
-                              {e.city && (
-                                <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
-                                  <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
-                                    <MapPin className="size-2.5" />
-                                    {e.city}
+                                {p.description && (
+                                  <p className="text-xs text-slate-600 line-clamp-2">
+                                    {p.description}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
+                                  {p.bedrooms ? (
+                                    <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
+                                      {p.bedrooms} BHK
+                                    </span>
+                                  ) : null}
+                                  {p.built_up_area ? (
+                                    <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
+                                      {p.built_up_area} {p.area_unit || "sq ft"}
+                                    </span>
+                                  ) : null}
+                                  {p.address && (
+                                    <span className="text-[10px] text-slate-400 truncate max-w-[200px]">
+                                      {p.address}
+                                    </span>
+                                  )}
+                                </div>
+                              </CardContent>
+                            </div>
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={p.phone}
+                                whatsapp={p.whatsapp || p.phone}
+                                email={p.email}
+                                whatsappText={`Hi, I am interested in "${p.title || p.name}".`}
+                                emailSubject={`Property Enquiry: ${p.title || p.name}`}
+                                onEnquiryEmailFallback={() => {
+                                  setEnquiryModalItem({ ...p, resultType: "property", propertyId: p.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi, I am interested in "${p.title || p.name}". Please share more details and arrange a site visit.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                }}
+                                cartItem={{
+                                  id: `prop_${p.id}`,
+                                  name: p.title || p.name,
+                                  price: Number(p.price || p.rental_amount || 0),
+                                  image_url: p.image_url || p.default_image_url,
+                                  brand: p.business_name || "Property Visit",
+                                  unit: "Site Visit",
+                                  business_id: p.business_id || p.businessId || null,
+                                  business_name: p.business_name || "Property Owner",
+                                  business_slug: p.business_slug || null,
+                                  item_type: "service",
+                                  vertical_type: "property",
+                                }}
+                              />
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Vehicles Section */}
+                {(activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <Car className="size-4 text-blue-600" />
+                        Featured Vehicles & Mobility ({filteredVehicles.length})
+                      </h2>
+                      {firstVisibleSection === "vehicle" && matchingCountBadge}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredVehicles.map((v) => {
+                        const vehUrl = `/vehicles/${v.slug || v.id}`;
+                        return (
+                          <Card
+                            key={v.id}
+                            onClick={() => router.push(vehUrl)}
+                            className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          >
+                            <div>
+                              <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                                <Link href={vehUrl} className="block w-full h-full">
+                                  {v.image_url || v.default_image_url ? (
+                                    <img
+                                      src={v.image_url || v.default_image_url || ""}
+                                      alt={v.title || v.name}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center bg-blue-50 text-blue-600">
+                                      <Car className="size-12 opacity-60" />
+                                    </div>
+                                  )}
+                                </Link>
+                                <div className="absolute top-2.5 right-2.5 pointer-events-none">
+                                  <Badge className="bg-blue-600 text-white font-bold text-[10px] px-2 py-0.5">
+                                    {v.price ? `₹${Number(v.price).toLocaleString()}` : "Price on Request"}
                                   </Badge>
                                 </div>
-                              )}
-                            </div>
-                            <CardContent className="p-4 space-y-2">
-                              <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-purple-600 transition-colors">
-                                <Link href={eventUrl}>
-                                  {e.title || e.name}
-                                </Link>
-                              </h3>
-                              {e.venue_name && (
-                                <div className="text-[11px] text-slate-600 flex items-center gap-1 font-medium">
-                                  <MapPin className="size-3 text-purple-500 shrink-0" />
-                                  <span className="truncate">{e.venue_name}</span>
-                                </div>
-                              )}
-                              {e.business_name && (
-                                <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                                  <Building2 className="size-3 text-slate-400 shrink-0" />
-                                  <Link
-                                    href={e.business_slug ? `/business/${e.business_slug}` : e.business_id ? `/business/${e.business_id}` : "#"}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="truncate font-medium text-slate-700 hover:text-purple-600 hover:underline transition-colors"
-                                  >
-                                    {e.business_name}
-                                  </Link>
-                                </div>
-                              )}
-                              {e.description && (
-                                <p className="text-xs text-slate-600 line-clamp-2">
-                                  {e.description}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
-                                {e.start_date && (
-                                  <span className="bg-purple-50 text-purple-700 font-semibold px-2 py-0.5 rounded flex items-center gap-1">
-                                    <Calendar className="size-3" />
-                                    {new Date(e.start_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-                                  </span>
-                                )}
-                                {e.start_time && (
-                                  <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded flex items-center gap-1">
-                                    <Clock className="size-3" />
-                                    {e.start_time}
-                                  </span>
-                                )}
-                              </div>
-                            </CardContent>
-                          </div>
-                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
-                            <ListingQuickActions
-                              stopPropagation
-                              phone={e.phone}
-                              whatsapp={e.whatsapp || e.phone}
-                              email={e.email}
-                              whatsappText={`Hi, I have a query regarding "${e.title || e.name}".`}
-                              emailSubject={`Event Pass Enquiry: ${e.title || e.name}`}
-                              onEnquiryEmailFallback={() => {
-                                setEnquiryModalItem({ ...e, resultType: "event", eventId: e.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi, I would like to register/attend "${e.title || e.name}". Please confirm schedule and booking.`,
-                                  preferredDate: e.start_date || "",
-                                  preferredTime: e.start_time || "",
-                                });
-                              }}
-                              cartItem={{
-                                id: `evt_${e.id}`,
-                                name: e.title || e.name,
-                                price: e.is_free ? 0 : Number(e.price || 0),
-                                image_url: e.image_url || e.default_image_url,
-                                brand: e.business_name || "Event Pass",
-                                unit: "Pass",
-                                business_id: e.business_id || e.businessId || null,
-                                business_name: e.business_name || "Event Organizer",
-                                business_slug: e.business_slug || null,
-                                item_type: "service",
-                                vertical_type: "event",
-                              }}
-                            />
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Dishes Section */}
-              {(activeType === "all" || activeType === "dish") && filteredDishes.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <UtensilsCrossed className="size-4 text-rose-600" />
-                      Popular Dishes & Menus ({filteredDishes.length})
-                    </h2>
-                    {firstVisibleSection === "dish" && matchingCountBadge}
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredDishes.map((d) => {
-                      const dishUrl = `/dishes/${d.slug || d.id}`;
-                      return (
-                        <Card
-                          key={d.id}
-                          onClick={() => router.push(dishUrl)}
-                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
-                        >
-                          <div>
-                            <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                              <Link href={dishUrl} className="block w-full h-full">
-                                {d.image_url || d.default_image_url ? (
-                                  <img
-                                    src={d.image_url || d.default_image_url || ""}
-                                    alt={d.title || d.name}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-rose-50 text-rose-600">
-                                    <UtensilsCrossed className="size-12 opacity-60" />
+                                {v.city && (
+                                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                    <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
+                                      <MapPin className="size-2.5" />
+                                      {v.city}
+                                    </Badge>
                                   </div>
                                 )}
-                              </Link>
-                              <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                <Badge className="bg-rose-600 text-white font-bold text-[10px] px-2 py-0.5">
-                                  {d.price ? `₹${Number(d.price).toLocaleString()}` : "Price on Request"}
-                                </Badge>
                               </div>
-                              {d.city && (
-                                <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
-                                  <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
-                                    <MapPin className="size-2.5" />
-                                    {d.city}
+                              <CardContent className="p-4 space-y-2">
+                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-blue-600 transition-colors">
+                                  <Link href={vehUrl}>
+                                    {v.title || v.name}
+                                  </Link>
+                                </h3>
+                                {v.business_name && (
+                                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                                    <Building2 className="size-3 text-slate-400 shrink-0" />
+                                    <Link
+                                      href={v.business_slug ? `/business/${v.business_slug}` : v.business_id ? `/business/${v.business_id}` : "#"}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="truncate font-medium text-slate-700 hover:text-blue-600 hover:underline transition-colors"
+                                    >
+                                      {v.business_name}
+                                    </Link>
+                                  </div>
+                                )}
+                                {v.description && (
+                                  <p className="text-xs text-slate-600 line-clamp-2">
+                                    {v.description}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
+                                  {v.manufacturing_year ? (
+                                    <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
+                                      {v.manufacturing_year}
+                                    </span>
+                                  ) : null}
+                                  {v.color ? (
+                                    <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
+                                      {v.color}
+                                    </span>
+                                  ) : null}
+                                  {v.mileage ? (
+                                    <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
+                                      {v.mileage}
+                                    </span>
+                                  ) : null}
+                                  {v.kilometers_driven ? (
+                                    <span className="bg-slate-100 px-2 py-0.5 rounded font-medium">
+                                      {Number(v.kilometers_driven).toLocaleString()} km
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </CardContent>
+                            </div>
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={v.phone}
+                                whatsapp={v.whatsapp || v.phone}
+                                email={v.email}
+                                whatsappText={`Hi, I am interested in "${v.title || v.name}".`}
+                                emailSubject={`Vehicle Enquiry: ${v.title || v.name}`}
+                                onEnquiryEmailFallback={() => {
+                                  setEnquiryModalItem({ ...v, resultType: "vehicle", vehicleId: v.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi, I am interested in purchasing "${v.title || v.name}". Please share test drive and best price details.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                }}
+                                cartItem={{
+                                  id: `veh_${v.id}`,
+                                  name: v.title || v.name,
+                                  price: Number(v.price || 0),
+                                  image_url: v.image_url || v.default_image_url,
+                                  brand: v.business_name || v.brand_name || "Vehicle",
+                                  unit: "Booking",
+                                  business_id: v.business_id || v.businessId || null,
+                                  business_name: v.business_name || "Vehicle Dealer",
+                                  business_slug: v.business_slug || null,
+                                  item_type: "service",
+                                  vertical_type: "vehicle",
+                                }}
+                              />
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Events Section */}
+                {(activeType === "all" || activeType === "event") && filteredEvents.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <Calendar className="size-4 text-purple-600" />
+                        Upcoming Events & Expos ({filteredEvents.length})
+                      </h2>
+                      {firstVisibleSection === "event" && matchingCountBadge}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredEvents.map((e) => {
+                        const eventUrl = `/events/${e.slug || e.id}`;
+                        return (
+                          <Card
+                            key={e.id}
+                            onClick={() => router.push(eventUrl)}
+                            className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          >
+                            <div>
+                              <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                                <Link href={eventUrl} className="block w-full h-full">
+                                  {e.image_url || e.default_image_url ? (
+                                    <img
+                                      src={e.image_url || e.default_image_url || ""}
+                                      alt={e.title || e.name}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center bg-purple-50 text-purple-600">
+                                      <Calendar className="size-12 opacity-60" />
+                                    </div>
+                                  )}
+                                </Link>
+                                <div className="absolute top-2.5 right-2.5 pointer-events-none">
+                                  <Badge className={e.is_free ? "bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5" : "bg-purple-600 text-white font-bold text-[10px] px-2 py-0.5"}>
+                                    {e.is_free ? "Free Entry" : e.price ? `₹${Number(e.price).toLocaleString()}` : "Pass Required"}
                                   </Badge>
                                 </div>
-                              )}
-                            </div>
-                            <CardContent className="p-4 space-y-2">
-                              <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-rose-600 transition-colors">
-                                <Link href={dishUrl}>
-                                  {d.title || d.name}
-                                </Link>
-                              </h3>
-                              {d.business_name && (
-                                <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                                  <Building2 className="size-3 text-slate-400 shrink-0" />
-                                  <Link
-                                    href={d.business_slug ? `/business/${d.business_slug}` : d.business_id ? `/business/${d.business_id}` : "#"}
-                                    onClick={(ev) => ev.stopPropagation()}
-                                    className="truncate font-medium text-slate-700 hover:text-rose-600 hover:underline transition-colors"
-                                  >
-                                    {d.business_name}
-                                  </Link>
-                                </div>
-                              )}
-                              {d.description && (
-                                <p className="text-xs text-slate-600 line-clamp-2">
-                                  {d.description}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
-                                {d.subcategory_name || d.category_name ? (
-                                  <span className="bg-rose-50 text-rose-700 font-semibold px-2 py-0.5 rounded flex items-center gap-1">
-                                    <Tag className="size-3" />
-                                    {d.subcategory_name || d.category_name}
-                                  </span>
-                                ) : null}
-                                {d.spice_level && (
-                                  <span className="bg-amber-50 text-amber-700 px-2 py-0.5 rounded text-[10px] font-bold">
-                                    {d.spice_level}
-                                  </span>
+                                {e.city && (
+                                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                    <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
+                                      <MapPin className="size-2.5" />
+                                      {e.city}
+                                    </Badge>
+                                  </div>
                                 )}
                               </div>
-                            </CardContent>
-                          </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {d.phone && (
-                              <a
-                                href={`tel:${d.phone}`}
+                              <CardContent className="p-4 space-y-2">
+                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-purple-600 transition-colors">
+                                  <Link href={eventUrl}>
+                                    {e.title || e.name}
+                                  </Link>
+                                </h3>
+                                {e.venue_name && (
+                                  <div className="text-[11px] text-slate-600 flex items-center gap-1 font-medium">
+                                    <MapPin className="size-3 text-purple-500 shrink-0" />
+                                    <span className="truncate">{e.venue_name}</span>
+                                  </div>
+                                )}
+                                {e.business_name && (
+                                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                                    <Building2 className="size-3 text-slate-400 shrink-0" />
+                                    <Link
+                                      href={e.business_slug ? `/business/${e.business_slug}` : e.business_id ? `/business/${e.business_id}` : "#"}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="truncate font-medium text-slate-700 hover:text-purple-600 hover:underline transition-colors"
+                                    >
+                                      {e.business_name}
+                                    </Link>
+                                  </div>
+                                )}
+                                {e.description && (
+                                  <p className="text-xs text-slate-600 line-clamp-2">
+                                    {e.description}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
+                                  {e.start_date && (
+                                    <span className="bg-purple-50 text-purple-700 font-semibold px-2 py-0.5 rounded flex items-center gap-1">
+                                      <Calendar className="size-3" />
+                                      {new Date(e.start_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                                    </span>
+                                  )}
+                                  {e.start_time && (
+                                    <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded flex items-center gap-1">
+                                      <Clock className="size-3" />
+                                      {e.start_time}
+                                    </span>
+                                  )}
+                                </div>
+                              </CardContent>
+                            </div>
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={e.phone}
+                                whatsapp={e.whatsapp || e.phone}
+                                email={e.email}
+                                whatsappText={`Hi, I have a query regarding "${e.title || e.name}".`}
+                                emailSubject={`Event Pass Enquiry: ${e.title || e.name}`}
+                                onEnquiryEmailFallback={() => {
+                                  setEnquiryModalItem({ ...e, resultType: "event", eventId: e.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi, I would like to register/attend "${e.title || e.name}". Please confirm schedule and booking.`,
+                                    preferredDate: e.start_date || "",
+                                    preferredTime: e.start_time || "",
+                                  });
+                                }}
+                                cartItem={{
+                                  id: `evt_${e.id}`,
+                                  name: e.title || e.name,
+                                  price: e.is_free ? 0 : Number(e.price || 0),
+                                  image_url: e.image_url || e.default_image_url,
+                                  brand: e.business_name || "Event Pass",
+                                  unit: "Pass",
+                                  business_id: e.business_id || e.businessId || null,
+                                  business_name: e.business_name || "Event Organizer",
+                                  business_slug: e.business_slug || null,
+                                  item_type: "service",
+                                  vertical_type: "event",
+                                }}
+                              />
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Dishes Section */}
+                {(activeType === "all" || activeType === "dish") && filteredDishes.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <UtensilsCrossed className="size-4 text-rose-600" />
+                        Popular Dishes & Menus ({filteredDishes.length})
+                      </h2>
+                      {firstVisibleSection === "dish" && matchingCountBadge}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredDishes.map((d) => {
+                        const dishUrl = `/dishes/${d.slug || d.id}`;
+                        return (
+                          <Card
+                            key={d.id}
+                            onClick={() => router.push(dishUrl)}
+                            className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          >
+                            <div>
+                              <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                                <Link href={dishUrl} className="block w-full h-full">
+                                  {d.image_url || d.default_image_url ? (
+                                    <img
+                                      src={d.image_url || d.default_image_url || ""}
+                                      alt={d.title || d.name}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center bg-rose-50 text-rose-600">
+                                      <UtensilsCrossed className="size-12 opacity-60" />
+                                    </div>
+                                  )}
+                                </Link>
+                                <div className="absolute top-2.5 right-2.5 pointer-events-none">
+                                  <Badge className="bg-rose-600 text-white font-bold text-[10px] px-2 py-0.5">
+                                    {d.price ? `₹${Number(d.price).toLocaleString()}` : "Price on Request"}
+                                  </Badge>
+                                </div>
+                                {d.city && (
+                                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                    <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
+                                      <MapPin className="size-2.5" />
+                                      {d.city}
+                                    </Badge>
+                                  </div>
+                                )}
+                              </div>
+                              <CardContent className="p-4 space-y-2">
+                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-rose-600 transition-colors">
+                                  <Link href={dishUrl}>
+                                    {d.title || d.name}
+                                  </Link>
+                                </h3>
+                                {d.business_name && (
+                                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                                    <Building2 className="size-3 text-slate-400 shrink-0" />
+                                    <Link
+                                      href={d.business_slug ? `/business/${d.business_slug}` : d.business_id ? `/business/${d.business_id}` : "#"}
+                                      onClick={(ev) => ev.stopPropagation()}
+                                      className="truncate font-medium text-slate-700 hover:text-rose-600 hover:underline transition-colors"
+                                    >
+                                      {d.business_name}
+                                    </Link>
+                                  </div>
+                                )}
+                                {d.description && (
+                                  <p className="text-xs text-slate-600 line-clamp-2">
+                                    {d.description}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
+                                  {d.subcategory_name || d.category_name ? (
+                                    <span className="bg-rose-50 text-rose-700 font-semibold px-2 py-0.5 rounded flex items-center gap-1">
+                                      <Tag className="size-3" />
+                                      {d.subcategory_name || d.category_name}
+                                    </span>
+                                  ) : null}
+                                  {d.spice_level && (
+                                    <span className="bg-amber-50 text-amber-700 px-2 py-0.5 rounded text-[10px] font-bold">
+                                      {d.spice_level}
+                                    </span>
+                                  )}
+                                </div>
+                              </CardContent>
+                            </div>
+                            <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
+                              {d.phone && (
+                                <a
+                                  href={`tel:${d.phone}`}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    if (!checkAuthOrPrompt("Please sign in to contact or call the restaurant", ev)) return;
+                                  }}
+                                  className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
+                                >
+                                  <Phone className="size-3" /> Call
+                                </a>
+                              )}
+                              <Button
+                                size="sm"
+                                className="flex-1 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
                                 onClick={(ev) => {
                                   ev.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to contact or call the restaurant", ev)) return;
+                                  if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", ev)) return;
+                                  setEnquiryModalItem({ ...d, resultType: "dish", dishId: d.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi, I would like to order or enquire about "${d.title || d.name}". Please confirm availability.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
                                 }}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
                               >
-                                <Phone className="size-3" /> Call
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", ev)) return;
-                                setEnquiryModalItem({ ...d, resultType: "dish", dishId: d.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi, I would like to order or enquire about "${d.title || d.name}". Please confirm availability.`,
-                                  preferredDate: "",
-                                  preferredTime: "",
-                                });
-                              }}
-                            >
-                              Order / Enquire
-                            </Button>
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
+                                Order / Enquire
+                              </Button>
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Rooms Section */}
-              {(activeType === "all" || activeType === "room") && filteredRooms.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <BedDouble className="size-4 text-indigo-600" />
-                      Hotel Rooms & Stays ({filteredRooms.length})
-                    </h2>
-                    {firstVisibleSection === "room" && matchingCountBadge}
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {filteredRooms.map((r) => {
-                      const roomUrl = `/rooms/${r.slug || r.id}`;
-                      return (
-                        <Card
-                          key={r.id}
-                          onClick={() => router.push(roomUrl)}
-                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
-                        >
-                          <div>
-                            <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                              <Link href={roomUrl} className="block w-full h-full">
-                                {r.image_url || r.default_image_url ? (
-                                  <img
-                                    src={r.image_url || r.default_image_url || ""}
-                                    alt={r.title || r.name}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center bg-indigo-50 text-indigo-600">
-                                    <BedDouble className="size-12 opacity-60" />
-                                  </div>
-                                )}
-                              </Link>
-                              <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                <Badge className="bg-indigo-600 text-white font-bold text-[10px] px-2 py-0.5">
-                                  {r.price ? `₹${Number(r.price).toLocaleString()} / night` : "Check Rates"}
-                                </Badge>
-                              </div>
-                              {r.city && (
-                                <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
-                                  <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
-                                    <MapPin className="size-2.5" />
-                                    {r.city}
+                {/* Rooms Section */}
+                {(activeType === "all" || activeType === "room") && filteredRooms.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <BedDouble className="size-4 text-indigo-600" />
+                        Hotel Rooms & Stays ({filteredRooms.length})
+                      </h2>
+                      {firstVisibleSection === "room" && matchingCountBadge}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredRooms.map((r) => {
+                        const roomUrl = `/rooms/${r.slug || r.id}`;
+                        return (
+                          <Card
+                            key={r.id}
+                            onClick={() => router.push(roomUrl)}
+                            className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          >
+                            <div>
+                              <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                                <Link href={roomUrl} className="block w-full h-full">
+                                  {r.image_url || r.default_image_url ? (
+                                    <img
+                                      src={r.image_url || r.default_image_url || ""}
+                                      alt={r.title || r.name}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center bg-indigo-50 text-indigo-600">
+                                      <BedDouble className="size-12 opacity-60" />
+                                    </div>
+                                  )}
+                                </Link>
+                                <div className="absolute top-2.5 right-2.5 pointer-events-none">
+                                  <Badge className="bg-indigo-600 text-white font-bold text-[10px] px-2 py-0.5">
+                                    {r.price ? `₹${Number(r.price).toLocaleString()} / night` : "Check Rates"}
                                   </Badge>
                                 </div>
-                              )}
-                            </div>
-                            <CardContent className="p-4 space-y-2">
-                              <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-indigo-600 transition-colors">
-                                <Link href={roomUrl}>
-                                  {r.title || r.name}
-                                </Link>
-                              </h3>
-                              {r.business_name && (
-                                <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                                  <Building2 className="size-3 text-slate-400 shrink-0" />
-                                  <Link
-                                    href={r.business_slug ? `/business/${r.business_slug}` : r.business_id ? `/business/${r.business_id}` : "#"}
-                                    onClick={(ev) => ev.stopPropagation()}
-                                    className="truncate font-medium text-slate-700 hover:text-indigo-600 hover:underline transition-colors"
-                                  >
-                                    {r.business_name}
-                                  </Link>
-                                </div>
-                              )}
-                              {r.description && (
-                                <p className="text-xs text-slate-600 line-clamp-2">
-                                  {r.description}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
-                                {r.subcategory_name || r.category_name ? (
-                                  <span className="bg-indigo-50 text-indigo-700 font-semibold px-2 py-0.5 rounded flex items-center gap-1">
-                                    <Tag className="size-3" />
-                                    {r.subcategory_name || r.category_name}
-                                  </span>
-                                ) : null}
-                                {r.max_adults && (
-                                  <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1">
-                                    <Users className="size-3" />
-                                    Up to {r.max_adults} Guests
-                                  </span>
+                                {r.city && (
+                                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                    <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
+                                      <MapPin className="size-2.5" />
+                                      {r.city}
+                                    </Badge>
+                                  </div>
                                 )}
                               </div>
-                            </CardContent>
-                          </div>
-                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
-                            <ListingQuickActions
-                              stopPropagation
-                              phone={r.phone}
-                              whatsapp={r.whatsapp || r.phone}
-                              email={r.email}
-                              whatsappText={`Hi, I would like to check availability for "${r.title || r.name}".`}
-                              emailSubject={`Room Booking Enquiry: ${r.title || r.name}`}
-                              onEnquiryEmailFallback={() => {
-                                setEnquiryModalItem({ ...r, resultType: "room", roomId: r.id });
-                                setEnquiryForm({
-                                  name: user?.full_name || "",
-                                  email: user?.email || "",
-                                  phone: user?.phone || "",
-                                  message: `Hi, I would like to check availability and book "${r.title || r.name}". Please confirm tariff and dates.`,
-                                  preferredDate: "",
-                                  preferredTime: "",
-                                });
-                              }}
-                              cartItem={{
-                                id: `room_${r.id}`,
-                                name: r.title || r.name,
-                                price: Number(r.price || 0),
-                                image_url: r.image_url || r.default_image_url,
-                                brand: r.business_name || "Hotel Stay",
-                                unit: "Night",
-                                business_id: r.business_id || r.businessId || null,
-                                business_name: r.business_name || "Hotel & Stay",
-                                business_slug: r.business_slug || null,
-                                item_type: "service",
-                                vertical_type: "room",
-                              }}
-                            />
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
+                              <CardContent className="p-4 space-y-2">
+                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-indigo-600 transition-colors">
+                                  <Link href={roomUrl}>
+                                    {r.title || r.name}
+                                  </Link>
+                                </h3>
+                                {r.business_name && (
+                                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                                    <Building2 className="size-3 text-slate-400 shrink-0" />
+                                    <Link
+                                      href={r.business_slug ? `/business/${r.business_slug}` : r.business_id ? `/business/${r.business_id}` : "#"}
+                                      onClick={(ev) => ev.stopPropagation()}
+                                      className="truncate font-medium text-slate-700 hover:text-indigo-600 hover:underline transition-colors"
+                                    >
+                                      {r.business_name}
+                                    </Link>
+                                  </div>
+                                )}
+                                {r.description && (
+                                  <p className="text-xs text-slate-600 line-clamp-2">
+                                    {r.description}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
+                                  {r.subcategory_name || r.category_name ? (
+                                    <span className="bg-indigo-50 text-indigo-700 font-semibold px-2 py-0.5 rounded flex items-center gap-1">
+                                      <Tag className="size-3" />
+                                      {r.subcategory_name || r.category_name}
+                                    </span>
+                                  ) : null}
+                                  {r.max_adults && (
+                                    <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1">
+                                      <Users className="size-3" />
+                                      Up to {r.max_adults} Guests
+                                    </span>
+                                  )}
+                                </div>
+                              </CardContent>
+                            </div>
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={r.phone}
+                                whatsapp={r.whatsapp || r.phone}
+                                email={r.email}
+                                whatsappText={`Hi, I would like to check availability for "${r.title || r.name}".`}
+                                emailSubject={`Room Booking Enquiry: ${r.title || r.name}`}
+                                onEnquiryEmailFallback={() => {
+                                  setEnquiryModalItem({ ...r, resultType: "room", roomId: r.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi, I would like to check availability and book "${r.title || r.name}". Please confirm tariff and dates.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                }}
+                                cartItem={{
+                                  id: `room_${r.id}`,
+                                  name: r.title || r.name,
+                                  price: Number(r.price || 0),
+                                  image_url: r.image_url || r.default_image_url,
+                                  brand: r.business_name || "Hotel Stay",
+                                  unit: "Night",
+                                  business_id: r.business_id || r.businessId || null,
+                                  business_name: r.business_name || "Hotel & Stay",
+                                  business_slug: r.business_slug || null,
+                                  item_type: "service",
+                                  vertical_type: "room",
+                                }}
+                              />
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Empty state */}
-              {totalFilteredCount === 0 && (
-                <div className="text-center py-16 space-y-3 bg-slate-50 border border-slate-200 rounded-2xl p-8">
-                  <Search className="size-10 text-slate-400 mx-auto" />
-                  <h3 className="text-base font-bold text-slate-900">No matching listings found</h3>
-                  <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    Try searching for a different keyword or relaxing your category or city filters.
-                  </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setQuery("");
-                      setCity("");
-                      setLocality("");
-                      setPostalCode("");
-                      setSelectedBusinessCategoryId(null);
-                      setSelectedCategoryId(null);
-                      setSelectedCategoryName("");
-                      setSelectedCategorySlug("");
-                      setSelectedSubcategoryId(null);
-                      setSelectedSubcategoryName("");
-                      setSelectedSubcategorySlug("");
-                      setSortBy("featured");
-                      setProductNameSearch("");
-                      setSelectedBrand("all");
-                      setActiveType("all");
-                      setRadius("no_radius");
-                      setMinRating(0);
-                      setVerifiedOnly(false);
-                      syncUrlParams({ type: "all", city: "", category: null, subcategory: null, q: "", brand: "all" });
-                    }}
-                    className="text-xs font-semibold cursor-pointer border-slate-300 text-slate-700 hover:bg-slate-100"
-                  >
-                    Reset All Filters
-                  </Button>
-                </div>
-              )}
+                {/* Empty state */}
+                {totalFilteredCount === 0 && (
+                  <div className="text-center py-16 space-y-3 bg-slate-50 border border-slate-200 rounded-2xl p-8">
+                    <Search className="size-10 text-slate-400 mx-auto" />
+                    <h3 className="text-base font-bold text-slate-900">No matching listings found</h3>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">
+                      Try searching for a different keyword or relaxing your category or city filters.
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setQuery("");
+                        setCity("");
+                        setLocality("");
+                        setPostalCode("");
+                        setSelectedBusinessCategoryId(null);
+                        setSelectedCategoryId(null);
+                        setSelectedCategoryName("");
+                        setSelectedCategorySlug("");
+                        setSelectedSubcategoryId(null);
+                        setSelectedSubcategoryName("");
+                        setSelectedSubcategorySlug("");
+                        setSortBy("featured");
+                        setProductNameSearch("");
+                        setSelectedBrand("all");
+                        setActiveType("all");
+                        setRadius("no_radius");
+                        setMinRating(0);
+                        setVerifiedOnly(false);
+                        syncUrlParams({ type: "all", city: "", category: null, subcategory: null, q: "", brand: "all" });
+                      }}
+                      className="text-xs font-semibold cursor-pointer border-slate-300 text-slate-700 hover:bg-slate-100"
+                    >
+                      Reset All Filters
+                    </Button>
+                  </div>
+                )}
 
-              <PortalBannerAd
-                section={adSection}
-                placement="middle"
-                pageKind="listing"
-                city={city || null}
-                area={locality || null}
-                businessCategoryId={selectedBusinessCategoryId}
-                categoryId={selectedCategoryId}
-                subcategoryId={selectedSubcategoryId}
-                spotIndex={1}
-                hideFallback
-              />
-            </div>
-          )}
+                <PortalBannerAd
+                  section={adSection}
+                  placement="middle"
+                  pageKind="listing"
+                  city={city || null}
+                  area={locality || null}
+                  businessCategoryId={selectedBusinessCategoryId}
+                  categoryId={selectedCategoryId}
+                  subcategoryId={selectedSubcategoryId}
+                  spotIndex={1}
+                  hideFallback
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Filters Sidebar (Desktop Only) */}
+          <aside className="hidden lg:block lg:col-span-4 xl:col-span-3 space-y-6 sticky-right-sidebar">
+            {renderFiltersContent(false)}
+            <PortalBannerAd
+              section={adSection}
+              placement="right_sidebar"
+              pageKind="listing"
+              city={city || null}
+              area={locality || null}
+              businessCategoryId={selectedBusinessCategoryId}
+              categoryId={selectedCategoryId}
+              subcategoryId={selectedSubcategoryId}
+              spotIndex={2}
+              hideFallback
+            />
+          </aside>
         </div>
-
-        {/* Right Column: Filters Sidebar (Desktop Only) */}
-        <aside className="hidden lg:block lg:col-span-4 xl:col-span-3 space-y-6 sticky-right-sidebar">
-          {renderFiltersContent(false)}
-          <PortalBannerAd
-            section={adSection}
-            placement="right_sidebar"
-            pageKind="listing"
-            city={city || null}
-            area={locality || null}
-            businessCategoryId={selectedBusinessCategoryId}
-            categoryId={selectedCategoryId}
-            subcategoryId={selectedSubcategoryId}
-            spotIndex={2}
-            hideFallback
-          />
-        </aside>
-      </div>
       </div>
 
       {/* Full-Width Active SEO Categories & Locations Internal Links Section */}

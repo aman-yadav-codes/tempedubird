@@ -280,7 +280,7 @@ export function parseSearchIntent(rawQuery: string): SearchIntentResult {
     const kwRegex = new RegExp(`\\b${kw}\\b`, "gi");
     if (kwRegex.test(working)) {
       category = "business";
-      targetRoute = "/explore?type=business";
+      targetRoute = "/businesses";
       isIntentDetected = true;
       working = working.replace(kwRegex, " ");
       break;
@@ -293,7 +293,7 @@ export function parseSearchIntent(rawQuery: string): SearchIntentResult {
       const kwRegex = new RegExp(`\\b${kw}\\b`, "gi");
       if (kwRegex.test(working)) {
         category = "professional";
-        targetRoute = "/explore?type=professional";
+        targetRoute = "/professionals";
         isIntentDetected = true;
         working = working.replace(kwRegex, " ");
         break;
@@ -307,7 +307,7 @@ export function parseSearchIntent(rawQuery: string): SearchIntentResult {
       const kwRegex = new RegExp(`\\b${kw}\\b`, "gi");
       if (kwRegex.test(working)) {
         category = "product";
-        targetRoute = "/explore?type=product";
+        targetRoute = "/products";
         isIntentDetected = true;
         working = working.replace(kwRegex, " ");
         break;
@@ -321,7 +321,7 @@ export function parseSearchIntent(rawQuery: string): SearchIntentResult {
       const kwRegex = new RegExp(`\\b${kw}\\b`, "gi");
       if (kwRegex.test(working)) {
         category = "service";
-        targetRoute = "/explore?type=service";
+        targetRoute = "/services";
         isIntentDetected = true;
         working = working.replace(kwRegex, " ");
         break;
@@ -329,12 +329,12 @@ export function parseSearchIntent(rawQuery: string): SearchIntentResult {
     }
   }
 
-  // 1. Check Teachers -> redirect to explore professionals
+  // 1. Check Teachers -> redirect to structured professionals route
   for (const kw of TEACHER_KEYWORDS) {
     const kwRegex = new RegExp(`\\b${kw}\\b`, "gi");
     if (kwRegex.test(working)) {
       category = "professional";
-      targetRoute = "/explore?type=professional";
+      targetRoute = "/professionals";
       isIntentDetected = true;
       working = working.replace(kwRegex, " ");
       break;

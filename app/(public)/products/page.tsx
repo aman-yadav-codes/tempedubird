@@ -61,6 +61,7 @@ import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { useCartStore } from "@/store";
 
 export default function PublicProductsPage() {
+  const isBusinessMode = process.env.NEXT_PUBLIC_APP_MODE === "business";
   const { addItem, updateQuantity, getItemQuantity } = useCartStore();
   const [products, setProducts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -176,49 +177,117 @@ export default function PublicProductsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className={isBusinessMode ? "min-h-screen bg-slate-50/50 text-slate-900" : "min-h-screen bg-background"}>
       {/* HERO SECTION */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-primary/10 via-background to-background border-b border-border py-10 sm:py-14">
-        <div className="container mx-auto px-4 text-center max-w-3xl space-y-3.5">
-          <Badge variant="outline" className="text-xs font-extrabold uppercase px-3 py-1 bg-primary/10 text-primary border-primary/20">
-            {institutionInfo?.name ? `${institutionInfo.name} Store` : "Official Store & Catalog"}
-          </Badge>
-          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-foreground tracking-tight">
-            {institutionInfo?.name ? `${institutionInfo.name} Products & Catalog` : "Products & Store Catalog"}
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl mx-auto">
-            {institutionInfo?.name
-              ? `Explore verified products, authentic supplies, and premium offerings available from ${institutionInfo.name}.`
-              : "Discover verified products, supplies, and exclusive merchandise from top providers."}
-          </p>
-
-          {/* SEARCH BAR */}
-          <div className="pt-2 max-w-xl mx-auto flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search products, items, brands, or categories..."
-                className="pl-10 h-10 text-xs bg-card rounded-xl shadow-xs"
+      {isBusinessMode ? (
+        <div className="container mx-auto px-4 pt-6">
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-sky-100/90 via-sky-50 to-blue-100/70 border border-sky-200/70 p-6 sm:p-10 shadow-xs">
+            {/* Right scenic overlay */}
+            <div className="absolute right-0 top-0 bottom-0 w-2/5 opacity-25 pointer-events-none overflow-hidden hidden md:block">
+              <div className="absolute inset-0 bg-gradient-to-r from-sky-50 via-transparent to-transparent z-10" />
+              <img
+                src="/images/hero-books.jpg"
+                alt="Products Catalog"
+                className="w-full h-full object-cover object-right"
               />
             </div>
-            {search && (
-              <Button variant="ghost" size="sm" onClick={() => setSearch("")} className="text-xs font-bold">
-                Clear
-              </Button>
-            )}
+
+            <div className="relative z-10 max-w-4xl lg:max-w-5xl space-y-2">
+              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
+                <Link href="/" className="hover:text-blue-600 transition-colors">Home</Link>
+                <ChevronRight className="size-3 text-slate-400" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory("all");
+                    setSelectedProgramId("all");
+                    setSelectedPriceRange("all");
+                    setSearch("");
+                  }}
+                  className="hover:text-blue-600 transition-colors font-medium cursor-pointer"
+                >
+                  Products
+                </button>
+                {selectedCategory !== "all" && (
+                  <>
+                    <ChevronRight className="size-3 text-slate-400" />
+                    <span className="text-blue-600 font-bold">{selectedCategory}</span>
+                  </>
+                )}
+              </nav>
+
+              <h1 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-black text-slate-900 tracking-tight leading-tight sm:whitespace-nowrap truncate">
+                {selectedCategory !== "all" ? selectedCategory : "Products"}
+              </h1>
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                {institutionInfo?.name
+                  ? `Browse trusted products, authentic supplies, and retail merchandise from ${institutionInfo.name}.`
+                  : "Browse trusted products, brands, and retail merchandise."}
+              </p>
+            </div>
           </div>
         </div>
-      </section>
+      ) : (
+        <section className="relative overflow-hidden bg-gradient-to-b from-primary/10 via-background to-background border-b border-border py-10 sm:py-14">
+          <div className="container mx-auto px-4 text-center max-w-3xl space-y-3.5">
+            <Badge variant="outline" className="text-xs font-extrabold uppercase px-3 py-1 bg-primary/10 text-primary border-primary/20">
+              {institutionInfo?.name ? `${institutionInfo.name} Store` : "Official Store & Catalog"}
+            </Badge>
+            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-foreground tracking-tight">
+              {institutionInfo?.name ? `${institutionInfo.name} Products & Catalog` : "Products & Store Catalog"}
+            </h1>
+            <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl mx-auto">
+              {institutionInfo?.name
+                ? `Explore verified products, authentic supplies, and premium offerings available from ${institutionInfo.name}.`
+                : "Discover verified products, supplies, and exclusive merchandise from top providers."}
+            </p>
+
+            {/* SEARCH BAR */}
+            <div className="pt-2 max-w-xl mx-auto flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search products, items, brands, or categories..."
+                  className="pl-10 h-10 text-xs bg-card rounded-xl shadow-xs"
+                />
+              </div>
+              {search && (
+                <Button variant="ghost" size="sm" onClick={() => setSearch("")} className="text-xs font-bold">
+                  Clear
+                </Button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* MAIN TWO-COLUMN LAYOUT */}
-      <main className="container mx-auto px-4 py-8 pb-24 sm:pb-8">
+      <main className="container mx-auto px-4 py-6 pb-24 sm:pb-8">
         <div className="flex flex-col lg:flex-row gap-8 items-start">
           {/* ================= LEFT MAIN CONTENT: 3 LISTINGS PER ROW ================= */}
           <div className="flex-1 min-w-0 w-full space-y-5">
             {/* Unified Filter Bar with Dropdowns */}
             <div className="p-3.5 bg-card border border-border rounded-2xl shadow-2xs space-y-3">
+              {isBusinessMode && (
+                <div className="relative flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search products, items, brands, or categories..."
+                      className="pl-10 h-9 text-xs bg-background rounded-xl"
+                    />
+                  </div>
+                  {search && (
+                    <Button variant="ghost" size="sm" onClick={() => setSearch("")} className="text-xs font-bold h-9">
+                      Clear
+                    </Button>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {/* Results Count & Active Status */}
                 <div className="flex items-center gap-2 text-xs">

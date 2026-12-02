@@ -132,7 +132,7 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
           <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
             <Link href="/" className="hover:text-primary transition-colors">Home</Link>
             <ChevronRight className="size-3" />
-            <Link href="/explore?type=product" className="hover:text-primary transition-colors">Products</Link>
+            <Link href="/products" className="hover:text-primary transition-colors">Products</Link>
             {product.category_name && (
               <>
                 <ChevronRight className="size-3" />

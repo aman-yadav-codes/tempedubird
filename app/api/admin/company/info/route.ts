@@ -83,6 +83,11 @@ async function ensureCompanyInfoSchema() {
       }
 
       await db.query(`
+        ALTER TABLE platform_company_info
+          ADD COLUMN IF NOT EXISTS whatsapp TEXT;
+      `);
+
+      await db.query(`
         ALTER TABLE business_profiles
           ADD COLUMN IF NOT EXISTS legal_name TEXT,
           ADD COLUMN IF NOT EXISTS tagline TEXT,
@@ -260,6 +265,7 @@ export async function GET(req: Request) {
         support_email: bpRow.email || row?.support_email || "",
         phone: bpRow.phone || row?.phone || "",
         support_phone: bpRow.phone || row?.support_phone || "",
+        whatsapp: bpRow.whatsapp || row?.whatsapp || (row?.social_links && typeof row.social_links === "object" ? row.social_links.whatsapp : "") || "",
         website_url: bpRow.website || row?.website_url || "",
         headquarters_address: bpRow.address || row?.headquarters_address || "",
         city: bpRow.city || row?.city || "",
@@ -397,6 +403,7 @@ export async function GET(req: Request) {
         address_state: row.state || "",
         address_pincode: row.pincode || "",
         support_phone: row.phone || "",
+        whatsapp: row.whatsapp || (row.social_links && typeof row.social_links === "object" ? row.social_links.whatsapp : "") || "",
         helpline_toll_free: row.toll_free || "",
         about_text: row.about || "",
         about: row.about || "",
@@ -569,6 +576,7 @@ export async function PUT(req: Request) {
       support_email,
       phone,
       support_phone,
+      whatsapp,
       toll_free,
       helpline_toll_free,
       website_url,
@@ -618,6 +626,7 @@ export async function PUT(req: Request) {
     const finalRegNo = registration_no || cin_number || null;
     const finalAbout = about !== undefined ? about : (about_text || null);
     const finalPhone = phone || support_phone || null;
+    const finalWhatsapp = whatsapp !== undefined ? (whatsapp ? String(whatsapp).trim() : null) : null;
     const finalTollFree = toll_free || helpline_toll_free || null;
     const finalAddress = headquarters_address || address_street || null;
     const finalCity = city || address_city || null;
@@ -724,6 +733,7 @@ export async function PUT(req: Request) {
              established_year = COALESCE($41::integer, platform_company_info.established_year),
              opening_hours = CASE WHEN $42::jsonb IS NOT NULL THEN $42::jsonb ELSE platform_company_info.opening_hours END,
              social_links = CASE WHEN $43::jsonb IS NOT NULL THEN $43::jsonb ELSE platform_company_info.social_links END,
+             whatsapp = COALESCE($44, platform_company_info.whatsapp),
              updated_at = timezone('Asia/Kolkata', NOW()),
              updated_by = $31::integer
            WHERE id = $33::integer
@@ -772,6 +782,7 @@ export async function PUT(req: Request) {
             finalEstablishedYear !== null ? finalEstablishedYear : null,
             finalOpeningHours,
             finalSocialLinks,
+            finalWhatsapp,
           ]
         );
       } else {
@@ -784,13 +795,13 @@ export async function PUT(req: Request) {
              city, state, pincode, working_hours, listing_type, category_id, subcategory_id, subcategory_ids, business_type,
              experience_years, skills, qualifications, banner_url, gallery_images,
              founder_name, founder_title, founder_image_url, founder_about, mission, vision, goal, established_year,
-             opening_hours, social_links,
+             opening_hours, social_links, whatsapp,
              updated_at, updated_by
            ) VALUES (
              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
              $22, $23, $24, $32::integer[], $25, $26, $27, $28, $29, $30::text[],
              $33, $34, $35, $36, $37, $38, $39, $40::integer,
-             $41::jsonb, $42::jsonb,
+             $41::jsonb, $42::jsonb, $43,
              timezone('Asia/Kolkata', NOW()), $31
            )
            ON CONFLICT (business_id) WHERE business_id IS NOT NULL
@@ -800,6 +811,15 @@ export async function PUT(req: Request) {
              tagline = EXCLUDED.tagline,
              logo_url = EXCLUDED.logo_url,
              about = EXCLUDED.about,
+             support_email = COALESCE(EXCLUDED.support_email, platform_company_info.support_email),
+             phone = COALESCE(EXCLUDED.phone, platform_company_info.phone),
+             whatsapp = COALESCE(EXCLUDED.whatsapp, platform_company_info.whatsapp),
+             toll_free = COALESCE(EXCLUDED.toll_free, platform_company_info.toll_free),
+             website_url = COALESCE(EXCLUDED.website_url, platform_company_info.website_url),
+             headquarters_address = COALESCE(EXCLUDED.headquarters_address, platform_company_info.headquarters_address),
+             city = COALESCE(EXCLUDED.city, platform_company_info.city),
+             state = COALESCE(EXCLUDED.state, platform_company_info.state),
+             pincode = COALESCE(EXCLUDED.pincode, platform_company_info.pincode),
              opening_hours = EXCLUDED.opening_hours,
              social_links = EXCLUDED.social_links,
              updated_at = NOW()
@@ -847,10 +867,32 @@ export async function PUT(req: Request) {
             finalEstablishedYear !== null ? finalEstablishedYear : null,
             finalOpeningHours,
             finalSocialLinks,
+            finalWhatsapp,
           ]
         );
       }
       updatedRow = res.rows[0];
+
+      // Keep active HQ branch contact details aligned when updated from Identity / Overview
+      if (finalAddress || finalCity || finalState || finalPin || finalPhone || support_email) {
+        try {
+          await db.query(
+            `UPDATE platform_branches
+             SET address = COALESCE(NULLIF(TRIM($1), ''), address),
+                 city = COALESCE(NULLIF(TRIM($2), ''), city),
+                 state = COALESCE(NULLIF(TRIM($3), ''), state),
+                 pincode = COALESCE(NULLIF(TRIM($4), ''), pincode),
+                 phone = COALESCE(NULLIF(TRIM($5), ''), phone),
+                 email = COALESCE(NULLIF(TRIM($6), ''), email),
+                 updated_at = NOW()
+             WHERE (business_id = $7 OR institution_id = $7)
+               AND is_headquarters = TRUE`,
+            [finalAddress, finalCity, finalState, finalPin, finalPhone, support_email || null, activeBizId]
+          );
+        } catch (hqSyncErr) {
+          console.warn("[Company Info PUT] HQ branch sync warning:", hqSyncErr);
+        }
+      }
 
       const candidateSlug = (brand_name || company_name || "listing")
         .toLowerCase()
@@ -869,6 +911,7 @@ export async function PUT(req: Request) {
                tagline = COALESCE($24, tagline),
                logo_url = COALESCE($2, logo_url),
                phone = COALESCE($3, phone),
+               whatsapp = COALESCE($36, whatsapp),
                email = COALESCE($4, email),
                website = COALESCE($5, website),
                address = COALESCE($6, address),
@@ -937,6 +980,7 @@ export async function PUT(req: Request) {
             finalMission !== undefined ? finalMission : null,
             finalVision !== undefined ? finalVision : null,
             finalGoal !== undefined ? finalGoal : null,
+            finalWhatsapp,
           ]
         );
 
@@ -1111,6 +1155,7 @@ export async function PUT(req: Request) {
            SET name = COALESCE($1, name),
                logo_url = COALESCE($2, logo_url),
                phone = COALESCE($3, phone),
+               whatsapp = COALESCE($36, whatsapp),
                email = COALESCE($4, email),
                website = COALESCE($5, website),
                about = COALESCE($6, about),
@@ -1298,6 +1343,7 @@ export async function PUT(req: Request) {
         vision = COALESCE($37, vision),
         goal = COALESCE($38, goal),
         established_year = COALESCE($39::integer, established_year),
+        whatsapp = COALESCE($40, whatsapp),
         updated_at = timezone('Asia/Kolkata', NOW()),
         updated_by = $27
          WHERE id = COALESCE(
@@ -1345,9 +1391,31 @@ export async function PUT(req: Request) {
           finalVision !== undefined ? finalVision : null,
           finalGoal !== undefined ? finalGoal : null,
           finalEstablishedYear !== null ? finalEstablishedYear : null,
+          finalWhatsapp,
         ]
       );
       updatedRow = res.rows[0];
+
+      // Keep active HQ branch contact details aligned when updated from Identity / Overview
+      if (finalAddress || finalCity || finalState || finalPin || finalPhone || support_email) {
+        try {
+          await db.query(
+            `UPDATE platform_branches
+             SET address = COALESCE(NULLIF(TRIM($1), ''), address),
+                 city = COALESCE(NULLIF(TRIM($2), ''), city),
+                 state = COALESCE(NULLIF(TRIM($3), ''), state),
+                 pincode = COALESCE(NULLIF(TRIM($4), ''), pincode),
+                 phone = COALESCE(NULLIF(TRIM($5), ''), phone),
+                 email = COALESCE(NULLIF(TRIM($6), ''), email),
+                 updated_at = NOW()
+             WHERE business_id IS NULL
+               AND is_headquarters = TRUE`,
+            [finalAddress, finalCity, finalState, finalPin, finalPhone, support_email || null]
+          );
+        } catch (hqSyncErr) {
+          console.warn("[Company Info PUT] Platform HQ branch sync warning:", hqSyncErr);
+        }
+      }
     }
 
     const data = updatedRow
@@ -1366,6 +1434,7 @@ export async function PUT(req: Request) {
         address_state: updatedRow.state || "",
         address_pincode: updatedRow.pincode || "",
         support_phone: updatedRow.phone || "",
+        whatsapp: updatedRow.whatsapp || "",
         helpline_toll_free: updatedRow.toll_free || "",
         about_text: updatedRow.about || "",
         banner_url: updatedRow.banner_url || "",
