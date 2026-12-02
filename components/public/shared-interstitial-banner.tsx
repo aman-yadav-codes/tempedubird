@@ -57,6 +57,9 @@ export function SharedInterstitialBanner({
     <PortalBannerAd
       section={section}
       placement="middle"
+      pageKind="listing"
+      spotIndex={1}
+      hideFallback
       onEnquire={onEnquire}
       fallbackBadge={current.badge}
       fallbackTitle={current.title}

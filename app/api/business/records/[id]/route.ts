@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { resolveTenantContext } from "@/lib/records/tenant-context";
+import { resolveValidListingType } from "@/lib/catalog/listing-types";
 
 export async function GET(req: Request, props: { params: Promise<{ id: string }> }) {
   try {
@@ -198,7 +199,26 @@ export async function PUT(req: Request, props: { params: Promise<{ id: string }>
       custom_attributes,
       media,
       details = {},
+      branch_id,
+      branch_name,
     } = body;
+
+    // Enforce Listing Type / Business Category dependencies (Rules 2-6)
+    const reqBizCatId = body.business_category_id || details?.business_category_id || category_id;
+    if (reqBizCatId && /^\d+$/.test(String(reqBizCatId))) {
+      const catCheck = await db.query(`SELECT id, name, slug FROM categories WHERE id = $1 LIMIT 1`, [Number(reqBizCatId)]);
+      if (catCheck.rows.length > 0) {
+        const catSlug = catCheck.rows[0].slug;
+        const validVertical = resolveValidListingType(oldRec.vertical_code, catSlug);
+        if (validVertical === "business" && oldRec.vertical_code !== "business" && oldRec.vertical_code !== "businesses") {
+          const vRes = await db.query(`SELECT id, code FROM master_verticals WHERE LOWER(code) = 'businesses' LIMIT 1`);
+          if (vRes.rows.length > 0) {
+            await db.query(`UPDATE business_records SET vertical_id = $1, vertical_code = $2 WHERE id = $3`, [vRes.rows[0].id, vRes.rows[0].code, recordId]);
+            oldRec.vertical_code = "businesses";
+          }
+        }
+      }
+    }
 
     // Update business_records
     const updateRes = await db.query(`
@@ -208,22 +228,26 @@ export async function PUT(req: Request, props: { params: Promise<{ id: string }>
         description = COALESCE($2, description),
         category_id = $3,
         subcategory_id = $4,
-        status = COALESCE($5, status),
-        is_active = COALESCE($6, is_active),
-        is_featured = COALESCE($7, is_featured),
-        currency = COALESCE($8, currency),
-        price = $9,
-        featured_image = COALESCE($10, featured_image),
-        metadata = COALESCE($11, metadata),
-        updated_by = $12,
+        branch_id = $5,
+        branch_name = $6,
+        status = COALESCE($7, status),
+        is_active = COALESCE($8, is_active),
+        is_featured = COALESCE($9, is_featured),
+        currency = COALESCE($10, currency),
+        price = $11,
+        featured_image = COALESCE($12, featured_image),
+        metadata = COALESCE($13, metadata),
+        updated_by = $14,
         updated_at = NOW()
-      WHERE id = $13
+      WHERE id = $15
       RETURNING *
     `, [
       title ? title.trim() : null,
       description !== undefined ? description : null,
       category_id ? Number(category_id) : null,
       subcategory_id ? Number(subcategory_id) : null,
+      branch_id ? String(branch_id).trim() : null,
+      branch_name ? String(branch_name).trim() : null,
       status || null,
       is_active !== undefined ? Boolean(is_active) : null,
       is_featured !== undefined ? Boolean(is_featured) : null,

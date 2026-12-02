@@ -30,6 +30,7 @@ export default async function RoomsRootPage({
 
   return (
     <CustomerExplorePage
+      key={`rooms-root-${category}-${city}`}
       initialType="room"
       initialCategory={category}
       initialCategoryName={formatCategorySlug(category)}

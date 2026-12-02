@@ -31,6 +31,7 @@ export default async function VehiclesRootPage({
 
   return (
     <CustomerExplorePage
+      key={`vehicles-root-${category}-${city}`}
       initialType="vehicle"
       initialCategory={category}
       initialCategoryName={formatCategorySlug(category)}

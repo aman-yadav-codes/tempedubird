@@ -12,7 +12,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { buildServiceSeoUrl } from "@/lib/utils/seo-slug";
 
@@ -95,6 +95,9 @@ export function CompactServiceCard({
 
   const handleBook = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!checkAuthOrPrompt("Please sign in to book services", e)) {
+      return;
+    }
     if (onBook) {
       onBook(s);
     } else {

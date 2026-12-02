@@ -31,6 +31,7 @@ export default async function EventsRootPage({
 
   return (
     <CustomerExplorePage
+      key={`events-root-${category}-${city}`}
       initialType="event"
       initialCategory={category}
       initialCategoryName={formatCategorySlug(category)}

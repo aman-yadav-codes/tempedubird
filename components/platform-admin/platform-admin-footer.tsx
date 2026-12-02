@@ -5,10 +5,6 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
-  Package,
-  Wrench,
-  UserCheck,
-  GraduationCap,
   MapPin,
   Phone,
   Mail,
@@ -19,10 +15,10 @@ import {
   CheckCircle2,
   ArrowRight,
   RefreshCw,
-  BellRing,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { openPrivacyPreferences } from "@/lib/privacy/consent";
 
 function AppleIcon({ className = "size-4" }: { className?: string }) {
   return (
@@ -40,9 +36,28 @@ function PlayStoreIcon({ className = "size-4" }: { className?: string }) {
   );
 }
 
-export function PlatformAdminFooter() {
+export type FooterCompanyContact = {
+  brandName?: string | null;
+  tagline?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+};
+
+export function PlatformAdminFooter({
+  companyContact,
+}: {
+  companyContact?: FooterCompanyContact | null;
+} = {}) {
   const year = new Date().getFullYear();
   const pathname = usePathname();
+  const brandLabel = companyContact?.brandName?.trim() || "143Panda";
+  const brandTagline =
+    companyContact?.tagline?.trim() ||
+    "The premier local discovery, commerce & services platform connecting communities across verified listings.";
+  const footerAddress = companyContact?.address?.trim() || "Pandeypur, Varanasi, Uttar Pradesh 221002";
+  const footerPhone = companyContact?.phone?.trim() || "+91 94152 10103";
+  const footerEmail = companyContact?.email?.trim() || "support@143panda.com";
 
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -289,243 +304,252 @@ export function PlatformAdminFooter() {
         </div>
       </div>
 
-      {/* Main 5-Column Mega Footer */}
-      <div className="max-w-7xl mx-auto py-12 sm:py-16 px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-8 sm:gap-10">
-          {/* Brand Info (Spans 2 columns on large screens) */}
-          <div className="col-span-2 space-y-4">
-            <Link href="/" className="inline-flex items-center gap-2">
-              <div className="relative h-11 w-auto flex items-center">
-                <Image
-                  src="/images/143panda-logo.png"
-                  alt="143Panda"
-                  width={140}
-                  height={50}
-                  className="h-10 w-auto object-contain"
-                />
-              </div>
-            </Link>
+      {/* Main Multi-Column Mega Footer (Discover, Company, Partner Pages, For Business, App) */}
+      <div className="relative bg-[#061323] text-slate-200 overflow-hidden">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-75"
+          style={{
+            background:
+              "radial-gradient(circle at 85% 30%, rgba(180, 95, 30, 0.16) 0%, rgba(13, 38, 70, 0.45) 45%, rgba(6, 19, 35, 1) 100%)",
+          }}
+        />
 
-            <p className="text-xs text-muted-foreground leading-relaxed max-w-sm">
-              Discover and compare prices across verified local stores, book skilled services, consult top professionals, and enroll in certified programs on 143Panda.
-            </p>
+        <div className="relative z-10 max-w-7xl mx-auto py-12 sm:py-14 px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+            {/* Left Brand Info Column */}
+            <div className="lg:col-span-3 space-y-4">
+              <Link href="/" className="inline-flex items-center gap-2">
+                <div className="relative h-11 w-auto flex items-center">
+                  <Image
+                    src="/images/143panda-logo.png"
+                    alt="143Panda"
+                    width={140}
+                    height={50}
+                    className="h-10 w-auto object-contain"
+                  />
+                </div>
+              </Link>
 
-            <div className="space-y-2 pt-2 text-xs text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <MapPin className="size-3.5 text-primary shrink-0" />
-                <span>Pandeypur, Varanasi, Uttar Pradesh 221002</span>
+              <p className="text-xs text-slate-300/90 leading-relaxed max-w-xs">
+                {brandTagline}
+              </p>
+
+              <div className="space-y-2 pt-1 text-xs text-slate-300">
+                <div className="flex items-start gap-2">
+                  <MapPin className="size-3.5 text-amber-400 shrink-0 mt-0.5" />
+                  <span>{footerAddress}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Phone className="size-3.5 text-amber-400 shrink-0" />
+                  <a href={`tel:${footerPhone.replace(/[^0-9+]/g, "")}`} className="hover:text-white transition-colors">
+                    {footerPhone}
+                  </a>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Mail className="size-3.5 text-amber-400 shrink-0" />
+                  <span>
+                    Need assistance?{" "}
+                    <a href={`mailto:${footerEmail}`} className="font-semibold text-white hover:text-amber-300 transition-colors">
+                      {footerEmail}
+                    </a>
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Phone className="size-3.5 text-primary shrink-0" />
-                <span>+91 94152 10103 / Support Desk</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Mail className="size-3.5 text-primary shrink-0" />
-                <span>support@143panda.com</span>
+
+              <div className="flex items-center gap-2 pt-1 flex-wrap">
+                <Badge variant="outline" className="text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+                  <span className="inline-block size-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse" />
+                  All Systems Operational
+                </Badge>
+                <Badge variant="outline" className="text-[10px] font-medium text-slate-300 border-white/15 bg-white/5">
+                  Verified Listings
+                </Badge>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 pt-1">
-              <Badge variant="outline" className="text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
-                <span className="inline-block size-1.5 rounded-full bg-emerald-500 mr-1 animate-pulse" />
-                Live in Varanasi
-              </Badge>
-              <Badge variant="outline" className="text-[10px] font-medium text-muted-foreground border-border/60">
-                100% Verified Stores
-              </Badge>
+            {/* Right 5 Sections Matching Reference Layout */}
+            <div className="lg:col-span-9 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-7 sm:gap-8">
+              {/* 1. DISCOVER (All Listing Types) */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
+                  Discover
+                </h4>
+                <ul className="space-y-1.5 text-xs text-slate-300">
+                  <li><Link href="/businesses" className="hover:text-white transition-colors">Businesses</Link></li>
+                  <li><Link href="/properties" className="hover:text-white transition-colors">Property</Link></li>
+                  <li><Link href="/vehicles" className="hover:text-white transition-colors">Vehicles / Cars</Link></li>
+                  <li><Link href="/dishes" className="hover:text-white transition-colors">Dishes &amp; Restaurants</Link></li>
+                  <li><Link href="/rooms" className="hover:text-white transition-colors">Rooms &amp; Stays</Link></li>
+                  <li><Link href="/services" className="hover:text-white transition-colors">Services</Link></li>
+                  <li><Link href="/products" className="hover:text-white transition-colors">Products</Link></li>
+                  <li><Link href="/professionals" className="hover:text-white transition-colors">Professionals</Link></li>
+                  <li><Link href="/events" className="hover:text-white transition-colors">Events</Link></li>
+                  <li><Link href="/courses" className="hover:text-white transition-colors">Courses</Link></li>
+                  <li><Link href="/jobs" className="hover:text-white transition-colors">Jobs</Link></li>
+                  <li><Link href="/explore?type=financial" className="hover:text-white transition-colors">Finance</Link></li>
+                  <li><Link href="/explore?type=places" className="hover:text-white transition-colors">Places to Visit</Link></li>
+                </ul>
+              </div>
+
+              {/* 2. COMPANY */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
+                  Company
+                </h4>
+                <ul className="space-y-1.5 text-xs text-slate-300">
+                  <li><Link href="/about" className="hover:text-white transition-colors">About Us</Link></li>
+                  <li><Link href="/blogs" className="hover:text-white transition-colors">Blog</Link></li>
+                  <li><Link href="/contact" className="hover:text-white transition-colors">Contact</Link></li>
+                  <li><Link href="/faqs" className="hover:text-white transition-colors">FAQ</Link></li>
+                  <li><Link href="/terms" className="hover:text-white transition-colors">Terms &amp; Conditions</Link></li>
+                  <li><Link href="/privacy" className="hover:text-white transition-colors">Privacy Policy</Link></li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={openPrivacyPreferences}
+                      className="hover:text-white transition-colors cursor-pointer text-left"
+                    >
+                      Privacy Preferences
+                    </button>
+                  </li>
+                  <li><Link href="/refund-policy" className="hover:text-white transition-colors">Refund Policy</Link></li>
+                  <li><Link href="/copyright" className="hover:text-white transition-colors">Copyright Policy</Link></li>
+                  <li><Link href="/explore" className="hover:text-white transition-colors">Explore Locations</Link></li>
+                </ul>
+              </div>
+
+              {/* 3. PARTNER PAGES */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
+                  Partner Pages
+                </h4>
+                <ul className="space-y-1.5 text-xs text-slate-300">
+                  <li>
+                    <Link href="/advertise-with-us" className="hover:text-white transition-colors">
+                      Advertise With Us
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/partnership" className="hover:text-white transition-colors">
+                      Partnership
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/franchise" className="hover:text-white transition-colors">
+                      Franchise Opportunity
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/become-agent" className="hover:text-white transition-colors">
+                      Become an Agent
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/institutes" className="hover:text-white transition-colors">
+                      Partner Institutes
+                    </Link>
+                  </li>
+                </ul>
+              </div>
+
+              {/* 4. FOR BUSINESS */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
+                  For Business
+                </h4>
+                <ul className="space-y-1.5 text-xs text-slate-300">
+                  <li>
+                    <Link href="/packages" className="hover:text-white transition-colors">
+                      Packages
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/contact?enquiry=list_business" className="hover:text-white transition-colors">
+                      List Your Business
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/contact?enquiry=website_app" className="hover:text-white transition-colors">
+                      Website / App
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/contact?enquiry=digital_marketing" className="hover:text-white transition-colors">
+                      Digital Marketing
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/platformadmin" className="hover:text-white transition-colors">
+                      Platform Admin
+                    </Link>
+                  </li>
+                </ul>
+              </div>
+
+              {/* 5. APP */}
+              <div className="col-span-2 sm:col-span-1 space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
+                  App
+                </h4>
+                <p className="text-xs text-slate-300/90 leading-relaxed">
+                  143Panda app coming soon for faster local discovery.
+                </p>
+                <div className="space-y-2.5 pt-1">
+                  <a
+                    href="#app-ios"
+                    className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5 transition-colors group"
+                  >
+                    <AppleIcon className="size-5 text-amber-300 shrink-0" />
+                    <div className="min-w-0 text-left">
+                      <span className="block text-xs font-bold text-white leading-tight">iOS App</span>
+                      <span className="block text-[10px] text-slate-400 leading-tight mt-0.5">
+                        Coming soon on the App Store
+                      </span>
+                    </div>
+                  </a>
+
+                  <a
+                    href="#app-android"
+                    className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5 transition-colors group"
+                  >
+                    <PlayStoreIcon className="size-5 text-emerald-400 shrink-0" />
+                    <div className="min-w-0 text-left">
+                      <span className="block text-xs font-bold text-white leading-tight">Android App</span>
+                      <span className="block text-[10px] text-slate-400 leading-tight mt-0.5">
+                        Coming soon on Google Play
+                      </span>
+                    </div>
+                  </a>
+                </div>
+              </div>
             </div>
-          </div>
-
-          {/* 1. Products Navigation */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-1.5">
-              <Package className="size-3.5 text-primary" />
-              <span>Products</span>
-            </h4>
-            <ul className="space-y-2 text-xs text-muted-foreground">
-              <li>
-                <Link href="/products" className="hover:text-primary transition-colors">
-                  All Products
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=product&categoryId=1" className="hover:text-primary transition-colors">
-                  Groceries &amp; Staples
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=product" className="hover:text-primary transition-colors">
-                  Electronics &amp; Gadgets
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=product" className="hover:text-primary transition-colors">
-                  Villas &amp; Real Estate
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=product" className="hover:text-primary transition-colors">
-                  Cleaners &amp; Repellents
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=product" className="hover:text-primary transition-colors">
-                  Compare Store Prices
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          {/* 2. Services Navigation */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-1.5">
-              <Wrench className="size-3.5 text-primary" />
-              <span>Services</span>
-            </h4>
-            <ul className="space-y-2 text-xs text-muted-foreground">
-              <li>
-                <Link href="/explore?type=service" className="hover:text-primary transition-colors">
-                  All Local Services
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=service" className="hover:text-primary transition-colors">
-                  Career Mentorship
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=service" className="hover:text-primary transition-colors">
-                  Home Maintenance
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=service" className="hover:text-primary transition-colors">
-                  Legal &amp; Business Audit
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=service" className="hover:text-primary transition-colors">
-                  Health &amp; Wellness
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=service" className="hover:text-primary transition-colors">
-                  Book a Provider
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          {/* 3. Professionals Navigation */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-1.5">
-              <UserCheck className="size-3.5 text-primary" />
-              <span>Professionals</span>
-            </h4>
-            <ul className="space-y-2 text-xs text-muted-foreground">
-              <li>
-                <Link href="/explore?type=professional" className="hover:text-primary transition-colors">
-                  Verified Directory
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=professional" className="hover:text-primary transition-colors">
-                  Doctors &amp; Physicians
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=professional" className="hover:text-primary transition-colors">
-                  Legal Advocates
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=professional" className="hover:text-primary transition-colors">
-                  Academic Tutors
-                </Link>
-              </li>
-              <li>
-                <Link href="/explore?type=professional" className="hover:text-primary transition-colors">
-                  Supply Chain Experts
-                </Link>
-              </li>
-              <li>
-                <Link href="/admin/profiles" className="hover:text-primary transition-colors">
-                  Register as Expert
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          {/* 4. Courses & Jobs Navigation */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-1.5">
-              <GraduationCap className="size-3.5 text-primary" />
-              <span>Education &amp; Jobs</span>
-            </h4>
-            <ul className="space-y-2 text-xs text-muted-foreground">
-              <li>
-                <Link href="/courses" className="hover:text-primary transition-colors">
-                  Degree &amp; Diploma Courses
-                </Link>
-              </li>
-              <li>
-                <Link href="/courses" className="hover:text-primary transition-colors">
-                  Skill Certifications
-                </Link>
-              </li>
-              <li>
-                <Link href="/institutes" className="hover:text-primary transition-colors">
-                  Partner Institutes
-                </Link>
-              </li>
-              <li>
-                <Link href="/jobs" className="hover:text-primary transition-colors">
-                  Active Job Openings
-                </Link>
-              </li>
-              <li>
-                <Link href="/jobs" className="hover:text-primary transition-colors">
-                  Full-time &amp; On-Site Jobs
-                </Link>
-              </li>
-              <li>
-                <Link href="/admin/catalog/jobs" className="hover:text-primary transition-colors">
-                  Post a Vacancy
-                </Link>
-              </li>
-            </ul>
           </div>
         </div>
-      </div>
 
-      {/* Bottom Bar */}
-      <div className="border-t border-border/40 py-5 px-4 sm:px-6 lg:px-8 bg-muted/30">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-muted-foreground text-center md:text-left">
-          <div className="flex items-center gap-3 flex-wrap justify-center md:justify-start">
-            <span>&copy; {year} 143Panda Platform. All rights reserved.</span>
-            <span className="hidden sm:inline-block size-1 rounded-full bg-border" />
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              All Systems Operational
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center md:justify-end gap-x-4 gap-y-2 text-xs">
-            <Link href="/blogs" className="hover:text-primary transition-colors">
-              Blog &amp; News
-            </Link>
-            <Link href="/privacy" className="hover:text-primary transition-colors">
-              Privacy Policy
-            </Link>
-            <Link href="/terms" className="hover:text-primary transition-colors">
-              Terms of Service
-            </Link>
-            <Link href="/contact" className="hover:text-primary transition-colors">
-              Support
-            </Link>
-            <Link href="/platformadmin" className="font-semibold text-primary hover:underline transition-colors">
-              Platform Admin
-            </Link>
+        {/* Bottom Copyright & Legal Bar */}
+        <div className="relative z-10 border-t border-white/10 py-5 px-4 sm:px-6 lg:px-8 bg-[#040d19]/70">
+          <div className="max-w-7xl mx-auto text-center space-y-1 text-xs text-slate-400">
+            <p className="text-slate-300/90 font-medium">
+              {brandLabel}&reg; is a unified local discovery, commerce, services &amp; education platform.
+            </p>
+            <p>
+              Copyright &copy; {year} {brandLabel}. All rights reserved. |{" "}
+              <Link href="/privacy" className="hover:text-white transition-colors">
+                Privacy Policy
+              </Link>{" "}
+              |{" "}
+              <button
+                type="button"
+                onClick={openPrivacyPreferences}
+                className="hover:text-white transition-colors cursor-pointer"
+              >
+                Privacy Preferences
+              </button>{" "}
+              |{" "}
+              <Link href="/terms" className="hover:text-white transition-colors">
+                Terms
+              </Link>
+            </p>
           </div>
         </div>
       </div>

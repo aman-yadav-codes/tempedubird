@@ -23,12 +23,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { useAuthStore } from "@/store";
+import { useAuthStore, checkAuthOrPrompt } from "@/store";
 import { buildBusinessSeoUrl, slugify, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface Props {
   property: any;
@@ -39,14 +39,6 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
   const { user } = useAuthStore();
 
   const [visitOpen, setVisitOpen] = useState(false);
-  const [form, setForm] = useState({
-    name: user?.full_name || "",
-    email: user?.email || "",
-    phone: user?.phone || "",
-    visitDate: "",
-    notes: `Hi, I am interested in scheduling a site visit for ${property.name || property.title}.`,
-  });
-  const [submitting, setSubmitting] = useState(false);
 
   const ownerName = owner?.name || property.seller_name || property.agency_name || "Maa Sharda Real Estate & Infrastructure";
   const propLocation = [property.locality, property.city, property.state].filter(Boolean).join(", ") || "Pandeypur, Varanasi";
@@ -56,24 +48,6 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
   const businessUrl = businessSlug ? `/business/${businessSlug}` : (owner ? buildBusinessSeoUrl(owner) : "#");
 
   const price = Number(property.price || property.rent_amount || 0);
-
-  const handleVisitSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.name || !form.phone || !form.visitDate) {
-      toast.error("Please provide your name, phone number, and preferred visit date.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      toast.success("Site visit requested! The property manager will call you to confirm the appointment.");
-      setVisitOpen(false);
-    } catch {
-      toast.error("Failed to schedule site visit. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const handleShare = () => {
     if (typeof window !== "undefined" && navigator.share) {
@@ -89,7 +63,7 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-muted/20 pb-16">
+    <div className="flex-1 bg-muted/20">
       {/* Breadcrumb Header */}
       <div className="border-b bg-card">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
@@ -118,7 +92,19 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
+        <PortalBannerAd
+          section="property"
+          placement="top"
+          pageKind="detail"
+          city={property.city || owner?.city || null}
+          area={property.locality || owner?.locality || null}
+          businessCategoryId={owner?.category_id || property.business_category_id || null}
+          categoryId={property.category_id || null}
+          subcategoryId={property.subcategory_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Property Content (2 Cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -213,12 +199,24 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
                 </div>
               </CardContent>
             </Card>
+            <PortalBannerAd
+              section="property"
+              placement="middle"
+              pageKind="detail"
+              city={property.city || owner?.city || null}
+              area={property.locality || owner?.locality || null}
+              businessCategoryId={owner?.category_id || property.business_category_id || null}
+              categoryId={property.category_id || null}
+              subcategoryId={property.subcategory_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Right Column (Pricing & Contact) */}
-          <div className="space-y-6">
-            <Card className="rounded-2xl border shadow-md bg-card sticky top-20 overflow-hidden">
-              <div className="p-6 space-y-6">
+          <div className="space-y-6 sticky-right-sidebar">
+            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card overflow-hidden">
+              <div className="p-6 space-y-5">
                 <div>
                   <span className="text-xs text-muted-foreground font-semibold">Pricing / Rent</span>
                   <div className="flex items-baseline gap-2 mt-1">
@@ -233,44 +231,88 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
 
                 <div className="space-y-2.5">
                   <Button
-                    onClick={() => setVisitOpen(true)}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to schedule a site visit", e)) return;
+                      setVisitOpen(true);
+                    }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
                   >
                     <Calendar className="size-4 mr-2" /> Schedule Site Visit
                   </Button>
                 </div>
 
-                {/* Direct Contact Buttons */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                  >
-                    <a
-                      href={`https://wa.me/${ownerWhatsapp}?text=${encodeURIComponent(`Hi, I am interested in ${property.name || property.title} in ${propLocation}.`)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <MessageCircle className="size-3.5 mr-1 text-emerald-600" /> WhatsApp
-                    </a>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className="text-xs font-medium"
-                  >
-                    <a href={`tel:${ownerPhone}`}>
-                      <Phone className="size-3.5 mr-1" /> Call Owner
-                    </a>
-                  </Button>
+                {/* Direct Contact & Add to Cart Buttons */}
+                <div className="pt-2 border-t">
+                  <ListingQuickActions
+                    phone={ownerPhone}
+                    whatsapp={ownerWhatsapp}
+                    email={owner?.email || property.email}
+                    whatsappText={`Hi, I am interested in ${property.name || property.title} in ${propLocation}.`}
+                    emailSubject={`Property Enquiry: ${property.name || property.title}`}
+                    onEnquiryEmailFallback={() => setVisitOpen(true)}
+                    cartItem={{
+                      id: `prop_${property.id}`,
+                      name: property.name || property.title,
+                      price: price,
+                      brand: ownerName,
+                      unit: "Site Visit",
+                      business_id: owner?.id || property.business_id || null,
+                      institution_id: owner?.institution_id || property.institution_id || null,
+                      business_name: ownerName,
+                      item_type: "service",
+                      vertical_type: "property",
+                    }}
+                  />
+                </div>
+
+                {/* Owner / Agency Info Box */}
+                <div className="p-4 rounded-xl bg-muted/40 border space-y-3">
+                  <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
+                    Listed By
+                  </span>
+                  <div className="flex items-start gap-3">
+                    {businessUrl !== "#" ? (
+                      <Link href={businessUrl} className="block cursor-pointer shrink-0">
+                        <div className="size-11 rounded-xl bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 transition-colors flex items-center justify-center font-bold text-base">
+                          <Building2 className="size-5" />
+                        </div>
+                      </Link>
+                    ) : (
+                      <div className="size-11 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold text-base shrink-0">
+                        <Building2 className="size-5" />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      {businessSlug ? (
+                        <Link href={businessUrl} className="hover:text-emerald-600 hover:underline block truncate">
+                          <h4 className="font-bold text-sm text-foreground truncate">{ownerName}</h4>
+                        </Link>
+                      ) : (
+                        <h4 className="font-bold text-sm text-foreground truncate">{ownerName}</h4>
+                      )}
+                      <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                        <MapPin className="size-3 text-primary shrink-0" />
+                        <span className="truncate">{propLocation}</span>
+                      </p>
+                      <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
+                        <ShieldCheck className="size-3 mr-1" /> Verified Partner
+                      </Badge>
+                    </div>
+                  </div>
+
+                  {(owner || businessSlug) && (
+                    <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
+                      <Link href={businessUrl}>
+                        View Owner Profile & All Properties <ArrowRight className="size-3.5 ml-1" />
+                      </Link>
+                    </Button>
+                  )}
                 </div>
 
                 <div className="pt-2 border-t flex items-center justify-between text-xs text-muted-foreground">
                   <span>Share this listing:</span>
                   <button
+                    type="button"
                     onClick={handleShare}
                     className="flex items-center gap-1 hover:text-primary font-semibold transition-colors cursor-pointer"
                   >
@@ -279,50 +321,18 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
                 </div>
               </div>
             </Card>
-
-            {/* Owner / Agency Info Card */}
-            <Card className="rounded-2xl border shadow-xs bg-card p-5 space-y-4">
-              <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
-                Listed By
-              </span>
-              <div className="flex items-start gap-3">
-                {businessUrl !== "#" ? (
-                  <Link href={businessUrl} className="block cursor-pointer shrink-0">
-                    <div className="size-12 rounded-xl bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 transition-colors flex items-center justify-center font-bold text-base">
-                      <Building2 className="size-6" />
-                    </div>
-                  </Link>
-                ) : (
-                  <div className="size-12 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold text-base shrink-0">
-                    <Building2 className="size-6" />
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  {businessSlug ? (
-                    <Link href={businessUrl} className="hover:text-emerald-600 hover:underline block truncate">
-                      <h4 className="font-bold text-sm text-foreground truncate">{ownerName}</h4>
-                    </Link>
-                  ) : (
-                    <h4 className="font-bold text-sm text-foreground truncate">{ownerName}</h4>
-                  )}
-                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                    <MapPin className="size-3 text-primary shrink-0" />
-                    <span className="truncate">{propLocation}</span>
-                  </p>
-                  <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
-                    <ShieldCheck className="size-3 mr-1" /> Verified Partner
-                  </Badge>
-                </div>
-              </div>
-
-              {(owner || businessSlug) && (
-                <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
-                  <Link href={businessUrl}>
-                    View Owner Profile & All Properties <ArrowRight className="size-3.5 ml-1" />
-                  </Link>
-                </Button>
-              )}
-            </Card>
+            <PortalBannerAd
+              section="property"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={property.city || owner?.city || null}
+              area={property.locality || owner?.locality || null}
+              businessCategoryId={owner?.category_id || property.business_category_id || null}
+              categoryId={property.category_id || null}
+              subcategoryId={property.subcategory_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
 
@@ -351,76 +361,24 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
         </div>
       </div>
 
-      {/* Schedule Site Visit Modal */}
-      <Dialog open={visitOpen} onOpenChange={setVisitOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold">
-              Schedule Site Visit: {property.name || property.title}
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Select your preferred date for physical inspection.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleVisitSubmit} className="space-y-4 py-2">
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Your Name *
-              </label>
-              <Input
-                required
-                placeholder="Full Name"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Phone Number *
-              </label>
-              <Input
-                required
-                placeholder="+91 9876543210"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Preferred Visit Date *
-              </label>
-              <Input
-                type="date"
-                required
-                value={form.visitDate}
-                onChange={(e) => setForm({ ...form, visitDate: e.target.value })}
-                className="text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
-                Notes / Requirement
-              </label>
-              <Textarea
-                rows={3}
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className="text-xs resize-none"
-              />
-            </div>
-            <DialogFooter className="gap-2 sm:gap-0 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setVisitOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={submitting} className="bg-emerald-600 text-white">
-                {submitting ? "Scheduling..." : "Request Visit"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Unified Site Visit Booking Modal */}
+      <UnifiedActionDialog
+        open={visitOpen}
+        onOpenChange={setVisitOpen}
+        item={{
+          id: property.id,
+          name: property.name || property.title || "Property",
+          verticalType: "property",
+          price: price,
+          providerName: ownerName,
+          providerAddress: propLocation,
+          providerPhone: ownerPhone,
+          businessId: owner?.id || property.business_id || null,
+          institutionId: owner?.institution_id || property.institution_id || null,
+          sellerUserId: owner?.user_id || property.user_id || null,
+          defaultNotes: `Hi, I am interested in scheduling a site visit for ${property.name || property.title}.`,
+        }}
+      />
     </div>
   );
 }

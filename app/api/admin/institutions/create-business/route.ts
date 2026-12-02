@@ -402,7 +402,7 @@ export async function POST(req: Request) {
 
         const profInsertRes = await client.query(
           `INSERT INTO professional_profiles (
-             user_id, institution_profile_id, business_profile_id, name, slug, profession_type,
+             user_id, institution_profile_id, business_profile_id, branch_id, branch_name, name, slug, profession_type,
              designation, professional_title, skills,
              category_id, subcategory_id, category_ids, subcategory_ids,
              country_code, state, district, city, locality, postal_code, address,
@@ -410,16 +410,19 @@ export async function POST(req: Request) {
              avatar_url, banner_url, portfolio_images, introduction, about, experience_years,
              is_verified, verification_status, is_featured, is_active
            ) VALUES (
-             $1, $2, $3, $4, $5, $6,
-             $7, $8, $9,
-             $10, $11, $12, $13,
-             $14, $15, $16, $17, $18, $19, $20,
-             $21, $22, $23, $24, $25, $26, $27,
-             $28, $29, $30, $31, $32, $33,
-             $34, $35, $36, true
+             $1, $2, $3, $4, $5, $6, $7, $8,
+             $9, $10, $11,
+             $12, $13, $14, $15,
+             $16, $17, $18, $19, $20, $21, $22,
+             $23, $24, $25, $26, $27, $28, $29,
+             $30, $31, $32, $33, $34, $35,
+             $36, $37, $38, true
            ) RETURNING id`,
           [
-            currentUser.id, newInst.id, businessProfileId, name, candidateSlug, designation || body.professionType || 'Professional',
+            currentUser.id, newInst.id, businessProfileId,
+            body.branch_id ? String(body.branch_id).trim() : null,
+            body.branch_name ? String(body.branch_name).trim() : null,
+            name, candidateSlug, designation || body.professionType || 'Professional',
             designation, designation || body.professionType || 'Professional', skills,
             categoryId || (categoryIds[0] || null), subcategoryId || (subcategoryIds[0] || null), categoryIds, subcategoryIds,
             countryCode, state, district, city, locality, postalCode, address,

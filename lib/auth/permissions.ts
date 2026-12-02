@@ -761,7 +761,6 @@ export function isAdminPathVisibleForRole(
     if (normalized === "/admin/users" || normalized.startsWith("/admin/users/")) return false;
     if (normalized === "/admin/profiles" || normalized.startsWith("/admin/profiles/")) return false;
     if (normalized === "/admin/business-type-access" || normalized.startsWith("/admin/business-type-access/")) return false;
-    if (normalized === "/admin/seo-locations" || normalized.startsWith("/admin/seo-locations/")) return false;
     if (normalized === "/admin/categories" || normalized.startsWith("/admin/categories/")) return false;
     if (normalized === "/admin/catalog" || normalized.startsWith("/admin/catalog/")) return false;
     if (normalized === "/admin/locations" || normalized.startsWith("/admin/locations/")) return false;
@@ -1563,6 +1562,9 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/performance/leaderboard")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/performance/transactions")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/sections")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/platformadmin/seo-locations")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/platformadmin/seo-links")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/platformadmin/seo-text-content")) return AUTHENTICATED_LOOKUP_PERMISSION;
 
   return FULL_ACCESS_PERMISSION;
 }

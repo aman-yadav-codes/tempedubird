@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import {
+  PLATFORM_LISTING_TYPES,
+  getListingTypeOption,
+  resolveListingPath,
+} from "@/lib/catalog/listing-types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -168,8 +174,59 @@ const COMMON_UOM_OPTIONS = [
 ];
 
 export default function MasterProductsPage() {
+  const router = useRouter();
+  const pathname = usePathname();
   const { accessToken } = useAuthStore();
   const { currencySymbol, currencyCode } = useBusinessCurrency();
+  const [listingType, setListingType] = useState<string>("products");
+  const currentListingType = useMemo(() => getListingTypeOption(listingType), [listingType]);
+
+  // Dynamic Type-Specific Categories & Subcategories
+  const [typeCategories, setTypeCategories] = useState<any[]>([]);
+  const [typeSubcategories, setTypeSubcategories] = useState<any[]>([]);
+  const [loadingTypeCategories, setLoadingTypeCategories] = useState(false);
+  const [loadingTypeSubcategories, setLoadingTypeSubcategories] = useState(false);
+
+  // When listingType changes, fetch only its relevant categories
+  useEffect(() => {
+    if (!dialogOpen) return;
+    setLoadingTypeCategories(true);
+    setTypeCategories([]);
+    setTypeSubcategories([]);
+
+    const catType = currentListingType.categoryType;
+    fetch(`/api/public/categories?type=${catType}&onlyRoot=true&limit=300`)
+      .then((r) => r.json())
+      .then((res) => {
+        if (res?.data && Array.isArray(res.data)) {
+          setTypeCategories(res.data);
+        } else {
+          setTypeCategories([]);
+        }
+      })
+      .catch((err) => console.warn("Failed loading categories for listing type:", catType, err))
+      .finally(() => setLoadingTypeCategories(false));
+  }, [dialogOpen, currentListingType.categoryType]);
+
+  // When category changes (mainCategoryId), fetch only its relevant subcategories
+  useEffect(() => {
+    if (!mainCategoryId) {
+      setTypeSubcategories([]);
+      return;
+    }
+    setLoadingTypeSubcategories(true);
+    fetch(`/api/public/categories?parentId=${mainCategoryId}&limit=300`)
+      .then((r) => r.json())
+      .then((res) => {
+        if (res?.data && Array.isArray(res.data)) {
+          setTypeSubcategories(res.data);
+        } else {
+          setTypeSubcategories([]);
+        }
+      })
+      .catch((err) => console.warn("Failed loading subcategories for category:", mainCategoryId, err))
+      .finally(() => setLoadingTypeSubcategories(false));
+  }, [mainCategoryId]);
   const [products, setProducts] = useState<MasterProduct[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [businessCategories, setBusinessCategories] = useState<BusinessCategoryOption[]>([]);
@@ -1209,53 +1266,62 @@ export default function MasterProductsPage() {
 
               {/* TAB 1: CATEGORY & SYNONYMS (FIRST TAB) */}
               <TabsContent value="category" className="space-y-3 pt-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3.5 rounded-xl border border-rose-200/80 bg-rose-50/40 dark:bg-rose-950/20 shadow-2xs">
+                  {/* Step 1: Listing Type */}
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold">Business Type / Sector *</Label>
+                    <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">1</span>
+                      Listing Type *
+                    </Label>
                     <Select
-                      value={businessCategoryId}
+                      value={listingType}
                       onValueChange={(val) => {
-                        setBusinessCategoryId(val);
+                        setListingType(val);
                         setMainCategoryId("");
                         setSubcategoryId("");
                       }}
                     >
-                      <SelectTrigger className="h-8 text-xs">
-                        <SelectValue placeholder="Select Business Type" />
+                      <SelectTrigger className="h-9 text-xs font-semibold bg-background">
+                        <SelectValue placeholder="Select Listing Type" />
                       </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Business Types</SelectItem>
-                        {businessCategories.map((bc) => (
-                          <SelectItem key={bc.id} value={String(bc.id)}>
-                            {bc.name}
+                      <SelectContent className="max-h-56">
+                        {PLATFORM_LISTING_TYPES.map((lt) => (
+                          <SelectItem key={lt.value} value={lt.value} className="text-xs font-medium">
+                            {lt.label}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
 
+                  {/* Step 2: Category (Relevant to Selected Listing Type) */}
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold">Main Product Category *</Label>
+                    <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">2</span>
+                      {currentListingType.categoryLabel} *
+                    </Label>
                     <Select
                       value={mainCategoryId}
                       onValueChange={(val) => {
                         setMainCategoryId(val);
                         setSubcategoryId("");
-                        if (!businessCategoryId || businessCategoryId === "all") {
-                          const cat = categories.find((c) => String(c.id) === val);
-                          if (cat?.business_category_id) {
-                            setBusinessCategoryId(String(cat.business_category_id));
-                          }
-                        }
                       }}
-                      disabled={mainCategories.length === 0}
+                      disabled={loadingTypeCategories || typeCategories.length === 0}
                     >
-                      <SelectTrigger className="h-8 text-xs">
-                        <SelectValue placeholder={mainCategories.length === 0 ? "No Categories Found" : "Select Product Category"} />
+                      <SelectTrigger className="h-9 text-xs bg-background">
+                        <SelectValue
+                          placeholder={
+                            loadingTypeCategories
+                              ? "Loading categories..."
+                              : typeCategories.length === 0
+                              ? "No categories found"
+                              : `Select ${currentListingType.categoryLabel}`
+                          }
+                        />
                       </SelectTrigger>
-                      <SelectContent>
-                        {mainCategories.map((c) => (
-                          <SelectItem key={c.id} value={String(c.id)}>
+                      <SelectContent className="max-h-56">
+                        {typeCategories.map((c) => (
+                          <SelectItem key={c.id} value={String(c.id)} className="text-xs">
                             {c.name}
                           </SelectItem>
                         ))}
@@ -1263,19 +1329,33 @@ export default function MasterProductsPage() {
                     </Select>
                   </div>
 
+                  {/* Step 3: Subcategory (Relevant to Selected Category) */}
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold">Sub Product Category</Label>
+                    <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">3</span>
+                      {currentListingType.subcategoryLabel}
+                    </Label>
                     <Select
                       value={subcategoryId}
                       onValueChange={setSubcategoryId}
-                      disabled={!mainCategoryId || availableSubcategories.length === 0}
+                      disabled={!mainCategoryId || loadingTypeSubcategories || typeSubcategories.length === 0}
                     >
-                      <SelectTrigger className="h-8 text-xs">
-                        <SelectValue placeholder={!mainCategoryId ? "Select Product Category First" : (availableSubcategories.length === 0 ? "No Subcategories Found" : "Select Subcategory")} />
+                      <SelectTrigger className="h-9 text-xs bg-background">
+                        <SelectValue
+                          placeholder={
+                            !mainCategoryId
+                              ? "Select Category First"
+                              : loadingTypeSubcategories
+                              ? "Loading subcategories..."
+                              : typeSubcategories.length === 0
+                              ? "No subcategories found"
+                              : `Select ${currentListingType.subcategoryLabel}`
+                          }
+                        />
                       </SelectTrigger>
-                      <SelectContent>
-                        {availableSubcategories.map((c) => (
-                          <SelectItem key={c.id} value={String(c.id)}>
+                      <SelectContent className="max-h-56">
+                        {typeSubcategories.map((c) => (
+                          <SelectItem key={c.id} value={String(c.id)} className="text-xs">
                             {c.name}
                           </SelectItem>
                         ))}

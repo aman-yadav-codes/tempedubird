@@ -236,6 +236,20 @@ export async function ensureFeatureSchema() {
       ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_entity VARCHAR(100) DEFAULT 'course';
       ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS open_in_new_tab BOOLEAN DEFAULT TRUE;
       ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS appearance_scope VARCHAR(50) DEFAULT 'all';
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_city VARCHAR(150);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_area VARCHAR(150);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_location_id INTEGER;
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_location_label VARCHAR(255);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_latitude NUMERIC(10, 7);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_longitude NUMERIC(10, 7);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS radius_km NUMERIC(8, 2) DEFAULT 0;
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_business_category_id INTEGER;
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_business_category_name VARCHAR(255);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_category_id INTEGER;
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_category_name VARCHAR(255);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_subcategory_id INTEGER;
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_subcategory_name VARCHAR(255);
 
       CREATE TABLE IF NOT EXISTS email_templates (
         id SERIAL PRIMARY KEY,

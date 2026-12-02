@@ -73,7 +73,20 @@ import {
 import { useAuthStore } from "@/store";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { getStoredActiveInstitutionId } from "@/lib/auth/active-institution";
+import {
+  PLATFORM_LISTING_TYPES,
+  getListingTypeOption,
+  filterBusinessCategoriesForListingType,
+} from "@/lib/catalog/listing-types";
 import { cn } from "@/lib/utils";
+
+export type CatalogTaxonItem = {
+  id: number;
+  name: string;
+  slug?: string;
+  parent_id?: number | null;
+  business_category_id?: number | null;
+};
 
 export type BlogPost = {
   id: number;
@@ -81,6 +94,11 @@ export type BlogPost = {
   title: string;
   category: string;
   sub_category?: string | null;
+  listing_type?: string | null;
+  business_category_id?: number | null;
+  business_category_name?: string | null;
+  category_id?: number | null;
+  subcategory_id?: number | null;
   summary: string | null;
   content: any;
   content_html: string | null;
@@ -208,9 +226,21 @@ export default function AdminBlogStudioPage() {
   const [categories, setCategories] = useState<BlogCategoryItem[]>(DEFAULT_CATEGORIES);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [selectedListingType, setSelectedListingType] = useState("all");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedSubCategory, setSelectedSubCategory] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
+
+  // Catalog Taxonomy States for Listing Type -> Business Category -> Category -> Subcategory
+  const [allBusinessCategories, setAllBusinessCategories] = useState<CatalogTaxonItem[]>([]);
+  const [catalogCategoryState, setCatalogCategoryState] = useState<{
+    key: string;
+    items: CatalogTaxonItem[];
+  }>({ key: "", items: [] });
+  const [catalogSubcategoryState, setCatalogSubcategoryState] = useState<{
+    key: string;
+    items: CatalogTaxonItem[];
+  }>({ key: "", items: [] });
 
   // Editor Modal State
   const [editorOpen, setEditorOpen] = useState(false);
@@ -238,6 +268,11 @@ export default function AdminBlogStudioPage() {
   const [formData, setFormData] = useState({
     title: "",
     slug: "",
+    listingType: "general",
+    businessCategoryId: null as number | null,
+    businessCategoryName: "",
+    categoryId: null as number | null,
+    subcategoryId: null as number | null,
     category: "Academic & Curriculum",
     subCategory: "",
     summary: "",
@@ -310,6 +345,108 @@ export default function AdminBlogStudioPage() {
     void fetchPosts();
     void fetchCategories();
   }, [fetchPosts, fetchCategories]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/public/categories?type=business&onlyRoot=true&limit=200")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active && Array.isArray(json?.data)) {
+          setAllBusinessCategories(json.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const filteredBusinessCategories = useMemo(() => {
+    if (!formData.listingType || formData.listingType === "general") {
+      return allBusinessCategories;
+    }
+    return filterBusinessCategoriesForListingType(formData.listingType, allBusinessCategories);
+  }, [formData.listingType, allBusinessCategories]);
+
+  const catalogCategoryKey =
+    editorOpen && formData.listingType && formData.listingType !== "general"
+      ? `${formData.listingType}:${formData.businessCategoryId ?? "all"}`
+      : "";
+
+  useEffect(() => {
+    if (!catalogCategoryKey) return;
+    const listingOpt = getListingTypeOption(formData.listingType);
+    if (!listingOpt) return;
+
+    let active = true;
+    const params = new URLSearchParams({
+      type: listingOpt.categoryType,
+      onlyRoot: "true",
+      limit: "250",
+    });
+    if (formData.businessCategoryId) {
+      params.set("businessCategoryId", String(formData.businessCategoryId));
+    }
+
+    fetch(`/api/public/categories?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active) {
+          setCatalogCategoryState({
+            key: catalogCategoryKey,
+            items: Array.isArray(json?.data) ? json.data : [],
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setCatalogCategoryState({ key: catalogCategoryKey, items: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [catalogCategoryKey, formData.listingType, formData.businessCategoryId]);
+
+  const catalogCategories = useMemo(
+    () => (catalogCategoryKey && catalogCategoryState.key === catalogCategoryKey ? catalogCategoryState.items : []),
+    [catalogCategoryKey, catalogCategoryState]
+  );
+
+  const catalogSubParentId =
+    editorOpen && formData.listingType && formData.listingType !== "general"
+      ? formData.categoryId || (formData.listingType === "businesses" ? formData.businessCategoryId : null)
+      : null;
+
+  const catalogSubcategoryKey = catalogSubParentId ? `${formData.listingType}:${catalogSubParentId}` : "";
+
+  useEffect(() => {
+    if (!catalogSubcategoryKey || !catalogSubParentId) return;
+
+    let active = true;
+    fetch(`/api/public/categories?parentId=${catalogSubParentId}&limit=250`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active) {
+          setCatalogSubcategoryState({
+            key: catalogSubcategoryKey,
+            items: Array.isArray(json?.data) ? json.data : [],
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setCatalogSubcategoryState({ key: catalogSubcategoryKey, items: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [catalogSubcategoryKey, catalogSubParentId]);
+
+  const catalogSubcategories = useMemo(
+    () =>
+      catalogSubcategoryKey && catalogSubcategoryState.key === catalogSubcategoryKey
+        ? catalogSubcategoryState.items
+        : [],
+    [catalogSubcategoryKey, catalogSubcategoryState]
+  );
 
   // Upload Handler to /api/admin/uploads/image
   const uploadMediaFile = async (
@@ -467,6 +604,11 @@ export default function AdminBlogStudioPage() {
     setFormData({
       title: "",
       slug: "",
+      listingType: "general",
+      businessCategoryId: null,
+      businessCategoryName: "",
+      categoryId: null,
+      subcategoryId: null,
       category: categories[0]?.name || "Academic & Curriculum",
       subCategory: categories[0]?.subcategories?.[0]?.name || "",
       summary: "",
@@ -495,6 +637,11 @@ export default function AdminBlogStudioPage() {
     setFormData({
       title: post.title || "",
       slug: post.slug || "",
+      listingType: post.listing_type || "general",
+      businessCategoryId: post.business_category_id ?? null,
+      businessCategoryName: post.business_category_name || "",
+      categoryId: post.category_id ?? null,
+      subcategoryId: post.subcategory_id ?? null,
       category: post.category || categories[0]?.name || "Academic & Curriculum",
       subCategory: post.sub_category || "",
       summary: post.summary || "",
@@ -610,7 +757,12 @@ export default function AdminBlogStudioPage() {
       const payload = {
         title: formData.title.trim(),
         slug: formData.slug.trim(),
-        category: formData.category,
+        listing_type: formData.listingType || "general",
+        business_category_id: formData.businessCategoryId,
+        business_category_name: formData.businessCategoryName.trim() || null,
+        category_id: formData.categoryId,
+        subcategory_id: formData.subcategoryId,
+        category: formData.category || formData.businessCategoryName || "General",
         sub_category: formData.subCategory.trim() || null,
         summary: formData.summary.trim(),
         content_html: formData.contentHtml,
@@ -721,6 +873,9 @@ export default function AdminBlogStudioPage() {
         (post.tags && post.tags.toLowerCase().includes(search.toLowerCase())) ||
         (post.author_name && post.author_name.toLowerCase().includes(search.toLowerCase()));
 
+      const matchesListingType =
+        selectedListingType === "all" || (post.listing_type || "general") === selectedListingType;
+
       const matchesCategory =
         selectedCategory === "all" || post.category === selectedCategory;
 
@@ -730,9 +885,9 @@ export default function AdminBlogStudioPage() {
       const matchesStatus =
         selectedStatus === "all" || post.status === selectedStatus;
 
-      return matchesSearch && matchesCategory && matchesSubCategory && matchesStatus;
+      return matchesSearch && matchesListingType && matchesCategory && matchesSubCategory && matchesStatus;
     });
-  }, [posts, search, selectedCategory, selectedSubCategory, selectedStatus]);
+  }, [posts, search, selectedListingType, selectedCategory, selectedSubCategory, selectedStatus]);
 
   // Statistics
   const totalArticles = posts.length;
@@ -839,6 +994,22 @@ export default function AdminBlogStudioPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+            {/* Listing Type Filter */}
+            <Select value={selectedListingType} onValueChange={setSelectedListingType}>
+              <SelectTrigger className="w-[175px] text-xs h-9">
+                <SelectValue placeholder="All Listing Types" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Listing Types</SelectItem>
+                <SelectItem value="general">General / Editorial</SelectItem>
+                {PLATFORM_LISTING_TYPES.map((lt) => (
+                  <SelectItem key={lt.value} value={lt.value}>
+                    {lt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
             {/* Category Filter */}
             <Select value={selectedCategory} onValueChange={(val) => {
               setSelectedCategory(val);
@@ -994,6 +1165,16 @@ export default function AdminBlogStudioPage() {
 
                     <td className="p-3.5">
                       <div className="flex flex-col gap-1 items-start">
+                        {post.listing_type && post.listing_type !== "general" && (
+                          <Badge className="bg-primary/10 text-primary border-primary/20 text-[9px] font-bold">
+                            {getListingTypeOption(post.listing_type)?.label || post.listing_type}
+                          </Badge>
+                        )}
+                        {post.business_category_name && (
+                          <Badge variant="outline" className="text-[9px] font-semibold text-foreground/80">
+                            {post.business_category_name}
+                          </Badge>
+                        )}
                         <Badge variant="outline" className="text-[10px] font-semibold">
                           {post.category || "General"}
                         </Badge>
@@ -1231,6 +1412,83 @@ export default function AdminBlogStudioPage() {
                   />
                 </div>
 
+                {/* Listing Type & Business Category (Selected First) */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 rounded-xl border border-border/80 bg-muted/20 p-3.5">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-bold">1. Listing Type *</Label>
+                    <Select
+                      value={formData.listingType || "general"}
+                      onValueChange={(val) => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          listingType: val,
+                          businessCategoryId: null,
+                          businessCategoryName: "",
+                          categoryId: null,
+                          subcategoryId: null,
+                          category: val === "general" ? categories[0]?.name || "Academic & Curriculum" : "",
+                          subCategory: "",
+                        }));
+                      }}
+                    >
+                      <SelectTrigger className="text-xs h-9 bg-background">
+                        <SelectValue placeholder="Choose Listing Type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="general">General / Editorial Blog</SelectItem>
+                        {PLATFORM_LISTING_TYPES.map((lt) => (
+                          <SelectItem key={lt.value} value={lt.value}>
+                            {lt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-bold">2. Business Category</Label>
+                    <Select
+                      value={formData.businessCategoryId ? String(formData.businessCategoryId) : "none"}
+                      onValueChange={(val) => {
+                        if (val === "none") {
+                          setFormData((prev) => ({
+                            ...prev,
+                            businessCategoryId: null,
+                            businessCategoryName: "",
+                            categoryId: null,
+                            subcategoryId: null,
+                            category: prev.listingType === "general" ? prev.category : "",
+                            subCategory: "",
+                          }));
+                          return;
+                        }
+                        const matchedBiz = filteredBusinessCategories.find((b) => String(b.id) === val);
+                        setFormData((prev) => ({
+                          ...prev,
+                          businessCategoryId: matchedBiz?.id ?? Number(val),
+                          businessCategoryName: matchedBiz?.name || "",
+                          categoryId: prev.listingType === "businesses" ? matchedBiz?.id ?? Number(val) : null,
+                          subcategoryId: null,
+                          category: prev.listingType === "businesses" ? matchedBiz?.name || "" : "",
+                          subCategory: "",
+                        }));
+                      }}
+                    >
+                      <SelectTrigger className="text-xs h-9 bg-background">
+                        <SelectValue placeholder="Select Business Category" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">All / No Specific Business Category</SelectItem>
+                        {filteredBusinessCategories.map((bc) => (
+                          <SelectItem key={bc.id} value={String(bc.id)}>
+                            {bc.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
                 {/* Slug, Category, Sub-Category 3-column Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {/* Slug */}
@@ -1247,7 +1505,9 @@ export default function AdminBlogStudioPage() {
                   {/* Category Selection */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs font-bold">Category *</Label>
+                      <Label className="text-xs font-bold">
+                        3. {getListingTypeOption(formData.listingType)?.categoryLabel || "Category"} *
+                      </Label>
                       <button
                         type="button"
                         onClick={() => {
@@ -1261,13 +1521,16 @@ export default function AdminBlogStudioPage() {
                       </button>
                     </div>
                     <Select
-                      value={formData.category}
+                      value={formData.category || undefined}
                       onValueChange={(val) => {
-                        const matched = categories.find((c) => c.name === val);
+                        const matchedCatalog = catalogCategories.find((c) => c.name === val);
+                        const matchedEditorial = categories.find((c) => c.name === val);
                         setFormData((prev) => ({
                           ...prev,
                           category: val,
-                          subCategory: matched?.subcategories?.[0]?.name || "",
+                          categoryId: matchedCatalog?.id ?? null,
+                          subcategoryId: null,
+                          subCategory: matchedEditorial?.subcategories?.[0]?.name || "",
                         }));
                       }}
                     >
@@ -1275,11 +1538,18 @@ export default function AdminBlogStudioPage() {
                         <SelectValue placeholder="Select Category" />
                       </SelectTrigger>
                       <SelectContent>
-                        {categories.map((cat) => (
-                          <SelectItem key={cat.id} value={cat.name}>
+                        {catalogCategories.map((cat) => (
+                          <SelectItem key={`cat-${cat.id}`} value={cat.name}>
                             {cat.name}
                           </SelectItem>
                         ))}
+                        {categories
+                          .filter((ec) => !catalogCategories.some((cc) => cc.name === ec.name))
+                          .map((cat) => (
+                            <SelectItem key={`ed-${cat.id}`} value={cat.name}>
+                              {cat.name}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -1287,7 +1557,9 @@ export default function AdminBlogStudioPage() {
                   {/* Sub-Category Selection */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs font-bold">Sub-Category</Label>
+                      <Label className="text-xs font-bold">
+                        4. {getListingTypeOption(formData.listingType)?.subcategoryLabel || "Sub-Category"}
+                      </Label>
                       <button
                         type="button"
                         onClick={() => {
@@ -1302,23 +1574,32 @@ export default function AdminBlogStudioPage() {
                     </div>
                     <Select
                       value={formData.subCategory || "none"}
-                      onValueChange={(val) =>
+                      onValueChange={(val) => {
+                        const matchedSub = catalogSubcategories.find((s) => s.name === val);
                         setFormData((prev) => ({
                           ...prev,
                           subCategory: val === "none" ? "" : val,
-                        }))
-                      }
+                          subcategoryId: val === "none" ? null : matchedSub?.id ?? null,
+                        }));
+                      }}
                     >
                       <SelectTrigger className="text-xs h-9">
                         <SelectValue placeholder="Select Subcategory (Optional)" />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="none">None (Top-level only)</SelectItem>
-                        {currentCategoryObj?.subcategories?.map((sub) => (
-                          <SelectItem key={sub.id} value={sub.name}>
+                        {catalogSubcategories.map((sub) => (
+                          <SelectItem key={`csub-${sub.id}`} value={sub.name}>
                             {sub.name}
                           </SelectItem>
                         ))}
+                        {currentCategoryObj?.subcategories
+                          ?.filter((es) => !catalogSubcategories.some((cs) => cs.name === es.name))
+                          .map((sub) => (
+                            <SelectItem key={`esub-${sub.id}`} value={sub.name}>
+                              {sub.name}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                   </div>

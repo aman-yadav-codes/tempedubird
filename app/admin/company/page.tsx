@@ -56,6 +56,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { MultiSelect } from "@/components/ui/multi-select";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { CATALOG_AVAILABLE_COUNTRIES, getCatalogCountryMeta } from "@/lib/config/country-config";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -291,6 +299,7 @@ export default function AdminCompanyPage() {
   const [branchCity, setBranchCity] = useState("");
   const [branchState, setBranchState] = useState("");
   const [branchPincode, setBranchPincode] = useState("");
+  const [branchCountryCode, setBranchCountryCode] = useState("IN");
   const [branchAddress, setBranchAddress] = useState("");
   const [branchPhone, setBranchPhone] = useState("");
   const [branchEmail, setBranchEmail] = useState("");
@@ -1321,6 +1330,7 @@ export default function AdminCompanyPage() {
     setBranchCity("");
     setBranchState("");
     setBranchPincode("");
+    setBranchCountryCode("IN");
     setBranchAddress("");
     setBranchPhone("");
     setBranchEmail("");
@@ -1341,6 +1351,7 @@ export default function AdminCompanyPage() {
     setBranchCity(b.city || "");
     setBranchState(b.state || "");
     setBranchPincode(b.pincode || "");
+    setBranchCountryCode((b.country_code || "IN").toUpperCase());
     setBranchAddress(b.address || "");
     setBranchAddressQuery(b.address || "");
     setBranchAddressSuggestions([]);
@@ -1379,6 +1390,7 @@ export default function AdminCompanyPage() {
           city: branchCity,
           state: branchState,
           pincode: branchPincode,
+          country_code: branchCountryCode || "IN",
           address: branchAddress,
           phone: branchPhone,
           email: branchEmail,
@@ -1411,7 +1423,7 @@ export default function AdminCompanyPage() {
     }
     setSearchingBranchAddress(true);
     try {
-      const res = await fetch(`/api/public/places/autocomplete?input=${encodeURIComponent(q)}&country=in`);
+      const res = await fetch(`/api/public/places/autocomplete?input=${encodeURIComponent(q)}&country=${encodeURIComponent((branchCountryCode || "in").toLowerCase())}`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.predictions) && data.predictions.length > 0) {
@@ -1429,7 +1441,7 @@ export default function AdminCompanyPage() {
     } finally {
       setSearchingBranchAddress(false);
     }
-  }, []);
+  }, [branchCountryCode]);
 
   const handleBranchAddressInputChange = (val: string) => {
     setBranchAddressQuery(val);
@@ -1686,6 +1698,11 @@ export default function AdminCompanyPage() {
                         <Badge variant="outline" className="text-xs font-semibold text-primary">
                           {b.city}{b.state ? `, ${b.state}` : ""}
                         </Badge>
+                        {b.country_code && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            {getCatalogCountryMeta(b.country_code).flag} {getCatalogCountryMeta(b.country_code).name}
+                          </Badge>
+                        )}
                         {b.branch_type && (
                           <Badge variant="secondary" className="text-[10px]">
                             {b.branch_type}
@@ -3371,14 +3388,31 @@ export default function AdminCompanyPage() {
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="br-name">Name of Address *</Label>
-              <Input
-                id="br-name"
-                value={branchName}
-                onChange={(e) => setBranchName(e.target.value)}
-                placeholder="e.g. EduBird North Regional Office"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="br-name">Name of Address *</Label>
+                <Input
+                  id="br-name"
+                  value={branchName}
+                  onChange={(e) => setBranchName(e.target.value)}
+                  placeholder="e.g. EduBird North Regional Office"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="br-country">Country *</Label>
+                <Select value={branchCountryCode} onValueChange={setBranchCountryCode}>
+                  <SelectTrigger id="br-country">
+                    <SelectValue placeholder="Select Country" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CATALOG_AVAILABLE_COUNTRIES.map((c) => (
+                      <SelectItem key={c.code} value={c.code}>
+                        {c.flag} {c.name} ({c.code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             <div className="space-y-2 relative">

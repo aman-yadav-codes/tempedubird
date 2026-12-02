@@ -1,6 +1,6 @@
 "use client";
 
-import { PlatformAdminFooter } from "@/components/platform-admin/platform-admin-footer";
+import { PlatformAdminFooter, type FooterCompanyContact } from "@/components/platform-admin/platform-admin-footer";
 
 /**
  * PublicFooter - Unified footer rendering the modern 143Panda responsive footer
@@ -9,8 +9,10 @@ import { PlatformAdminFooter } from "@/components/platform-admin/platform-admin-
  */
 export function PublicFooter({
   configuredInstitutionId,
+  companyContact,
 }: {
   configuredInstitutionId?: number | null;
+  companyContact?: FooterCompanyContact | null;
 } = {}) {
-  return <PlatformAdminFooter />;
+  return <PlatformAdminFooter companyContact={companyContact} />;
 }

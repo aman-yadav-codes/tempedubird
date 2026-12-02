@@ -78,6 +78,9 @@ export async function ensureSalesOrdersTable() {
     ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS professional_id INTEGER;
     ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS seller_user_id INTEGER;
     ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS order_type VARCHAR(50) DEFAULT 'product';
+    ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS vertical_type VARCHAR(50) DEFAULT 'product';
+    ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS record_id INTEGER;
+    ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS source_url TEXT;
 
     CREATE TABLE IF NOT EXISTS sales_order_items (
       id BIGSERIAL PRIMARY KEY,

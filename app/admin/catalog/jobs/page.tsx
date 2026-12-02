@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import {
+  PLATFORM_LISTING_TYPES,
+  resolveListingPath,
+} from "@/lib/catalog/listing-types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -115,6 +120,9 @@ interface DesignationOption {
 }
 
 export default function MasterJobsPage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [listingType, setListingType] = useState<string>("jobs");
   const { accessToken } = useAuthStore();
   const { currencySymbol } = useBusinessCurrency();
   const [jobs, setJobs] = useState<MasterJob[]>([]);
@@ -757,41 +765,74 @@ export default function MasterJobsPage() {
 
           <form onSubmit={handleSave} className="space-y-4 pt-1">
             {/* ───────────────────────────────────────────────────────────── */}
-            {/* STEP 1: BUSINESS CATEGORY */}
+            {/* STEP 1: LISTING TYPE & BUSINESS CATEGORY */}
             {/* ───────────────────────────────────────────────────────────── */}
-            <div className="rounded-xl border border-rose-200 bg-rose-50/40 dark:bg-rose-950/10 p-3.5 space-y-2">
-              <div className="flex items-center gap-2">
-                <div className="size-5 rounded-full bg-[#d9232e] text-white flex items-center justify-center text-[10px] font-black">
-                  1
+            <div className="rounded-xl border border-rose-200 bg-rose-50/40 dark:bg-rose-950/10 p-3.5 space-y-3">
+              <div className="flex items-center justify-between pb-1 border-b border-rose-200/60">
+                <div className="flex items-center gap-2">
+                  <div className="size-5 rounded-full bg-[#d9232e] text-white flex items-center justify-center text-[10px] font-black">
+                    1
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-foreground">
+                      Listing Type &amp; Business Sector *
+                    </h4>
+                    <p className="text-[11px] text-muted-foreground">
+                      Select listing type and the macro industry sector that this job vacancy belongs to.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h4 className="text-xs font-bold text-foreground">
-                    Business Category (Industry Sector) *
-                  </h4>
-                  <p className="text-[11px] text-muted-foreground">
-                    Select the macro industry sector that this job vacancy belongs to.
-                  </p>
-                </div>
+                <Badge variant="outline" className="bg-rose-500/10 text-rose-700 border-rose-200 text-[10px] font-semibold">
+                  Required Hierarchy
+                </Badge>
               </div>
 
-              <Select
-                value={formBizCatId}
-                onValueChange={(val) => {
-                  setFormBizCatId(val);
-                  setFormProfCatId(""); // Reset professional category on business change
-                }}
-              >
-                <SelectTrigger className="h-9 text-xs bg-background">
-                  <SelectValue placeholder="Select Business Category..." />
-                </SelectTrigger>
-                <SelectContent className="max-h-56">
-                  {businessCategories.map((bc) => (
-                    <SelectItem key={bc.id} value={String(bc.id)}>
-                      {bc.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Listing Type *</Label>
+                  <Select
+                    value={listingType}
+                    onValueChange={(val) => {
+                      setListingType(val);
+                      const target = resolveListingPath(val, pathname);
+                      if (target && target !== pathname) router.push(target);
+                    }}
+                  >
+                    <SelectTrigger className="h-9 text-xs bg-background font-semibold">
+                      <SelectValue placeholder="Select Listing Type" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-56">
+                      {PLATFORM_LISTING_TYPES.map((lt) => (
+                        <SelectItem key={lt.value} value={lt.value} className="text-xs font-medium">
+                          {lt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs font-bold">Business Category (Industry Sector) *</Label>
+                  <Select
+                    value={formBizCatId}
+                    onValueChange={(val) => {
+                      setFormBizCatId(val);
+                      setFormProfCatId(""); // Reset professional category on business change
+                    }}
+                  >
+                    <SelectTrigger className="h-9 text-xs bg-background">
+                      <SelectValue placeholder="Select Business Category..." />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-56">
+                      {businessCategories.map((bc) => (
+                        <SelectItem key={bc.id} value={String(bc.id)}>
+                          {bc.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
             </div>
 
             {/* ───────────────────────────────────────────────────────────── */}

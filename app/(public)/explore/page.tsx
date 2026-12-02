@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo, Suspense } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useUserLocation } from "@/hooks/use-user-location";
 import { Input } from "@/components/ui/input";
@@ -66,11 +66,11 @@ import {
   BedDouble,
   UtensilsCrossed,
 } from "lucide-react";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { toast } from "sonner";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { buildBusinessSeoUrl, buildProfessionalSeoUrl, buildCourseSeoUrl, buildJobSeoUrl, buildDiscoverySeoUrl, slugify, extractCleanCity, formatCategorySlug } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, buildProfessionalSeoUrl, buildCourseSeoUrl, buildJobSeoUrl, buildDiscoverySeoUrl, slugify, extractCleanCity, formatCategorySlug, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
 import { getCatalogCountryMeta } from "@/lib/config/country-config";
 import { OrderCheckoutDialog, CheckoutItem } from "@/components/checkout/order-checkout-dialog";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
@@ -78,6 +78,15 @@ import { CartFloatingButton } from "@/components/checkout/cart-floating-button";
 import { ServiceBookingDialog, BookingServiceItem } from "@/components/checkout/service-booking-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd, type AdListingSection } from "@/components/public/portal-banner-ad";
+import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
+import {
+  isListingTypeAllowedForBusinessCategory,
+  resolveValidListingType,
+  getRequiredBusinessCategorySlug,
+  filterBusinessCategoriesForListingType,
+} from "@/lib/catalog/listing-types";
 
 interface DiscoveryItem {
   id: number;
@@ -184,10 +193,66 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
     { type: "professional", label: "Professionals" },
     { type: "job", label: "Jobs" },
   ],
-  "real-estate-and-construction": [
-    { type: "business", label: "Businesses" },
+  "real-estate": [
     { type: "property", label: "Property" },
+    { type: "business", label: "Businesses" },
+    { type: "service", label: "Services" },
+    { type: "professional", label: "Professionals" },
+    { type: "job", label: "Jobs" },
+  ],
+  "construction": [
+    { type: "business", label: "Businesses" },
+    { type: "service", label: "Services" },
+    { type: "product", label: "Products" },
+    { type: "professional", label: "Professionals" },
+    { type: "job", label: "Jobs" },
+  ],
+  "automotive": [
+    { type: "vehicle", label: "Vehicle" },
+    { type: "business", label: "Businesses" },
+    { type: "product", label: "Products" },
+    { type: "service", label: "Services" },
+    { type: "professional", label: "Professionals" },
+    { type: "event", label: "Events" },
+    { type: "job", label: "Jobs" },
+  ],
+  "transport": [
+    { type: "business", label: "Businesses" },
+    { type: "vehicle", label: "Vehicle" },
+    { type: "service", label: "Services" },
+    { type: "job", label: "Jobs" },
+  ],
+  "hospitality": [
     { type: "room", label: "Rooms" },
+    { type: "business", label: "Businesses" },
+    { type: "service", label: "Services" },
+    { type: "professional", label: "Professionals" },
+    { type: "job", label: "Jobs" },
+  ],
+  "events": [
+    { type: "event", label: "Events" },
+    { type: "business", label: "Businesses" },
+    { type: "service", label: "Services" },
+    { type: "product", label: "Products" },
+    { type: "professional", label: "Professionals" },
+    { type: "job", label: "Jobs" },
+  ],
+  "places-to-visit": [
+    { type: "places", label: "Places to Visit" },
+    { type: "business", label: "Businesses" },
+    { type: "event", label: "Events" },
+    { type: "service", label: "Services" },
+  ],
+  "financial-services": [
+    { type: "business", label: "Businesses" },
+    { type: "financial", label: "Finance" },
+    { type: "service", label: "Services" },
+    { type: "professional", label: "Professionals" },
+    { type: "job", label: "Jobs" },
+  ],
+  "real-estate-and-construction": [
+    { type: "property", label: "Property" },
+    { type: "business", label: "Businesses" },
     { type: "product", label: "Products" },
     { type: "professional", label: "Professionals" },
     { type: "course", label: "Courses" },
@@ -195,8 +260,8 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
     { type: "job", label: "Jobs" },
   ],
   "automotive-and-transport": [
-    { type: "business", label: "Businesses" },
     { type: "vehicle", label: "Vehicle" },
+    { type: "business", label: "Businesses" },
     { type: "product", label: "Products" },
     { type: "service", label: "Services" },
     { type: "professional", label: "Professionals" },
@@ -213,7 +278,6 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
   ],
   "hospitality-and-events": [
     { type: "room", label: "Rooms" },
-    { type: "dish", label: "Dishes" },
     { type: "business", label: "Businesses" },
     { type: "event", label: "Events" },
     { type: "service", label: "Services" },
@@ -242,7 +306,7 @@ export const BUSINESS_CATEGORY_VERTICALS: Record<string, Array<{ type: string; l
   "professional-and-financial-services": [
     { type: "business", label: "Businesses" },
     { type: "financial", label: "Finance" },
-    { type: "service", label: "Financial Services" },
+    { type: "service", label: "Services" },
     { type: "professional", label: "Professionals" },
     { type: "course", label: "Courses" },
     { type: "product", label: "Products" },
@@ -301,7 +365,19 @@ export const DEFAULT_ALL_VERTICALS = [
   { type: "dish", label: "Dishes" },
   { type: "room", label: "Rooms" },
   { type: "event", label: "Events" },
+  { type: "places", label: "Places to Visit" },
 ];
+
+export const VERTICAL_DEFAULT_BUSINESS_CATEGORY: Record<string, string> = {
+  vehicle: "automotive",
+  property: "real-estate",
+  event: "events",
+  dish: "food-dining-and-cafes",
+  room: "hospitality",
+  places: "places-to-visit",
+  place: "places-to-visit",
+  financial: "financial-services",
+};
 
 export interface CustomerExplorePageProps {
   initialType?: string;
@@ -324,15 +400,30 @@ function CustomerExplorePageContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlQ = searchParams?.get("q") || searchParams?.get("query") || searchParams?.get("search") || initialQuery || "";
-  const rawType = (searchParams?.get("type") as any) || initialType || "all";
-  const normalizedRawType = rawType === "finance" ? "financial" : rawType;
-  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial"].includes(normalizedRawType) ? normalizedRawType : "all";
-  const urlCountry = searchParams?.get("country") || "";
-  const urlCity = searchParams?.get("city") || searchParams?.get("location") || initialCity || "";
   const rawCatParam = searchParams?.get("category") || searchParams?.get("category_slug") || initialCategory || "";
+  const rawSubcatParam = searchParams?.get("subcategory") || searchParams?.get("subcategory_slug") || initialSubcategory || "";
   const isAllCat = rawCatParam.toLowerCase().startsWith("all-") || rawCatParam.toLowerCase() === "all";
   const urlCategoryParam = isAllCat ? "" : rawCatParam;
-  const urlSubcategoryParam = searchParams?.get("subcategory") || searchParams?.get("subcategory_slug") || initialSubcategory || "";
+  const inferredTypeFromCat =
+    inferListingTypeFromCategorySlug(rawSubcatParam) ||
+    inferListingTypeFromCategorySlug(rawCatParam);
+  const rawType = inferredTypeFromCat || (searchParams?.get("type") as any) || initialType || "all";
+  const normalizeExploreType = (t?: string | null) => {
+    const v = (t || "").toLowerCase().trim();
+    if (v === "finance" || v === "financials") return "financial";
+    if (v === "properties") return "property";
+    if (v === "vehicles") return "vehicle";
+    if (v === "events") return "event";
+    if (v === "dishes") return "dish";
+    if (v === "rooms") return "room";
+    if (v === "place" || v === "places-to-visit") return "places";
+    return v || "all";
+  };
+  const normalizedRawType = normalizeExploreType(rawType);
+  const urlType = ["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places"].includes(normalizedRawType) ? normalizedRawType : "all";
+  const urlCountry = searchParams?.get("country") || "";
+  const urlCity = searchParams?.get("city") || searchParams?.get("location") || initialCity || "";
+  const urlSubcategoryParam = rawSubcatParam;
   const urlCategory = isAllCat ? null : (searchParams?.get("categoryId") ? Number(searchParams.get("categoryId")) : null);
   const urlCategoryName = isAllCat ? "" : (searchParams?.get("categoryName") || initialCategoryName || formatCategorySlug(urlCategoryParam) || "");
 
@@ -345,10 +436,17 @@ function CustomerExplorePageContent({
   const { location: userGlobalLocation, setLocation: setGlobalLocation } = useUserLocation();
 
   const [query, setQuery] = useState(urlQ);
-  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial">(urlType);
+  const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial" | "places" | "place">(urlType as any);
+  const adSection: AdListingSection =
+    activeType === "all"
+      ? "general"
+      : activeType === "place"
+      ? "places"
+      : (activeType as AdListingSection);
   const [country, setCountry] = useState<string>(urlCountry);
+  const normalizedUrlCity = urlCity && !["all", "all locations", "worldwide", "india", "united states", "usa", "us", "south africa", "za"].includes(urlCity.trim().toLowerCase()) ? urlCity.trim() : "";
   const [city, setCity] = useState<string>(
-    extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || ""
+    extractCleanCity(urlCity) || normalizedUrlCity || extractCleanCity(userGlobalLocation) || ""
   );
   const [locality, setLocality] = useState<string>("");
   const [postalCode, setPostalCode] = useState<string>("");
@@ -400,7 +498,9 @@ function CustomerExplorePageContent({
         city: targetCity,
       });
 
-      const qParam = targetQ && targetQ.trim() ? `?q=${encodeURIComponent(targetQ.trim())}` : "";
+      const qParam = targetQ && targetQ.trim()
+        ? `${newBasePath.includes("?") ? "&" : "?"}q=${encodeURIComponent(targetQ.trim())}`
+        : "";
       const finalUrl = `${newBasePath}${qParam}`;
 
       if (window.location.pathname + window.location.search !== finalUrl) {
@@ -412,72 +512,249 @@ function CustomerExplorePageContent({
 
   // Sync state if URL search parameters change
   useEffect(() => {
+    let ignore = false;
     if (urlQ) setQuery(urlQ);
 
+    const forcedCatVertical =
+      inferListingTypeFromCategorySlug(urlSubcategoryParam) ||
+      inferListingTypeFromCategorySlug(urlCategoryParam) ||
+      inferredTypeFromCat;
+    const effectiveType = forcedCatVertical
+      ? forcedCatVertical
+      : (urlType && urlType !== "all")
+        ? urlType
+        : (initialType || urlType || "all");
+    const normalizedType = normalizeExploreType(effectiveType);
+    if (["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial", "places"].includes(normalizedType)) {
+      setActiveType(normalizedType as any);
+    }
+
+    const reqDefSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[normalizedType];
+    const matchedReqBc = reqDefSlug && businessCategories.length > 0
+      ? businessCategories.find((b) => b.slug === reqDefSlug || b.slug?.includes(reqDefSlug))
+      : null;
+
+    const FORCED_VERTICAL_TYPES = new Set(["property", "vehicle", "event", "financial", "dish", "room", "places"]);
+
+    const applyCategoryVerticalType = (rawCatType?: string | null) => {
+      if (!rawCatType) return matchedReqBc;
+      const catVerticalType = normalizeExploreType(rawCatType);
+      if (
+        (FORCED_VERTICAL_TYPES.has(catVerticalType) || normalizedType === "all") &&
+        ["property", "vehicle", "dish", "room", "financial", "event", "places", "job", "course", "service", "product", "professional"].includes(catVerticalType)
+      ) {
+        setActiveType(catVerticalType as any);
+        const catDefSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[catVerticalType];
+        if (catDefSlug && businessCategories.length > 0) {
+          return businessCategories.find((b) => b.slug === catDefSlug || b.slug?.includes(catDefSlug)) || matchedReqBc;
+        }
+      }
+      return matchedReqBc;
+    };
+
     if (urlCategoryParam) {
-      const typeParam = urlType && urlType !== "all" ? `&type=${urlType}` : "";
-      fetch(`/api/public/categories?slug=${encodeURIComponent(urlCategoryParam)}${typeParam}`)
-        .then((r) => r.json())
-        .then((json) => {
-          const cat = Array.isArray(json?.data) ? json.data[0] : json?.data;
-          if (cat) {
-            if (cat.parent_id) {
-              setSelectedCategoryId(Number(cat.parent_id));
-              setSelectedSubcategoryId(Number(cat.id));
-              setSelectedSubcategoryName(cat.name || "");
-              setSelectedSubcategorySlug(cat.slug || urlCategoryParam);
-              if (cat.parent_name) setSelectedCategoryName(cat.parent_name);
-            } else {
-              setSelectedCategoryId(Number(cat.id));
-              setSelectedCategoryName(cat.name || formatCategorySlug(urlCategoryParam) || urlCategoryParam);
-              setSelectedCategorySlug(cat.slug || urlCategoryParam);
+      const cleanParamSlug = urlCategoryParam.toLowerCase().trim();
+      const inIdx = cleanParamSlug.lastIndexOf("-in-");
+      const lookupSlug = inIdx !== -1 ? cleanParamSlug.substring(0, inIdx) : cleanParamSlug;
+      const matchedRootBc = businessCategories.length > 0
+        ? businessCategories.find(
+          (b) =>
+            b.slug?.toLowerCase().trim() === cleanParamSlug ||
+            b.slug?.toLowerCase().trim() === lookupSlug ||
+            slugify(b.name) === cleanParamSlug
+        )
+        : null;
+
+      if (matchedRootBc) {
+        const rootSlug = (matchedRootBc.slug || cleanParamSlug).toLowerCase().trim();
+        if (
+          normalizedType !== "all" &&
+          normalizedType !== "business" &&
+          !isListingTypeAllowedForBusinessCategory(normalizedType, rootSlug) &&
+          matchedReqBc
+        ) {
+          // Restricted listing type opened with incompatible business category -> enforce its required business category
+          setSelectedBusinessCategoryId(matchedReqBc.id);
+          setSelectedCategoryId(matchedReqBc.id);
+          setSelectedCategoryName(matchedReqBc.name);
+          setSelectedCategorySlug(matchedReqBc.slug || reqDefSlug || "");
+        } else {
+          setSelectedBusinessCategoryId(matchedRootBc.id);
+          setSelectedCategoryId(matchedRootBc.id);
+          setSelectedCategoryName(matchedRootBc.name || formatCategorySlug(urlCategoryParam) || urlCategoryParam);
+          setSelectedCategorySlug(matchedRootBc.slug || urlCategoryParam);
+        }
+        setSelectedSubcategoryId(null);
+        setSelectedSubcategoryName("");
+        setSelectedSubcategorySlug("");
+      } else {
+        const typeParam = normalizedType && normalizedType !== "all" ? `&type=${normalizedType}` : "";
+        fetch(`/api/public/categories?slug=${encodeURIComponent(lookupSlug)}${typeParam}`)
+          .then((r) => r.json())
+          .then(async (json) => {
+            if (ignore) return;
+            let cat = Array.isArray(json?.data) ? json.data[0] : json?.data;
+            if (!cat && typeParam) {
+              try {
+                const fallbackRes = await fetch(`/api/public/categories?slug=${encodeURIComponent(lookupSlug)}`);
+                const fallbackJson = await fallbackRes.json();
+                if (ignore) return;
+                cat = Array.isArray(fallbackJson?.data) ? fallbackJson.data[0] : fallbackJson?.data;
+              } catch { }
             }
-          } else {
+            if (ignore) return;
+            if (cat) {
+              const bizCatId = cat.business_category_id
+                ? Number(cat.business_category_id)
+                : cat.category_type === "business" && !cat.parent_id
+                  ? Number(cat.id)
+                  : null;
+
+              if (cat.parent_id) {
+                const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
+                setSelectedCategoryId(Number(cat.parent_id));
+                setSelectedSubcategoryId(Number(cat.id));
+                setSelectedSubcategoryName(cat.name || "");
+                setSelectedSubcategorySlug(cat.slug || urlCategoryParam);
+                if (cat.parent_name) setSelectedCategoryName(cat.parent_name);
+                if (resolvedDefBc) setSelectedBusinessCategoryId(resolvedDefBc.id);
+                else if (bizCatId) setSelectedBusinessCategoryId(bizCatId);
+              } else if (cat.category_type === "business") {
+                const catSlugLower = (cat.slug || urlCategoryParam).toLowerCase().trim();
+                if (
+                  normalizedType !== "all" &&
+                  normalizedType !== "business" &&
+                  !isListingTypeAllowedForBusinessCategory(normalizedType, catSlugLower) &&
+                  matchedReqBc
+                ) {
+                  setSelectedBusinessCategoryId(matchedReqBc.id);
+                  setSelectedCategoryId(matchedReqBc.id);
+                  setSelectedCategoryName(matchedReqBc.name);
+                  setSelectedCategorySlug(matchedReqBc.slug || reqDefSlug || "");
+                } else {
+                  setSelectedCategoryId(Number(cat.id));
+                  setSelectedCategoryName(cat.name || formatCategorySlug(urlCategoryParam) || urlCategoryParam);
+                  setSelectedCategorySlug(cat.slug || urlCategoryParam);
+                  setSelectedBusinessCategoryId(Number(cat.id));
+                }
+                setSelectedSubcategoryId(null);
+                setSelectedSubcategoryName("");
+                setSelectedSubcategorySlug("");
+              } else {
+                // Vertical-specific category (like dish, vehicle, property, course, job, finance, places, etc.)
+                const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
+                if (resolvedDefBc) {
+                  setSelectedBusinessCategoryId(resolvedDefBc.id);
+                  setSelectedCategoryId(resolvedDefBc.id);
+                } else if (bizCatId) {
+                  setSelectedBusinessCategoryId(bizCatId);
+                  setSelectedCategoryId(bizCatId);
+                } else {
+                  setSelectedCategoryId(Number(cat.id));
+                }
+                setSelectedSubcategoryId(Number(cat.id));
+                setSelectedSubcategoryName(cat.name || "");
+                setSelectedSubcategorySlug(cat.slug || urlCategoryParam);
+              }
+            } else {
+              if (matchedReqBc) {
+                setSelectedBusinessCategoryId(matchedReqBc.id);
+              }
+              const formatted = formatCategorySlug(urlCategoryParam) || urlCategoryParam;
+              setSelectedCategoryName(formatted);
+              setSelectedCategorySlug(urlCategoryParam);
+            }
+          })
+          .catch(() => {
+            if (ignore) return;
             const formatted = formatCategorySlug(urlCategoryParam) || urlCategoryParam;
             setSelectedCategoryName(formatted);
             setSelectedCategorySlug(urlCategoryParam);
-          }
-        })
-        .catch(() => {
-          const formatted = formatCategorySlug(urlCategoryParam) || urlCategoryParam;
-          setSelectedCategoryName(formatted);
-          setSelectedCategorySlug(urlCategoryParam);
-        });
+          });
+      }
     } else if (urlCategory) {
       fetch(`/api/public/categories?id=${urlCategory}`)
         .then((r) => r.json())
         .then((json) => {
+          if (ignore) return;
           const cat = json?.data;
+          const bizCatId = cat?.business_category_id
+            ? Number(cat.business_category_id)
+            : cat?.category_type === "business" && !cat.parent_id
+              ? Number(cat.id)
+              : null;
+
           if (cat && cat.parent_id) {
+            const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
             setSelectedCategoryId(Number(cat.parent_id));
             setSelectedSubcategoryId(Number(cat.id));
             setSelectedSubcategoryName(cat.name || "");
             setSelectedSubcategorySlug(cat.slug || "");
             if (cat.parent_name) setSelectedCategoryName(cat.parent_name);
+            if (resolvedDefBc) setSelectedBusinessCategoryId(resolvedDefBc.id);
+            else if (bizCatId) setSelectedBusinessCategoryId(bizCatId);
           } else if (cat) {
-            setSelectedCategoryId(Number(cat.id));
-            setSelectedCategoryName(cat.name || urlCategoryName);
-            setSelectedCategorySlug(cat.slug || "");
-            setSelectedSubcategoryId(null);
-            setSelectedSubcategoryName("");
-            setSelectedSubcategorySlug("");
+            if (cat.category_type === "business") {
+              setSelectedCategoryId(Number(cat.id));
+              setSelectedCategoryName(cat.name || urlCategoryName);
+              setSelectedCategorySlug(cat.slug || "");
+              setSelectedSubcategoryId(null);
+              setSelectedSubcategoryName("");
+              setSelectedSubcategorySlug("");
+              setSelectedBusinessCategoryId(Number(cat.id));
+            } else {
+              const resolvedDefBc = applyCategoryVerticalType(cat.category_type);
+              if (resolvedDefBc) {
+                setSelectedBusinessCategoryId(resolvedDefBc.id);
+                setSelectedCategoryId(resolvedDefBc.id);
+              } else if (bizCatId) {
+                setSelectedBusinessCategoryId(bizCatId);
+                setSelectedCategoryId(bizCatId);
+              } else {
+                setSelectedCategoryId(Number(cat.id));
+              }
+              setSelectedSubcategoryId(Number(cat.id));
+              setSelectedSubcategoryName(cat.name || urlCategoryName);
+              setSelectedSubcategorySlug(cat.slug || "");
+            }
           } else {
             setSelectedCategoryId(urlCategory);
             if (urlCategoryName) setSelectedCategoryName(urlCategoryName);
           }
         })
         .catch(() => {
+          if (ignore) return;
           setSelectedCategoryId(urlCategory);
           if (urlCategoryName) setSelectedCategoryName(urlCategoryName);
         });
+    } else {
+      if (urlBizCat) {
+        setSelectedBusinessCategoryId(urlBizCat);
+      } else if (matchedReqBc) {
+        setSelectedBusinessCategoryId(matchedReqBc.id);
+      } else if (businessCategories.length > 0 || !reqDefSlug) {
+        setSelectedBusinessCategoryId(null);
+      }
+
+      setSelectedCategoryId(null);
+      setSelectedCategoryName("");
+      setSelectedCategorySlug("");
+      setSelectedSubcategoryId(null);
+      setSelectedSubcategoryName("");
+      setSelectedSubcategorySlug("");
     }
 
     if (urlSubcategoryParam) {
       fetch(`/api/public/categories?slug=${encodeURIComponent(urlSubcategoryParam)}`)
         .then((r) => r.json())
         .then((json) => {
+          if (ignore) return;
           const sub = Array.isArray(json?.data) ? json.data[0] : json?.data;
           if (sub) {
+            const resolvedDefBc = applyCategoryVerticalType(sub.category_type);
+            if (resolvedDefBc) {
+              setSelectedBusinessCategoryId(resolvedDefBc.id);
+            }
             setSelectedSubcategoryId(Number(sub.id));
             setSelectedSubcategoryName(sub.name || urlSubcategoryParam);
             setSelectedSubcategorySlug(sub.slug || urlSubcategoryParam);
@@ -486,26 +763,14 @@ function CustomerExplorePageContent({
         .catch(() => { });
     }
 
-    const effectiveType = (urlType && urlType !== "all") ? urlType : (initialType || urlType || "all");
-    const normalizedType = effectiveType === "finance" ? "financial" : effectiveType;
-    if (["all", "business", "service", "product", "professional", "course", "job", "property", "vehicle", "event", "dish", "room", "financial"].includes(normalizedType)) {
-      setActiveType(normalizedType as any);
-    }
-    if (urlBizCat) {
-      setSelectedBusinessCategoryId(urlBizCat);
-    }
-    if (!urlCategoryParam && !urlCategory) {
-      setSelectedCategoryId(null);
-      setSelectedCategoryName("");
-      setSelectedCategorySlug("");
-      setSelectedSubcategoryId(null);
-      setSelectedSubcategoryName("");
-      setSelectedSubcategorySlug("");
-    }
     const resolvedCity = extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || "";
     setCity(resolvedCity);
     if (urlCountry) setCountry(urlCountry);
-  }, [urlQ, urlType, initialType, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation]);
+
+    return () => {
+      ignore = true;
+    };
+  }, [urlQ, urlType, initialType, inferredTypeFromCat, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation, businessCategories]);
 
   // Sync with global header location / country change events (e.g. Pin button in header)
   useEffect(() => {
@@ -590,7 +855,8 @@ function CustomerExplorePageContent({
         const typeParam = activeType === "all" ? "" : `type=${activeType}&`;
         const bizParam = activeBusinessId ? `businessId=${activeBusinessId}&` : "";
         const bizCatParam = selectedBusinessCategoryId ? `businessCategoryId=${selectedBusinessCategoryId}&` : "";
-        const res = await fetch(`/api/public/categories?${typeParam}${bizParam}${bizCatParam}onlyRoot=true&limit=300`);
+        const rootParam = selectedBusinessCategoryId ? "" : "onlyRoot=true&";
+        const res = await fetch(`/api/public/categories?${typeParam}${bizParam}${bizCatParam}${rootParam}limit=300`);
         const json = await res.json();
         if (!ignore && json?.data) {
           setCategories(json.data);
@@ -611,19 +877,51 @@ function CustomerExplorePageContent({
       .then((r) => r.json())
       .then((d) => {
         if (d?.data && Array.isArray(d.data)) {
-          setBusinessCategories(d.data);
+          const clean = d.data.filter((c: any) => c.name && c.name.toLowerCase() !== "admin" && c.slug !== "admin");
+          setBusinessCategories(clean);
         }
       })
       .catch(() => { });
   }, []);
 
+  // Reference to track activeType changes for vertical switching
+  const prevActiveTypeRef = useRef<string>(activeType);
+
+  // Auto-select natural business category for vertical when listing type changes or categories load
+  useEffect(() => {
+    if (businessCategories.length === 0) return;
+
+    const typeChanged = prevActiveTypeRef.current !== activeType;
+    prevActiveTypeRef.current = activeType;
+
+    if (activeType && VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType]) {
+      const defSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType];
+      const matchedBc = businessCategories.find((b) => b.slug === defSlug || b.slug?.includes(defSlug));
+      if (matchedBc) {
+        if (!selectedBusinessCategoryId || typeChanged) {
+          setSelectedBusinessCategoryId(matchedBc.id);
+          if (activeType === "business") {
+            setSelectedCategoryId(matchedBc.id);
+            setSelectedCategoryName(matchedBc.name);
+            setSelectedCategorySlug(matchedBc.slug || defSlug);
+          }
+        }
+      }
+    }
+  }, [businessCategories, activeType, selectedBusinessCategoryId]);
+
   const displayCategories = useMemo(() => {
     return businessCategories.length > 0 ? businessCategories : categories;
   }, [businessCategories, categories]);
 
+  // Business categories filtered strictly according to active listing type (dish -> Food only, rooms -> Hospitality only, etc.)
+  const availableBusinessCategories = useMemo(() => {
+    return filterBusinessCategoriesForListingType(activeType, businessCategories);
+  }, [activeType, businessCategories]);
+
   const filteredCategories = useMemo(() => {
     if (!selectedBusinessCategoryId) return displayCategories;
-    return displayCategories.filter((c) => c.business_category_id === selectedBusinessCategoryId || c.id === selectedBusinessCategoryId);
+    return displayCategories.filter((c: any) => c.business_category_id === selectedBusinessCategoryId || c.id === selectedBusinessCategoryId);
   }, [displayCategories, selectedBusinessCategoryId]);
 
   // Active business category slug for vertical context
@@ -653,30 +951,45 @@ function CustomerExplorePageContent({
         return key;
       }
     }
+    if (activeType && VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType]) {
+      return VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType];
+    }
     return "";
-  }, [selectedBusinessCategoryId, selectedCategoryId, businessCategories, categories, selectedCategorySlug, urlCategoryParam, selectedCategoryName]);
+  }, [selectedBusinessCategoryId, selectedCategoryId, businessCategories, categories, selectedCategorySlug, urlCategoryParam, selectedCategoryName, activeType]);
 
   const allowedVerticals = useMemo(() => {
     if (activeBusinessCategoryKey && BUSINESS_CATEGORY_VERTICALS[activeBusinessCategoryKey]) {
-      const specific = BUSINESS_CATEGORY_VERTICALS[activeBusinessCategoryKey];
-      const specificTypes = new Set(specific.map((s) => s.type));
-      const remaining = DEFAULT_ALL_VERTICALS.filter((v) => !specificTypes.has(v.type));
-      return [...specific, ...remaining];
+      // Show ONLY the verticals strictly allowed for this business category (Rules 2-6)
+      return BUSINESS_CATEGORY_VERTICALS[activeBusinessCategoryKey];
     }
     return DEFAULT_ALL_VERTICALS;
   }, [activeBusinessCategoryKey]);
 
-  // Fallback activeType if current vertical is not valid for selected business category
+  // Ensure restricted listing types (dish, room, property, vehicle, financial, places)
+  // stay locked to their compatible Business Category without overriding unrestricted verticals.
   useEffect(() => {
-    if (allowedVerticals.length > 0 && activeType !== "all") {
-      const exists = allowedVerticals.some((v) => v.type === activeType);
-      if (!exists) {
-        const fallback = allowedVerticals[0].type as any;
-        setActiveType(fallback);
-        syncUrlParams({ type: fallback });
+    if (activeType === "all" || businessCategories.length === 0) return;
+
+    const reqSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType];
+    if (reqSlug) {
+      const isCompatible =
+        activeType === "places" || activeType === "place"
+          ? activeBusinessCategoryKey.includes("places")
+          : isListingTypeAllowedForBusinessCategory(activeType, activeBusinessCategoryKey);
+
+      if (!activeBusinessCategoryKey || !isCompatible) {
+        const matchedBc = businessCategories.find((b) => b.slug === reqSlug || b.slug?.includes(reqSlug));
+        if (matchedBc && selectedBusinessCategoryId !== matchedBc.id) {
+          setSelectedBusinessCategoryId(matchedBc.id);
+          if (selectedCategorySlug && selectedCategorySlug !== matchedBc.slug) {
+            setSelectedCategoryId(matchedBc.id);
+            setSelectedCategoryName(matchedBc.name);
+            setSelectedCategorySlug(matchedBc.slug || reqSlug);
+          }
+        }
       }
     }
-  }, [allowedVerticals, activeType, syncUrlParams]);
+  }, [activeType, activeBusinessCategoryKey, businessCategories, selectedBusinessCategoryId, selectedCategorySlug]);
 
   const effectiveBusinessCategoryId = useMemo(() => {
     if (selectedBusinessCategoryId) return selectedBusinessCategoryId;
@@ -691,11 +1004,16 @@ function CustomerExplorePageContent({
       }
     }
     if (activeBusinessCategoryKey) {
-      const found = businessCategories.find((bc) => bc.slug === activeBusinessCategoryKey);
+      const found = businessCategories.find((bc) => bc.slug === activeBusinessCategoryKey || bc.slug?.includes(activeBusinessCategoryKey));
+      if (found) return found.id;
+    }
+    if (activeType && VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType]) {
+      const defKey = VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType];
+      const found = businessCategories.find((bc) => bc.slug === defKey || bc.slug?.includes(defKey));
       if (found) return found.id;
     }
     return null;
-  }, [selectedBusinessCategoryId, selectedCategoryId, businessCategories, categories, activeBusinessCategoryKey]);
+  }, [selectedBusinessCategoryId, selectedCategoryId, businessCategories, categories, activeBusinessCategoryKey, activeType]);
 
   const [typeCategories, setTypeCategories] = useState<Array<{ id: number; name: string; slug?: string; parent_id?: number | null }>>([]);
   const [loadingTypeCategories, setLoadingTypeCategories] = useState(false);
@@ -708,10 +1026,14 @@ function CustomerExplorePageContent({
         const bizCatId = effectiveBusinessCategoryId;
         let url = "";
 
-        if (activeType === "business" && bizCatId) {
+        if ((activeType === "business" || activeType === "places" || activeType === "place") && bizCatId) {
           url = `/api/public/categories?parentId=${bizCatId}&limit=300`;
+        } else if (activeType === "places" || activeType === "place") {
+          url = `/api/public/categories?parentId=9652&limit=300`;
         } else if (activeType === "business") {
           url = `/api/public/categories?type=business&onlyRoot=true&limit=300`;
+        } else if (["vehicle", "property", "dish", "room", "financial", "event"].includes(activeType)) {
+          url = `/api/public/categories?type=${activeType}&limit=300`;
         } else if (bizCatId) {
           url = `/api/public/categories?type=${activeType}&businessCategoryId=${bizCatId}&limit=300`;
         } else {
@@ -1103,6 +1425,9 @@ function CustomerExplorePageContent({
         return filteredRooms.length;
       case "financial":
         return filteredServices.length;
+      case "places":
+      case "place":
+        return filteredBusinesses.length;
       default:
         return (
           filteredBusinesses.length +
@@ -1148,12 +1473,13 @@ function CustomerExplorePageContent({
   const [selectedBookingService, setSelectedBookingService] = useState<BookingServiceItem | null>(null);
 
   // Cart store actions
-  const { addItem, updateQuantity, getItemQuantity } = useCartStore();
+  const { addItem, updateQuantity, getItemQuantity, getTotalCount } = useCartStore();
   const [cartMounted, setCartMounted] = useState(false);
   useEffect(() => {
     setCartMounted(true);
   }, []);
   const safeCartQty = (id: string | number) => (cartMounted ? getItemQuantity(id) : 0);
+  const mobileCartCount = cartMounted ? getTotalCount() : 0;
 
   // Enquiry form
   const [enquiryForm, setEnquiryForm] = useState({
@@ -1299,8 +1625,7 @@ function CustomerExplorePageContent({
 
   // Toggle Favorite
   const handleToggleFavorite = async (item: DiscoveryItem) => {
-    if (!accessToken) {
-      toast.error("Please log in to save favorites to your account");
+    if (!checkAuthOrPrompt("Please sign in to save favorites to your account")) {
       return;
     }
     const key = `${item.resultType}-${item.id}`;
@@ -1348,17 +1673,17 @@ function CustomerExplorePageContent({
         enquiryModalItem.resultType === "business"
           ? enquiryModalItem.id
           : enquiryModalItem.business_id ||
-            enquiryModalItem.businessId ||
-            enquiryModalItem.institution_id ||
-            enquiryModalItem.institution_profile_id ||
-            undefined;
+          enquiryModalItem.businessId ||
+          enquiryModalItem.institution_id ||
+          enquiryModalItem.institution_profile_id ||
+          undefined;
 
       const resolvedProfessionalId =
         enquiryModalItem.resultType === "professional"
           ? enquiryModalItem.id
           : enquiryModalItem.professional_id ||
-            enquiryModalItem.professionalId ||
-            undefined;
+          enquiryModalItem.professionalId ||
+          undefined;
 
       const res = await fetch("/api/customer/enquiries", {
         method: "POST",
@@ -1374,12 +1699,10 @@ function CustomerExplorePageContent({
           courseId: enquiryModalItem.resultType === "course" || (enquiryModalItem as any).courseId ? ((enquiryModalItem as any).courseId || enquiryModalItem.id) : undefined,
           itemTitle: enquiryModalItem.title || enquiryModalItem.name,
           sourceUrl: typeof window !== "undefined" ? window.location.href : undefined,
-          customerName: enquiryForm.name || user?.full_name || "Customer",
-          customerEmail: enquiryForm.email || user?.email,
-          customerPhone: enquiryForm.phone || user?.phone,
+          customerName: (user?.full_name || enquiryForm.name || "Customer").trim(),
+          customerEmail: user?.email || enquiryForm.email || undefined,
+          customerPhone: user?.phone || enquiryForm.phone || undefined,
           message: enquiryForm.message,
-          preferredDate: enquiryForm.preferredDate || undefined,
-          preferredTime: enquiryForm.preferredTime || undefined,
         }),
       });
 
@@ -1523,12 +1846,89 @@ function CustomerExplorePageContent({
       case "dish": return "Dishes";
       case "room": return "Rooms";
       case "financial": return "Finance";
+      case "places":
+      case "place": return "Places to Visit";
       default: return "Explore";
     }
   };
 
+  const getSubtitle = () => {
+    switch (activeType) {
+      case "room": return `Find trusted hotel guest rooms, luxury suites, resort cottages, and backpacker dorms${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "dish": return `Explore signature restaurant dishes, gourmet delicacies, and food menus${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "vehicle": return `Discover cars, SUVs, bikes, and commercial vehicles${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "property": return `Browse residential real estate, commercial spaces, plots, and properties${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "places":
+      case "place": return `Discover popular tourist attractions, historical spots, and heritage places${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "professional": return `Find trusted professionals, consultants, and specialists${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "product": return `Browse trusted products, brands, and retail merchandise${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "job": return `Find active job openings, career roles, and employment opportunities${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "course": return `Explore courses, academic programs, and coaching institutes${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "financial": return `Find certified financial advisors, accounting, and banking services${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      case "event": return `Discover upcoming events, exhibitions, concerts, and festivals${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+      default: return `Find trusted businesses and services${effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.`;
+    }
+  };
+
+  const firstVisibleSection =
+    (activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0
+      ? "business"
+      : (activeType === "all" || activeType === "professional") && filteredProfessionals.length > 0
+      ? "professional"
+      : (activeType === "all" || activeType === "product") && filteredProducts.length > 0
+      ? "product"
+      : (activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0
+      ? "service"
+      : (activeType === "all" || activeType === "course") && filteredCourses.length > 0
+      ? "course"
+      : (activeType === "all" || activeType === "job") && filteredJobs.length > 0
+      ? "job"
+      : (activeType === "all" || activeType === "property") && filteredProperties.length > 0
+      ? "property"
+      : (activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0
+      ? "vehicle"
+      : (activeType === "all" || activeType === "event") && filteredEvents.length > 0
+      ? "event"
+      : (activeType === "all" || activeType === "dish") && filteredDishes.length > 0
+      ? "dish"
+      : (activeType === "all" || activeType === "room") && filteredRooms.length > 0
+      ? "room"
+      : null;
+
+  const matchingCountBadge = loading ? (
+    <div className="h-5 w-36 bg-slate-200 animate-pulse rounded-md" />
+  ) : (
+    <div className="text-xs sm:text-sm font-semibold text-slate-700 shrink-0">
+      <span className="text-blue-600 font-extrabold text-sm sm:text-base">{totalFilteredCount}</span>{" "}
+      matching{" "}
+      {activeType === "business"
+        ? "businesses"
+        : activeType === "service"
+        ? "services"
+        : activeType === "product"
+        ? "products"
+        : activeType === "course"
+        ? "courses"
+        : activeType === "job"
+        ? "jobs"
+        : activeType === "property"
+        ? "properties"
+        : activeType === "vehicle"
+        ? "vehicles"
+        : activeType === "event"
+        ? "events"
+        : activeType === "dish"
+        ? "dishes"
+        : activeType === "room"
+        ? "rooms"
+        : activeType === "professional"
+        ? "professionals"
+        : "listings"}
+    </div>
+  );
+
   const renderFiltersContent = (isMobile = false) => (
-    <div className={cn("space-y-6", !isMobile ? "bg-white border border-slate-200 rounded-2xl p-5 shadow-xs sticky top-24" : "p-1")}>
+    <div className={cn("space-y-6", !isMobile ? "bg-white border border-slate-200 rounded-2xl p-5 shadow-xs" : "p-1")}>
       <div className="flex items-center justify-between pb-3 border-b border-slate-200">
         <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
           <SlidersHorizontal className="size-4 text-amber-500" />
@@ -1560,15 +1960,13 @@ function CustomerExplorePageContent({
         </button>
       </div>
 
-      {/* 1. Listing Type / Vertical Dropdown (On Top) */}
+      {/* 1. Listing Type / Vertical Dropdown (Always show all listing types) */}
       <div className="space-y-1.5">
         <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
           <span>Listing Type</span>
-          {allowedVerticals.length > 0 && (
-            <span className="text-[10px] text-slate-400 font-normal">
-              {allowedVerticals.length} available
-            </span>
-          )}
+          <span className="text-[10px] text-slate-400 font-normal">
+            {DEFAULT_ALL_VERTICALS.length} available
+          </span>
         </label>
         <div className="relative">
           <select
@@ -1576,14 +1974,38 @@ function CustomerExplorePageContent({
             onChange={(e) => {
               const newType = e.target.value as any;
               setActiveType(newType);
+              setSelectedCategoryId(null);
+              setSelectedCategoryName("");
+              setSelectedCategorySlug("");
               setSelectedSubcategoryId(null);
               setSelectedSubcategoryName("");
               setSelectedSubcategorySlug("");
-              syncUrlParams({ type: newType, subcategory: null });
+
+              const reqSlug = getRequiredBusinessCategorySlug(newType) || VERTICAL_DEFAULT_BUSINESS_CATEGORY[newType];
+              if (reqSlug) {
+                const matchedBc = businessCategories.find((b) => b.slug === reqSlug || b.slug?.includes(reqSlug));
+                if (matchedBc) {
+                  setSelectedBusinessCategoryId(matchedBc.id);
+                  if (newType === "business") {
+                    setSelectedCategoryId(matchedBc.id);
+                    setSelectedCategoryName(matchedBc.name);
+                    setSelectedCategorySlug(matchedBc.slug || reqSlug);
+                  }
+                  syncUrlParams({ type: newType, category: null, subcategory: null });
+                  return;
+                }
+              } else {
+                // Unrestricted listing types (business, product, service, professional, course, job, event) show all business categories by default
+                setSelectedBusinessCategoryId(null);
+              }
+              syncUrlParams({ type: newType, category: null, subcategory: null });
             }}
             className="w-full h-10 rounded-xl bg-slate-50 hover:bg-slate-100/70 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white focus:border-blue-500 font-medium cursor-pointer transition-all appearance-none"
           >
-            {allowedVerticals.map((v) => (
+            {activeType === "all" && (
+              <option value="all">All Listing Types</option>
+            )}
+            {DEFAULT_ALL_VERTICALS.map((v) => (
               <option key={v.type} value={v.type}>
                 {v.label}
               </option>
@@ -1593,10 +2015,15 @@ function CustomerExplorePageContent({
         </div>
       </div>
 
-      {/* 2. Business Category Filter */}
+      {/* 2. Business Category Filter - Filtered strictly by selected listing type */}
       <div className="space-y-2 pt-2 border-t border-slate-200">
         <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
           <span>Business Category</span>
+          {availableBusinessCategories.length === 1 && (
+            <span className="text-[10px] text-emerald-600 font-semibold">
+              {DEFAULT_ALL_VERTICALS.find((v) => v.type === activeType)?.label || activeType} Only
+            </span>
+          )}
         </label>
         <div className="relative">
           {loadingCategories && businessCategories.length === 0 ? (
@@ -1620,7 +2047,18 @@ function CustomerExplorePageContent({
                     const catSlug = cat ? (cat.slug || cat.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")) : "";
                     setSelectedCategoryName(catName);
                     setSelectedCategorySlug(catSlug);
-                    syncUrlParams({ category: catSlug || catName, subcategory: null });
+
+                    // Rules 2-6: Check if current activeType is restricted and incompatible with this business category.
+                    // If incompatible, automatically change Listing Type to Business ("business")!
+                    let nextType = activeType;
+                    if (
+                      activeType !== "all" &&
+                      !isListingTypeAllowedForBusinessCategory(activeType, catSlug)
+                    ) {
+                      nextType = "business";
+                      setActiveType("business");
+                    }
+                    syncUrlParams({ type: nextType, category: catSlug || catName, subcategory: null });
                   } else {
                     setSelectedCategoryName("");
                     setSelectedCategorySlug("");
@@ -1629,10 +2067,14 @@ function CustomerExplorePageContent({
                 }}
                 className="w-full h-10 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 pr-8 focus:outline-none focus:bg-white cursor-pointer appearance-none font-medium"
               >
-                <option value="">
-                  {businessCategories.length > 0 ? `All Business Categories (${businessCategories.length})` : (selectedCategoryName || "All Business Categories")}
-                </option>
-                {businessCategories.map((c) => (
+                {availableBusinessCategories.length > 1 && (
+                  <option value="">
+                    {availableBusinessCategories.length > 0
+                      ? `All Business Categories (${availableBusinessCategories.length})`
+                      : "All Business Categories"}
+                  </option>
+                )}
+                {availableBusinessCategories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -1660,11 +2102,19 @@ function CustomerExplorePageContent({
                       ? "Vehicle Category"
                       : activeType === "event"
                         ? "Event Category"
-                        : activeType === "professional"
-                          ? "Profession Category"
-                          : activeType === "service"
-                            ? "Service Category"
-                            : "Subcategory"}
+                        : activeType === "financial"
+                          ? "Financial Category"
+                          : activeType === "dish"
+                            ? "Dish Category"
+                            : activeType === "room"
+                              ? "Room Category"
+                              : activeType === "places" || activeType === "place"
+                                ? "Place Category"
+                                : activeType === "professional"
+                                  ? "Profession Category"
+                                  : activeType === "service"
+                                    ? "Service Category"
+                                    : "Subcategory"}
           </span>
           {typeCategories.length > 0 && (
             <span className="text-[10px] text-slate-400 font-normal">
@@ -1686,10 +2136,11 @@ function CustomerExplorePageContent({
                 setSelectedSubcategoryName("");
                 setSelectedSubcategorySlug("");
                 const bc = businessCategories.find((b) => b.id === effectiveBusinessCategoryId);
-                const baseSlug = bc?.slug || "";
+                const isDedicatedVertical = ["property", "vehicle", "event", "financial", "dish", "room", "places"].includes(activeType);
+                const baseSlug = isDedicatedVertical ? "" : (bc?.slug || "");
                 setSelectedCategoryId(effectiveBusinessCategoryId);
                 setSelectedCategorySlug(baseSlug);
-                setSelectedCategoryName(bc?.name || "");
+                setSelectedCategoryName(isDedicatedVertical ? "" : (bc?.name || ""));
                 syncUrlParams({ category: baseSlug || null, subcategory: null });
               }}
               className={cn(
@@ -1699,7 +2150,7 @@ function CustomerExplorePageContent({
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               )}
             >
-              <span>All {activeType === "product" ? "Product Categories" : activeType === "job" ? "Job Categories" : activeType === "property" ? "Property Categories" : activeType === "vehicle" ? "Vehicle Categories" : activeType === "course" ? "Course Categories" : activeType === "event" ? "Event Categories" : activeType === "professional" ? "Profession Categories" : activeType === "service" ? "Service Categories" : "Subcategories"}</span>
+              <span>All {activeType === "product" ? "Product Categories" : activeType === "job" ? "Job Categories" : activeType === "property" ? "Property Categories" : activeType === "vehicle" ? "Vehicle Categories" : activeType === "course" ? "Course Categories" : activeType === "event" ? "Event Categories" : activeType === "financial" ? "Financial Categories" : activeType === "dish" ? "Dish Categories" : activeType === "room" ? "Room Categories" : activeType === "places" || activeType === "place" ? "Place Categories" : activeType === "professional" ? "Profession Categories" : activeType === "service" ? "Service Categories" : "Subcategories"}</span>
               <span className="text-[10px] text-slate-400">({typeCategories.length})</span>
             </button>
 
@@ -1762,55 +2213,6 @@ function CustomerExplorePageContent({
         </div>
       )}
 
-      {/* Rating Star Checklist */}
-      <div className="space-y-2 pt-2 border-t border-slate-200">
-        <label className="text-xs font-semibold text-slate-700 block">Rating</label>
-        <div className="space-y-1.5">
-          {[
-            { r: 5, label: "5 Star & Above" },
-            { r: 4, label: "4 Star & Above" },
-            { r: 3, label: "3 Star & Above" },
-          ].map((item) => {
-            const isSelected = minRating === item.r;
-            return (
-              <button
-                key={item.r}
-                type="button"
-                onClick={() => setMinRating(isSelected ? 0 : item.r)}
-                className={cn(
-                  "w-full text-left text-xs px-2.5 py-1.5 rounded-xl transition-all flex items-center gap-2 cursor-pointer group",
-                  isSelected
-                    ? "bg-blue-50 text-blue-700 font-semibold border border-blue-200/60"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                )}
-              >
-                <div className={cn(
-                  "size-3.5 rounded-full border flex items-center justify-center shrink-0 transition-colors",
-                  isSelected ? "bg-blue-600 border-blue-600" : "border-slate-300 group-hover:border-slate-400 bg-white"
-                )}>
-                  {isSelected && <div className="size-1.5 rounded-full bg-white" />}
-                </div>
-                <div className="flex items-center gap-1">
-                  <Star className="size-3.5 fill-amber-400 text-amber-400 shrink-0" />
-                  <span className="text-xs font-medium text-slate-700">{item.label}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Add Listing CTA Button */}
-      <div className="pt-2">
-        <Link
-          href="/packages"
-          className="w-full h-10 rounded-xl bg-[#0070f3] hover:bg-blue-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-        >
-          <Plus className="size-3.5" />
-          <span>Add Listing</span>
-        </Link>
-      </div>
-
       {/* Verified Only Toggle */}
       <div className="pt-2 border-t border-slate-200">
         <label className="flex items-center justify-between cursor-pointer text-xs text-slate-700 font-medium">
@@ -1842,7 +2244,8 @@ function CustomerExplorePageContent({
   );
 
   return (
-    <div className="min-h-screen bg-slate-50/50 text-slate-900 py-6 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-slate-50/50 text-slate-900 flex flex-col">
+      <div className="w-full py-6 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-6 flex-1">
       {/* 1. Hero Section with Panoramic Skyline & Floating Search Bar */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-sky-100/90 via-sky-50 to-blue-100/70 border border-sky-200/70 p-6 sm:p-10 shadow-xs">
         {/* Right scenic overlay */}
@@ -1855,7 +2258,7 @@ function CustomerExplorePageContent({
           />
         </div>
 
-        <div className="relative z-10 max-w-2xl space-y-2">
+        <div className="relative z-10 max-w-4xl lg:max-w-5xl space-y-2">
           {/* Breadcrumbs */}
           <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
             <Link href="/" className="hover:text-blue-600 transition-colors">Home</Link>
@@ -1891,94 +2294,61 @@ function CustomerExplorePageContent({
             )}
           </nav>
 
-          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-slate-900 tracking-tight leading-tight">
+          <h1 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-black text-slate-900 tracking-tight leading-tight sm:whitespace-nowrap truncate">
             {selectedSubcategoryName || selectedCategoryName || getVerticalLabel(activeType)}
             {effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Find trusted {activeType === "professional" ? "professionals and experts" : activeType === "product" ? "products and stores" : activeType === "job" ? "jobs and opportunities" : activeType === "course" ? "courses and coaching" : "businesses and services"}{effectiveFullLocation ? ` in ${effectiveFullLocation}` : ""}.
+            {getSubtitle()}
           </p>
-        </div>
-
-        {/* Floating Search Bar */}
-        <div className="relative z-10 mt-6 bg-white rounded-2xl shadow-md border border-slate-200/90 p-2 flex flex-col sm:flex-row items-center gap-2">
-          {/* Keyword Search Input */}
-          <div className="relative flex-1 w-full">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder={`Search ${activeType === "professional" ? "professionals, services or skills..." : activeType === "product" ? "products, brands or stores..." : activeType === "job" ? "jobs, roles or companies..." : activeType === "course" ? "courses, subjects or institutes..." : "all listings, products, services..."}`}
-              value={productNameSearch}
-              onChange={(e) => setProductNameSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  syncUrlParams({ q: productNameSearch });
-                  performSearch();
-                }
-              }}
-              className="w-full h-11 pl-10 pr-4 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none font-medium"
-            />
-          </div>
-
-          {/* Location Selector */}
-          <div className="flex items-center gap-2 h-11 px-3 bg-slate-50 border border-slate-200/80 rounded-xl w-full sm:w-auto shrink-0">
-            <MapPin className="size-4 text-blue-600 shrink-0" />
-            <select
-              value={city}
-              onChange={(e) => {
-                const val = e.target.value;
-                setCity(val);
-                syncUrlParams({ city: val });
-              }}
-              className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-5"
-            >
-              <option value="">All Locations</option>
-              {availableLocations.map((loc) => (
-                <option key={loc.id} value={loc.name}>
-                  {loc.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-4" />
-          </div>
-
-          {/* Blue Search Button */}
-          <button
-            type="button"
-            onClick={() => {
-              syncUrlParams({ q: productNameSearch });
-              performSearch();
-            }}
-            className="h-11 px-6 rounded-xl bg-[#0070f3] hover:bg-blue-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-xs shrink-0 w-full sm:w-auto cursor-pointer"
-          >
-            <Search className="size-4" />
-            <span>Search</span>
-          </button>
         </div>
       </div>
 
-      {/* 2. Filter Pills Row */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        {/* All Categories Blue Pill */}
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedCategoryId(null);
-            setSelectedCategoryName("");
-            setSelectedCategorySlug("");
-            setSelectedSubcategoryId(null);
-            syncUrlParams({ category: null, subcategory: null });
-          }}
-          className="h-9 px-4 rounded-xl bg-[#0070f3] hover:bg-blue-600 text-white text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
-        >
-          <LayoutGrid className="size-3.5" />
-          <span>{selectedCategoryName || "All Categories"}</span>
-          <ChevronDown className="size-3 text-white/80" />
-        </button>
+      {/* 2. Unified 1-Row Search & Filter Controls Bar */}
+      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-2 flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap items-center gap-2">
+        {/* 1. First: Keyword Search Box */}
+        <div className="relative flex-1 w-full min-w-[200px]">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
+          <input
+            type="text"
+            placeholder={`Search ${activeType === "professional" ? "professionals, services or skills..." : activeType === "product" ? "products, brands or stores..." : activeType === "job" ? "jobs, roles or companies..." : activeType === "course" ? "courses, subjects or institutes..." : "all listings, products, services..."}`}
+            value={productNameSearch}
+            onChange={(e) => setProductNameSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                syncUrlParams({ q: productNameSearch });
+                performSearch();
+              }
+            }}
+            className="w-full h-10 pl-10 pr-3 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none font-medium"
+          />
+        </div>
 
-        {/* Radius Pill */}
-        <div className="flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 shadow-2xs">
-          <span className="text-slate-400 font-normal">Radius</span>
+        {/* 2. Location Selector */}
+        <div className="flex items-center gap-1.5 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 w-full sm:w-auto">
+          <MapPin className="size-3.5 text-blue-600 shrink-0" />
+          <select
+            value={city}
+            onChange={(e) => {
+              const val = e.target.value;
+              setCity(val);
+              syncUrlParams({ city: val });
+            }}
+            className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-4"
+          >
+            <option value="">All Locations</option>
+            {availableLocations.map((loc) => (
+              <option key={loc.id} value={loc.name}>
+                {loc.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-3.5" />
+        </div>
+
+        {/* 3. Radius Filter */}
+        <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
+          <span className="text-slate-400 font-normal text-xs">Radius</span>
           <select
             value={radius}
             onChange={(e) => setRadius(e.target.value)}
@@ -1993,9 +2363,9 @@ function CustomerExplorePageContent({
           <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
         </div>
 
-        {/* Rating Pill */}
-        <div className="flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 shadow-2xs">
-          <span className="text-slate-400 font-normal">Rating</span>
+        {/* 4. Rating Filter */}
+        <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
+          <span className="text-slate-400 font-normal text-xs">Rating</span>
           <select
             value={minRating}
             onChange={(e) => setMinRating(Number(e.target.value))}
@@ -2009,8 +2379,8 @@ function CustomerExplorePageContent({
           <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
         </div>
 
-        {/* Sort Pill */}
-        <div className="flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 shadow-2xs">
+        {/* 5. Sort Filter */}
+        <div className="flex items-center gap-1 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 text-xs w-full sm:w-auto">
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
@@ -2026,48 +2396,33 @@ function CustomerExplorePageContent({
           </select>
           <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-2" />
         </div>
+
+        {/* 6. Blue Search Button */}
+        <button
+          type="button"
+          onClick={() => {
+            syncUrlParams({ q: productNameSearch });
+            performSearch();
+          }}
+          className="h-10 px-5 rounded-xl bg-[#0070f3] hover:bg-blue-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all shadow-xs shrink-0 w-full sm:w-auto cursor-pointer"
+        >
+          <Search className="size-3.5" />
+          <span>Search</span>
+        </button>
       </div>
 
-      {/* 3. Results Header Row with Count & View Mode Toggle */}
-      <div className="flex items-center justify-between pt-1">
-        {loading ? (
-          <div className="h-5 w-44 bg-slate-200 animate-pulse rounded-md" />
-        ) : (
-          <div className="text-sm sm:text-base font-semibold text-slate-700 pl-1">
-            <span className="text-blue-600 font-extrabold text-base sm:text-lg">{totalFilteredCount}</span> matching {activeType === "business" ? "businesses" : activeType === "service" ? "services" : activeType === "product" ? "products" : activeType === "course" ? "courses" : activeType === "job" ? "jobs" : "listings"}
-          </div>
-        )}
-
-        {/* Grid / List Switcher */}
-        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
-          <button
-            type="button"
-            onClick={() => setViewMode("grid")}
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
-              viewMode === "grid"
-                ? "bg-[#0070f3] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            )}
-          >
-            <LayoutGrid className="size-3.5" />
-            <span>Grid</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("list")}
-            className={cn(
-              "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
-              viewMode === "list"
-                ? "bg-[#0070f3] text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            )}
-          >
-            <List className="size-3.5" />
-            <span>List</span>
-          </button>
-        </div>
-      </div>
+      {/* 3. Top Listing Advertisement Spot */}
+      <PortalBannerAd
+        section={adSection}
+        placement="top"
+        pageKind="listing"
+        city={city || null}
+        area={locality || null}
+        businessCategoryId={selectedBusinessCategoryId}
+        categoryId={selectedCategoryId}
+        subcategoryId={selectedSubcategoryId}
+        hideFallback
+      />
 
       {/* 5. Two-Column Layout: Grid on Left, Filters Sidebar on Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -2105,21 +2460,27 @@ function CustomerExplorePageContent({
             </div>
           ) : (
             <div className="space-y-8">
-              {/* Section: Businesses */}
-              {(activeType === "all" || activeType === "business") && filteredBusinesses.length > 0 && (
+              {/* Section: Businesses & Places to Visit */}
+              {(activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                      <Building2 className="size-5 text-blue-600" />
-                      Businesses & Establishments ({filteredBusinesses.length})
+                      {activeType === "places" || activeType === "place" ? (
+                        <MapPin className="size-5 text-blue-600" />
+                      ) : (
+                        <Building2 className="size-5 text-blue-600" />
+                      )}
+                      {activeType === "places" || activeType === "place"
+                        ? `Places to Visit (${filteredBusinesses.length})`
+                        : `Businesses & Establishments (${filteredBusinesses.length})`}
                     </h2>
+                    {firstVisibleSection === "business" && matchingCountBadge}
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {filteredBusinesses.map((biz) => {
                       const favKey = `business-${biz.id}`;
                       const isFavorited = favorites.has(favKey);
-                      const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${biz.name} ${biz.city || ""}`)}`;
                       const whatsappClean = (biz.whatsapp || biz.phone || "").replace(/[^0-9]/g, "");
                       const bizUrl = buildBusinessSeoUrl(biz);
 
@@ -2202,6 +2563,9 @@ function CustomerExplorePageContent({
                               {biz.phone ? (
                                 <a
                                   href={`tel:${biz.phone}`}
+                                  onClick={(e) => {
+                                    if (!checkAuthOrPrompt("Please sign in to contact or call this business", e)) return;
+                                  }}
                                   className="inline-flex items-center justify-center p-2 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
                                   title="Call Business"
                                 >
@@ -2214,6 +2578,9 @@ function CustomerExplorePageContent({
                               {whatsappClean ? (
                                 <a
                                   href={`https://wa.me/${whatsappClean}`}
+                                  onClick={(e) => {
+                                    if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                                  }}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors"
@@ -2237,15 +2604,26 @@ function CustomerExplorePageContent({
                                 <span className="opacity-40 p-2 text-center text-slate-400"><Mail className="size-4 mx-auto" /></span>
                               )}
 
-                              <a
-                                href={mapsUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors"
-                                title="Directions on Map"
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                                  setEnquiryModalItem({ ...biz, resultType: "business", businessId: biz.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi ${biz.name}, I would like to enquire about your products and services.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                }}
+                                className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
+                                title="Send Enquiry"
                               >
-                                <Navigation className="size-4" />
-                              </a>
+                                <Send className="size-4" />
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -2258,11 +2636,12 @@ function CustomerExplorePageContent({
               {/* Section: Professionals */}
               {(activeType === "all" || activeType === "professional") && filteredProfessionals.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
                       <Briefcase className="size-5 text-purple-600" />
                       Top Professionals & Consultants ({filteredProfessionals.length})
                     </h2>
+                    {firstVisibleSection === "professional" && matchingCountBadge}
                   </div>
 
                   <div className={viewMode === "grid" ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" : "grid grid-cols-1 gap-4"}>
@@ -2348,28 +2727,42 @@ function CustomerExplorePageContent({
                             </div>
                           </div>
 
-                          {/* Bottom Action Buttons: View Profile and Call */}
+                          {/* Bottom Action Buttons: Call, WhatsApp, Email, Add to Cart */}
                           <div className={cn(
-                            "flex items-center gap-2 border-t border-slate-100 pt-3 mt-3",
+                            "flex flex-col gap-2 border-t border-slate-100 pt-3 mt-3",
                             viewMode === "list" ? "sm:border-t-0 sm:pt-0 sm:mt-0 sm:w-56 shrink-0" : "w-full"
                           )}>
-                            <Link
-                              href={proUrl}
-                              onClick={(e) => e.stopPropagation()}
-                              className="flex-1 text-center py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1 border border-sky-100"
-                            >
-                              <span>View Profile</span>
-                              <ArrowRight className="size-3" />
-                            </Link>
-
-                            <a
-                              href={`tel:${pro.phone || "9876543210"}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="flex-1 text-center py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 border border-sky-100"
-                            >
-                              <Phone className="size-3.5 text-sky-600" />
-                              <span>Call</span>
-                            </a>
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={pro.phone}
+                              whatsapp={pro.whatsapp || pro.phone}
+                              email={pro.email}
+                              whatsappText={`Hi ${pro.name}, I would like to consult with you.`}
+                              emailSubject={`Consultation Enquiry: ${pro.name}`}
+                              onEnquiryEmailFallback={() => {
+                                setEnquiryModalItem({ ...pro, resultType: "professional", professionalId: pro.id });
+                                setEnquiryForm({
+                                  name: user?.full_name || "",
+                                  email: user?.email || "",
+                                  phone: user?.phone || "",
+                                  message: `Hi ${pro.name}, I would like to consult with you. Please share your availability and consultation details.`,
+                                  preferredDate: "",
+                                  preferredTime: "",
+                                });
+                              }}
+                              cartItem={{
+                                id: `pro_${pro.id}`,
+                                name: pro.name,
+                                price: Number(pro.price || 0),
+                                image_url: pro.avatar_url || pro.default_image_url,
+                                brand: pro.profession_type || pro.designation || "Professional Consultation",
+                                unit: "Session",
+                                professional_id: pro.id,
+                                business_name: pro.name,
+                                item_type: "service",
+                                vertical_type: "professional",
+                              }}
+                            />
                           </div>
                         </div>
                       );
@@ -2381,10 +2774,13 @@ function CustomerExplorePageContent({
               {/* Section: Products */}
               {(activeType === "all" || activeType === "product") && filteredProducts.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <Package className="size-5 text-indigo-600" />
-                    Featured Products & Master Catalog ({filteredProducts.length})
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Package className="size-5 text-indigo-600" />
+                      Featured Products & Master Catalog ({filteredProducts.length})
+                    </h2>
+                    {firstVisibleSection === "product" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                     {filteredProducts.map((prod) => (
@@ -2407,10 +2803,13 @@ function CustomerExplorePageContent({
               {/* Section: Services */}
               {(activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <Sparkles className="size-5 text-emerald-600" />
-                    {activeType === "financial" ? `Financial Services (${filteredServices.length})` : `Featured Services & Master Services (${filteredServices.length})`}
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Sparkles className="size-5 text-emerald-600" />
+                      {activeType === "financial" ? `Financial Services (${filteredServices.length})` : `Featured Services & Master Services (${filteredServices.length})`}
+                    </h2>
+                    {firstVisibleSection === "service" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                     {filteredServices.map((srv) => (
@@ -2450,10 +2849,13 @@ function CustomerExplorePageContent({
               {/* Section: Courses */}
               {(activeType === "all" || activeType === "course") && filteredCourses.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <BookOpen className="size-5 text-amber-600" />
-                    Featured Academic Courses & Programs ({filteredCourses.length})
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <BookOpen className="size-5 text-amber-600" />
+                      Featured Academic Courses & Programs ({filteredCourses.length})
+                    </h2>
+                    {firstVisibleSection === "course" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredCourses.map((c) => {
@@ -2462,7 +2864,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={c.id}
                           onClick={() => router.push(courseUrl)}
-                          className="rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card cursor-pointer group"
+                          className="py-0 gap-0 rounded-2xl border shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between overflow-hidden bg-card cursor-pointer group"
                         >
                           <CardHeader className="p-4 pb-2">
                             <div className="flex items-start justify-between gap-2">
@@ -2517,32 +2919,15 @@ function CustomerExplorePageContent({
                               )}
                             </div>
                           </CardContent>
-                          <CardFooter className="p-4 pt-0 border-t bg-muted/10 flex items-center justify-between gap-2">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setCheckoutItem({
-                                  id: c.id,
-                                  name: c.name,
-                                  type: "service",
-                                  price: Number(c.price || c.fee || c.annual_fee || 5000),
-                                  sale_price: Number(c.sale_price || c.discounted_price || c.price || c.fee || 5000),
-                                  institution_id: c.institution_id || c.institution_profile_id || null,
-                                  provider_name: c.university_name || c.institution_name || "Maa Sharda Institute",
-                                } as any);
-                                setCheckoutOpen(true);
-                              }}
-                              className="flex-1 text-xs font-semibold cursor-pointer border-slate-300 hover:bg-slate-100"
-                            >
-                              Buy Now
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="default"
-                              onClick={(e) => {
-                                e.stopPropagation();
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={c.phone}
+                              whatsapp={c.whatsapp || c.phone}
+                              email={c.email}
+                              whatsappText={`Hi, I am interested in admission for ${c.name}.`}
+                              emailSubject={`Admission Enquiry: ${c.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...c, resultType: "course", courseId: c.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -2553,10 +2938,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                              className="flex-1 text-xs font-bold bg-[#d9232e] hover:bg-[#b81d26] text-white"
-                            >
-                              Enquire
-                            </Button>
+                              cartItem={{
+                                id: `course_${c.id}`,
+                                name: c.name,
+                                price: Number(c.price || (c as any).fee || (c as any).annual_fee || 0),
+                                image_url: c.thumbnail_url || c.icon_url,
+                                brand: c.university_name || (c as any).institution_name || "Course",
+                                unit: "Course",
+                                institution_id: c.institution_id || c.institution_profile_id ? Number(c.institution_id || c.institution_profile_id) || null : null,
+                                business_id: c.business_id ? Number(c.business_id) || null : null,
+                                business_name: c.university_name || (c as any).institution_name || "Institute",
+                                item_type: "service",
+                                vertical_type: "course",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -2568,10 +2963,13 @@ function CustomerExplorePageContent({
               {/* Section: Jobs */}
               {(activeType === "all" || activeType === "job") && filteredJobs.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <Briefcase className="size-5 text-blue-600" />
-                    Featured Job Openings & Vacancies ({filteredJobs.length})
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Briefcase className="size-5 text-blue-600" />
+                      Featured Job Openings & Vacancies ({filteredJobs.length})
+                    </h2>
+                    {firstVisibleSection === "job" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredJobs.map((j) => {
@@ -2579,12 +2977,12 @@ function CustomerExplorePageContent({
                       const employerHref = j.institution_slug
                         ? `/institutes/${j.institution_slug}`
                         : j.business_slug
-                        ? `/business/${j.business_slug}`
-                        : j.institution_id
-                        ? `/institutes/${j.institution_id}`
-                        : j.business_id
-                        ? `/business/${j.business_id}`
-                        : null;
+                          ? `/business/${j.business_slug}`
+                          : j.institution_id
+                            ? `/institutes/${j.institution_id}`
+                            : j.business_id
+                              ? `/business/${j.business_id}`
+                              : null;
                       const employerName = j.company_name || j.institution_name;
                       return (
                         <Card
@@ -2674,6 +3072,7 @@ function CustomerExplorePageContent({
                               variant="default"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to apply for this job opening", e)) return;
                                 setEnquiryModalItem({ ...j, resultType: "job", jobId: j.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -2699,11 +3098,12 @@ function CustomerExplorePageContent({
               {/* Properties Section */}
               {(activeType === "all" || activeType === "property") && filteredProperties.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Home className="size-4 text-emerald-600" />
                       Featured Properties & Real Estate ({filteredProperties.length})
                     </h2>
+                    {firstVisibleSection === "property" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredProperties.map((p) => {
@@ -2712,7 +3112,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={p.id}
                           onClick={() => router.push(propUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -2785,21 +3185,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {p.phone && (
-                              <a
-                                href={`tel:${p.phone}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Call
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
-                              onClick={(e) => {
-                                e.stopPropagation();
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={p.phone}
+                              whatsapp={p.whatsapp || p.phone}
+                              email={p.email}
+                              whatsappText={`Hi, I am interested in "${p.title || p.name}".`}
+                              emailSubject={`Property Enquiry: ${p.title || p.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...p, resultType: "property", propertyId: p.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -2810,9 +3204,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                            >
-                              Enquire Now
-                            </Button>
+                              cartItem={{
+                                id: `prop_${p.id}`,
+                                name: p.title || p.name,
+                                price: Number(p.price || p.rental_amount || 0),
+                                image_url: p.image_url || p.default_image_url,
+                                brand: p.business_name || "Property Visit",
+                                unit: "Site Visit",
+                                business_id: p.business_id || p.businessId || null,
+                                business_name: p.business_name || "Property Owner",
+                                business_slug: p.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "property",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -2824,11 +3229,12 @@ function CustomerExplorePageContent({
               {/* Vehicles Section */}
               {(activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Car className="size-4 text-blue-600" />
                       Featured Vehicles & Mobility ({filteredVehicles.length})
                     </h2>
+                    {firstVisibleSection === "vehicle" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredVehicles.map((v) => {
@@ -2837,7 +3243,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={v.id}
                           onClick={() => router.push(vehUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -2915,21 +3321,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {v.phone && (
-                              <a
-                                href={`tel:${v.phone}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Call Dealer
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
-                              onClick={(e) => {
-                                e.stopPropagation();
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={v.phone}
+                              whatsapp={v.whatsapp || v.phone}
+                              email={v.email}
+                              whatsappText={`Hi, I am interested in "${v.title || v.name}".`}
+                              emailSubject={`Vehicle Enquiry: ${v.title || v.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...v, resultType: "vehicle", vehicleId: v.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -2940,9 +3340,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                            >
-                              Enquire Now
-                            </Button>
+                              cartItem={{
+                                id: `veh_${v.id}`,
+                                name: v.title || v.name,
+                                price: Number(v.price || 0),
+                                image_url: v.image_url || v.default_image_url,
+                                brand: v.business_name || v.brand_name || "Vehicle",
+                                unit: "Booking",
+                                business_id: v.business_id || v.businessId || null,
+                                business_name: v.business_name || "Vehicle Dealer",
+                                business_slug: v.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "vehicle",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -2954,11 +3365,12 @@ function CustomerExplorePageContent({
               {/* Events Section */}
               {(activeType === "all" || activeType === "event") && filteredEvents.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Calendar className="size-4 text-purple-600" />
                       Upcoming Events & Expos ({filteredEvents.length})
                     </h2>
+                    {firstVisibleSection === "event" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredEvents.map((e) => {
@@ -2967,7 +3379,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={e.id}
                           onClick={() => router.push(eventUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3043,21 +3455,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {e.phone && (
-                              <a
-                                href={`tel:${e.phone}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Contact
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={e.phone}
+                              whatsapp={e.whatsapp || e.phone}
+                              email={e.email}
+                              whatsappText={`Hi, I have a query regarding "${e.title || e.name}".`}
+                              emailSubject={`Event Pass Enquiry: ${e.title || e.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...e, resultType: "event", eventId: e.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3068,9 +3474,20 @@ function CustomerExplorePageContent({
                                   preferredTime: e.start_time || "",
                                 });
                               }}
-                            >
-                              Register / Enquire
-                            </Button>
+                              cartItem={{
+                                id: `evt_${e.id}`,
+                                name: e.title || e.name,
+                                price: e.is_free ? 0 : Number(e.price || 0),
+                                image_url: e.image_url || e.default_image_url,
+                                brand: e.business_name || "Event Pass",
+                                unit: "Pass",
+                                business_id: e.business_id || e.businessId || null,
+                                business_name: e.business_name || "Event Organizer",
+                                business_slug: e.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "event",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3082,11 +3499,12 @@ function CustomerExplorePageContent({
               {/* Dishes Section */}
               {(activeType === "all" || activeType === "dish") && filteredDishes.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <UtensilsCrossed className="size-4 text-rose-600" />
                       Popular Dishes & Menus ({filteredDishes.length})
                     </h2>
+                    {firstVisibleSection === "dish" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredDishes.map((d) => {
@@ -3095,7 +3513,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={d.id}
                           onClick={() => router.push(dishUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3168,7 +3586,10 @@ function CustomerExplorePageContent({
                             {d.phone && (
                               <a
                                 href={`tel:${d.phone}`}
-                                onClick={(ev) => ev.stopPropagation()}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  if (!checkAuthOrPrompt("Please sign in to contact or call the restaurant", ev)) return;
+                                }}
                                 className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
                               >
                                 <Phone className="size-3" /> Call
@@ -3179,6 +3600,7 @@ function CustomerExplorePageContent({
                               className="flex-1 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
                               onClick={(ev) => {
                                 ev.stopPropagation();
+                                if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", ev)) return;
                                 setEnquiryModalItem({ ...d, resultType: "dish", dishId: d.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3203,11 +3625,12 @@ function CustomerExplorePageContent({
               {/* Rooms Section */}
               {(activeType === "all" || activeType === "room") && filteredRooms.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <BedDouble className="size-4 text-indigo-600" />
                       Hotel Rooms & Stays ({filteredRooms.length})
                     </h2>
+                    {firstVisibleSection === "room" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredRooms.map((r) => {
@@ -3216,7 +3639,7 @@ function CustomerExplorePageContent({
                         <Card
                           key={r.id}
                           onClick={() => router.push(roomUrl)}
-                          className="border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                          className="py-0 gap-0 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
                         >
                           <div>
                             <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
@@ -3286,21 +3709,15 @@ function CustomerExplorePageContent({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                            {r.phone && (
-                              <a
-                                href={`tel:${r.phone}`}
-                                onClick={(ev) => ev.stopPropagation()}
-                                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                              >
-                                <Phone className="size-3" /> Call Hotel
-                              </a>
-                            )}
-                            <Button
-                              size="sm"
-                              className="flex-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
-                              onClick={(ev) => {
-                                ev.stopPropagation();
+                          <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={r.phone}
+                              whatsapp={r.whatsapp || r.phone}
+                              email={r.email}
+                              whatsappText={`Hi, I would like to check availability for "${r.title || r.name}".`}
+                              emailSubject={`Room Booking Enquiry: ${r.title || r.name}`}
+                              onEnquiryEmailFallback={() => {
                                 setEnquiryModalItem({ ...r, resultType: "room", roomId: r.id });
                                 setEnquiryForm({
                                   name: user?.full_name || "",
@@ -3311,9 +3728,20 @@ function CustomerExplorePageContent({
                                   preferredTime: "",
                                 });
                               }}
-                            >
-                              Book / Enquire
-                            </Button>
+                              cartItem={{
+                                id: `room_${r.id}`,
+                                name: r.title || r.name,
+                                price: Number(r.price || 0),
+                                image_url: r.image_url || r.default_image_url,
+                                brand: r.business_name || "Hotel Stay",
+                                unit: "Night",
+                                business_id: r.business_id || r.businessId || null,
+                                business_name: r.business_name || "Hotel & Stay",
+                                business_slug: r.business_slug || null,
+                                item_type: "service",
+                                vertical_type: "room",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3360,18 +3788,58 @@ function CustomerExplorePageContent({
                   </Button>
                 </div>
               )}
+
+              <PortalBannerAd
+                section={adSection}
+                placement="middle"
+                pageKind="listing"
+                city={city || null}
+                area={locality || null}
+                businessCategoryId={selectedBusinessCategoryId}
+                categoryId={selectedCategoryId}
+                subcategoryId={selectedSubcategoryId}
+                spotIndex={1}
+                hideFallback
+              />
             </div>
           )}
         </div>
 
         {/* Right Column: Filters Sidebar (Desktop Only) */}
-        <aside className="hidden lg:block lg:col-span-4 xl:col-span-3">
+        <aside className="hidden lg:block lg:col-span-4 xl:col-span-3 space-y-6 sticky-right-sidebar">
           {renderFiltersContent(false)}
+          <PortalBannerAd
+            section={adSection}
+            placement="right_sidebar"
+            pageKind="listing"
+            city={city || null}
+            area={locality || null}
+            businessCategoryId={selectedBusinessCategoryId}
+            categoryId={selectedCategoryId}
+            subcategoryId={selectedSubcategoryId}
+            spotIndex={2}
+            hideFallback
+          />
         </aside>
       </div>
+      </div>
+
+      {/* Full-Width Active SEO Categories & Locations Internal Links Section */}
+      <SeoDiscoveryLinks
+        activeType={activeType}
+        categorySlug={selectedCategorySlug}
+        categoryName={selectedCategoryName}
+        subcategorySlug={selectedSubcategorySlug}
+        subcategoryName={selectedSubcategoryName}
+        city={city}
+        countryCode={country || undefined}
+      />
 
       {/* Mobile Sticky Floating Filter Button */}
-      <div className="fixed bottom-6 right-6 z-40 lg:hidden">
+      <div className={cn(
+        "fixed right-4 z-40 lg:hidden transition-all duration-300",
+        mobileCartCount > 0 ? "bottom-20" : "bottom-6"
+      )}>
         <button
           type="button"
           onClick={() => setMobileFiltersOpen(true)}
@@ -3412,59 +3880,42 @@ function CustomerExplorePageContent({
           </DialogHeader>
 
           <form onSubmit={handleEnquirySubmit} className="space-y-3 pt-2 text-xs">
-            <div>
-              <Label className="text-xs font-semibold">Your Full Name *</Label>
-              <Input
-                placeholder="e.g. John Doe"
-                value={enquiryForm.name}
-                onChange={(e) => setEnquiryForm({ ...enquiryForm, name: e.target.value })}
-                required
-                className="mt-1 h-9 text-xs"
-              />
-            </div>
+            {!user && (
+              <>
+                <div>
+                  <Label className="text-xs font-semibold">Your Full Name *</Label>
+                  <Input
+                    placeholder="e.g. John Doe"
+                    value={enquiryForm.name}
+                    onChange={(e) => setEnquiryForm({ ...enquiryForm, name: e.target.value })}
+                    required
+                    className="mt-1 h-9 text-xs"
+                  />
+                </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label className="text-xs font-semibold">Contact Phone</Label>
-                <Input
-                  placeholder="Mobile number"
-                  value={enquiryForm.phone}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, phone: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-              <div>
-                <Label className="text-xs font-semibold">Email Address</Label>
-                <Input
-                  type="email"
-                  placeholder="name@email.com"
-                  value={enquiryForm.email}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, email: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label className="text-xs font-semibold">Preferred Date</Label>
-                <Input
-                  type="date"
-                  value={enquiryForm.preferredDate}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, preferredDate: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-              <div>
-                <Label className="text-xs font-semibold">Preferred Time</Label>
-                <Input
-                  type="time"
-                  value={enquiryForm.preferredTime}
-                  onChange={(e) => setEnquiryForm({ ...enquiryForm, preferredTime: e.target.value })}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-            </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-xs font-semibold">Contact Phone</Label>
+                    <Input
+                      placeholder="Mobile number"
+                      value={enquiryForm.phone}
+                      onChange={(e) => setEnquiryForm({ ...enquiryForm, phone: e.target.value })}
+                      className="mt-1 h-9 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-semibold">Email Address</Label>
+                    <Input
+                      type="email"
+                      placeholder="name@email.com"
+                      value={enquiryForm.email}
+                      onChange={(e) => setEnquiryForm({ ...enquiryForm, email: e.target.value })}
+                      className="mt-1 h-9 text-xs"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div>
               <Label className="text-xs font-semibold">Your Message / Requirement *</Label>

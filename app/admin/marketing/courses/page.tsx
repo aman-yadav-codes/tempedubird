@@ -52,11 +52,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { InheritMasterCoursesDialog } from "@/components/admin/catalog/inherit-master-courses-dialog";
+import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 
 export interface CourseRecord {
   id: number;
   institution_id?: number;
   business_profile_id?: number;
+  branch_id?: string | null;
+  branch_name?: string | null;
   master_course_id?: number;
   course_name: string;
   slug?: string;
@@ -116,6 +119,8 @@ export default function MarketingCoursesPage() {
   const [formDescription, setFormDescription] = useState("");
   const [formThumbnail, setFormThumbnail] = useState("");
   const [formIsActive, setFormIsActive] = useState(true);
+  const [formBranchId, setFormBranchId] = useState<string | null>(null);
+  const [formBranchName, setFormBranchName] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
 
   // Fetch Courses
@@ -166,6 +171,8 @@ export default function MarketingCoursesPage() {
     setFormDescription("");
     setFormThumbnail("");
     setFormIsActive(true);
+    setFormBranchId(null);
+    setFormBranchName(null);
     setDialogOpen(true);
   };
 
@@ -181,6 +188,8 @@ export default function MarketingCoursesPage() {
     setFormDescription(c.description || "");
     setFormThumbnail(c.thumbnail_url || "");
     setFormIsActive(c.is_active);
+    setFormBranchId(c.branch_id ? String(c.branch_id) : null);
+    setFormBranchName(c.branch_name || null);
     setDialogOpen(true);
   };
 
@@ -278,6 +287,8 @@ export default function MarketingCoursesPage() {
         description: formDescription.trim() || undefined,
         thumbnail_url: formThumbnail.trim() || undefined,
         is_active: formIsActive,
+        branch_id: formBranchId || null,
+        branch_name: formBranchName || null,
       };
 
       const res = await fetch("/api/admin/marketing/courses", {
@@ -476,6 +487,11 @@ export default function MarketingCoursesPage() {
                       {course.stream && (
                         <span className="font-medium text-foreground/80">{course.stream}</span>
                       )}
+                      {course.branch_name && (
+                        <Badge variant="secondary" className="text-[10px] py-0 px-1.5 font-medium">
+                          {course.branch_name}
+                        </Badge>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -573,6 +589,16 @@ export default function MarketingCoursesPage() {
                 required
               />
             </div>
+
+            <BusinessBranchSelect
+              businessId={editingCourse?.business_profile_id || editingCourse?.institution_id}
+              value={formBranchId}
+              onChange={(bId, bName) => {
+                setFormBranchId(bId);
+                setFormBranchName(bName);
+              }}
+              label="Course Branch Location"
+            />
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">

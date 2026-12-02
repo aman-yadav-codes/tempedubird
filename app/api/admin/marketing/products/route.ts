@@ -225,6 +225,8 @@ export async function POST(req: Request) {
       institution_name: providedInstName,
       business_profile_id: providedBizId,
       professional_profile_id: providedProfId,
+      branch_id: providedBranchId,
+      branch_name: providedBranchName,
     } = body;
 
     if (!title || !title.trim()) {
@@ -275,6 +277,7 @@ export async function POST(req: Request) {
         main_category_id, subcategory_id, brand, model,
         program_ids, image_url, gallery,
         institution_id, institution_name, business_profile_id, professional_profile_id,
+        branch_id, branch_name,
         stock_quantity, sku, badge_text, features, status, is_featured,
         unit, unit_quantity, synonyms, attributes, variants,
         created_by, created_at, updated_at
@@ -283,9 +286,10 @@ export async function POST(req: Request) {
         $8, $9, $10, $11,
         $12, $13, $14,
         $15, $16, $17, $18,
-        $19, $20, $21, $22, $23, $24,
-        $25, $26, $27, $28, $29,
-        $30, NOW(), NOW()
+        $19, $20,
+        $21, $22, $23, $24, $25, $26,
+        $27, $28, $29, $30, $31,
+        $32, NOW(), NOW()
       )
       RETURNING *`,
       [
@@ -307,6 +311,8 @@ export async function POST(req: Request) {
         institutionName,
         businessProfileId,
         professionalProfileId,
+        providedBranchId ? String(providedBranchId).trim() : null,
+        providedBranchName ? String(providedBranchName).trim() : null,
         parseInt(String(stock_quantity)) || 0,
         sku?.trim() || null,
         badge_text?.trim() || null,
@@ -362,6 +368,8 @@ export async function PUT(req: Request) {
       unit_quantity,
       business_profile_id,
       professional_profile_id,
+      branch_id,
+      branch_name,
     } = body;
 
     if (!id) {
@@ -396,8 +404,10 @@ export async function PUT(req: Request) {
         variants = COALESCE($24, variants),
         business_profile_id = COALESCE($25, business_profile_id),
         professional_profile_id = COALESCE($26, professional_profile_id),
+        branch_id = $27,
+        branch_name = $28,
         updated_at = NOW()
-      WHERE id = $27
+      WHERE id = $29
       RETURNING *`,
       [
         title?.trim(),
@@ -426,6 +436,8 @@ export async function PUT(req: Request) {
         variants ? JSON.stringify(variants) : null,
         business_profile_id ? Number(business_profile_id) : null,
         professional_profile_id ? Number(professional_profile_id) : null,
+        branch_id ? String(branch_id).trim() : null,
+        branch_name ? String(branch_name).trim() : null,
         id,
       ]
     );

@@ -353,6 +353,9 @@ function CourseListingBanner({
     <PortalBannerAd
       section="course"
       placement="middle"
+      pageKind="listing"
+      spotIndex={1}
+      hideFallback
       onEnquire={onEnquire}
       fallbackBadge="NATIONAL SCHOLARSHIP 2026"
       fallbackTitle="Up to 100% Tuition Fee Concession & Merit Grants"
@@ -747,6 +750,9 @@ function CoursesPageContent() {
 
         <div ref={resultsTopRef} className="scroll-mt-48" />
 
+        {/* Top Course Advertisement Spot */}
+        <PortalBannerAd section="course" placement="top" pageKind="listing" hideFallback />
+
         {/* 2-Column Main Layout: Listings Grid (3-per-row) on Left + Options/Ads on Right */}
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px] items-start">
           {/* Main Listings Column */}
@@ -835,7 +841,7 @@ function CoursesPageContent() {
           </div>
 
           {/* Right Sidebar: Options & Advertisements */}
-          <aside className="hidden lg:block space-y-6 sticky top-28 shrink-0">
+          <aside className="hidden lg:block space-y-6 sticky-right-sidebar shrink-0">
             {/* Widget 1: Instant Course Advisory & Admission Helpline */}
             <Card className="rounded-2xl border border-primary/20 bg-gradient-to-b from-primary/5 via-card to-card p-5 shadow-sm space-y-4">
               <div className="flex items-center gap-3">
@@ -874,6 +880,9 @@ function CoursesPageContent() {
             <PortalBannerAd
               section="course"
               placement="right_sidebar"
+              pageKind="listing"
+              spotIndex={2}
+              hideFallback
               fallbackBadge="SPECIAL OFFER"
               fallbackTitle="Free Entrance Mock Test Pass"
               fallbackDescription="Get full access to 1,500+ speed quizzes & past year solved papers."

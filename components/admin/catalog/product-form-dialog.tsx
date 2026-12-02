@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import {
+  PLATFORM_LISTING_TYPES,
+  getListingTypeOption,
+  resolveListingPath,
+} from "@/lib/catalog/listing-types";
 import Image from "next/image";
 import {
   Dialog,
@@ -40,6 +46,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
+import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 
 export const COMMON_UOM_OPTIONS = [
   "Piece",
@@ -82,6 +89,8 @@ export interface ProductFormData {
   category_name?: string;
   business_profile_id?: number | string | null;
   professional_profile_id?: number | string | null;
+  branch_id?: string | number | null;
+  branch_name?: string | null;
   image_url?: string;
   gallery?: string[];
   attributes?: Record<string, string>;
@@ -113,15 +122,67 @@ export function ProductFormDialog({
   apiEndpoint = "/api/admin/marketing/products",
   accessToken,
 }: ProductFormDialogProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [listingType, setListingType] = useState<string>("products");
   const { countryCode, currencyCode, currencySymbol, formatPrice } = useBusinessCurrency();
   const [submitting, setSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("category");
+
+  const currentListingType = useMemo(() => getListingTypeOption(listingType), [listingType]);
 
   // Options
   const [categories, setCategories] = useState<any[]>([]);
   const [businessCategories, setBusinessCategories] = useState<any[]>([]);
   const [availableBusinesses, setAvailableBusinesses] = useState<any[]>([]);
   const [availableProfessionals, setAvailableProfessionals] = useState<any[]>([]);
+
+  // Dynamic Type-Specific Categories & Subcategories
+  const [typeCategories, setTypeCategories] = useState<any[]>([]);
+  const [typeSubcategories, setTypeSubcategories] = useState<any[]>([]);
+  const [loadingTypeCategories, setLoadingTypeCategories] = useState(false);
+  const [loadingTypeSubcategories, setLoadingTypeSubcategories] = useState(false);
+
+  // When listingType changes, fetch only its relevant categories
+  useEffect(() => {
+    if (!open) return;
+    setLoadingTypeCategories(true);
+    setTypeCategories([]);
+    setTypeSubcategories([]);
+
+    const catType = currentListingType.categoryType;
+    fetch(`/api/public/categories?type=${catType}&onlyRoot=true&limit=300`)
+      .then((r) => r.json())
+      .then((res) => {
+        if (res?.data && Array.isArray(res.data)) {
+          setTypeCategories(res.data);
+        } else {
+          setTypeCategories([]);
+        }
+      })
+      .catch((err) => console.warn("Failed loading categories for listing type:", catType, err))
+      .finally(() => setLoadingTypeCategories(false));
+  }, [open, currentListingType.categoryType]);
+
+  // When category changes (mainCategoryId), fetch only its relevant subcategories
+  useEffect(() => {
+    if (!mainCategoryId) {
+      setTypeSubcategories([]);
+      return;
+    }
+    setLoadingTypeSubcategories(true);
+    fetch(`/api/public/categories?parentId=${mainCategoryId}&limit=300`)
+      .then((r) => r.json())
+      .then((res) => {
+        if (res?.data && Array.isArray(res.data)) {
+          setTypeSubcategories(res.data);
+        } else {
+          setTypeSubcategories([]);
+        }
+      })
+      .catch((err) => console.warn("Failed loading subcategories for category:", mainCategoryId, err))
+      .finally(() => setLoadingTypeSubcategories(false));
+  }, [mainCategoryId]);
 
   // Form States
   const [name, setName] = useState("");
@@ -134,6 +195,8 @@ export function ProductFormDialog({
   const [subcategoryId, setSubcategoryId] = useState<string>("");
   const [businessProfileId, setBusinessProfileId] = useState<string>("none");
   const [professionalProfileId, setProfessionalProfileId] = useState<string>("none");
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [branchName, setBranchName] = useState<string | null>(null);
   const [synonymsText, setSynonymsText] = useState("");
   const [defaultImageUrl, setDefaultImageUrl] = useState("");
   const [additionalImagesText, setAdditionalImagesText] = useState("");
@@ -254,6 +317,8 @@ export function ProductFormDialog({
       setSubcategoryId(product.subcategory_id ? String(product.subcategory_id) : "");
       setBusinessProfileId(product.business_profile_id ? String(product.business_profile_id) : "none");
       setProfessionalProfileId(product.professional_profile_id ? String(product.professional_profile_id) : "none");
+      setBranchId(product.branch_id ? String(product.branch_id) : null);
+      setBranchName(product.branch_name || null);
       setSynonymsText(Array.isArray(product.synonyms) ? product.synonyms.join(", ") : "");
       setDefaultImageUrl(product.image_url || "");
       setAdditionalImagesText(Array.isArray(product.gallery) ? product.gallery.join("\n") : "");
@@ -283,6 +348,8 @@ export function ProductFormDialog({
       setSubcategoryId("");
       setBusinessProfileId("none");
       setProfessionalProfileId("none");
+      setBranchId(null);
+      setBranchName(null);
       setSynonymsText("");
       setDefaultImageUrl("");
       setAdditionalImagesText("");
@@ -432,6 +499,8 @@ export function ProductFormDialog({
         subcategory_id: subcategoryId ? Number(subcategoryId) : null,
         business_profile_id: businessProfileId && businessProfileId !== "none" ? Number(businessProfileId) : null,
         professional_profile_id: professionalProfileId && professionalProfileId !== "none" ? Number(professionalProfileId) : null,
+        branch_id: branchId || null,
+        branch_name: branchName || null,
         image_url: defaultImageUrl.trim() || null,
         default_image_url: defaultImageUrl.trim() || null,
         gallery: galleryList,
@@ -503,53 +572,62 @@ export function ProductFormDialog({
 
             {/* TAB 1: CATEGORY & SYNONYMS */}
             <TabsContent value="category" className="space-y-3 pt-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3.5 rounded-xl border border-rose-200/80 bg-rose-50/40 dark:bg-rose-950/20 shadow-2xs">
+                {/* Step 1: Listing Type */}
                 <div className="space-y-1">
-                  <Label className="text-xs font-bold">Business Type / Sector *</Label>
+                  <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">1</span>
+                    Listing Type *
+                  </Label>
                   <Select
-                    value={businessCategoryId}
+                    value={listingType}
                     onValueChange={(val) => {
-                      setBusinessCategoryId(val);
+                      setListingType(val);
                       setMainCategoryId("");
                       setSubcategoryId("");
                     }}
                   >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="Select Business Type" />
+                    <SelectTrigger className="h-9 text-xs font-semibold bg-background">
+                      <SelectValue placeholder="Select Listing Type" />
                     </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Business Types</SelectItem>
-                      {businessCategories.map((bc) => (
-                        <SelectItem key={bc.id} value={String(bc.id)}>
-                          {bc.name}
+                    <SelectContent className="max-h-56">
+                      {PLATFORM_LISTING_TYPES.map((lt) => (
+                        <SelectItem key={lt.value} value={lt.value} className="text-xs font-medium">
+                          {lt.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
 
+                {/* Step 2: Category (Relevant to Selected Listing Type) */}
                 <div className="space-y-1">
-                  <Label className="text-xs font-bold">Main Product Category *</Label>
+                  <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">2</span>
+                    {currentListingType.categoryLabel} *
+                  </Label>
                   <Select
                     value={mainCategoryId}
                     onValueChange={(val) => {
                       setMainCategoryId(val);
                       setSubcategoryId("");
-                      if (!businessCategoryId || businessCategoryId === "all") {
-                        const cat = categories.find((c) => String(c.id) === val);
-                        if (cat?.business_category_id) {
-                          setBusinessCategoryId(String(cat.business_category_id));
-                        }
-                      }
                     }}
-                    disabled={mainCategories.length === 0}
+                    disabled={loadingTypeCategories || typeCategories.length === 0}
                   >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder={mainCategories.length === 0 ? "No Categories Found" : "Select Product Category"} />
+                    <SelectTrigger className="h-9 text-xs bg-background">
+                      <SelectValue
+                        placeholder={
+                          loadingTypeCategories
+                            ? "Loading categories..."
+                            : typeCategories.length === 0
+                            ? "No categories found"
+                            : `Select ${currentListingType.categoryLabel}`
+                        }
+                      />
                     </SelectTrigger>
-                    <SelectContent>
-                      {mainCategories.map((c) => (
-                        <SelectItem key={c.id} value={String(c.id)}>
+                    <SelectContent className="max-h-56">
+                      {typeCategories.map((c) => (
+                        <SelectItem key={c.id} value={String(c.id)} className="text-xs">
                           {c.name}
                         </SelectItem>
                       ))}
@@ -557,19 +635,33 @@ export function ProductFormDialog({
                   </Select>
                 </div>
 
+                {/* Step 3: Subcategory (Relevant to Selected Category) */}
                 <div className="space-y-1">
-                  <Label className="text-xs font-bold">Sub Product Category</Label>
+                  <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold">3</span>
+                    {currentListingType.subcategoryLabel}
+                  </Label>
                   <Select
                     value={subcategoryId}
                     onValueChange={setSubcategoryId}
-                    disabled={!mainCategoryId || availableSubcategories.length === 0}
+                    disabled={!mainCategoryId || loadingTypeSubcategories || typeSubcategories.length === 0}
                   >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder={!mainCategoryId ? "Select Category First" : (availableSubcategories.length === 0 ? "No Subcategories Found" : "Select Subcategory")} />
+                    <SelectTrigger className="h-9 text-xs bg-background">
+                      <SelectValue
+                        placeholder={
+                          !mainCategoryId
+                            ? "Select Category First"
+                            : loadingTypeSubcategories
+                            ? "Loading subcategories..."
+                            : typeSubcategories.length === 0
+                            ? "No subcategories found"
+                            : `Select ${currentListingType.subcategoryLabel}`
+                        }
+                      />
                     </SelectTrigger>
-                    <SelectContent>
-                      {availableSubcategories.map((c) => (
-                        <SelectItem key={c.id} value={String(c.id)}>
+                    <SelectContent className="max-h-56">
+                      {typeSubcategories.map((c) => (
+                        <SelectItem key={c.id} value={String(c.id)} className="text-xs">
                           {c.name}
                         </SelectItem>
                       ))}
@@ -681,6 +773,51 @@ export function ProductFormDialog({
                   className="text-xs"
                 />
               </div>
+
+              {(availableBusinesses.length > 0 || businessProfileId !== "none") && (
+                <div className="p-3 bg-muted/40 border border-muted/70 rounded-lg space-y-2.5">
+                  <div className="flex items-center gap-1.5 font-bold text-xs text-foreground">
+                    <Briefcase className="size-3.5 text-sky-600" />
+                    <span>Store &amp; Branch Assignment</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {availableBusinesses.length > 0 && (
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">Assigned Business / Store</Label>
+                        <Select
+                          value={businessProfileId}
+                          onValueChange={(val) => {
+                            setBusinessProfileId(val);
+                            setBranchId(null);
+                            setBranchName(null);
+                          }}
+                        >
+                          <SelectTrigger className="h-9 text-xs bg-background">
+                            <SelectValue placeholder="Unassigned / Current Store" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">Current Store / Unassigned</SelectItem>
+                            {availableBusinesses.map((b) => (
+                              <SelectItem key={b.id} value={String(b.id)}>
+                                {b.name} {b.city ? `(${b.city})` : ""}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+                    <BusinessBranchSelect
+                      businessId={businessProfileId !== "none" ? businessProfileId : undefined}
+                      value={branchId}
+                      onChange={(bId, bName) => {
+                        setBranchId(bId);
+                        setBranchName(bName);
+                      }}
+                      label="Product Branch Location"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between p-3 border rounded-lg bg-muted/20">
                 <div className="space-y-0.5">

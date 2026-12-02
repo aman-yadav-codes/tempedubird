@@ -21,6 +21,8 @@ async function fetchVehicleRecord(idOrSlug: string) {
     }
 
     if (
+      rawSlug === "vehicle" ||
+      rawSlug === "vehicles" ||
       rawSlug.startsWith("in-") ||
       rawSlug.startsWith("all-") ||
       rawSlug.startsWith("vehicle-") ||
@@ -32,7 +34,10 @@ async function fetchVehicleRecord(idOrSlug: string) {
 
     try {
       const catCheck = await db.query(
-        `SELECT 1 FROM categories WHERE slug = $1 OR slug = $2 LIMIT 1`,
+        `SELECT 1 FROM categories
+         WHERE slug = $1 OR slug = $2
+            OR (category_type = 'vehicle' AND (slug = ('vehicle-' || $1) OR slug LIKE ('%-' || $1)))
+         LIMIT 1`,
         [withoutLocation, rawSlug]
       );
       if (catCheck.rows.length > 0) {
@@ -160,13 +165,14 @@ export default async function VehicleAliasOrListingPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const isRootVehicleAlias = categorySlug === "vehicle" || categorySlug === "vehicles";
 
   return (
     <CustomerExplorePage
       key={`vehicle-${rawId}`}
       initialType="vehicle"
-      initialCategory={categorySlug}
-      initialCategoryName={categoryName}
+      initialCategory={isRootVehicleAlias ? "" : categorySlug}
+      initialCategoryName={isRootVehicleAlias ? "" : categoryName}
       initialCity={city}
       initialQuery={query}
     />

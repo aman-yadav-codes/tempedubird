@@ -13,7 +13,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { toast } from "sonner";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import {
   isWeightBasedProduct,
@@ -90,6 +90,10 @@ export function CompactProductCard({
 
   const handleAddToCart = (e: React.MouseEvent) => {
     e.stopPropagation();
+
+    if (!checkAuthOrPrompt("Please sign in to add products to your cart", e)) {
+      return;
+    }
 
     if (isOwner) {
       toast.error("You cannot order products from your own storefront.");

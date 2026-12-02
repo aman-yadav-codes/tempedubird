@@ -12,6 +12,7 @@ import {
   buildProductSeoUrl,
   buildPropertySeoUrl,
   KNOWN_CATEGORY_SLUG_LABELS,
+  inferListingTypeFromCategorySlug,
 } from "@/lib/utils/seo-slug";
 
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
@@ -55,30 +56,75 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
     // 0a. Check if this path represents a Category Listing or Location Filter route
     const isLocationFilter = targetSlug.startsWith("in-");
     const isAllFilter = targetSlug.startsWith("all-");
-    const isCategoryPrefix = targetSlug.startsWith("category-") || targetSlug.startsWith("property-") || targetSlug.startsWith("vehicle-") || targetSlug.startsWith("event-") || targetSlug.startsWith("job-");
+    const inferredTargetVertical = inferListingTypeFromCategorySlug(withoutLocation);
+    const isCategoryPrefix =
+      targetSlug.startsWith("category-") ||
+      targetSlug.startsWith("property-") ||
+      targetSlug.startsWith("vehicle-") ||
+      targetSlug.startsWith("event-") ||
+      targetSlug.startsWith("job-") ||
+      targetSlug.startsWith("finance-") ||
+      targetSlug.startsWith("dish-") ||
+      targetSlug.startsWith("room-") ||
+      Boolean(inferredTargetVertical);
 
     if (isLocationFilter || isAllFilter || isCategoryPrefix) {
       const cityPart = isLocationFilter ? targetSlug.replace(/^in-/, "") : (targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() : "");
-      return {
-        type: "explore" as const,
-        category: rawCategory,
-        city: cityPart || "",
-      };
-    }
+      const hasSpecificTargetCat = !isLocationFilter && !isAllFilter;
+      const lookupSlug = hasSpecificTargetCat ? withoutLocation : rawCategory;
+      let resolvedCatType: string | undefined =
+        inferredTargetVertical ||
+        (isAllFilter ? inferListingTypeFromCategorySlug(withoutLocation) : null) ||
+        inferListingTypeFromCategorySlug(rawCategory) ||
+        undefined;
+      let resolvedCatName: string | undefined = undefined;
+      let resolvedCatSlug: string =
+        isAllFilter && inferListingTypeFromCategorySlug(withoutLocation)
+          ? withoutLocation
+          : lookupSlug;
 
-    if (KNOWN_CATEGORY_SLUG_LABELS[targetSlug] || KNOWN_CATEGORY_SLUG_LABELS[withoutLocation]) {
-      const cityPart = targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() : "";
+      try {
+        const rawCatLookup = await db.query(
+          `SELECT name, slug, category_type FROM categories
+           WHERE slug = $1 OR slug = ('property-' || $1) OR slug = ('vehicle-' || $1) OR slug = ('event-' || $1) OR slug = ('finance-' || $1) OR slug = ('dish-' || $1) OR slug = ('room-' || $1)
+           ORDER BY (CASE WHEN slug = $1 THEN 0 ELSE 1 END), (CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END), (CASE WHEN category_type = 'academic' THEN 1 ELSE 0 END)
+           LIMIT 1`,
+          [lookupSlug]
+        );
+        if (rawCatLookup.rows.length > 0) {
+          if (!resolvedCatType && rawCatLookup.rows[0].category_type) {
+            resolvedCatType = rawCatLookup.rows[0].category_type;
+          }
+          if (hasSpecificTargetCat) {
+            resolvedCatName = rawCatLookup.rows[0].name;
+            resolvedCatSlug = rawCatLookup.rows[0].slug || lookupSlug;
+          }
+        }
+      } catch { }
+      if (!resolvedCatType) {
+        resolvedCatType =
+          inferListingTypeFromCategorySlug(lookupSlug) ||
+          inferListingTypeFromCategorySlug(rawCategory) ||
+          (lookupSlug.startsWith("job-") || rawCategory.startsWith("job-") ? "job" : undefined);
+      }
       return {
         type: "explore" as const,
-        category: withoutLocation,
-        categoryName: KNOWN_CATEGORY_SLUG_LABELS[withoutLocation] || KNOWN_CATEGORY_SLUG_LABELS[targetSlug],
+        category: resolvedCatSlug,
+        categoryName: resolvedCatName || (hasSpecificTargetCat ? KNOWN_CATEGORY_SLUG_LABELS[withoutLocation] || KNOWN_CATEGORY_SLUG_LABELS[targetSlug] : undefined),
+        categoryType: resolvedCatType,
         city: cityPart || "",
       };
     }
 
     try {
       const catCheck = await db.query(
-        `SELECT id, name, slug, category_type FROM categories WHERE slug = $1 OR slug = $2 LIMIT 1`,
+        `SELECT id, name, slug, category_type FROM categories
+         WHERE slug = $1 OR slug = $2
+            OR slug = ('property-' || $1) OR slug = ('vehicle-' || $1)
+            OR slug = ('event-' || $1) OR slug = ('finance-' || $1)
+            OR slug = ('dish-' || $1) OR slug = ('room-' || $1)
+         ORDER BY (CASE WHEN slug = $1 THEN 0 WHEN slug = $2 THEN 1 ELSE 2 END), (CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END), (CASE WHEN category_type = 'academic' THEN 1 ELSE 0 END)
+         LIMIT 1`,
         [withoutLocation, targetSlug]
       );
       if (catCheck.rows.length > 0) {
@@ -88,12 +134,29 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           type: "explore" as const,
           category: matchedCat.slug,
           categoryName: matchedCat.name,
-          categoryType: matchedCat.category_type || rawCategory,
+          categoryType:
+            inferListingTypeFromCategorySlug(matchedCat.slug) ||
+            (matchedCat.category_type || rawCategory),
           city: cityPart || "",
         };
       }
     } catch (catErr) {
       console.warn("Category check error:", catErr);
+    }
+
+    if (KNOWN_CATEGORY_SLUG_LABELS[targetSlug] || KNOWN_CATEGORY_SLUG_LABELS[withoutLocation]) {
+      const cityPart = targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() : "";
+      const inferredType =
+        inferListingTypeFromCategorySlug(withoutLocation) ||
+        inferListingTypeFromCategorySlug(rawCategory) ||
+        undefined;
+      return {
+        type: "explore" as const,
+        category: withoutLocation,
+        categoryName: KNOWN_CATEGORY_SLUG_LABELS[withoutLocation] || KNOWN_CATEGORY_SLUG_LABELS[targetSlug],
+        categoryType: inferredType,
+        city: cityPart || "",
+      };
     }
 
     // 0. Special Handling for institution-admin or ID 5717: Deepak Yadav
@@ -749,26 +812,26 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         const isProfessional = Boolean(sRow.professional_profile_id && !sRow.business_profile_id);
         const provider = isProfessional
           ? {
-              id: sRow.professional_profile_id,
-              name: sRow.professional_name || "Verified Professional",
-              slug: sRow.professional_slug || "",
-              phone: sRow.professional_phone || "+91 9876543210",
-              city: sRow.professional_city || "Varanasi",
-              locality: "Varanasi",
-              state: "Uttar Pradesh",
-            }
+            id: sRow.professional_profile_id,
+            name: sRow.professional_name || "Verified Professional",
+            slug: sRow.professional_slug || "",
+            phone: sRow.professional_phone || "+91 9876543210",
+            city: sRow.professional_city || "Varanasi",
+            locality: "Varanasi",
+            state: "Uttar Pradesh",
+          }
           : {
-              id: sRow.business_profile_id || 0,
-              name: sRow.business_name || "Verified Service Center",
-              slug: sRow.business_slug || "",
-              phone: sRow.business_phone || "+91 9876543210",
-              whatsapp: sRow.business_whatsapp || sRow.business_phone || "+91 9876543210",
-              city: sRow.business_city || "Varanasi",
-              locality: sRow.business_locality || "Varanasi",
-              state: sRow.business_state || "Uttar Pradesh",
-              address: sRow.business_address || "",
-              logo_url: sRow.business_logo_url || null,
-            };
+            id: sRow.business_profile_id || 0,
+            name: sRow.business_name || "Verified Service Center",
+            slug: sRow.business_slug || "",
+            phone: sRow.business_phone || "+91 9876543210",
+            whatsapp: sRow.business_whatsapp || sRow.business_phone || "+91 9876543210",
+            city: sRow.business_city || "Varanasi",
+            locality: sRow.business_locality || "Varanasi",
+            state: sRow.business_state || "Uttar Pradesh",
+            address: sRow.business_address || "",
+            logo_url: sRow.business_logo_url || null,
+          };
 
         let serviceReviews: any[] = [];
         try {
@@ -856,26 +919,26 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         const isProfessional = Boolean(msRow.professional_profile_id && !msRow.business_profile_id);
         const provider = isProfessional
           ? {
-              id: msRow.professional_profile_id,
-              name: msRow.professional_name || "Verified Professional",
-              slug: msRow.professional_slug || "",
-              phone: msRow.professional_phone || "+91 9876543210",
-              city: msRow.professional_city || "Varanasi",
-              locality: "Varanasi",
-              state: "Uttar Pradesh",
-            }
+            id: msRow.professional_profile_id,
+            name: msRow.professional_name || "Verified Professional",
+            slug: msRow.professional_slug || "",
+            phone: msRow.professional_phone || "+91 9876543210",
+            city: msRow.professional_city || "Varanasi",
+            locality: "Varanasi",
+            state: "Uttar Pradesh",
+          }
           : {
-              id: msRow.business_profile_id || 0,
-              name: msRow.business_name || "Verified Service Center",
-              slug: msRow.business_slug || "",
-              phone: msRow.business_phone || "+91 9876543210",
-              whatsapp: msRow.business_whatsapp || msRow.business_phone || "+91 9876543210",
-              city: msRow.business_city || "Varanasi",
-              locality: msRow.business_locality || "Varanasi",
-              state: msRow.business_state || "Uttar Pradesh",
-              address: msRow.business_address || "",
-              logo_url: msRow.business_logo_url || null,
-            };
+            id: msRow.business_profile_id || 0,
+            name: msRow.business_name || "Verified Service Center",
+            slug: msRow.business_slug || "",
+            phone: msRow.business_phone || "+91 9876543210",
+            whatsapp: msRow.business_whatsapp || msRow.business_phone || "+91 9876543210",
+            city: msRow.business_city || "Varanasi",
+            locality: msRow.business_locality || "Varanasi",
+            state: msRow.business_state || "Uttar Pradesh",
+            address: msRow.business_address || "",
+            logo_url: msRow.business_logo_url || null,
+          };
 
         return {
           type: "service" as const,
@@ -1151,7 +1214,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         const business = looseBizRes.rows[0];
         const bizId = business.id;
         const instId = business.institution_profile_id || -1;
-        const [productsSettled, servicesSettled, professionalsSettled, reviewsSettled, coursesSettled, jobsSettled, recordsSettled] = await Promise.allSettled([
+        const [productsSettled, servicesSettled, professionalsSettled, reviewsSettled, coursesSettled, jobsSettled, recordsSettled, branchesSettled] = await Promise.allSettled([
           db.query(
             `SELECT p.* FROM products p WHERE (p.business_profile_id = $1 OR (p.institution_id IS NOT NULL AND p.institution_id = $2)) AND COALESCE(p.status, 'active') = 'active' ORDER BY p.id DESC`,
             [bizId, instId]
@@ -1205,6 +1268,17 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
             ORDER BY br.id DESC`,
             [bizId, instId]
           ),
+          db.query(
+            `SELECT id, branch_name AS name, city, state, locality, pincode AS postal_code,
+                    COALESCE(NULLIF(TRIM(country_code), ''), 'IN') AS country_code,
+                    address, latitude, longitude, map_url, phone, email, manager_name,
+                    branch_type, is_headquarters AS is_main
+             FROM platform_branches
+             WHERE (business_id = $1 OR ($2 > 0 AND institution_id = $2))
+               AND COALESCE(status, 'active') = 'active'
+             ORDER BY is_headquarters DESC, id ASC`,
+            [bizId, instId]
+          ),
         ]);
 
         const recordsRows = recordsSettled.status === "fulfilled" ? recordsSettled.value.rows : [];
@@ -1237,6 +1311,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           events: filtered.events,
           dishes: filtered.dishes,
           rooms: filtered.rooms,
+          branches: branchesSettled.status === "fulfilled" ? branchesSettled.value.rows : [],
         };
       }
     } catch {
@@ -1397,30 +1472,51 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
 
   if (data.type === "explore") {
     const rawCat = ((data as any).category || "").toLowerCase();
-    const catType = (data as any).categoryType || (
-      rawCat === "events" || rawCat === "event" ? "event" :
-      rawCat === "vehicles" || rawCat === "vehicle" ? "vehicle" :
-      rawCat === "properties" || rawCat === "property" ? "property" :
-      rawCat === "products" || rawCat === "product" ? "product" :
-      rawCat === "services" || rawCat === "service" ? "service" :
-      rawCat === "jobs" || rawCat === "job" ? "job" :
-      rawCat === "courses" || rawCat === "course" ? "course" :
-      rawCat === "dishes" || rawCat === "dish" ? "dish" :
-      rawCat === "rooms" || rawCat === "room" ? "room" :
-      rawCat === "financial" || rawCat === "financials" || rawCat === "finance" ? "financial" :
-      rawCat === "professionals" || rawCat === "professional" ? "professional" : "business"
-    );
+    const rawTypeVal = ((data as any).categoryType || "").toLowerCase();
+    const rawDataType =
+      rawTypeVal === "properties"
+        ? "property"
+        : rawTypeVal === "vehicles"
+          ? "vehicle"
+          : rawTypeVal === "events"
+            ? "event"
+            : rawTypeVal === "dishes"
+              ? "dish"
+              : rawTypeVal === "rooms"
+                ? "room"
+                : rawTypeVal === "finance" || rawTypeVal === "financials"
+                  ? "financial"
+                  : rawTypeVal === "place"
+                    ? "places"
+                    : rawTypeVal;
+    const catType =
+      inferListingTypeFromCategorySlug(rawCat) ||
+      rawDataType || (
+        rawCat === "events" || rawCat === "event" || rawCat === "all-events" ? "event" :
+          rawCat === "vehicles" || rawCat === "vehicle" || rawCat === "all-vehicles" ? "vehicle" :
+            rawCat === "properties" || rawCat === "property" || rawCat === "all-properties" ? "property" :
+              rawCat === "products" || rawCat === "product" ? "product" :
+                rawCat === "services" || rawCat === "service" ? "service" :
+                  rawCat === "jobs" || rawCat === "job" ? "job" :
+                    rawCat === "courses" || rawCat === "course" ? "course" :
+                      rawCat === "dishes" || rawCat === "dish" || rawCat === "all-dishes" ? "dish" :
+                        rawCat === "rooms" || rawCat === "room" || rawCat === "all-rooms" ? "room" :
+                          rawCat === "places" || rawCat === "place" || rawCat === "places-to-visit" || rawCat === "all-places-to-visit" ? "places" :
+                            rawCat === "financial" || rawCat === "financials" || rawCat === "finance" || rawCat === "all-financial-services" ? "financial" :
+                              rawCat === "professionals" || rawCat === "professional" ? "professional" : "business"
+      );
     const isTopLevelVertical = [
-      "events", "event",
-      "vehicles", "vehicle",
-      "properties", "property",
+      "events", "event", "all-events",
+      "vehicles", "vehicle", "all-vehicles",
+      "properties", "property", "all-properties",
       "products", "product",
       "services", "service",
       "jobs", "job",
       "courses", "course",
-      "dishes", "dish",
-      "rooms", "room",
-      "financial", "financials", "finance",
+      "dishes", "dish", "all-dishes",
+      "rooms", "room", "all-rooms",
+      "places", "place", "places-to-visit", "all-places-to-visit",
+      "financial", "financials", "finance", "all-financial-services",
       "professionals", "professional",
       "businesses", "business",
     ].includes(rawCat);
@@ -1477,6 +1573,7 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
             events={data.events || []}
             dishes={data.dishes || []}
             rooms={data.rooms || []}
+            branches={(data as any).branches || []}
           />
         </Suspense>
       </>

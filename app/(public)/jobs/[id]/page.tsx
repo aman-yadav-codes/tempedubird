@@ -42,7 +42,11 @@ import {
 } from "@/components/ui/dialog";
 import type { StaffJobPosting } from "@/lib/queries/jobs";
 import { buildJobSeoUrl, parseDiscoverySeoSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
+import { checkAuthOrPrompt } from "@/store";
 import CustomerExplorePage from "@/app/(public)/explore/page";
+import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface JobDetailPageProps {
   params: Promise<{ id: string }>;
@@ -78,17 +82,6 @@ function JobDetailContent({ jobId }: { jobId: string }) {
 
   // Application dialog
   const [applyModalOpen, setApplyModalOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const [appForm, setAppForm] = useState({
-    applicant_name: "",
-    applicant_email: "",
-    applicant_phone: "",
-    experience_years: "1-3 Years",
-    current_organization: "",
-    resume_url: "",
-    cover_letter: "",
-  });
 
   // Enquiry dialog
   const [enquiryModalOpen, setEnquiryModalOpen] = useState(false);
@@ -126,30 +119,12 @@ function JobDetailContent({ jobId }: { jobId: string }) {
   }, [fetchJob]);
 
   function handleOpenApply() {
-    setSubmitted(false);
-    setAppForm({
-      applicant_name: "",
-      applicant_email: "",
-      applicant_phone: "",
-      experience_years: job?.experience_level || "1-3 Years",
-      current_organization: "",
-      resume_url: "",
-      cover_letter: "",
-    });
+    if (!checkAuthOrPrompt("Please sign in to apply for this job")) return;
     setApplyModalOpen(true);
   }
 
-  function handleOpenWhatsapp() {
-    if (!job) return;
-    const text = `Hello, I am interested in the ${job.title} vacancy (${job.department}) at ${job.institution_name || "EduBird"}. Please provide more details.`;
-    window.open(`https://wa.me/919999999999?text=${encodeURIComponent(text)}`, "_blank");
-  }
-
-  function handleCall() {
-    window.location.href = "tel:+919999999999";
-  }
-
   function handleOpenEnquiry() {
+    if (!checkAuthOrPrompt("Please sign in to submit an enquiry")) return;
     if (!job) return;
     setEnquirySubmitted(false);
     setEnquiryForm({
@@ -177,42 +152,6 @@ function JobDetailContent({ jobId }: { jobId: string }) {
       toast.error("Failed to submit enquiry. Please try again.");
     } finally {
       setEnquirySubmitting(false);
-    }
-  }
-
-  async function handleSubmitApplication(e: React.FormEvent) {
-    e.preventDefault();
-    if (!job) return;
-
-    if (!appForm.applicant_name.trim()) {
-      toast.error("Please enter your full name");
-      return;
-    }
-    if (!appForm.applicant_email.trim()) {
-      toast.error("Please enter your email address");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/public/jobs/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          job_id: job.id,
-          ...appForm,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to submit application");
-
-      setSubmitted(true);
-      toast.success("Application submitted successfully!");
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to apply for job");
-    } finally {
-      setSubmitting(false);
     }
   }
 
@@ -276,6 +215,15 @@ function JobDetailContent({ jobId }: { jobId: string }) {
 
       {/* Main Container */}
       <div className="container mx-auto px-4 pt-6">
+        <PortalBannerAd
+          section="job"
+          placement="top"
+          pageKind="detail"
+          city={(job as { city?: string | null }).city || job.location || null}
+          categoryId={(job as { category_id?: number | null }).category_id || null}
+          hideFallback
+          className="mb-6"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main Job Content (Left 2 cols) */}
           <div className="lg:col-span-2 space-y-6">
@@ -386,11 +334,20 @@ function JobDetailContent({ jobId }: { jobId: string }) {
                 </div>
               </div>
             )}
+            <PortalBannerAd
+              section="job"
+              placement="middle"
+              pageKind="detail"
+              city={(job as { city?: string | null }).city || job.location || null}
+              categoryId={(job as { category_id?: number | null }).category_id || null}
+              spotIndex={1}
+              hideFallback
+            />
           </div>
 
           {/* Sidebar CTA & Contact Info (Right 1 col) */}
-          <div className="space-y-5">
-            <div className="rounded-xl border bg-card p-6 shadow-md space-y-5 sticky top-16">
+          <div className="space-y-5 sticky-right-sidebar">
+            <div className="rounded-xl border bg-card p-6 shadow-md space-y-5">
               <div>
                 <h3 className="font-bold text-lg text-foreground">Interested in this role?</h3>
                 <p className="text-xs text-muted-foreground mt-1">
@@ -415,37 +372,25 @@ function JobDetailContent({ jobId }: { jobId: string }) {
               </div>
 
               {/* Quick Action Buttons */}
-              <div className="space-y-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleOpenWhatsapp}
-                  className="w-full justify-start h-10 text-xs font-semibold border-emerald-500/30 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 hover:border-emerald-500/40 gap-2.5"
-                >
-                  <MessageCircle className="size-4 text-emerald-600" />
-                  Chat on WhatsApp
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleCall}
-                  className="w-full justify-start h-10 text-xs font-semibold border-blue-500/30 bg-blue-500/10 text-blue-600 hover:bg-blue-500/20 hover:border-blue-500/40 gap-2.5"
-                >
-                  <Phone className="size-4 text-blue-600" />
-                  Call Recruitment Desk
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleOpenEnquiry}
-                  className="w-full justify-start h-10 text-xs font-semibold border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 hover:border-amber-500/40 gap-2.5"
-                >
-                  <HelpCircle className="size-4 text-amber-600" />
-                  Send Quick Enquiry
-                </Button>
-              </div>
+              <ListingQuickActions
+                phone="+919999999999"
+                whatsapp="+919999999999"
+                email={(job as { email?: string | null }).email}
+                whatsappText={`Hello, I am interested in the ${job.title} vacancy (${job.department}) at ${job.institution_name || "EduBird"}.`}
+                emailSubject={`Job Enquiry: ${job.title}`}
+                onEnquiryEmailFallback={handleOpenEnquiry}
+                cartItem={{
+                  id: `job_${job.id}`,
+                  name: job.title,
+                  price: 0,
+                  brand: job.institution_name || "Hiring Organization",
+                  unit: "Application",
+                  institution_id: job.institution_id || null,
+                  business_name: job.institution_name || "Hiring Organization",
+                  item_type: "service",
+                  vertical_type: "service",
+                }}
+              />
 
               {/* Recruitment Info */}
               <div className="rounded-lg bg-muted/40 p-3.5 border text-xs text-muted-foreground space-y-2">
@@ -465,133 +410,34 @@ function JobDetailContent({ jobId }: { jobId: string }) {
                 </div>
               </div>
             </div>
+            <PortalBannerAd
+              section="job"
+              placement="right_sidebar"
+              pageKind="detail"
+              city={(job as { city?: string | null }).city || job.location || null}
+              categoryId={(job as { category_id?: number | null }).category_id || null}
+              spotIndex={2}
+              hideFallback
+            />
           </div>
         </div>
       </div>
 
-      {/* Application Submission Modal */}
-      <Dialog open={applyModalOpen} onOpenChange={setApplyModalOpen}>
-        <DialogContent className="max-w-lg w-full max-h-[90vh] overflow-y-auto">
-          {submitted ? (
-            <div className="py-8 text-center space-y-3">
-              <div className="size-14 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto">
-                <Check className="size-8" />
-              </div>
-              <DialogTitle className="text-xl font-bold">Application Submitted!</DialogTitle>
-              <DialogDescription className="max-w-sm mx-auto">
-                Thank you for applying for <strong>{job.title}</strong>. The recruitment team has received your application and will review your profile.
-              </DialogDescription>
-              <Button onClick={() => setApplyModalOpen(false)} className="mt-4 font-bold">
-                Done
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmitApplication}>
-              <DialogHeader>
-                <DialogTitle className="text-lg font-bold">
-                  Apply for {job.title}
-                </DialogTitle>
-                <DialogDescription>
-                  {job.institution_name || "Submit your profile and contact details."}
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-3.5 py-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="app-name">Full Name *</Label>
-                  <Input
-                    id="app-name"
-                    required
-                    value={appForm.applicant_name}
-                    onChange={(e) => setAppForm({ ...appForm, applicant_name: e.target.value })}
-                    placeholder="Dr. / Prof. / Mr. / Ms. Name"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-email">Email Address *</Label>
-                    <Input
-                      id="app-email"
-                      type="email"
-                      required
-                      value={appForm.applicant_email}
-                      onChange={(e) => setAppForm({ ...appForm, applicant_email: e.target.value })}
-                      placeholder="name@example.com"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-phone">Phone / WhatsApp</Label>
-                    <Input
-                      id="app-phone"
-                      type="tel"
-                      value={appForm.applicant_phone}
-                      onChange={(e) => setAppForm({ ...appForm, applicant_phone: e.target.value })}
-                      placeholder="+91 9876543210"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-exp">Total Experience</Label>
-                    <Input
-                      id="app-exp"
-                      value={appForm.experience_years}
-                      onChange={(e) => setAppForm({ ...appForm, experience_years: e.target.value })}
-                      placeholder="e.g. 3 Years / Fresher"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-org">Current Organization</Label>
-                    <Input
-                      id="app-org"
-                      value={appForm.current_organization}
-                      onChange={(e) => setAppForm({ ...appForm, current_organization: e.target.value })}
-                      placeholder="e.g. XYZ University / School"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="app-resume">Resume / CV / Portfolio Link</Label>
-                  <Input
-                    id="app-resume"
-                    type="url"
-                    value={appForm.resume_url}
-                    onChange={(e) => setAppForm({ ...appForm, resume_url: e.target.value })}
-                    placeholder="https://drive.google.com/... or LinkedIn URL"
-                  />
-                  <p className="text-[10px] text-muted-foreground">
-                    Provide a Google Drive, LinkedIn, or personal portfolio link.
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="app-cover">Cover Note / Brief Introduction</Label>
-                  <Textarea
-                    id="app-cover"
-                    rows={3}
-                    value={appForm.cover_letter}
-                    onChange={(e) => setAppForm({ ...appForm, cover_letter: e.target.value })}
-                    placeholder="Share a brief overview of your teaching expertise, subjects, or qualifications..."
-                  />
-                </div>
-              </div>
-
-              <DialogFooter className="gap-2 sm:gap-0">
-                <Button type="button" variant="outline" onClick={() => setApplyModalOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={submitting} className="font-bold gap-1.5">
-                  {submitting ? <Loader2 className="size-4 animate-spin mr-1.5" /> : <Send className="size-3.5" />}
-                  Submit Application
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* Unified Job Application Modal */}
+      <UnifiedActionDialog
+        open={applyModalOpen}
+        onOpenChange={setApplyModalOpen}
+        item={{
+          id: job.id,
+          name: job.title,
+          verticalType: "job",
+          providerName: job.institution_name || "Hiring Organization",
+          providerAddress: job.location || "India",
+          institutionId: job.institution_id || null,
+          businessId: (job as any).business_id || null,
+          sellerUserId: job.created_by || null,
+        }}
+      />
 
       {/* Quick Enquiry Modal */}
       <Dialog open={enquiryModalOpen} onOpenChange={setEnquiryModalOpen}>

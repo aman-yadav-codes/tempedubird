@@ -53,11 +53,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { OrderCheckoutDialog, type CheckoutItem } from "@/components/checkout/order-checkout-dialog";
 import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-dialog";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { CartConflictDialog } from "@/components/checkout/cart-conflict-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 interface ProfessionalProfileClientProps {
   professional: any;
@@ -704,7 +706,10 @@ export function PublicProfessionalProfileClient({
               ) : (
                 <Button
                   type="button"
-                  onClick={() => setEnquiryOpen(true)}
+                  onClick={(e) => {
+                    if (!checkAuthOrPrompt("Please sign in to book a consultation", e)) return;
+                    setEnquiryOpen(true);
+                  }}
                   className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
                 >
                   <Calendar className="size-4" />
@@ -712,42 +717,33 @@ export function PublicProfessionalProfileClient({
                 </Button>
               )}
 
-              <div className="flex items-center gap-2">
-                {cleanWhatsapp && (
-                  <a
-                    href={`https://wa.me/${cleanWhatsapp}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors"
-                    title="Chat on WhatsApp"
-                  >
-                    <MessageCircle className="size-5" />
-                  </a>
-                )}
-                {professional.phone && (
-                  <a
-                    href={`tel:${professional.phone}`}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
-                    title="Call Professional"
-                  >
-                    <Phone className="size-4" />
-                  </a>
-                )}
-                {professional.email && (
-                  <a
-                    href={`mailto:${professional.email}`}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
-                    title="Send Email"
-                  >
-                    <Mail className="size-4" />
-                  </a>
-                )}
+              <div className="flex items-center gap-2 min-w-[200px]">
+                <ListingQuickActions
+                  phone={professional.phone}
+                  whatsapp={professional.whatsapp || professional.phone}
+                  email={professional.email}
+                  whatsappText={`Hi ${professional.name}, I would like to consult with you.`}
+                  emailSubject={`Consultation Enquiry: ${professional.name}`}
+                  onEnquiryEmailFallback={() => setEnquiryOpen(true)}
+                  cartItem={{
+                    id: `pro_${professional.id}`,
+                    name: professional.name,
+                    price: Number(professional.consultation_fee || professional.price || 0),
+                    image_url: professional.avatar_url || professional.default_image_url,
+                    brand: professional.profession_type || professional.designation || "Professional Consultation",
+                    unit: "Session",
+                    professional_id: professional.id,
+                    business_name: professional.name,
+                    item_type: "service",
+                    vertical_type: "professional",
+                  }}
+                />
                 {professional.website && (
                   <a
                     href={professional.website.startsWith("http") ? professional.website : `https://${professional.website}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
+                    className="inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors shrink-0"
                     title="Visit Official Website"
                   >
                     <Globe className="size-4" />
@@ -787,27 +783,45 @@ export function PublicProfessionalProfileClient({
         )}
 
         {/* ================= TABS & CONTENT SECTIONS ================= */}
-        <div className="mt-8">
+        <div className="mt-8 pb-24 sm:pb-8">
+          <PortalBannerAd
+            section="professional"
+            placement="top"
+            pageKind="detail"
+            city={professional.city || null}
+            area={professional.locality || null}
+            businessCategoryId={associatedBusiness?.category_id || professional.business_category_id || null}
+            categoryId={professional.category_id || null}
+            subcategoryId={professional.subcategory_id || null}
+            hideFallback
+            className="mb-5"
+          />
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="bg-card border p-1 rounded-xl h-auto gap-1">
-              <TabsTrigger value="overview" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer">
-                Overview &amp; Bio
-              </TabsTrigger>
-              <TabsTrigger value="services" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                <Briefcase className="size-3.5" />
-                <span>Services ({services.length})</span>
-              </TabsTrigger>
-              {products.length > 0 && (
-                <TabsTrigger value="products" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Package className="size-3.5" />
-                  <span>Products ({products.length})</span>
-                </TabsTrigger>
-              )}
-              <TabsTrigger value="reviews" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                <Star className="size-3.5" />
-                <span>Reviews ({reviewCount})</span>
-              </TabsTrigger>
-            </TabsList>
+            <div className="relative w-full my-1">
+              <div className="relative w-full overflow-hidden">
+                <div className="overflow-x-auto no-scrollbar scroll-smooth touch-pan-x py-1 px-0.5">
+                  <TabsList className="inline-flex flex-nowrap items-center justify-start gap-1.5 sm:gap-2 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/80 p-1.5 rounded-2xl h-auto shadow-2xs w-max min-w-full">
+                    <TabsTrigger value="overview" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                      Overview &amp; Bio
+                    </TabsTrigger>
+                    <TabsTrigger value="services" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                      <Briefcase className="size-4 shrink-0" />
+                      <span>Services ({services.length})</span>
+                    </TabsTrigger>
+                    {products.length > 0 && (
+                      <TabsTrigger value="products" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                        <Package className="size-4 shrink-0" />
+                        <span>Products ({products.length})</span>
+                      </TabsTrigger>
+                    )}
+                    <TabsTrigger value="reviews" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                      <Star className="size-4 shrink-0" />
+                      <span>Reviews ({reviewCount})</span>
+                    </TabsTrigger>
+                  </TabsList>
+                </div>
+              </div>
+            </div>
 
             {/* ================= OVERVIEW TAB ================= */}
             <TabsContent value="overview" className="mt-6 space-y-6">
@@ -912,10 +926,22 @@ export function PublicProfessionalProfileClient({
                       </CardContent>
                     </Card>
                   )}
+                  <PortalBannerAd
+                    section="professional"
+                    placement="middle"
+                    pageKind="detail"
+                    city={professional.city || null}
+                    area={professional.locality || null}
+                    businessCategoryId={associatedBusiness?.category_id || professional.business_category_id || null}
+                    categoryId={professional.category_id || null}
+                    subcategoryId={professional.subcategory_id || null}
+                    spotIndex={1}
+                    hideFallback
+                  />
                 </div>
 
                 {/* Right 1 Col: Credentials, Schedule, Contact Card */}
-                <div className="space-y-6">
+                <div className="space-y-6 sticky-right-sidebar">
                   {/* Credentials & Summary Card */}
                   <Card className="rounded-2xl border shadow-xs">
                     <CardHeader>
@@ -1035,6 +1061,18 @@ export function PublicProfessionalProfileClient({
                       </CardContent>
                     </Card>
                   )}
+                  <PortalBannerAd
+                    section="professional"
+                    placement="right_sidebar"
+                    pageKind="detail"
+                    city={professional.city || null}
+                    area={professional.locality || null}
+                    businessCategoryId={associatedBusiness?.category_id || professional.business_category_id || null}
+                    categoryId={professional.category_id || null}
+                    subcategoryId={professional.subcategory_id || null}
+                    spotIndex={2}
+                    hideFallback
+                  />
                 </div>
               </div>
             </TabsContent>

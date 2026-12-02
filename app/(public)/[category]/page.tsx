@@ -1,11 +1,14 @@
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { getCountryConfig, formatCountryCurrency } from "@/lib/config/country-config";
+import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { db } from "@/lib/db/db";
-import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
+import { buildDiscoverySeoUrl, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
 import { Search, MapPin, Building2, Briefcase, Star, Phone, MessageSquare, ExternalLink, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
+import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
 
 type Props = {
   params: Promise<{ category: string }>;
@@ -49,11 +52,6 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
 
   if (upper !== "IN" && upper !== "US") {
     const rawCat = (category || "").toLowerCase().trim();
-    const catRes = await db.query(
-      `SELECT id, name, slug, category_type FROM categories WHERE slug = $1 OR name ILIKE $2 LIMIT 1`,
-      [rawCat, `%${rawCat.replace(/-/g, " ")}%`]
-    );
-
     const sp = await searchParams;
     const loc =
       sp?.city && typeof sp.city === "string"
@@ -61,6 +59,44 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
         : sp?.location && typeof sp.location === "string"
         ? sp.location
         : null;
+
+    const inferredVertical = inferListingTypeFromCategorySlug(rawCat);
+    if (inferredVertical) {
+      const topLevelAliases = new Set([
+        "property", "properties", "all-properties",
+        "vehicle", "vehicles", "all-vehicles",
+        "event", "all-events",
+        "financial", "finance", "all-financial-services",
+        "dish", "dishes", "all-dishes",
+        "room", "rooms", "all-rooms",
+        "places", "place", "all-places-to-visit",
+      ]);
+      const catSlug = topLevelAliases.has(rawCat) ? "" : rawCat;
+      redirect(
+        buildDiscoverySeoUrl({
+          type: inferredVertical,
+          category: catSlug,
+          location: loc,
+        })
+      );
+    }
+
+    const catRes = await db.query(
+      `SELECT id, name, slug, category_type FROM categories
+       WHERE slug = $1
+          OR slug = ('property-' || $1)
+          OR slug = ('vehicle-' || $1)
+          OR slug = ('event-' || $1)
+          OR slug = ('finance-' || $1)
+          OR slug = ('dish-' || $1)
+          OR slug = ('room-' || $1)
+          OR name ILIKE $2
+       ORDER BY (CASE WHEN slug = $1 THEN 0 WHEN slug LIKE ('%-' || $1) THEN 1 ELSE 2 END),
+                (CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END),
+                (CASE WHEN category_type = 'academic' THEN 1 ELSE 0 END)
+       LIMIT 1`,
+      [rawCat, `%${rawCat.replace(/-/g, " ")}%`]
+    );
 
     if (catRes.rows.length > 0) {
       const cat = catRes.rows[0];
@@ -94,16 +130,38 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
     `SELECT id, name, slug, icon, type FROM categories WHERE parent_id IS NULL AND is_active = true ORDER BY name ASC LIMIT 12`
   );
 
-  // Fetch featured / top verified listings in this country
+  // Fetch featured / top verified listings in this country (including multi-branch businesses)
   const businessRes = await db.query(
     `SELECT 
-       bp.id, bp.name, bp.slug, bp.business_type, bp.city, bp.state, bp.phone, bp.whatsapp, bp.logo_url,
+       bp.id, bp.name, bp.slug, bp.business_type, bp.city, bp.state, bp.address, bp.country_code, bp.branches, bp.phone, bp.whatsapp, bp.logo_url,
+       COALESCE((
+         SELECT jsonb_agg(jsonb_build_object(
+           'id', pb.id, 'name', pb.branch_name, 'city', pb.city, 'state', pb.state,
+           'country_code', pb.country_code, 'address', pb.address, 'is_main', pb.is_headquarters
+         ))
+         FROM platform_branches pb
+         WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+           AND COALESCE(pb.status, 'active') = 'active'
+       ), '[]'::jsonb) AS platform_branches_list,
        c.name AS category_name,
        (SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0) FROM platform_reviews WHERE business_id = bp.id) AS avg_rating,
        (SELECT COUNT(*)::INT FROM platform_reviews WHERE business_id = bp.id) AS reviews_count
      FROM business_profiles bp
      LEFT JOIN categories c ON c.id = bp.category_id
-     WHERE bp.country_code = $1 AND bp.is_active = true
+     WHERE bp.is_active = true
+       AND (
+         bp.country_code = $1
+         OR EXISTS (
+           SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(bp.branches) = 'array' THEN bp.branches ELSE '[]'::jsonb END) br
+           WHERE UPPER(COALESCE(br->>'country_code', '')) = $1
+         )
+         OR EXISTS (
+           SELECT 1 FROM platform_branches pb
+           WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+             AND COALESCE(pb.status, 'active') = 'active'
+             AND UPPER(COALESCE(pb.country_code, '')) = $1
+         )
+       )
      ORDER BY bp.is_featured DESC, bp.id DESC LIMIT 6`,
     [upper]
   );
@@ -122,7 +180,7 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
   );
 
   return (
-    <div className="min-h-screen bg-background text-foreground space-y-12 pb-16">
+    <div className="min-h-screen bg-background text-foreground space-y-12">
       {/* Hero Section */}
       <section className="relative overflow-hidden bg-gradient-to-b from-primary/10 via-background to-background py-16 sm:py-24 border-b">
         <div className="container mx-auto px-4 max-w-5xl text-center space-y-6">
@@ -166,6 +224,10 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
         </div>
       </section>
 
+      <div className="container mx-auto px-4 max-w-6xl">
+        <PortalBannerAd section="general" placement="top" pageKind="listing" hideFallback />
+      </div>
+
       {/* Popular Categories */}
       <section className="container mx-auto px-4 max-w-6xl space-y-6">
         <div className="flex justify-between items-center border-b pb-3">
@@ -208,7 +270,11 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {businessRes.rows.map((b: any) => {
-            const citySlug = (b.city || "local").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            const allBranches = normalizeBusinessBranches(b, b.platform_branches_list);
+            const matchedBranch = pickBranchForContext(allBranches, { countryCode: upper });
+            const displayCity = matchedBranch?.city || b.city;
+            const displayState = matchedBranch?.state || b.state;
+            const citySlug = (displayCity || "local").toLowerCase().replace(/[^a-z0-9]+/g, "-");
             const businessSlug = b.slug || b.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
             return (
@@ -221,7 +287,7 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
                       className="size-12 rounded-lg object-cover border"
                     />
                     <div>
-                      <Link href={`/${country}/${citySlug}/${businessSlug}`} className="font-bold text-sm text-foreground hover:text-primary transition-colors">
+                      <Link href={`/${country}/${citySlug}/${businessSlug}?country=${upper}`} className="font-bold text-sm text-foreground hover:text-primary transition-colors">
                         {b.name}
                       </Link>
                       <p className="text-xs text-muted-foreground">{b.category_name || b.business_type}</p>
@@ -234,7 +300,7 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
 
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <MapPin className="size-3.5 text-primary" />
-                  <span>{b.city || "City"}, {b.state || config.countryName}</span>
+                  <span>{displayCity || "City"}, {displayState || config.countryName}</span>
                 </div>
 
                 <div className="flex items-center justify-between border-t pt-2.5 text-xs">
@@ -324,6 +390,12 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
           })}
         </div>
       </section>
+
+      <div className="container mx-auto px-4 max-w-6xl">
+        <PortalBannerAd section="general" placement="middle" pageKind="listing" spotIndex={1} hideFallback />
+      </div>
+
+      <SeoDiscoveryLinks activeType="business" countryCode={upper} />
     </div>
   );
 }

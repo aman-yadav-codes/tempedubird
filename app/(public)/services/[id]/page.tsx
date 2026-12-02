@@ -1,5 +1,5 @@
 import { db } from "@/lib/db/db";
-import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
+import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicServiceDetailView } from "@/components/public/public-service-detail-view";
 import type { Metadata } from "next";
@@ -24,6 +24,7 @@ async function fetchServiceRecord(idOrSlug: string) {
       rawSlug.startsWith("in-") ||
       rawSlug.startsWith("all-") ||
       rawSlug.startsWith("service-") ||
+      rawSlug.startsWith("finance-") ||
       KNOWN_CATEGORY_SLUG_LABELS[rawSlug] ||
       KNOWN_CATEGORY_SLUG_LABELS[withoutLocation]
     ) {
@@ -255,13 +256,26 @@ export default async function ServiceDetailPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const spType = typeof sp.type === "string" ? sp.type.toLowerCase() : "";
+  const resolvedType =
+    spType === "financial" ||
+    spType === "finance" ||
+    inferListingTypeFromCategorySlug(rawId) === "financial" ||
+    inferListingTypeFromCategorySlug(categorySlug) === "financial"
+      ? "financial"
+      : "service";
+  const isRootAlias =
+    categorySlug === "financial" ||
+    categorySlug === "finance" ||
+    categorySlug === "service" ||
+    categorySlug === "services";
 
   return (
     <CustomerExplorePage
-      key={`service-${rawId}`}
-      initialType="service"
-      initialCategory={categorySlug}
-      initialCategoryName={categoryName}
+      key={`${resolvedType}-${rawId}`}
+      initialType={resolvedType}
+      initialCategory={isRootAlias ? "" : categorySlug}
+      initialCategoryName={isRootAlias ? "" : categoryName}
       initialCity={city}
       initialQuery={query}
     />

@@ -1,35 +1,44 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  FileText,
-  Calendar,
-  Building2,
   Search,
   Loader2,
   Sparkles,
   ArrowRight,
   Clock,
-  Eye,
-  Star,
+  Calendar,
   BookOpen,
-  User,
-  Share2,
-  Tag,
+  Layers,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { SeoBreadcrumbs } from "@/components/ui/seo-breadcrumbs";
 import { useCategoryAvailability } from "@/hooks/use-category-availability";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
+import { PLATFORM_LISTING_TYPES, getListingTypeOption } from "@/lib/catalog/listing-types";
 
 type BlogItem = {
   id: number;
   slug: string;
   title: string;
   category: string;
+  sub_category?: string;
+  listing_type?: string;
+  business_category_id?: number | null;
+  business_category_name?: string | null;
+  category_id?: number | null;
+  subcategory_id?: number | null;
   summary: string;
   cover_image?: string;
   tags?: string;
@@ -45,63 +54,150 @@ type BlogItem = {
   published_at: string;
 };
 
-const CATEGORIES = [
-  "All Categories",
-  "News & Announcements",
-  "Product Updates",
-  "Guides & Insights",
-  "Industry Trends",
-  "Stories & Culture",
-  "Technology & Innovation",
-  "Career & Growth",
-];
-
 export default function BlogsPublicPage() {
   const { isInstitutionalAdmin, activeInstitutionId } = useCategoryAvailability();
+  const appMode = process.env.NEXT_PUBLIC_APP_MODE || "platform_admin";
+  const isTenantSiteMode = appMode === "business" || appMode === "institution";
+
   const [blogs, setBlogs] = useState<BlogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [selectedListingType, setSelectedListingType] = useState("all");
+  const [selectedBusinessCategory, setSelectedBusinessCategory] = useState("all");
   const [selectedCategory, setSelectedCategory] = useState("All Categories");
+  const [selectedSubCategory, setSelectedSubCategory] = useState("all");
 
   useEffect(() => {
-    fetchBlogs();
-  }, [activeInstitutionId, isInstitutionalAdmin]);
-
-  const fetchBlogs = async () => {
-    try {
-      setLoading(true);
-      const url =
-        isInstitutionalAdmin && activeInstitutionId
-          ? `/api/public/blogs?institutionId=${activeInstitutionId}`
-          : "/api/public/blogs";
-
-      const res = await fetch(url);
-      if (res.ok) {
-        const json = await res.json();
-        setBlogs(json.blogs || []);
-      }
-    } catch (err) {
-      console.error("Error fetching blogs:", err);
-    } finally {
-      setLoading(false);
+    let active = true;
+    const params = new URLSearchParams({ limit: "50" });
+    if (isTenantSiteMode && isInstitutionalAdmin && activeInstitutionId) {
+      params.set("institutionId", String(activeInstitutionId));
     }
-  };
+
+    fetch(`/api/public/blogs?${params.toString()}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active && json) {
+          setBlogs(json.blogs || []);
+        }
+      })
+      .catch((err) => {
+        console.error("Error fetching blogs:", err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeInstitutionId, isInstitutionalAdmin, isTenantSiteMode]);
+
+  const availableBusinessCategories = useMemo(() => {
+    const names = new Set<string>();
+    for (const b of blogs) {
+      if (selectedListingType !== "all" && (b.listing_type || "general") !== selectedListingType) {
+        continue;
+      }
+      if (b.business_category_name?.trim()) {
+        names.add(b.business_category_name.trim());
+      }
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [blogs, selectedListingType]);
+
+  const availableCategories = useMemo(() => {
+    const cats = new Set<string>();
+    for (const b of blogs) {
+      if (selectedListingType !== "all" && (b.listing_type || "general") !== selectedListingType) {
+        continue;
+      }
+      if (
+        selectedBusinessCategory !== "all" &&
+        (b.business_category_name || "") !== selectedBusinessCategory
+      ) {
+        continue;
+      }
+      if (b.category?.trim()) {
+        cats.add(b.category.trim());
+      }
+    }
+    return ["All Categories", ...Array.from(cats)];
+  }, [blogs, selectedListingType, selectedBusinessCategory]);
+
+  const availableSubCategories = useMemo(() => {
+    const subs = new Set<string>();
+    for (const b of blogs) {
+      if (selectedListingType !== "all" && (b.listing_type || "general") !== selectedListingType) {
+        continue;
+      }
+      if (
+        selectedBusinessCategory !== "all" &&
+        (b.business_category_name || "") !== selectedBusinessCategory
+      ) {
+        continue;
+      }
+      if (selectedCategory !== "All Categories" && b.category !== selectedCategory) {
+        continue;
+      }
+      if (b.sub_category?.trim()) {
+        subs.add(b.sub_category.trim());
+      }
+    }
+    return Array.from(subs).sort((a, b) => a.localeCompare(b));
+  }, [blogs, selectedListingType, selectedBusinessCategory, selectedCategory]);
 
   const filtered = blogs.filter((b) => {
+    const q = search.trim().toLowerCase();
     const matchesSearch =
-      b.title.toLowerCase().includes(search.toLowerCase()) ||
-      (b.summary && b.summary.toLowerCase().includes(search.toLowerCase())) ||
-      (b.institution_name && b.institution_name.toLowerCase().includes(search.toLowerCase())) ||
-      (b.tags && b.tags.toLowerCase().includes(search.toLowerCase()));
+      !q ||
+      b.title.toLowerCase().includes(q) ||
+      (b.summary && b.summary.toLowerCase().includes(q)) ||
+      (b.institution_name && b.institution_name.toLowerCase().includes(q)) ||
+      (b.business_category_name && b.business_category_name.toLowerCase().includes(q)) ||
+      (b.category && b.category.toLowerCase().includes(q)) ||
+      (b.sub_category && b.sub_category.toLowerCase().includes(q)) ||
+      (b.tags && b.tags.toLowerCase().includes(q));
+
+    const matchesListingType =
+      selectedListingType === "all" || (b.listing_type || "general") === selectedListingType;
+
+    const matchesBusinessCategory =
+      selectedBusinessCategory === "all" ||
+      (b.business_category_name || "") === selectedBusinessCategory;
 
     const matchesCategory =
       selectedCategory === "All Categories" || b.category === selectedCategory;
 
-    return matchesSearch && matchesCategory;
+    const matchesSubCategory =
+      selectedSubCategory === "all" || (b.sub_category || "") === selectedSubCategory;
+
+    return (
+      matchesSearch &&
+      matchesListingType &&
+      matchesBusinessCategory &&
+      matchesCategory &&
+      matchesSubCategory
+    );
   });
 
+  const hasActiveFilter =
+    Boolean(search.trim()) ||
+    selectedListingType !== "all" ||
+    selectedBusinessCategory !== "all" ||
+    selectedCategory !== "All Categories" ||
+    selectedSubCategory !== "all";
+
+  const clearAllFilters = () => {
+    setSearch("");
+    setSelectedListingType("all");
+    setSelectedBusinessCategory("all");
+    setSelectedCategory("All Categories");
+    setSelectedSubCategory("all");
+  };
+
   const featuredPost = blogs.find((b) => b.is_featured) || blogs[0];
-  const regularPosts = filtered.filter((b) => b.id !== (selectedCategory === "All Categories" && !search ? featuredPost?.id : null));
+  const regularPosts = filtered.filter((b) => b.id !== (!hasActiveFilter ? featuredPost?.id : null));
 
   return (
     <div className="min-h-screen bg-background pb-20 pt-6">
@@ -134,22 +230,106 @@ export default function BlogsPublicPage() {
           </div>
         </div>
 
-        {/* Category Pills Bar */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-          {CATEGORIES.map((cat) => (
-            <Button
-              key={cat}
-              variant={selectedCategory === cat ? "default" : "outline"}
-              size="sm"
-              onClick={() => setSelectedCategory(cat)}
-              className={`rounded-full text-xs font-bold shrink-0 cursor-pointer ${
-                selectedCategory === cat ? "shadow-xs" : "bg-card hover:bg-muted"
-              }`}
+        {/* Listing Type, Business Category, Category & Subcategory Filters */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Select
+              value={selectedListingType}
+              onValueChange={(val) => {
+                setSelectedListingType(val);
+                setSelectedBusinessCategory("all");
+                setSelectedCategory("All Categories");
+                setSelectedSubCategory("all");
+              }}
             >
-              {cat}
-            </Button>
-          ))}
+              <SelectTrigger className="h-9 w-[200px] text-xs font-semibold rounded-xl bg-card">
+                <Layers className="h-3.5 w-3.5 mr-1.5 text-muted-foreground shrink-0" />
+                <SelectValue placeholder="All Listing Types" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Listing Types</SelectItem>
+                <SelectItem value="general">General / Editorial</SelectItem>
+                {PLATFORM_LISTING_TYPES.map((lt) => (
+                  <SelectItem key={lt.value} value={lt.value}>
+                    {lt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {availableBusinessCategories.length > 0 && (
+              <Select
+                value={selectedBusinessCategory}
+                onValueChange={(val) => {
+                  setSelectedBusinessCategory(val);
+                  setSelectedCategory("All Categories");
+                  setSelectedSubCategory("all");
+                }}
+              >
+                <SelectTrigger className="h-9 w-[210px] text-xs font-semibold rounded-xl bg-card">
+                  <SelectValue placeholder="All Business Categories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Business Categories</SelectItem>
+                  {availableBusinessCategories.map((bc) => (
+                    <SelectItem key={bc} value={bc}>
+                      {bc}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
+            {availableSubCategories.length > 0 && (
+              <Select value={selectedSubCategory} onValueChange={setSelectedSubCategory}>
+                <SelectTrigger className="h-9 w-[200px] text-xs font-semibold rounded-xl bg-card">
+                  <SelectValue placeholder="All Subcategories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Subcategories</SelectItem>
+                  {availableSubCategories.map((sub) => (
+                    <SelectItem key={sub} value={sub}>
+                      {sub}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
+            {hasActiveFilter && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearAllFilters}
+                className="h-9 px-3 text-xs font-bold text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                Reset Filters
+              </Button>
+            )}
+          </div>
+
+          {/* Category Pills Bar */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+            {availableCategories.map((cat) => (
+              <Button
+                key={cat}
+                variant={selectedCategory === cat ? "default" : "outline"}
+                size="sm"
+                onClick={() => {
+                  setSelectedCategory(cat);
+                  setSelectedSubCategory("all");
+                }}
+                className={`rounded-full text-xs font-bold shrink-0 cursor-pointer ${
+                  selectedCategory === cat ? "shadow-xs" : "bg-card hover:bg-muted"
+                }`}
+              >
+                {cat}
+              </Button>
+            ))}
+          </div>
         </div>
+
+        <PortalBannerAd section="blog" placement="top" pageKind="listing" hideFallback />
 
         {loading ? (
           <div className="flex flex-col items-center justify-center py-24 text-sm text-muted-foreground gap-3">
@@ -166,10 +346,7 @@ export default function BlogsPublicPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                setSearch("");
-                setSelectedCategory("All Categories");
-              }}
+              onClick={clearAllFilters}
               className="text-xs font-bold rounded-xl"
             >
               Clear Filters
@@ -177,8 +354,8 @@ export default function BlogsPublicPage() {
           </Card>
         ) : (
           <div className="space-y-10">
-            {/* Hero Featured Article (Shown when no search/category filter is active) */}
-            {selectedCategory === "All Categories" && !search && featuredPost && (
+            {/* Hero Featured Article (Shown when no search/filter is active) */}
+            {!hasActiveFilter && featuredPost && (
               <Card className="overflow-hidden border-border/80 bg-card rounded-2xl shadow-md group hover:border-primary/50 transition-all">
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-0">
                   <div className="relative h-64 sm:h-80 lg:h-auto lg:col-span-6 overflow-hidden bg-muted">
@@ -190,10 +367,20 @@ export default function BlogsPublicPage() {
                       alt={featuredPost.title}
                       className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
-                    <div className="absolute top-4 left-4 flex gap-2">
+                    <div className="absolute top-4 left-4 flex flex-wrap gap-2">
                       <Badge className="bg-primary text-primary-foreground font-black text-xs px-2.5 py-1">
                         Featured Article
                       </Badge>
+                      {featuredPost.listing_type && featuredPost.listing_type !== "general" && (
+                        <Badge variant="secondary" className="bg-background/90 backdrop-blur-xs text-foreground font-bold text-xs">
+                          {getListingTypeOption(featuredPost.listing_type)?.label || featuredPost.listing_type}
+                        </Badge>
+                      )}
+                      {featuredPost.business_category_name && (
+                        <Badge variant="secondary" className="bg-background/90 backdrop-blur-xs text-foreground font-bold text-xs">
+                          {featuredPost.business_category_name}
+                        </Badge>
+                      )}
                       <Badge variant="secondary" className="bg-background/90 backdrop-blur-xs text-foreground font-bold text-xs">
                         {featuredPost.category}
                       </Badge>
@@ -257,7 +444,7 @@ export default function BlogsPublicPage() {
 
             {/* Articles Grid */}
             <div className="grid gap-6 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
-              {(selectedCategory === "All Categories" && !search ? regularPosts : filtered).map((post) => (
+              {(!hasActiveFilter ? regularPosts : filtered).map((post) => (
                 <Card
                   key={post.id}
                   className="overflow-hidden border-border/80 bg-card rounded-2xl shadow-xs hover:border-primary/50 hover:shadow-md transition-all flex flex-col justify-between group"
@@ -272,15 +459,25 @@ export default function BlogsPublicPage() {
                         alt={post.title}
                         className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
                       />
-                      <div className="absolute top-3 left-3">
+                      <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
+                        {post.listing_type && post.listing_type !== "general" && (
+                          <Badge className="bg-primary/90 text-primary-foreground font-bold text-[10px]">
+                            {getListingTypeOption(post.listing_type)?.label || post.listing_type}
+                          </Badge>
+                        )}
                         <Badge variant="secondary" className="bg-background/90 backdrop-blur-xs text-foreground font-bold text-[10px]">
                           {post.category || "Campus"}
                         </Badge>
+                        {post.sub_category && (
+                          <Badge variant="secondary" className="bg-background/90 backdrop-blur-xs text-muted-foreground font-semibold text-[10px]">
+                            {post.sub_category}
+                          </Badge>
+                        )}
                       </div>
                     </div>
 
                     <div className="p-5 space-y-3">
-                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                         <span className="flex items-center gap-1">
                           <Clock className="h-3 w-3 text-primary" />
                           {post.read_time_mins || 5} min
@@ -292,6 +489,14 @@ export default function BlogsPublicPage() {
                             month: "short",
                           })}
                         </span>
+                        {post.business_category_name && (
+                          <>
+                            <span>•</span>
+                            <span className="font-semibold text-foreground/80 truncate max-w-[140px]">
+                              {post.business_category_name}
+                            </span>
+                          </>
+                        )}
                       </div>
 
                       <h3 className="text-base font-bold text-foreground leading-snug group-hover:text-primary transition-colors line-clamp-2">
@@ -326,6 +531,7 @@ export default function BlogsPublicPage() {
                 </Card>
               ))}
             </div>
+            <PortalBannerAd section="blog" placement="middle" pageKind="listing" spotIndex={1} hideFallback />
           </div>
         )}
       </div>

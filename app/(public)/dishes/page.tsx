@@ -30,6 +30,7 @@ export default async function DishesRootPage({
 
   return (
     <CustomerExplorePage
+      key={`dishes-root-${category}-${city}`}
       initialType="dish"
       initialCategory={category}
       initialCategoryName={formatCategorySlug(category)}

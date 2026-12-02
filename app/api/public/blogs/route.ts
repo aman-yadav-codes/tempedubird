@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { ensureBlogPostsTable } from "@/lib/db/ensure-blog-schema";
+import { getFrontendConfig } from "@/lib/config/frontend-config";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
@@ -8,8 +11,13 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const search = url.searchParams.get("search")?.trim();
     const category = url.searchParams.get("category")?.trim();
+    const subCategory = url.searchParams.get("subCategory")?.trim() || url.searchParams.get("sub_category")?.trim();
+    const listingType = url.searchParams.get("listingType")?.trim().toLowerCase() || url.searchParams.get("listing_type")?.trim().toLowerCase();
+    const businessCategoryIdParam = url.searchParams.get("businessCategoryId")?.trim() || url.searchParams.get("business_category_id")?.trim();
+    const businessCategoryId = businessCategoryIdParam && /^\d+$/.test(businessCategoryIdParam) ? Number(businessCategoryIdParam) : null;
     const tag = url.searchParams.get("tag")?.trim();
     const featured = url.searchParams.get("featured");
+    const strictInst = url.searchParams.get("strictInstitution") === "true";
     const paramInstId =
       url.searchParams.get("institutionId") ||
       url.searchParams.get("institution_id") ||
@@ -30,7 +38,7 @@ export async function GET(req: Request) {
         : null;
 
     const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10));
-    const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get("limit") || "12", 10)));
+    const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get("limit") || "50", 10)));
     const offset = (page - 1) * limit;
 
     const where: string[] = ["bp.status = 'published'"];
@@ -42,13 +50,31 @@ export async function GET(req: Request) {
         bp.title ILIKE $${params.length} 
         OR bp.summary ILIKE $${params.length} 
         OR bp.tags ILIKE $${params.length}
+        OR COALESCE(bp.business_category_name, '') ILIKE $${params.length}
+        OR COALESCE(bp.category, '') ILIKE $${params.length}
+        OR COALESCE(bp.sub_category, '') ILIKE $${params.length}
         OR COALESCE(ip.name, '') ILIKE $${params.length}
       )`);
+    }
+
+    if (listingType && listingType !== "all") {
+      params.push(listingType);
+      where.push(`LOWER(COALESCE(bp.listing_type, 'general')) = $${params.length}`);
+    }
+
+    if (businessCategoryId && businessCategoryId > 0) {
+      params.push(businessCategoryId);
+      where.push(`bp.business_category_id = $${params.length}`);
     }
 
     if (category && category !== "all" && category !== "All Categories") {
       params.push(category);
       where.push(`bp.category = $${params.length}`);
+    }
+
+    if (subCategory && subCategory !== "all") {
+      params.push(subCategory);
+      where.push(`bp.sub_category = $${params.length}`);
     }
 
     if (tag) {
@@ -60,9 +86,15 @@ export async function GET(req: Request) {
       where.push(`bp.is_featured = true`);
     }
 
+    const isPlatformMode = getFrontendConfig().mode === "platform_admin";
     if (effectiveInstId && Number.isInteger(effectiveInstId) && effectiveInstId > 0) {
       params.push(effectiveInstId);
-      where.push(`(bp.institution_id = $${params.length})`);
+      if (isPlatformMode && !strictInst) {
+        // In platform_admin mode, always include global platform articles alongside institution articles
+        where.push(`(bp.institution_id = $${params.length} OR bp.institution_id IS NULL)`);
+      } else {
+        where.push(`(bp.institution_id = $${params.length})`);
+      }
     }
 
     const whereSql = `WHERE ${where.join(" AND ")}`;
@@ -82,9 +114,14 @@ export async function GET(req: Request) {
           SELECT 
             bp.id,
             bp.slug,
-            bp.title,
+            bp.listing_type,
+            bp.business_category_id,
+            bp.business_category_name,
+            bp.category_id,
             bp.category,
+            bp.subcategory_id,
             bp.sub_category,
+            bp.title,
             bp.summary,
             bp.cover_image,
             bp.video_url,

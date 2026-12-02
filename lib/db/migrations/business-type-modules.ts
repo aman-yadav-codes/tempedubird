@@ -82,6 +82,21 @@ export const CORE_SYSTEM_MODULES: SystemModuleDefinition[] = [
     ],
   },
   {
+    key: "seo_marketing",
+    name: "SEO & Marketing",
+    description: "SEO Locations, Links, Page Creation with SEO Tags, Advertisements, Search History, and User Journey",
+    route: "/admin/seo-locations",
+    icon: "Globe",
+    display_order: 55,
+    children: [
+      { key: "seo_marketing.seo_locations", name: "SEO Locations", description: "Manage SEO active categories and locations", route: "/admin/seo-locations", icon: "MapPin", display_order: 56 },
+      { key: "seo_marketing.links", name: "Links", description: "Inspect all structured links, analytics, SEO tags, and page content", route: "/admin/seo-links", icon: "Link2", display_order: 57 },
+      { key: "seo_marketing.seo_tags", name: "Page Creation with SEO Tags", description: "Manage SEO meta tags and templates", route: "/admin/marketing/seo", icon: "Tags", display_order: 58 },
+      { key: "seo_marketing.advertisements", name: "Advertisements", description: "Create and manage promotional advertisements", route: "/admin/marketing/ads", icon: "Megaphone", display_order: 59 },
+      { key: "seo_marketing.search_history", name: "Search History", description: "View user search queries across pages", route: "/admin/analytics", icon: "Search", display_order: 60 },
+    ],
+  },
+  {
     key: "company_legal",
     name: "Company & Legal",
     description: "Company incorporation, legal agreements, compliance certificates, and contract management",

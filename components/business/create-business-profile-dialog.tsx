@@ -26,6 +26,8 @@ import { MultiSelect } from "@/components/ui/multi-select";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import { setStoredActiveInstitutionId } from "@/lib/auth/active-institution";
+import { CATALOG_AVAILABLE_COUNTRIES, getCountryConfig } from "@/lib/config/country-config";
+import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 import {
   Building2,
   Briefcase,
@@ -72,7 +74,7 @@ export interface BranchData {
   id: string;
   name: string;
   is_main: boolean;
-  country_code: "IN" | "US";
+  country_code: string;
   location_search: string;
   city: string;
   state: string;
@@ -173,6 +175,8 @@ export function CreateBusinessProfileDialog({
   const [businessProfileId, setBusinessProfileId] = useState<string>(
     defaultBusinessProfileId ? String(defaultBusinessProfileId) : ""
   );
+  const [profBranchId, setProfBranchId] = useState<string | null>(null);
+  const [profBranchName, setProfBranchName] = useState<string | null>(null);
 
   // Tab 2: Branches (Multiple branches with Google Maps location, country phone codes, email, whatsapp, and social media)
   const [branches, setBranches] = useState<BranchData[]>([createDefaultBranch()]);
@@ -516,7 +520,7 @@ export function CreateBusinessProfileDialog({
   };
 
   // Google Maps / Live Location Search per Branch
-  const searchLocationForBranch = async (branchIndex: number, query: string, country: "IN" | "US") => {
+  const searchLocationForBranch = async (branchIndex: number, query: string, country: string) => {
     if (!query.trim() || query.length < 2) {
       setBranchLocationSuggestions([]);
       setShowLocationDropdownIdx(null);
@@ -529,7 +533,7 @@ export function CreateBusinessProfileDialog({
         service.getPlacePredictions(
           {
             input: query,
-            componentRestrictions: { country: country.toLowerCase() },
+            componentRestrictions: { country: (country || "in").toLowerCase() },
           },
           (predictions: any[], status: any) => {
             if (status === window.google.maps.places.PlacesServiceStatus.OK && predictions?.length) {
@@ -548,7 +552,7 @@ export function CreateBusinessProfileDialog({
       }
 
       // Nominatim fallback with selected country
-      const countryFilter = country === "IN" ? "countrycodes=in" : "countrycodes=us";
+      const countryFilter = `countrycodes=${(country || "in").toLowerCase()}`;
       const res = await fetch(
         `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&${countryFilter}&q=${encodeURIComponent(query)}`
       );
@@ -721,6 +725,8 @@ export function CreateBusinessProfileDialog({
         isVerified,
         profileType: businessType.toLowerCase() === "professional" ? "professional" : "business",
         businessProfileId: businessType.toLowerCase() === "professional" && businessProfileId && businessProfileId !== "none" ? Number(businessProfileId) : undefined,
+        branch_id: businessType.toLowerCase() === "professional" ? profBranchId || null : undefined,
+        branch_name: businessType.toLowerCase() === "professional" ? profBranchName || null : undefined,
         designation: businessType.toLowerCase() === "professional" ? designation.trim() || undefined : undefined,
         skills: businessType.toLowerCase() === "professional" ? skills : undefined,
         experienceYears: businessType.toLowerCase() === "professional" ? Number(experienceYears) || 0 : undefined,
@@ -867,10 +873,11 @@ export function CreateBusinessProfileDialog({
                       />
                     </div>
 
-                    {/* Row 1 Col 2: Listing Type */}
+                    {/* Row 1 Col 2: Step 1: Listing Type */}
                     <div>
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                        LISTING TYPE
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+                        <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-black">1</span>
+                        LISTING TYPE *
                       </Label>
                       <Select
                         value={businessType}
@@ -895,10 +902,11 @@ export function CreateBusinessProfileDialog({
                       </Select>
                     </div>
 
-                    {/* Row 2 Col 1: Category (Professional Category if Professional, Main/Business Category if Business) */}
+                    {/* Row 2 Col 1: Step 2: Business Type / Sector (Professional Category if Professional, Main/Business Category if Business) */}
                     <div>
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                        {isProfessional ? "PROFESSIONAL CATEGORY" : "MAIN CATEGORY"}
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+                        <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-black">2</span>
+                        {isProfessional ? "PROFESSIONAL SECTOR / CATEGORY *" : "BUSINESS TYPE / SECTOR *"}
                       </Label>
                       <Select
                         value={categoryId || undefined}
@@ -941,7 +949,7 @@ export function CreateBusinessProfileDialog({
                         }}
                       >
                         <SelectTrigger className="h-9 text-xs">
-                          <SelectValue placeholder={loadingMetadata ? "Loading categories..." : isProfessional ? "Select Professional Category..." : "Select Main Category..."} />
+                          <SelectValue placeholder={loadingMetadata ? "Loading categories..." : isProfessional ? "Select Professional Category..." : "Select Business Type..."} />
                         </SelectTrigger>
                         <SelectContent className="max-h-56">
                           {availableFirstCategories.length === 0 ? (
@@ -959,11 +967,12 @@ export function CreateBusinessProfileDialog({
                       </Select>
                     </div>
 
-                    {/* Row 2 Col 2: Subcategories (Multi-select) */}
+                    {/* Row 2 Col 2: Step 3: Subcategories (Multi-select) */}
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
-                          SUB CATEGORIES
+                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                          <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-black">3</span>
+                          SUB CATEGORIES *
                         </Label>
                         {subcategoryIds.length > 0 && (
                           <span className="text-[10px] text-sky-600 font-semibold">
@@ -1096,6 +1105,16 @@ export function CreateBusinessProfileDialog({
                         </div>
                       )}
                     </div>
+
+                    <BusinessBranchSelect
+                      businessId={businessProfileId && businessProfileId !== "none" ? businessProfileId : undefined}
+                      value={profBranchId}
+                      onChange={(bId, bName) => {
+                        setProfBranchId(bId);
+                        setProfBranchName(bName);
+                      }}
+                      label="Assigned Business Branch Location"
+                    />
                   </div>
                 )}
 
@@ -1167,7 +1186,7 @@ export function CreateBusinessProfileDialog({
                 {/* Active Branch Editor Card */}
                 {branches.map((b, bIdx) => {
                   if (bIdx !== activeBranchIdx) return null;
-                  const dialCode = b.country_code === "US" ? "+1" : "+91";
+                  const dialCode = getCountryConfig(b.country_code)?.phonePrefix || "+91";
 
                   return (
                     <div key={b.id || bIdx} className="border rounded-xl p-4 bg-card shadow-xs space-y-4">
@@ -1212,16 +1231,19 @@ export function CreateBusinessProfileDialog({
                             <Label className="text-xs font-semibold">Country:</Label>
                             <Select
                               value={b.country_code}
-                              onValueChange={(val: "IN" | "US") =>
+                              onValueChange={(val: string) =>
                                 updateBranch(bIdx, { country_code: val })
                               }
                             >
-                              <SelectTrigger className="h-7 w-36 text-xs">
+                              <SelectTrigger className="h-7 w-44 text-xs">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="IN">India (+91)</SelectItem>
-                                <SelectItem value="US">United States (+1)</SelectItem>
+                                {CATALOG_AVAILABLE_COUNTRIES.map((c) => (
+                                  <SelectItem key={c.code} value={c.code}>
+                                    {c.flag} {c.name} ({c.code})
+                                  </SelectItem>
+                                ))}
                               </SelectContent>
                             </Select>
                           </div>

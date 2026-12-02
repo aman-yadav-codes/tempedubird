@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback, Suspense } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { CATALOG_AVAILABLE_COUNTRIES, getCatalogCountryMeta } from "@/lib/config/country-config";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -223,7 +224,7 @@ function PlatformListingsManagementPageContent() {
   } | null>(null);
 
   // Business branch addition state inside inspect modal
-  const [newBranch, setNewBranch] = useState({ name: "", city: "", phone: "", address: "" });
+  const [newBranch, setNewBranch] = useState({ name: "", country_code: "IN", state: "", city: "", phone: "", address: "" });
   const [addingBranch, setAddingBranch] = useState(false);
 
   // Duplicate detection
@@ -375,7 +376,7 @@ function PlatformListingsManagementPageContent() {
           branches: updatedBranches,
         },
       });
-      setNewBranch({ name: "", city: "", phone: "", address: "" });
+      setNewBranch({ name: "", country_code: "IN", state: "", city: "", phone: "", address: "" });
       toast.success("Branch added successfully");
     } catch (e: any) {
       toast.error(e.message || "Failed to add branch");
@@ -1011,23 +1012,33 @@ function PlatformListingsManagementPageContent() {
                           </div>
                           {Array.isArray(selectedProfile.data.branches) && selectedProfile.data.branches.length > 0 ? (
                             <div className="space-y-2">
-                              {selectedProfile.data.branches.map((b: any, idx: number) => (
-                                <div key={idx} className="p-3 border rounded-lg bg-card text-xs flex justify-between items-center">
-                                  <div>
-                                    <p className="font-semibold text-foreground">{b.name}</p>
-                                    <p className="text-[11px] text-muted-foreground">{b.city} • {b.phone}</p>
-                                    {b.address && <p className="text-[10px] text-muted-foreground">{b.address}</p>}
+                              {selectedProfile.data.branches.map((b: any, idx: number) => {
+                                const cMeta = getCatalogCountryMeta(b.country_code || selectedProfile.data.country_code || "IN");
+                                return (
+                                  <div key={idx} className="p-3 border rounded-lg bg-card text-xs flex justify-between items-center">
+                                    <div>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <p className="font-semibold text-foreground">{b.name}</p>
+                                        <Badge variant="outline" className="text-[10px] py-0 px-1.5">
+                                          {cMeta.flag} {cMeta.name}
+                                        </Badge>
+                                      </div>
+                                      <p className="text-[11px] text-muted-foreground">
+                                        {[b.city, b.state, b.phone].filter(Boolean).join(" • ")}
+                                      </p>
+                                      {b.address && <p className="text-[10px] text-muted-foreground">{b.address}</p>}
+                                    </div>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => handleRemoveBranch(idx)}
+                                      className="h-6 w-6 p-0 text-rose-500 hover:text-rose-700"
+                                    >
+                                      <Trash2 className="size-3" />
+                                    </Button>
                                   </div>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => handleRemoveBranch(idx)}
-                                    className="h-6 w-6 p-0 text-rose-500 hover:text-rose-700"
-                                  >
-                                    <Trash2 className="size-3" />
-                                  </Button>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           ) : (
                             <p className="text-xs text-muted-foreground">No branches added yet.</p>
@@ -1042,10 +1053,31 @@ function PlatformListingsManagementPageContent() {
                                 onChange={(e) => setNewBranch({ ...newBranch, name: e.target.value })}
                                 className="h-8 text-xs"
                               />
+                              <Select
+                                value={newBranch.country_code}
+                                onValueChange={(val) => setNewBranch({ ...newBranch, country_code: val })}
+                              >
+                                <SelectTrigger className="h-8 text-xs">
+                                  <SelectValue placeholder="Country" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {CATALOG_AVAILABLE_COUNTRIES.map((c) => (
+                                    <SelectItem key={c.code} value={c.code}>
+                                      {c.flag} {c.name} ({c.code})
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
                               <Input
                                 placeholder="City"
                                 value={newBranch.city}
                                 onChange={(e) => setNewBranch({ ...newBranch, city: e.target.value })}
+                                className="h-8 text-xs"
+                              />
+                              <Input
+                                placeholder="State / Province"
+                                value={newBranch.state}
+                                onChange={(e) => setNewBranch({ ...newBranch, state: e.target.value })}
                                 className="h-8 text-xs"
                               />
                               <Input

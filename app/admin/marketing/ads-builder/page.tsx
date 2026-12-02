@@ -39,6 +39,16 @@ import {
   Award,
   PenTool,
   BookOpen,
+  Briefcase,
+  Car,
+  CalendarDays,
+  UtensilsCrossed,
+  BedDouble,
+  Home,
+  Landmark,
+  MapPin,
+  UserCheck,
+  Store,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -69,6 +79,42 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { filterBusinessCategoriesForListingType } from "@/lib/catalog/listing-types";
+
+type CategoryOption = {
+  id: number;
+  name: string;
+  slug?: string;
+  parent_id?: number | null;
+  business_category_id?: number | null;
+};
+
+type LocationOption = {
+  id: number;
+  name: string;
+  slug?: string;
+  type: string;
+  parent_id?: number | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+};
+
+const APPEARANCE_SCOPE_OPTIONS = [
+  { id: "all", label: "Both Listing & Detail Pages" },
+  { id: "listing_page", label: "Listing / Directory Pages Only" },
+  { id: "detail_page", label: "Listing Detail Pages Only" },
+] as const;
+
+const RADIUS_OPTIONS = [
+  { value: "0", label: "No Radius Limit (Exact City / Global)" },
+  { value: "2", label: "Within 2 km" },
+  { value: "5", label: "Within 5 km" },
+  { value: "10", label: "Within 10 km" },
+  { value: "25", label: "Within 25 km" },
+  { value: "50", label: "Within 50 km" },
+  { value: "100", label: "Within 100 km" },
+  { value: "250", label: "Within 250 km" },
+] as const;
 
 export type AdCampaignRecord = {
   id: number;
@@ -79,6 +125,20 @@ export type AdCampaignRecord = {
   target_section?: "course" | "institute" | "teacher" | "notes" | "product" | "exam" | "practice" | "blog" | "general" | string;
   target_entity?: string;
   placement_zone?: string;
+  appearance_scope?: string | null;
+  target_city?: string | null;
+  target_area?: string | null;
+  target_location_id?: number | null;
+  target_location_label?: string | null;
+  target_latitude?: number | string | null;
+  target_longitude?: number | string | null;
+  radius_km?: number | string | null;
+  target_business_category_id?: number | null;
+  target_business_category_name?: string | null;
+  target_category_id?: number | null;
+  target_category_name?: string | null;
+  target_subcategory_id?: number | null;
+  target_subcategory_name?: string | null;
   image_url: string;
   creative_url?: string;
   headline?: string | null;
@@ -124,15 +184,26 @@ const DEFAULT_INSTITUTES: InstitutionOption[] = [
 ];
 
 const TARGET_SECTIONS = [
-  { id: "course", label: "Course", icon: GraduationCap, path: "/courses", desc: "Courses & Academic Programs" },
-  { id: "institute", label: "Institute", icon: Building2, path: "/institutions", desc: "Institute & College Directory" },
+  { id: "general", label: "All Listing Types (Universal)", icon: Globe, path: "/", desc: "Show on All Detail & Explore Pages" },
+  { id: "business", label: "Businesses", icon: Store, path: "/businesses", desc: "Business Profiles & Establishments" },
+  { id: "professional", label: "Professionals", icon: UserCheck, path: "/professionals", desc: "Consultants, Doctors & Experts" },
+  { id: "product", label: "Products", icon: ShoppingBag, path: "/products", desc: "Store Products & Goods" },
+  { id: "service", label: "Services", icon: Briefcase, path: "/services", desc: "Local & Professional Services" },
+  { id: "property", label: "Property", icon: Home, path: "/properties", desc: "Real Estate & Commercial Property" },
+  { id: "vehicle", label: "Vehicle", icon: Car, path: "/vehicles", desc: "Cars, Bikes & Commercial Vehicles" },
+  { id: "event", label: "Events", icon: CalendarDays, path: "/events", desc: "Concerts, Expos & Live Events" },
+  { id: "room", label: "Rooms", icon: BedDouble, path: "/rooms", desc: "Hotels, Hostels & Homestays" },
+  { id: "dish", label: "Dishes", icon: UtensilsCrossed, path: "/dishes", desc: "Restaurants, Cafes & Food Menu" },
+  { id: "course", label: "Courses", icon: GraduationCap, path: "/courses", desc: "Courses & Academic Programs" },
+  { id: "job", label: "Jobs", icon: Briefcase, path: "/jobs", desc: "Job Openings & Recruitment" },
+  { id: "financial", label: "Financial", icon: Landmark, path: "/explore?type=financial", desc: "Loans, Insurance & Tax Services" },
+  { id: "places", label: "Places to Visit", icon: MapPin, path: "/explore?type=places", desc: "Attractions & Sightseeing" },
+  { id: "institute", label: "Institute", icon: Building2, path: "/institutes", desc: "Institute & College Directory" },
   { id: "teacher", label: "Teacher", icon: Users, path: "/teachers", desc: "Faculty & Teacher Profiles" },
   { id: "notes", label: "Notes", icon: FileText, path: "/notes", desc: "Study Material & PDF Notes" },
-  { id: "product", label: "Product", icon: ShoppingBag, path: "/products", desc: "Store, Uniforms & Lab Kits" },
   { id: "exam", label: "Exam", icon: Award, path: "/exams", desc: "Competitive & Entrance Exams" },
   { id: "practice", label: "Practice", icon: PenTool, path: "/practice", desc: "Mock Tests & Quizzes" },
-  { id: "blog", label: "Blog", icon: BookOpen, path: "/blogs", desc: "Educational Blogs & Articles" },
-  { id: "general", label: "General / Universal", icon: Globe, path: "/", desc: "Homepage & All Portal Pages" },
+  { id: "blog", label: "Blog", icon: BookOpen, path: "/blogs", desc: "Blogs & Articles" },
 ];
 
 const SAMPLE_CREATIVES = [
@@ -171,21 +242,27 @@ const SAMPLE_CREATIVES = [
 const ADS_PLACEMENT_TYPES = [
   {
     id: "top",
-    label: "Top Banner",
-    description: "Header & Hero showcase placement (1200×280 or 728×90)",
+    label: "Top Banner Spot",
+    description: "Listing header / top banner placement",
     badge: "High Visibility",
   },
   {
     id: "middle",
-    label: "Middle Section Banner",
-    description: "In-feed content break & listing divider (1200×220)",
+    label: "Middle Content Spot",
+    description: "In-detail content break banner",
     badge: "High CTR",
   },
   {
     id: "right_sidebar",
-    label: "Right Sidebar Banner",
-    description: "Sticky right-column widget placement (300×250 or 336×280)",
+    label: "Right Sidebar Spot",
+    description: "Sticky right-column ad card",
     badge: "Targeted",
+  },
+  {
+    id: "all",
+    label: "All Detail Page Spots",
+    description: "Show across Top, Middle & Sidebar spots",
+    badge: "Maximum Reach",
   },
 ] as const;
 
@@ -217,8 +294,33 @@ export default function AdsBuilderPage() {
   const [formInstitutionId, setFormInstitutionId] = useState<string>("all");
   const [formInstitutionName, setFormInstitutionName] = useState<string>("");
   const [formInstitutionSearch, setFormInstitutionSearch] = useState("");
-  const [formAdsType, setFormAdsType] = useState<"top" | "middle" | "right_sidebar">("top");
-  const [formTargetSection, setFormTargetSection] = useState<string>("course");
+  const [formAdsType, setFormAdsType] = useState<"top" | "middle" | "right_sidebar" | "all">("all");
+  const [formTargetSection, setFormTargetSection] = useState<string>("general");
+  const [formAppearanceScope, setFormAppearanceScope] = useState<"all" | "listing_page" | "detail_page">("all");
+  const [formTargetCity, setFormTargetCity] = useState<string>("");
+  const [formTargetArea, setFormTargetArea] = useState<string>("");
+  const [formTargetLocationId, setFormTargetLocationId] = useState<string>("all");
+  const [formTargetLatitude, setFormTargetLatitude] = useState<string>("");
+  const [formTargetLongitude, setFormTargetLongitude] = useState<string>("");
+  const [formRadiusKm, setFormRadiusKm] = useState<string>("0");
+  const [formBusinessCategoryId, setFormBusinessCategoryId] = useState<string>("all");
+  const [formBusinessCategoryName, setFormBusinessCategoryName] = useState<string>("");
+  const [formCategoryId, setFormCategoryId] = useState<string>("all");
+  const [formCategoryName, setFormCategoryName] = useState<string>("");
+  const [formSubcategoryId, setFormSubcategoryId] = useState<string>("all");
+  const [formSubcategoryName, setFormSubcategoryName] = useState<string>("");
+
+  // Dynamic Catalog & Location Picker Lists
+  const [allBusinessCategories, setAllBusinessCategories] = useState<CategoryOption[]>([]);
+  const [listingCategories, setListingCategories] = useState<CategoryOption[]>([]);
+  const [listingSubcategories, setListingSubcategories] = useState<CategoryOption[]>([]);
+  const [locationCities, setLocationCities] = useState<LocationOption[]>([]);
+  const [locationAreas, setLocationAreas] = useState<LocationOption[]>([]);
+
+  const filteredBusinessCategories = useMemo(
+    () => filterBusinessCategoriesForListingType(formTargetSection, allBusinessCategories),
+    [formTargetSection, allBusinessCategories]
+  );
   const [formImageUrl, setFormImageUrl] = useState("");
   const [formHeadline, setFormHeadline] = useState("");
   const [formDescription, setFormDescription] = useState("");
@@ -266,6 +368,101 @@ export default function AdsBuilderPage() {
     fetchCampaigns();
   }, [fetchCampaigns]);
 
+  // Load business categories & cities once for targeting pickers
+  useEffect(() => {
+    let active = true;
+    fetch("/api/public/categories?type=business&onlyRoot=true&limit=200")
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && Array.isArray(d.data)) setAllBusinessCategories(d.data);
+      })
+      .catch(() => {});
+
+    fetch("/api/public/locations?type=city")
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && Array.isArray(d.data)) setLocationCities(d.data);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load listing categories whenever Listing Type or Business Category changes
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams({
+      type: formTargetSection === "general" ? "all" : formTargetSection,
+      onlyRoot: "true",
+      limit: "250",
+    });
+    if (formBusinessCategoryId !== "all") {
+      params.set("businessCategoryId", formBusinessCategoryId);
+    }
+    fetch(`/api/public/categories?${params.toString()}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && Array.isArray(d.data)) {
+          setListingCategories(d.data);
+        }
+      })
+      .catch(() => {
+        if (active) setListingCategories([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [formTargetSection, formBusinessCategoryId]);
+
+  // Load subcategories when selected listing category changes
+  useEffect(() => {
+    let active = true;
+    if (!formCategoryId || formCategoryId === "all") {
+      setListingSubcategories([]);
+      return;
+    }
+    fetch(`/api/public/categories?parentId=${encodeURIComponent(formCategoryId)}&limit=250`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && Array.isArray(d.data)) {
+          setListingSubcategories(d.data);
+        }
+      })
+      .catch(() => {
+        if (active) setListingSubcategories([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [formCategoryId]);
+
+  // Load areas whenever target city matches a location city
+  useEffect(() => {
+    let active = true;
+    const matchedCity = locationCities.find(
+      (c) => c.name.toLowerCase() === formTargetCity.trim().toLowerCase()
+    );
+    if (!matchedCity) {
+      setLocationAreas([]);
+      return;
+    }
+    fetch(`/api/public/locations?type=area&parentId=${matchedCity.id}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && Array.isArray(d.data)) {
+          setLocationAreas(d.data);
+        }
+      })
+      .catch(() => {
+        if (active) setLocationAreas([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [formTargetCity, locationCities]);
+
   // Filtered Institutions for Suggestion Box
   const filteredInstitutions = useMemo(() => {
     const q = formInstitutionSearch.trim().toLowerCase();
@@ -285,13 +482,26 @@ export default function AdsBuilderPage() {
     setFormInstitutionId("all");
     setFormInstitutionName("");
     setFormInstitutionSearch("");
-    setFormAdsType("top");
-    setFormTargetSection("course");
+    setFormAdsType("all");
+    setFormTargetSection("general");
+    setFormAppearanceScope("all");
+    setFormTargetCity("");
+    setFormTargetArea("");
+    setFormTargetLocationId("all");
+    setFormTargetLatitude("");
+    setFormTargetLongitude("");
+    setFormRadiusKm("0");
+    setFormBusinessCategoryId("all");
+    setFormBusinessCategoryName("");
+    setFormCategoryId("all");
+    setFormCategoryName("");
+    setFormSubcategoryId("all");
+    setFormSubcategoryName("");
     setFormImageUrl(SAMPLE_CREATIVES[0].url);
-    setFormHeadline("Admissions Open For Academic Session 2026-27");
-    setFormDescription("Join top-rated faculties with 100% scholarship opportunities. Limited seats available.");
-    setFormCtaText("Enroll Now");
-    setFormTargetUrl("https://edubird.in/courses");
+    setFormHeadline("");
+    setFormDescription("");
+    setFormCtaText("Explore Now");
+    setFormTargetUrl("/explore");
     setFormOpenInNewTab(true);
 
     const now = new Date();
@@ -315,6 +525,19 @@ export default function AdsBuilderPage() {
     setFormInstitutionSearch(ad.institution_name || ad.profile_institution_name || "");
     setFormAdsType((ad.ads_type as any) || "top");
     setFormTargetSection(ad.target_section || ad.target_entity || "course");
+    setFormAppearanceScope((ad.appearance_scope as "all" | "listing_page" | "detail_page") || "all");
+    setFormTargetCity(ad.target_city || "");
+    setFormTargetArea(ad.target_area || "");
+    setFormTargetLocationId(ad.target_location_id ? String(ad.target_location_id) : "all");
+    setFormTargetLatitude(ad.target_latitude !== undefined && ad.target_latitude !== null ? String(ad.target_latitude) : "");
+    setFormTargetLongitude(ad.target_longitude !== undefined && ad.target_longitude !== null ? String(ad.target_longitude) : "");
+    setFormRadiusKm(ad.radius_km !== undefined && ad.radius_km !== null ? String(Number(ad.radius_km)) : "0");
+    setFormBusinessCategoryId(ad.target_business_category_id ? String(ad.target_business_category_id) : "all");
+    setFormBusinessCategoryName(ad.target_business_category_name || "");
+    setFormCategoryId(ad.target_category_id ? String(ad.target_category_id) : "all");
+    setFormCategoryName(ad.target_category_name || "");
+    setFormSubcategoryId(ad.target_subcategory_id ? String(ad.target_subcategory_id) : "all");
+    setFormSubcategoryName(ad.target_subcategory_name || "");
     setFormImageUrl(ad.image_url || ad.creative_url || SAMPLE_CREATIVES[0].url);
     setFormHeadline(ad.headline || "");
     setFormDescription(ad.description || "");
@@ -370,6 +593,20 @@ export default function AdsBuilderPage() {
         institution_name: formInstitutionName.trim() || null,
         ads_type: formAdsType,
         target_section: formTargetSection,
+        appearance_scope: formAppearanceScope,
+        target_city: formTargetCity.trim() || null,
+        target_area: formTargetArea.trim() || null,
+        target_location_id: formTargetLocationId !== "all" ? Number(formTargetLocationId) : null,
+        target_location_label: [formTargetArea.trim(), formTargetCity.trim()].filter(Boolean).join(", ") || null,
+        target_latitude: formTargetLatitude.trim() ? Number(formTargetLatitude) : null,
+        target_longitude: formTargetLongitude.trim() ? Number(formTargetLongitude) : null,
+        radius_km: Number(formRadiusKm) > 0 ? Number(formRadiusKm) : 0,
+        target_business_category_id: formBusinessCategoryId !== "all" ? Number(formBusinessCategoryId) : null,
+        target_business_category_name: formBusinessCategoryName.trim() || null,
+        target_category_id: formCategoryId !== "all" ? Number(formCategoryId) : null,
+        target_category_name: formCategoryName.trim() || null,
+        target_subcategory_id: formSubcategoryId !== "all" ? Number(formSubcategoryId) : null,
+        target_subcategory_name: formSubcategoryName.trim() || null,
         image_url: formImageUrl.trim(),
         creative_url: formImageUrl.trim(),
         headline: formHeadline.trim() || null,
@@ -477,7 +714,7 @@ export default function AdsBuilderPage() {
             Portal & Banner Ads Builder
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-            Create featured banner advertisements, choose placement (Top, Middle, Right Sidebar), target section (Course, Institute, Teacher, Notes, Product, Exam, Practice, Blog), and set impression & click caps.
+            Create sponsored advertisements, select the target Listing Type (Property, Vehicle, Event, Room, Dish, Product, Service, Course, Job, etc.) and placement spot on listing detail pages.
           </p>
         </div>
 
@@ -710,6 +947,30 @@ export default function AdsBuilderPage() {
                       {ad.description && (
                         <p className="text-[11px] text-muted-foreground line-clamp-2 mt-1">{ad.description}</p>
                       )}
+
+                      {/* Targeting Summary Pills */}
+                      <div className="flex flex-wrap items-center gap-1 pt-2">
+                        {ad.appearance_scope && ad.appearance_scope !== "all" && (
+                          <Badge variant="outline" className="text-[9px] font-bold">
+                            {ad.appearance_scope === "listing_page" ? "Listing Pages" : "Detail Pages"}
+                          </Badge>
+                        )}
+                        {(ad.target_area || ad.target_city || Number(ad.radius_km) > 0) && (
+                          <Badge variant="outline" className="text-[9px] font-bold text-sky-600 border-sky-200 bg-sky-50/60">
+                            <MapPin className="w-2.5 h-2.5 mr-1" />
+                            {[ad.target_area, ad.target_city].filter(Boolean).join(", ") || "Geo Target"}
+                            {Number(ad.radius_km) > 0 ? ` (${Number(ad.radius_km)} km)` : ""}
+                          </Badge>
+                        )}
+                        {(ad.target_business_category_name || ad.target_category_name || ad.target_subcategory_name) && (
+                          <Badge variant="outline" className="text-[9px] font-bold text-violet-600 border-violet-200 bg-violet-50/60">
+                            <Layers className="w-2.5 h-2.5 mr-1" />
+                            {[ad.target_business_category_name, ad.target_category_name, ad.target_subcategory_name]
+                              .filter(Boolean)
+                              .join(" › ")}
+                          </Badge>
+                        )}
+                      </div>
                     </div>
 
                     {/* Schedule Dates */}
@@ -874,9 +1135,20 @@ export default function AdsBuilderPage() {
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold flex items-center gap-1.5">
                   <Target className="w-3.5 h-3.5 text-primary" />
-                  Target Section / Category *
+                  Listing Type / Target Section *
                 </Label>
-                <Select value={formTargetSection} onValueChange={setFormTargetSection}>
+                <Select
+                  value={formTargetSection}
+                  onValueChange={(val) => {
+                    setFormTargetSection(val);
+                    setFormBusinessCategoryId("all");
+                    setFormBusinessCategoryName("");
+                    setFormCategoryId("all");
+                    setFormCategoryName("");
+                    setFormSubcategoryId("all");
+                    setFormSubcategoryName("");
+                  }}
+                >
                   <SelectTrigger className="text-xs h-9 font-bold bg-background border-border">
                     <SelectValue placeholder="Select target section..." />
                   </SelectTrigger>
@@ -895,6 +1167,260 @@ export default function AdsBuilderPage() {
                     })}
                   </SelectContent>
                 </Select>
+              </div>
+            </div>
+
+            {/* 1B. APPEARANCE SCOPE, CATEGORY & SUBCATEGORY ACCORDING TO LISTING TYPE */}
+            <div className="p-3.5 bg-muted/20 border border-border rounded-xl space-y-3">
+              <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                <Layers className="w-3.5 h-3.5 text-primary" />
+                Appearance Scope &amp; Category Targeting (According to Listing Type)
+              </Label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* Appearance Scope */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Ad Appearance Pages</Label>
+                  <Select
+                    value={formAppearanceScope}
+                    onValueChange={(v) => setFormAppearanceScope(v as "all" | "listing_page" | "detail_page")}
+                  >
+                    <SelectTrigger className="text-xs h-9 bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {APPEARANCE_SCOPE_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Business Category (filtered by Listing Type) */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Business Category</Label>
+                  <Select
+                    value={formBusinessCategoryId}
+                    onValueChange={(val) => {
+                      setFormBusinessCategoryId(val);
+                      const picked = filteredBusinessCategories.find((c) => String(c.id) === val);
+                      setFormBusinessCategoryName(picked?.name || "");
+                      setFormCategoryId("all");
+                      setFormCategoryName("");
+                      setFormSubcategoryId("all");
+                      setFormSubcategoryName("");
+                    }}
+                  >
+                    <SelectTrigger className="text-xs h-9 bg-background">
+                      <SelectValue placeholder="All Business Categories" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-64">
+                      <SelectItem value="all">All Business Categories</SelectItem>
+                      {filteredBusinessCategories.map((bc) => (
+                        <SelectItem key={bc.id} value={String(bc.id)}>
+                          {bc.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Listing Category (filtered by Listing Type & Business Category) */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Category</Label>
+                  <Select
+                    value={formCategoryId}
+                    onValueChange={(val) => {
+                      setFormCategoryId(val);
+                      const picked = listingCategories.find((c) => String(c.id) === val);
+                      setFormCategoryName(picked?.name || "");
+                      setFormSubcategoryId("all");
+                      setFormSubcategoryName("");
+                    }}
+                  >
+                    <SelectTrigger className="text-xs h-9 bg-background">
+                      <SelectValue placeholder="All Categories" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-64">
+                      <SelectItem value="all">All Categories</SelectItem>
+                      {listingCategories.map((cat) => (
+                        <SelectItem key={cat.id} value={String(cat.id)}>
+                          {cat.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Subcategory (filtered by selected Category) */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Subcategory</Label>
+                  <Select
+                    value={formSubcategoryId}
+                    onValueChange={(val) => {
+                      setFormSubcategoryId(val);
+                      const picked = listingSubcategories.find((c) => String(c.id) === val);
+                      setFormSubcategoryName(picked?.name || "");
+                    }}
+                    disabled={formCategoryId === "all"}
+                  >
+                    <SelectTrigger className="text-xs h-9 bg-background">
+                      <SelectValue placeholder="All Subcategories" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-64">
+                      <SelectItem value="all">All Subcategories</SelectItem>
+                      {listingSubcategories.map((sub) => (
+                        <SelectItem key={sub.id} value={String(sub.id)}>
+                          {sub.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
+            {/* 1C. LOCATION, CITY, AREA & RADIUS TARGETING */}
+            <div className="p-3.5 bg-muted/20 border border-border rounded-xl space-y-3">
+              <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                <MapPin className="w-3.5 h-3.5 text-primary" />
+                Location, City, Area &amp; Radius Targeting
+              </Label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* Target City Select */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">City</Label>
+                  <Select
+                    value={
+                      formTargetCity && locationCities.some((c) => c.name.toLowerCase() === formTargetCity.toLowerCase())
+                        ? locationCities.find((c) => c.name.toLowerCase() === formTargetCity.toLowerCase())!.name
+                        : formTargetCity
+                        ? "__custom__"
+                        : "all"
+                    }
+                    onValueChange={(val) => {
+                      if (val === "all") {
+                        setFormTargetCity("");
+                        setFormTargetArea("");
+                        setFormTargetLocationId("all");
+                        setFormTargetLatitude("");
+                        setFormTargetLongitude("");
+                      } else if (val !== "__custom__") {
+                        const matched = locationCities.find((c) => c.name === val);
+                        setFormTargetCity(val);
+                        setFormTargetArea("");
+                        setFormTargetLocationId(matched ? String(matched.id) : "all");
+                        setFormTargetLatitude(matched?.latitude ? String(matched.latitude) : "");
+                        setFormTargetLongitude(matched?.longitude ? String(matched.longitude) : "");
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="text-xs h-9 bg-background">
+                      <SelectValue placeholder="All Cities (Platform-wide)" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-64">
+                      <SelectItem value="all">All Cities (Platform-wide)</SelectItem>
+                      {locationCities.map((c) => (
+                        <SelectItem key={c.id} value={c.name}>
+                          {c.name}
+                        </SelectItem>
+                      ))}
+                      {formTargetCity && !locationCities.some((c) => c.name.toLowerCase() === formTargetCity.toLowerCase()) && (
+                        <SelectItem value="__custom__">{formTargetCity}</SelectItem>
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Custom / Editable City Input or Quick Search */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Or Custom City Name</Label>
+                  <Input
+                    value={formTargetCity}
+                    onChange={(e) => {
+                      setFormTargetCity(e.target.value);
+                      if (!e.target.value.trim()) {
+                        setFormTargetArea("");
+                      }
+                    }}
+                    placeholder="e.g. Varanasi"
+                    className="text-xs h-9 bg-background"
+                  />
+                </div>
+
+                {/* Area / Locality (from DB if city selected, or custom input) */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Area / Locality</Label>
+                  {locationAreas.length > 0 ? (
+                    <Select
+                      value={
+                        formTargetArea && locationAreas.some((a) => a.name.toLowerCase() === formTargetArea.toLowerCase())
+                          ? locationAreas.find((a) => a.name.toLowerCase() === formTargetArea.toLowerCase())!.name
+                          : "all"
+                      }
+                      onValueChange={(val) => {
+                        if (val === "all") {
+                          setFormTargetArea("");
+                          const cityLoc = locationCities.find(
+                            (c) => c.name.toLowerCase() === formTargetCity.toLowerCase()
+                          );
+                          setFormTargetLocationId(cityLoc ? String(cityLoc.id) : "all");
+                          setFormTargetLatitude(cityLoc?.latitude ? String(cityLoc.latitude) : "");
+                          setFormTargetLongitude(cityLoc?.longitude ? String(cityLoc.longitude) : "");
+                        } else {
+                          const areaLoc = locationAreas.find((a) => a.name === val);
+                          setFormTargetArea(val);
+                          if (areaLoc) {
+                            setFormTargetLocationId(String(areaLoc.id));
+                            if (areaLoc.latitude && areaLoc.longitude) {
+                              setFormTargetLatitude(String(areaLoc.latitude));
+                              setFormTargetLongitude(String(areaLoc.longitude));
+                            }
+                          }
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="text-xs h-9 bg-background">
+                        <SelectValue placeholder="All Areas in City" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-64">
+                        <SelectItem value="all">All Areas in {formTargetCity || "City"}</SelectItem>
+                        {locationAreas.map((a) => (
+                          <SelectItem key={a.id} value={a.name}>
+                            {a.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      value={formTargetArea}
+                      onChange={(e) => setFormTargetArea(e.target.value)}
+                      placeholder="e.g. Lanka, Sigra..."
+                      className="text-xs h-9 bg-background"
+                    />
+                  )}
+                </div>
+
+                {/* Advertisement Radius (km) */}
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Advertisement Radius</Label>
+                  <Select value={formRadiusKm} onValueChange={setFormRadiusKm}>
+                    <SelectTrigger className="text-xs h-9 bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {RADIUS_OPTIONS.map((rad) => (
+                        <SelectItem key={rad.value} value={rad.value}>
+                          {rad.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             </div>
 
@@ -1039,7 +1565,7 @@ export default function AdsBuilderPage() {
                 Ads Type & Placement Zone *
               </Label>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
                 {ADS_PLACEMENT_TYPES.map((pt) => {
                   const isSelected = formAdsType === pt.id;
                   return (

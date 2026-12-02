@@ -1,14 +1,20 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getInstitutionTenantByHost, getRequestHost } from "@/lib/tenancy/institution-domain";
+import { getFrontendConfig } from "@/lib/config/frontend-config";
 
 export type PublicInstitutionProfile = {
   id: number;
   name: string;
+  company_name?: string | null;
+  brand_name?: string | null;
+  legal_name?: string | null;
+  tagline?: string | null;
   slug: string | null;
   type_name: string | null;
   subtype_name: string | null;
   phone: string | null;
+  toll_free?: string | null;
   email: string | null;
   established_year: number | null;
   website: string | null;
@@ -22,6 +28,18 @@ export type PublicInstitutionProfile = {
   founder_about: string | null;
   location_name: string | null;
   full_address: string | null;
+  address?: string | null;
+  headquarters_address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  working_hours?: string | null;
+  opening_hours?: Record<string, unknown> | string | null;
+  social_links?: Record<string, unknown> | null;
+  registration_no?: string | null;
+  cin_number?: string | null;
+  gstin?: string | null;
+  certified_or_affiliated_with?: string | null;
   board_name: string | null;
   parent_university_name: string | null;
   student_count: number;
@@ -29,6 +47,7 @@ export type PublicInstitutionProfile = {
   logo_url: string | null;
   banner_url: string | null;
   image_url: string | null;
+  is_platform_company?: boolean;
   branches?: any[];
 };
 
@@ -172,6 +191,99 @@ export async function handlePublicInstitutionsGet(req: Request) {
   });
 }
 
+export async function getPlatformCompanyPublicProfile(): Promise<PublicInstitutionProfile | null> {
+  try {
+    let pciRes = await db.query(
+      `SELECT * FROM platform_company_info WHERE business_id IS NULL ORDER BY id ASC LIMIT 1`
+    );
+    if (pciRes.rows.length === 0) {
+      pciRes = await db.query(`SELECT * FROM platform_company_info ORDER BY id ASC LIMIT 1`);
+    }
+    const pci = pciRes.rows[0];
+    if (!pci) return null;
+
+    let branchRows: any[] = [];
+    try {
+      const brRes = await db.query(
+        `SELECT id, branch_name, address, city, state, pincode, phone, email, is_headquarters, branch_type
+         FROM platform_branches
+         WHERE business_id IS NULL AND COALESCE(status, 'active') = 'active'
+         ORDER BY is_headquarters DESC, id ASC`
+      );
+      branchRows = brRes.rows || [];
+    } catch {
+      branchRows = [];
+    }
+
+    const mappedBranches = branchRows.map((b: any) => ({
+      id: b.id,
+      branch_name: b.branch_name,
+      address: b.address,
+      city: b.city,
+      state: b.state,
+      pincode: b.pincode,
+      is_primary: Boolean(b.is_headquarters),
+      phones: b.phone ? [{ id: "1", title: "Phone", phone: b.phone, type: "phone" }] : [],
+      emails: b.email ? [{ id: "1", title: "Email", email: b.email }] : [],
+      working_hours: pci.working_hours || "Monday - Saturday: 9:00 AM - 6:00 PM IST",
+    }));
+
+    const fullAddress =
+      [pci.headquarters_address, pci.city, pci.state, pci.pincode].filter(Boolean).join(", ") || null;
+
+    return {
+      id: 0,
+      is_platform_company: true,
+      name: pci.brand_name || pci.company_name || "143Panda",
+      company_name: pci.company_name || null,
+      brand_name: pci.brand_name || null,
+      legal_name: pci.company_name || null,
+      tagline: pci.tagline || null,
+      slug: null,
+      type_name: "Platform Company",
+      subtype_name: null,
+      phone: pci.phone || mappedBranches[0]?.phones?.[0]?.phone || null,
+      toll_free: pci.toll_free || null,
+      email: pci.support_email || mappedBranches[0]?.emails?.[0]?.email || null,
+      established_year: pci.established_year ? Number(pci.established_year) : null,
+      website: pci.website_url || null,
+      about: pci.about || null,
+      mission: pci.mission || null,
+      vision: pci.vision || null,
+      goal: pci.goal || null,
+      founder_name: pci.founder_name || null,
+      founder_title: pci.founder_title || null,
+      founder_image_url: pci.founder_image_url || null,
+      founder_about: pci.founder_about || null,
+      location_name: [pci.city, pci.state].filter(Boolean).join(", ") || null,
+      full_address: fullAddress,
+      address: pci.headquarters_address || null,
+      headquarters_address: pci.headquarters_address || null,
+      city: pci.city || null,
+      state: pci.state || null,
+      pincode: pci.pincode || null,
+      working_hours: pci.working_hours || null,
+      opening_hours: pci.opening_hours || null,
+      social_links: pci.social_links || null,
+      registration_no: pci.registration_no || null,
+      cin_number: pci.cin_number || null,
+      gstin: pci.gstin || null,
+      certified_or_affiliated_with: pci.certified_or_affiliated_with || null,
+      board_name: null,
+      parent_university_name: null,
+      student_count: 0,
+      course_count: 0,
+      logo_url: pci.logo_url || null,
+      banner_url: pci.banner_url || null,
+      image_url: pci.banner_url || pci.logo_url || null,
+      branches: mappedBranches,
+    };
+  } catch (err) {
+    console.warn("[getPlatformCompanyPublicProfile] fallback:", err);
+    return null;
+  }
+}
+
 export async function getCurrentPublicInstitutionProfile(host: string | null | undefined): Promise<PublicInstitutionProfile | null> {
   const defaultEnvId =
     process.env.BUSINESS_ID ||
@@ -193,6 +305,13 @@ export async function getCurrentPublicInstitutionProfile(host: string | null | u
         config: {},
       };
     }
+
+    // In Platform Admin mode (when no tenant or env business ID is bound), serve platform_company_info directly
+    if (!tenant && getFrontendConfig().mode === "platform_admin") {
+      const platformProfile = await getPlatformCompanyPublicProfile();
+      if (platformProfile) return platformProfile;
+    }
+
     if (!tenant || tenant.institution_id === 1) {
       try {
         const bpFirst = await db.query(
@@ -338,9 +457,10 @@ export async function getCurrentPublicInstitutionProfile(host: string | null | u
 
       // 2. Secondary / Fallback: platform_company_info
       const pciRes = await db.query(
-        `SELECT brand_name, company_name, logo_url, support_email, phone, website_url, about, headquarters_address, city, state, pincode,
-                founder_name, founder_title, founder_image_url, founder_about, mission, vision, goal, banner_url, established_year,
-                opening_hours, working_hours, social_links, registration_no, gstin, certified_or_affiliated_with
+        `SELECT brand_name, company_name, tagline, logo_url, support_email, phone, toll_free, website_url, about,
+                headquarters_address, city, state, pincode, founder_name, founder_title, founder_image_url, founder_about,
+                mission, vision, goal, banner_url, established_year, opening_hours, working_hours, social_links,
+                registration_no, cin_number, gstin, certified_or_affiliated_with
          FROM platform_company_info
          WHERE business_id = $1 OR institution_id = $1
          ORDER BY (business_id = $1) DESC
@@ -350,15 +470,23 @@ export async function getCurrentPublicInstitutionProfile(host: string | null | u
       if (pciRes.rows.length > 0) {
         const pci = pciRes.rows[0];
         if (!profile.name && (pci.brand_name || pci.company_name)) profile.name = pci.brand_name || pci.company_name;
+        if (!profile.company_name && pci.company_name) profile.company_name = pci.company_name;
+        if (!profile.brand_name && pci.brand_name) profile.brand_name = pci.brand_name;
+        if (!profile.tagline && pci.tagline) profile.tagline = pci.tagline;
         if (!profile.phone && pci.phone) profile.phone = pci.phone;
+        if (!profile.toll_free && pci.toll_free) profile.toll_free = pci.toll_free;
         if (!profile.email && pci.support_email) profile.email = pci.support_email;
         if (!profile.website && pci.website_url) profile.website = pci.website_url;
         if (!profile.about && pci.about) profile.about = pci.about;
         if (!profile.logo_url && pci.logo_url) profile.logo_url = pci.logo_url;
         if (!profile.full_address && pci.headquarters_address) {
-          profile.full_address = pci.headquarters_address;
-          (profile as any).address = pci.headquarters_address;
+          profile.full_address = [pci.headquarters_address, pci.city, pci.state, pci.pincode].filter(Boolean).join(", ");
+          profile.address = pci.headquarters_address;
+          profile.headquarters_address = pci.headquarters_address;
         }
+        if (!profile.city && pci.city) profile.city = pci.city;
+        if (!profile.state && pci.state) profile.state = pci.state;
+        if (!profile.pincode && pci.pincode) profile.pincode = pci.pincode;
         if (!profile.location_name && pci.city) profile.location_name = pci.city;
         if (!profile.founder_name && pci.founder_name) profile.founder_name = pci.founder_name;
         if (!profile.founder_title && pci.founder_title) profile.founder_title = pci.founder_title;
@@ -369,11 +497,13 @@ export async function getCurrentPublicInstitutionProfile(host: string | null | u
         if (!profile.goal && pci.goal) profile.goal = pci.goal;
         if (!profile.banner_url && pci.banner_url) profile.banner_url = pci.banner_url;
         if (!profile.established_year && pci.established_year) profile.established_year = pci.established_year;
-        if (!(profile as any).opening_hours && (pci.opening_hours || pci.working_hours)) (profile as any).opening_hours = pci.opening_hours || pci.working_hours;
-        if (!(profile as any).social_links && pci.social_links) (profile as any).social_links = pci.social_links;
-        if (!(profile as any).registration_no && pci.registration_no) (profile as any).registration_no = pci.registration_no;
-        if (!(profile as any).gstin && pci.gstin) (profile as any).gstin = pci.gstin;
-        if (!(profile as any).certified_or_affiliated_with && pci.certified_or_affiliated_with) (profile as any).certified_or_affiliated_with = pci.certified_or_affiliated_with;
+        if (!profile.working_hours && pci.working_hours) profile.working_hours = pci.working_hours;
+        if (!profile.opening_hours && (pci.opening_hours || pci.working_hours)) profile.opening_hours = pci.opening_hours || pci.working_hours;
+        if (!profile.social_links && pci.social_links) profile.social_links = pci.social_links;
+        if (!profile.registration_no && pci.registration_no) profile.registration_no = pci.registration_no;
+        if (!profile.cin_number && pci.cin_number) profile.cin_number = pci.cin_number;
+        if (!profile.gstin && pci.gstin) profile.gstin = pci.gstin;
+        if (!profile.certified_or_affiliated_with && pci.certified_or_affiliated_with) profile.certified_or_affiliated_with = pci.certified_or_affiliated_with;
       }
 
       if (!profile.founder_image_url) {

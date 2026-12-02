@@ -96,8 +96,11 @@ import {
     User,
     CalendarCheck2,
     Heart,
+    Link2,
 } from "lucide-react";
 import { CreateBusinessProfileDialog } from "@/components/business/create-business-profile-dialog";
+import { AdminStorefrontHeaderButton } from "@/components/business/admin-storefront-header-button";
+import { AdminActiveTaskWidget } from "@/components/admin-active-task-widget";
 import { toast } from "sonner";
 import { readJsonResponse } from "@/lib/api/read-json-response";
 import { AccountSwitcherDialog } from "@/components/auth/account-switcher-dialog";
@@ -196,6 +199,8 @@ const navItems: SidebarItem[] = [
         icon: UserCheck,
         children: [
             { title: "My Account", url: "/admin/account", permissionPath: "/admin/account", icon: UserCog },
+            { title: "Account & Security", url: "/admin/my-profile?tab=account", permissionPath: "/admin/my-profile", icon: Lock },
+            { title: "Saved Favorites", url: "/admin/my-profile?tab=favorites", permissionPath: "/admin/my-profile", icon: Heart },
             { title: "Attendance", url: "/admin/my-profile?tab=attendance", permissionPath: "/admin/my-profile", icon: CalendarDays },
             { title: "Salary Slip", url: "/admin/my-profile?tab=salary-slip", permissionPath: "/admin/my-profile", icon: Receipt },
             { title: "My Tasks", url: "/admin/my-profile?tab=tasks", permissionPath: "/admin/my-profile", icon: ClipboardList },
@@ -256,16 +261,14 @@ const navItems: SidebarItem[] = [
         icon: SlidersHorizontal,
     },
     {
-        title: "SEO, Marketing & Analytics",
+        title: "SEO & Marketing",
         url: "/platformadmin/seo-locations",
         icon: Globe,
         children: [
             { title: "SEO Locations", url: "/platformadmin/seo-locations", icon: MapPin },
+            { title: "Links", url: "/platformadmin/seo-links", icon: Link2 },
             { title: "Page Creation with SEO Tags", url: "/platformadmin/marketing/seo", icon: Tags },
-            { title: "Analytics Overview", url: "/admin/analytics?tab=overview", permissionPath: "/admin/analytics", icon: BarChart3 },
-            { title: "Option Clicks", url: "/admin/analytics?tab=clicks", permissionPath: "/admin/analytics", icon: MousePointerClick },
-            { title: "Views", url: "/admin/analytics?tab=views", permissionPath: "/admin/analytics", icon: Eye },
-            { title: "Impressions", url: "/admin/analytics?tab=impressions", permissionPath: "/admin/analytics", icon: Layers },
+            { title: "Advertisements", url: "/platformadmin/marketing/ads", icon: Megaphone },
             { title: "Search History", url: "/admin/analytics?tab=searches", permissionPath: "/admin/analytics", icon: Search },
             { title: "User Journey", url: "/admin/analytics?tab=journeys", permissionPath: "/admin/analytics", icon: Compass },
         ],
@@ -308,6 +311,7 @@ const navItems: SidebarItem[] = [
             { title: "Master Events", url: "/admin/catalog/events", icon: CalendarDays },
             { title: "Master Dishes", url: "/admin/catalog/dishes", icon: UtensilsCrossed },
             { title: "Master Rooms", url: "/admin/catalog/rooms", icon: BedDouble },
+            { title: "Master Places", url: "/admin/catalog/places", icon: MapPin },
             { title: "Synonyms & Keywords", url: "/admin/master-data/synonyms", icon: Sparkles },
             { title: "Blog", url: "/admin/content/blog", icon: FileText },
             { title: "Skills", url: "/admin/master-data/skills", icon: BookOpen },
@@ -534,6 +538,7 @@ const navItems: SidebarItem[] = [
             { title: "Events", url: "/admin/marketing/events", icon: CalendarDays },
             { title: "Dishes & Menu", url: "/admin/marketing/dishes", icon: UtensilsCrossed },
             { title: "Rooms & Stays", url: "/admin/marketing/rooms", icon: BedDouble },
+            { title: "Places to Visit", url: "/admin/marketing/places", icon: MapPin },
             { title: "Patients", url: "/admin/sales/patients", icon: HeartPulse },
             { title: "Students", url: "/admin/sales/students", icon: GraduationCap },
             { title: "Clients", url: "/admin/sales/clients", icon: Building2 },
@@ -1098,7 +1103,10 @@ export function AppSidebar() {
                 } else {
                     if (item.url === "/admin/profiles" || item.url.startsWith("/admin/profiles")) return [];
                     if (item.url === "/admin/business-type-access") return [];
-                    if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") return [];
+                    if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") {
+                        if (isStudent || isParent) return [];
+                        return [item];
+                    }
                     if (item.url === "/platformadmin/content/blog") return [];
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [];
                     if (item.url === "/admin/catalog/products") return [];
@@ -1824,6 +1832,16 @@ export function AppSidebar() {
                             )}
                         </SidebarMenuItem>
                     </SidebarMenu>
+
+                    {/* Store Front Button in Toggle Bar */}
+                    <div className="pt-2">
+                        <AdminStorefrontHeaderButton variant="sidebar" />
+                    </div>
+
+                    {/* Active Task on Mobile in Toggle Bar */}
+                    <div className="block md:hidden pt-2">
+                        <AdminActiveTaskWidget />
+                    </div>
                 </SidebarHeader>
 
                 <SidebarContent>

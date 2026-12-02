@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
-import Link from "next/link";
 import {
   Check,
   Zap,
@@ -22,7 +21,6 @@ import {
   Layers,
   Database,
   BarChart3,
-  Search,
   Package,
   Wrench,
   Bot,
@@ -36,7 +34,6 @@ import {
   Server,
   Clock,
   CreditCard,
-  Globe,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -152,7 +149,7 @@ const DEFAULT_PACKAGES: BusinessPackage[] = [
 
 export default function BusinessGrowthPackagesPage() {
   const { isAuthenticated, user } = useAuthStore();
-  const { country, setCountry, availableCountries } = useUserCountry();
+  const { country } = useUserCountry();
   const [packages, setPackages] = useState<BusinessPackage[]>(DEFAULT_PACKAGES);
   const [currentSub, setCurrentSub] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -268,7 +265,7 @@ export default function BusinessGrowthPackagesPage() {
   return (
     <div className="min-h-screen bg-white text-slate-900 selection:bg-amber-500 selection:text-black">
       {/* ================= 1. HERO SECTION ================= */}
-      <section className="relative overflow-hidden pt-20 pb-16 lg:pt-28 lg:pb-24 border-b border-slate-200">
+      <section className="relative overflow-hidden pt-16 pb-10 lg:pt-20 lg:pb-12 border-b border-slate-200">
         {/* Subtle ambient backgrounds */}
         <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[350px] bg-amber-500/5 blur-[130px] rounded-full pointer-events-none" />
         <div className="absolute top-1/3 right-10 w-[400px] h-[300px] bg-orange-500/5 blur-[120px] rounded-full pointer-events-none" />
@@ -286,25 +283,8 @@ export default function BusinessGrowthPackagesPage() {
             From setting up your business and hiring the right people to increasing sales, marketing your brand and managing daily operations — we help you build and grow your business.
           </p>
 
-          {/* CTA & Anchor */}
-          <div className="pt-2 flex flex-wrap items-center justify-center gap-4">
-            <a
-              href="#plans"
-              className="px-7 py-3.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-sm shadow-xl shadow-amber-500/20 active:scale-95 transition-all inline-flex items-center gap-2 cursor-pointer"
-            >
-              <span>Find Your Perfect Plan</span>
-              <ArrowRight className="size-4" />
-            </a>
-            <Link
-              href="/workspace/subscription"
-              className="px-6 py-3.5 rounded-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-bold text-sm shadow-sm active:scale-95 transition-all inline-flex items-center gap-2"
-            >
-              <span>Manage Existing Subscription</span>
-            </Link>
-          </div>
-
           {/* Billing Toggle: Monthly vs Yearly */}
-          <div className="pt-8 flex flex-col items-center justify-center gap-3">
+          <div className="pt-4 flex flex-col items-center justify-center gap-3">
             <div className="bg-slate-100 border border-slate-200 p-1 rounded-full flex items-center shadow-inner">
               <button
                 type="button"
@@ -330,134 +310,18 @@ export default function BusinessGrowthPackagesPage() {
                 </span>
               </button>
             </div>
-
-            {/* Country & Currency Switcher Bar */}
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
-              <span className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
-                <Globe className="size-3.5 text-amber-500" />
-                Country Pricing:
-              </span>
-              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100 border border-slate-200 shadow-2xs">
-                {[
-                  { code: "IN", name: "India", flag: "🇮🇳", cur: "₹ INR" },
-                  { code: "ZA", name: "South Africa", flag: "🇿🇦", cur: "R ZAR" },
-                  { code: "US", name: "United States", flag: "🇺🇸", cur: "$ USD" },
-                ].map((c) => {
-                  const active = country.code === c.code;
-                  return (
-                    <button
-                      key={c.code}
-                      type="button"
-                      onClick={() => setCountry(c.code)}
-                      className={`px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                        active
-                          ? "bg-white text-slate-900 shadow-xs border border-slate-200"
-                          : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
-                      }`}
-                    >
-                      <span>{c.flag}</span>
-                      <span>{c.name}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">({c.cur})</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         </div>
       </section>
 
       {/* ================= 2. FOUR PRICING CARDS ================= */}
-      <section id="plans" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
-        {/* ================= CURRENT ACTIVE PACKAGE CARD ================= */}
-        {currentSub && (
-          <div className="mb-12 p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent border-2 border-emerald-500/30 relative overflow-hidden shadow-xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <Badge className="bg-emerald-500 text-white font-extrabold text-[11px] px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1.5 shadow-xs">
-                    <CheckCircle2 className="size-3.5" />
-                    <span>Current Active Package</span>
-                  </Badge>
-                  <span className="text-xs font-semibold text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                    Active &amp; Verified
-                  </span>
-                </div>
-
-                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 flex items-center gap-2 pt-1">
-                  <span>{currentSub.plan_name || currentSub.package_name || "Launch Plan"}</span>
-                  <Badge variant="outline" className="text-xs uppercase font-bold text-slate-600 bg-white">
-                    {currentSub.tier || "launch"}
-                  </Badge>
-                </h2>
-
-                <div className="flex items-baseline gap-1.5 text-slate-900">
-                  <span className="text-3xl sm:text-4xl font-black">
-                    {currentSub.currency_symbol || country.currencySymbol || "₹"}{Number(currentSub.price || 0).toLocaleString()}
-                  </span>
-                  <span className="text-xs text-slate-500 font-semibold">
-                    {currentSub.price_unit || country.currencyCode || "INR"} / {currentSub.billing_cycle || "Monthly"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Active Plan Specifications */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 bg-white p-4 rounded-2xl border border-emerald-200 shadow-2xs text-xs">
-                <div className="space-y-0.5">
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1 font-medium">
-                    <Database className="size-3 text-amber-500" /> Database
-                  </span>
-                  <strong className="font-bold text-slate-900 block truncate">
-                    {currentSub.database_allowance || "250 MB"}
-                  </strong>
-                </div>
-
-                <div className="space-y-0.5">
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1 font-medium">
-                    <HardDrive className="size-3 text-blue-500" /> Storage
-                  </span>
-                  <strong className="font-bold text-slate-900 block truncate">
-                    {currentSub.file_storage_allowance || "2 GB"}
-                  </strong>
-                </div>
-
-                <div className="space-y-0.5">
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1 font-medium">
-                    <Activity className="size-3 text-emerald-500" /> Bandwidth
-                  </span>
-                  <strong className="font-bold text-slate-900 block truncate">
-                    {currentSub.monthly_bandwidth || "10 GB"}
-                  </strong>
-                </div>
-
-                <div className="space-y-0.5">
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1 font-medium">
-                    <Cpu className="size-3 text-purple-500" /> Compute
-                  </span>
-                  <strong className="font-bold text-slate-900 block truncate">
-                    {currentSub.compute_allowance || "100 units"}
-                  </strong>
-                </div>
-
-                <div className="space-y-0.5 col-span-2 sm:col-span-1">
-                  <span className="text-[11px] text-slate-500 flex items-center gap-1 font-medium">
-                    <Search className="size-3 text-sky-500" /> SEO Support
-                  </span>
-                  <strong className="font-bold text-slate-900 block truncate">
-                    {currentSub.seo_service || "Basic SEO support"}
-                  </strong>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
+      <section id="plans" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-16 lg:pt-12 lg:pb-20">
         <div className="text-center max-w-3xl mx-auto mb-10 space-y-2">
           <h2 className="text-2xl sm:text-3xl font-black text-slate-900">
             {currentSub ? "Available Packages & Upgrades" : "Available Subscription Packages"}
           </h2>
           <p className="text-xs sm:text-sm text-slate-600">
-            Choose or upgrade your plan anytime. All tiers include dedicated database and storage allowances, compute headroom, and SEO services.
+            Choose or upgrade your plan anytime. Pricing automatically adapts to your selected country in the top bar.
           </p>
         </div>
 
@@ -466,7 +330,7 @@ export default function BusinessGrowthPackagesPage() {
             <Package className="size-10 text-muted-foreground mx-auto" />
             <h3 className="text-base font-bold text-slate-800">No Packages Found</h3>
             <p className="text-xs text-muted-foreground">Unable to fetch packages right now.</p>
-            <Button size="sm" variant="outline" onClick={loadPackages} className="cursor-pointer">
+            <Button size="sm" variant="outline" onClick={() => loadPackages(country.code)} className="cursor-pointer">
               Retry Loading
             </Button>
           </div>
@@ -488,20 +352,6 @@ export default function BusinessGrowthPackagesPage() {
                 billingCycle === "yearly"
                   ? Math.round(Number(pkg.price_annual || (pkg.price || 0) * 10) / 12)
                   : Number(pkg.price_monthly || pkg.price || 0);
-
-              const rawFeatures = pkg.features_list;
-              const features: string[] = Array.isArray(rawFeatures)
-                ? rawFeatures
-                : typeof rawFeatures === "string"
-                  ? (() => {
-                    try {
-                      const parsed = JSON.parse(rawFeatures);
-                      return Array.isArray(parsed) ? parsed : [];
-                    } catch {
-                      return [];
-                    }
-                  })()
-                  : [];
 
               return (
                 <div
@@ -593,40 +443,7 @@ export default function BusinessGrowthPackagesPage() {
                         </span>
                         <strong className="font-bold text-slate-900">{pkg.compute_allowance || "Custom"}</strong>
                       </div>
-
-                      <div className="pt-1.5 border-t border-slate-200 text-slate-700 flex flex-col">
-                        <span className="flex items-center gap-1.5 text-slate-500 text-[11px] pb-0.5">
-                          <Search className="size-3 text-sky-500" /> SEO Support
-                        </span>
-                        <span className="font-bold text-[11px] text-slate-900 truncate">
-                          {pkg.seo_service || "Basic SEO support"}
-                        </span>
-                      </div>
                     </div>
-
-                    {/* Features List */}
-                    {features && features.length > 0 && (
-                      <div className="space-y-2.5 flex-1 pt-1">
-                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                          Included Features:
-                        </span>
-                        <ul className="space-y-2 text-xs text-slate-700">
-                          {features.map((feature, idx) => (
-                            <li key={idx} className="flex items-start gap-2">
-                              <CheckCircle2
-                                className={`size-3.5 shrink-0 mt-0.5 ${isCurrentPlan
-                                  ? "text-emerald-500"
-                                  : isPopular
-                                    ? "text-amber-500"
-                                    : "text-emerald-500"
-                                  }`}
-                              />
-                              <span className="leading-snug">{feature}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
 
                     {/* Action Button */}
                     <div className="pt-4 mt-auto">

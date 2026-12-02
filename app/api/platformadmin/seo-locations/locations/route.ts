@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
-import { requireAdmin } from "@/lib/auth/auth";
+import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -137,7 +137,7 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await requireAdmin(req);
+    await requireBusinessOrPlatformAdmin(req);
     const body = await req.json();
     const { id, is_seo_active, cascade } = body;
 
@@ -217,7 +217,7 @@ export async function PATCH(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAdmin(req);
+    await requireBusinessOrPlatformAdmin(req);
     const body = await req.json();
     const { name, type, parent_id } = body;
 

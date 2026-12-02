@@ -929,7 +929,7 @@ export function UnifiedMarketplaceHome() {
                     sub: "Loans, Tax & Wealth",
                     icon: Landmark,
                     type: "financial",
-                    targetUrl: "/explore?type=service&category=all-financial-services",
+                    targetUrl: "/explore?type=financial",
                   },
                 ].map((stat, i) => {
                   const Icon = stat.icon;

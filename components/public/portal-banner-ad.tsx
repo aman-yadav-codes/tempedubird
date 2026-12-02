@@ -6,9 +6,7 @@ import {
   ArrowRight,
   Sparkles,
   Building2,
-  ExternalLink,
   Award,
-  Flame,
   Globe,
   GraduationCap,
   Users,
@@ -16,22 +14,48 @@ import {
   ShoppingBag,
   PenTool,
   BookOpen,
+  Megaphone,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useUserLocation } from "@/hooks/use-user-location";
+import { extractCleanCity } from "@/lib/utils/seo-slug";
+
+export type AdListingSection =
+  | "business"
+  | "professional"
+  | "product"
+  | "service"
+  | "property"
+  | "vehicle"
+  | "event"
+  | "room"
+  | "dish"
+  | "course"
+  | "job"
+  | "financial"
+  | "places"
+  | "institute"
+  | "teacher"
+  | "notes"
+  | "exam"
+  | "practice"
+  | "blog"
+  | "general";
 
 export interface PortalBannerAdProps {
-  section:
-    | "course"
-    | "institute"
-    | "teacher"
-    | "notes"
-    | "product"
-    | "exam"
-    | "practice"
-    | "blog"
-    | "general";
+  section: AdListingSection;
   placement: "top" | "middle" | "right_sidebar";
+  pageKind?: "listing" | "detail" | "all";
+  city?: string | null;
+  area?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  businessCategoryId?: number | null;
+  categoryId?: number | null;
+  subcategoryId?: number | null;
+  spotIndex?: number;
+  hideFallback?: boolean;
   fallbackTitle?: string;
   fallbackDescription?: string;
   fallbackCta?: string;
@@ -58,6 +82,16 @@ export interface ActiveAdRecord {
 export function PortalBannerAd({
   section,
   placement,
+  pageKind = "all",
+  city,
+  area,
+  lat,
+  lng,
+  businessCategoryId,
+  categoryId,
+  subcategoryId,
+  spotIndex = 0,
+  hideFallback = false,
   fallbackTitle,
   fallbackDescription,
   fallbackCta = "Learn More",
@@ -66,37 +100,88 @@ export function PortalBannerAd({
   className = "",
   onEnquire,
 }: PortalBannerAdProps) {
+  const { location: userGlobalLocation } = useUserLocation();
   const [ad, setAd] = useState<ActiveAdRecord | null>(null);
-  const [loading, setLoading] = useState(true);
+
+  const effectiveCity = (city?.trim() || extractCleanCity(userGlobalLocation) || "").trim();
+  const effectiveArea = (area?.trim() || "").trim();
 
   useEffect(() => {
     let isMounted = true;
     async function fetchAd() {
       try {
-        const res = await fetch(
-          `/api/public/ads?section=${encodeURIComponent(section)}&placement=${encodeURIComponent(placement)}`
-        );
+        const params = new URLSearchParams({
+          section,
+          placement,
+          pageKind,
+          t: String(Date.now()),
+        });
+        if (effectiveCity) params.set("city", effectiveCity);
+        if (effectiveArea) params.set("area", effectiveArea);
+        if (lat !== undefined && lat !== null && Number.isFinite(lat)) params.set("lat", String(lat));
+        if (lng !== undefined && lng !== null && Number.isFinite(lng)) params.set("lng", String(lng));
+        if (businessCategoryId && businessCategoryId > 0) params.set("businessCategoryId", String(businessCategoryId));
+        if (categoryId && categoryId > 0) params.set("categoryId", String(categoryId));
+        if (subcategoryId && subcategoryId > 0) params.set("subcategoryId", String(subcategoryId));
+
+        const res = await fetch(`/api/public/ads?${params.toString()}`, { cache: "no-store" });
         const data = await res.json();
-        if (isMounted) {
-          if (data.primaryAd) {
-            setAd(data.primaryAd);
-          } else if (data.ads && data.ads.length > 0) {
-            setAd(data.ads[0]);
-          } else {
-            setAd(null);
+        if (!isMounted) return;
+
+        const list: ActiveAdRecord[] = Array.isArray(data.ads) ? data.ads : [];
+        let chosen: ActiveAdRecord | null = null;
+
+        if (list.length > 0) {
+          const storageKey = `ad_last_id_${section}_${placement}`;
+          let lastShownId: number | null = null;
+          if (typeof window !== "undefined") {
+            const raw = window.sessionStorage.getItem(storageKey);
+            if (raw && /^\d+$/.test(raw)) lastShownId = Number(raw);
           }
+
+          const pool =
+            list.length > 1 && lastShownId !== null
+              ? list.filter((item) => item.id !== lastShownId)
+              : list;
+          const activePool = pool.length > 0 ? pool : list;
+          chosen = activePool[spotIndex % activePool.length] || activePool[0] || null;
+
+          if (chosen && typeof window !== "undefined") {
+            window.sessionStorage.setItem(storageKey, String(chosen.id));
+          }
+        } else if (data.primaryAd && spotIndex === 0) {
+          chosen = data.primaryAd;
         }
-      } catch (err) {
+
+        setAd(chosen);
+        if (chosen?.id) {
+          fetch("/api/public/ads", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: chosen.id, event: "impression" }),
+          }).catch(() => {});
+        }
+      } catch {
         if (isMounted) setAd(null);
-      } finally {
-        if (isMounted) setLoading(false);
       }
     }
     fetchAd();
     return () => {
       isMounted = false;
     };
-  }, [section, placement]);
+  }, [
+    section,
+    placement,
+    pageKind,
+    effectiveCity,
+    effectiveArea,
+    lat,
+    lng,
+    businessCategoryId,
+    categoryId,
+    subcategoryId,
+    spotIndex,
+  ]);
 
   const handleAdClick = (adId: number) => {
     try {
@@ -109,7 +194,7 @@ export function PortalBannerAd({
   };
 
   // Section icons
-  const SECTION_ICONS: Record<string, any> = {
+  const SECTION_ICONS: Record<string, typeof Globe> = {
     course: GraduationCap,
     institute: Building2,
     teacher: Users,
@@ -121,6 +206,23 @@ export function PortalBannerAd({
     general: Globe,
   };
   const SectionIcon = SECTION_ICONS[section] || Sparkles;
+  const contactSpotHref = `/contact?enquiry=advertisement&spot=${encodeURIComponent(placement)}&section=${encodeURIComponent(section)}`;
+
+  const renderContactSpotButton = (tone: "dark" | "light" = "dark") => (
+    <Link
+      href={contactSpotHref}
+      onClick={(e) => e.stopPropagation()}
+      className={
+        tone === "dark"
+          ? "inline-flex items-center gap-1 rounded-full bg-black/65 hover:bg-black/85 text-white/95 hover:text-white border border-white/25 backdrop-blur-xs px-2.5 py-1 text-[10px] font-semibold shadow-xs transition-colors"
+          : "inline-flex items-center gap-1 rounded-full bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground border border-border px-2.5 py-0.5 text-[10px] font-semibold transition-colors"
+      }
+      title="Enquire to advertise on this spot"
+    >
+      <Megaphone className="size-2.5 shrink-0" />
+      <span>Contact for this spot</span>
+    </Link>
+  );
 
   // ==========================================
   // 1. ACTIVE CAMPAIGN BANNER FROM DB
@@ -135,6 +237,7 @@ export function PortalBannerAd({
         <div
           className={`col-span-full w-full min-h-[195px] sm:min-h-[205px] rounded-2xl border border-primary/30 relative overflow-hidden shadow-sm my-3 group transition-all hover:border-primary ${className}`}
         >
+          <div className="absolute top-3 right-3 z-20">{renderContactSpotButton("dark")}</div>
           {/* Background Image with Gradient Overlay */}
           <img
             src={ad.image_url}
@@ -190,7 +293,7 @@ export function PortalBannerAd({
                 </Button>
               </a>
               <span className="text-[11px] text-slate-300 hidden sm:inline font-semibold">
-                Verified Admission Partner • EduBird
+                Sponsored Advertisement
               </span>
             </div>
           </div>
@@ -222,6 +325,7 @@ export function PortalBannerAd({
                 </Badge>
               )}
             </div>
+            <div className="absolute top-2.5 right-2.5 z-20">{renderContactSpotButton("dark")}</div>
           </div>
 
           {/* Body */}
@@ -267,6 +371,7 @@ export function PortalBannerAd({
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/75 to-transparent" />
+          <div className="absolute top-3 right-3 z-20">{renderContactSpotButton("dark")}</div>
 
           <div className="absolute inset-0 p-5 sm:p-7 text-white flex flex-col justify-center max-w-xl space-y-2">
             <div className="flex items-center gap-2">
@@ -307,12 +412,17 @@ export function PortalBannerAd({
   // ==========================================
   // 2. FALLBACK BANNER (IF NO CUSTOM AD ACTIVE)
   // ==========================================
+  if (hideFallback) {
+    return null;
+  }
+
   if (placement === "middle") {
     return (
       <div
         className={`col-span-full min-h-[195px] sm:min-h-[200px] w-full rounded-2xl bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 border border-indigo-500/30 p-5 sm:p-6 text-white flex flex-col justify-between relative overflow-hidden shadow-sm my-2.5 transition-all hover:border-primary/50 ${className}`}
       >
         <div className="absolute -right-12 -top-12 size-48 rounded-full bg-primary/20 blur-3xl pointer-events-none" />
+        <div className="absolute top-3 right-3 z-20">{renderContactSpotButton("dark")}</div>
         <div className="space-y-1.5 max-w-2xl z-10">
           <div className="flex items-center gap-2">
             <Badge className="text-[10px] font-black uppercase tracking-wider text-indigo-400 border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 border">
@@ -359,11 +469,11 @@ export function PortalBannerAd({
       <div
         className={`w-full rounded-2xl border border-border bg-card p-4 shadow-xs space-y-3 ${className}`}
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <Badge variant="outline" className="text-[10px] font-bold bg-primary/10 text-primary border-primary/20">
             {fallbackBadge || "SPECIAL OFFER"}
           </Badge>
-          <span className="text-[9px] font-bold text-muted-foreground uppercase">Sponsored</span>
+          {renderContactSpotButton("light")}
         </div>
         <div className="space-y-1">
           <h4 className="text-sm font-extrabold text-foreground">

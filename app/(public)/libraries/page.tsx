@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SeoBreadcrumbs } from "@/components/ui/seo-breadcrumbs";
 import { useCategoryAvailability } from "@/hooks/use-category-availability";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 
 type LibraryItem = {
   id: number;
@@ -90,6 +91,8 @@ export default function LibrariesPublicPage() {
           </div>
         </div>
 
+        <PortalBannerAd section="places" placement="top" pageKind="listing" hideFallback />
+
         {loading ? (
           <div className="flex items-center justify-center py-20 text-sm text-muted-foreground">
             <Loader2 className="h-6 w-6 animate-spin text-primary mr-2" /> Loading library resources...
@@ -163,6 +166,7 @@ export default function LibrariesPublicPage() {
             ))}
           </div>
         )}
+        <PortalBannerAd section="places" placement="middle" pageKind="listing" spotIndex={1} hideFallback />
       </div>
     </div>
   );

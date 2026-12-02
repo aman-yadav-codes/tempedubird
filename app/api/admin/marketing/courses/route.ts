@@ -105,7 +105,24 @@ export async function GET(req: Request) {
 
     query += ` ORDER BY ic.is_active DESC, ic.id DESC`;
 
-    const res = await db.query(query, params);
+    let res;
+    try {
+      res = await db.query(query, params);
+    } catch (err: any) {
+      if (err?.message?.includes("code does not exist") || err?.code === "42703") {
+        try {
+          await db.query(`ALTER TABLE institution_courses ADD COLUMN IF NOT EXISTS code VARCHAR(100)`);
+          res = await db.query(query, params);
+        } catch {
+          const fallbackQuery = query
+            .replace(/ic\.code,/g, "NULL::varchar as code,")
+            .replace(/OR COALESCE\(ic\.code, ''\) ILIKE \$\d+/g, "");
+          res = await db.query(fallbackQuery, params);
+        }
+      } else {
+        throw err;
+      }
+    }
     const courses = res.rows;
 
     // Calculate stats
@@ -171,6 +188,8 @@ export async function POST(req: Request) {
       description,
       thumbnail_url,
       is_active = true,
+      branch_id = null,
+      branch_name = null,
     } = body;
 
     if (!course_name || !course_name.trim()) {
@@ -185,6 +204,8 @@ export async function POST(req: Request) {
       `INSERT INTO institution_courses (
         institution_id,
         business_profile_id,
+        branch_id,
+        branch_name,
         course_name,
         slug,
         code,
@@ -202,11 +223,13 @@ export async function POST(req: Request) {
         created_at,
         updated_at
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW()
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW(), NOW()
       ) RETURNING *`,
       [
         institutionId || null,
         businessProfileId || null,
+        branch_id ? String(branch_id).trim() : null,
+        branch_name ? String(branch_name).trim() : null,
         course_name.trim(),
         slug,
         code?.trim() || null,
@@ -246,7 +269,7 @@ export async function PUT(req: Request) {
     }
 
     const body = await req.json();
-    const { id, is_active, course_name, fee_amount, duration, seats_available, description, thumbnail_url } = body;
+    const { id, is_active, course_name, fee_amount, duration, seats_available, description, thumbnail_url, branch_id, branch_name } = body;
 
     if (!id) {
       return NextResponse.json({ error: "Course ID is required" }, { status: 400 });
@@ -276,8 +299,10 @@ export async function PUT(req: Request) {
            description = COALESCE($6, description),
            thumbnail_url = COALESCE($7, thumbnail_url),
            is_active = COALESCE($8, is_active),
+           branch_id = $9,
+           branch_name = $10,
            updated_at = NOW()
-       WHERE id = $9
+       WHERE id = $11
        RETURNING *`,
       [
         course_name?.trim() || null,
@@ -288,6 +313,8 @@ export async function PUT(req: Request) {
         description?.trim() || null,
         thumbnail_url?.trim() || null,
         is_active !== undefined ? Boolean(is_active) : null,
+        branch_id ? String(branch_id).trim() : null,
+        branch_name ? String(branch_name).trim() : null,
         id,
       ]
     );

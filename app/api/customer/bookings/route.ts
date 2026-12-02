@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import {
+  buildBookingSourceUrl,
+  createServiceBooking,
+  ensureServiceBookingsTable,
+} from "@/lib/queries/bookings";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +15,11 @@ export async function GET(req: NextRequest) {
     if (!user?.id) {
       return NextResponse.json({ success: true, data: [] });
     }
+
+    await ensureServiceBookingsTable();
+
+    const normalizedEmail = (user.email || "").trim().toLowerCase();
+    const normalizedPhone = (user.phone || "").replace(/[^0-9]/g, "");
 
     const res = await db.query(
       `SELECT
@@ -21,12 +31,19 @@ export async function GET(req: NextRequest) {
          b.customer_phone,
          b.service_name,
          b.service_id,
+         b.record_id,
+         b.vertical_type,
          b.booking_date,
+         b.check_out_date,
          b.booking_time,
+         b.booking_mode,
+         b.guests_or_attendees,
          b.notes,
          b.status,
          b.total_price,
          b.payment_status,
+         b.payment_method,
+         b.source_url,
          b.created_at,
          bp.id AS business_id,
          bp.name AS business_name,
@@ -37,16 +54,27 @@ export async function GET(req: NextRequest) {
          pp.name AS professional_name,
          pp.phone AS professional_phone,
          pp.city AS professional_city,
-         pp.avatar_url AS professional_avatar
+         pp.avatar_url AS professional_avatar,
+         ip.id AS institution_id,
+         ip.name AS institution_name,
+         ip.city AS institution_city
        FROM service_bookings b
        LEFT JOIN business_profiles bp ON bp.id = b.business_id
        LEFT JOIN professional_profiles pp ON pp.id = b.professional_id
-       WHERE b.customer_user_id = $1 OR b.customer_email = $2
+       LEFT JOIN institution_profiles ip ON ip.id = b.institution_id
+       WHERE b.customer_user_id = $1
+          OR ($2 <> '' AND LOWER(COALESCE(b.customer_email, '')) = $2)
+          OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g') = $3)
        ORDER BY b.id DESC`,
-      [user.id, user.email || ""]
+      [user.id, normalizedEmail, normalizedPhone]
     );
 
-    return NextResponse.json({ success: true, data: res.rows });
+    const rows = res.rows.map((r: any) => ({
+      ...r,
+      source_url: buildBookingSourceUrl(r),
+    }));
+
+    return NextResponse.json({ success: true, data: rows });
   } catch (err: unknown) {
     console.error("[GET /api/customer/bookings] error:", err);
     return NextResponse.json(
@@ -59,73 +87,69 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!user?.id) {
+      return NextResponse.json(
+        { error: "Login required. Please sign in or register before booking." },
+        { status: 401 }
+      );
+    }
+
     const body = await req.json();
 
     const {
       businessId,
       professionalId,
+      institutionId,
       serviceId,
+      recordId,
+      verticalType,
       serviceName,
       bookingDate,
+      checkOutDate,
       bookingTime,
+      bookingMode,
+      guestsOrAttendees,
       notes,
       totalPrice,
+      paymentMethod,
       customerName,
       customerEmail,
       customerPhone,
+      sourceUrl,
     } = body;
 
     if (!serviceName) {
-      return NextResponse.json({ error: "Service name is required" }, { status: 400 });
+      return NextResponse.json({ error: "Service or item name is required" }, { status: 400 });
     }
 
-    const name = customerName?.trim() || user?.full_name || "Customer";
-    const email = customerEmail?.trim() || user?.email || null;
-    const phone = customerPhone?.trim() || user?.phone || null;
-    const bookingNumber = `BK-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-
-    const res = await db.query(
-      `INSERT INTO service_bookings (
-         booking_number,
-         customer_user_id,
-         customer_name,
-         customer_email,
-         customer_phone,
-         business_id,
-         professional_id,
-         service_id,
-         service_name,
-         booking_date,
-         booking_time,
-         notes,
-         status,
-         total_price,
-         payment_status,
-         created_at,
-         updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'pending', $13, 'pending', NOW(), NOW())
-       RETURNING *`,
-      [
-        bookingNumber,
-        user?.id || null,
-        name,
-        email,
-        phone,
-        businessId ? Number(businessId) : null,
-        professionalId ? Number(professionalId) : null,
-        serviceId ? Number(serviceId) : null,
-        serviceName,
-        bookingDate || null,
-        bookingTime || null,
-        notes || null,
-        totalPrice ? Number(totalPrice) : 0,
-      ]
-    );
+    const booking = await createServiceBooking({
+      customerUserId: Number(user.id),
+      customerName: customerName?.trim() || user.full_name || "Customer",
+      customerEmail: customerEmail?.trim() || user.email || null,
+      customerPhone: customerPhone?.trim() || user.phone || null,
+      businessId: businessId ? Number(businessId) : null,
+      professionalId: professionalId ? Number(professionalId) : null,
+      institutionId: institutionId ? Number(institutionId) : null,
+      serviceId: serviceId ? Number(serviceId) : null,
+      recordId: recordId ? Number(recordId) : (serviceId ? Number(serviceId) : null),
+      verticalType: verticalType || "service",
+      serviceName,
+      bookingDate: bookingDate || null,
+      checkOutDate: checkOutDate || null,
+      bookingTime: bookingTime || null,
+      bookingMode: bookingMode || null,
+      guestsOrAttendees: guestsOrAttendees ? Number(guestsOrAttendees) : null,
+      notes: notes || null,
+      totalPrice: totalPrice ? Number(totalPrice) : 0,
+      paymentMethod: paymentMethod || "Pay at Venue / Appointment",
+      paymentStatus: Number(totalPrice) > 0 ? "Pending" : "Free / On Request",
+      sourceUrl: sourceUrl || null,
+    });
 
     return NextResponse.json({
       success: true,
       message: "Booking submitted successfully",
-      booking: res.rows[0],
+      booking,
     });
   } catch (err: unknown) {
     console.error("[POST /api/customer/bookings] error:", err);
@@ -142,6 +166,8 @@ export async function PATCH(req: NextRequest) {
     if (!user?.id) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+
+    await ensureServiceBookingsTable();
 
     const body = await req.json();
     const { id, status } = body;

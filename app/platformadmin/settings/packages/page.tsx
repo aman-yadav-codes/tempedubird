@@ -513,7 +513,19 @@ export default function PlatformAdminSettingsPackagesPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Package Type</label>
+                  <select
+                    value={editPackage.package_category || "hosting_growth"}
+                    onChange={(e) => setEditPackage((prev) => ({ ...prev, package_category: e.target.value }))}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="hosting_growth">Subscription Plan</option>
+                    <option value="advertisement">Advertisement Package</option>
+                  </select>
+                </div>
+
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Package Name</label>
                   <input

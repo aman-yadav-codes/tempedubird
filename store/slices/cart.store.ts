@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
+import { useAuthStore } from "./auth.store";
 
 export interface CartItem {
   id: number | string;
@@ -19,6 +20,16 @@ export interface CartItem {
   currency?: string | null;
   unit?: string | null;
   item_type?: "product" | "service";
+  vertical_type?:
+    | "product"
+    | "dish"
+    | "service"
+    | "vehicle"
+    | "property"
+    | "event"
+    | "room"
+    | "course"
+    | "professional";
 }
 
 export interface CartConflictInfo {
@@ -126,6 +137,13 @@ export const useCartStore = create<CartState>()(
       conflict: null,
 
       addItem: (item, quantity = 1, options) => {
+        // Enforce Authentication: user must be logged in to buy or add to cart
+        const auth = useAuthStore.getState();
+        if (!auth.isAuthenticated || !auth.user) {
+          auth.setAuthModalOpen(true, "Please sign in to add items to your cart or purchase products.");
+          return false;
+        }
+
         const currentItems = get().items;
 
         // If cart has items and force is not specified, check for store & category conflict

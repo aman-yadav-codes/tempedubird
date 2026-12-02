@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -54,6 +54,10 @@ import {
   Utensils,
   Bed,
   CalendarDays,
+  Play,
+  Pause,
+  LayoutGrid,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -79,8 +83,17 @@ import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-
 import { StorefrontProductCard } from "@/components/profile/storefront-product-card";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
-import { useAuthStore, useCartStore } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { PortalBannerAd } from "@/components/public/portal-banner-ad";
+import { useUserCountry, getCatalogCountryMeta } from "@/hooks/use-user-country";
+import { useUserLocation } from "@/hooks/use-user-location";
+import {
+  normalizeBusinessBranches,
+  pickBranchForContext,
+  formatBranchAddress,
+  buildBranchMapsUrl,
+} from "@/lib/utils/business-branches";
 
 interface BusinessProfileClientProps {
   business: any;
@@ -96,6 +109,7 @@ interface BusinessProfileClientProps {
   events?: any[];
   dishes?: any[];
   rooms?: any[];
+  branches?: any[];
   isHomePage?: boolean;
 }
 
@@ -113,18 +127,26 @@ export function PublicBusinessProfileClient({
   events = [],
   dishes = [],
   rooms = [],
+  branches = [],
   isHomePage = false,
 }: BusinessProfileClientProps) {
   const { user } = useAuthStore();
   const isOwner = useMemo(() => isUserStoreOwner(user, business), [user, business]);
+  const { countryCode: userCountryCode } = useUserCountry();
+  const { location: userLocation } = useUserLocation();
 
   const searchParams = useSearchParams();
   const urlTab = searchParams?.get("tab") || "";
+  const urlCountry = searchParams?.get("country") || "";
+  const urlCity = searchParams?.get("city") || "";
+  const urlBranchId = searchParams?.get("branch") || "";
   const highlightParam = searchParams?.get("highlight") || searchParams?.get("productId") || searchParams?.get("serviceId") || "";
   const highlightId = highlightParam ? Number(highlightParam) : null;
 
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<string>(() => {
-    if (urlTab && ["overview", "about", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
+    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
       return urlTab;
     }
     if (properties.length > 0 && products.length === 0 && services.length === 0) return "properties";
@@ -154,7 +176,7 @@ export function PublicBusinessProfileClient({
   }, [packages]);
 
   useEffect(() => {
-    if (urlTab && ["overview", "about", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery"].includes(urlTab)) {
+    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery"].includes(urlTab)) {
       setActiveTab(urlTab);
     }
   }, [urlTab]);
@@ -190,7 +212,12 @@ export function PublicBusinessProfileClient({
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [allReviewsOpen, setAllReviewsOpen] = useState(false);
   const [enquiryOpen, setEnquiryOpen] = useState(false);
-  const [selectedGalleryImage, setSelectedGalleryImage] = useState<string | null>(null);
+  // Photo Lightbox & In-Page Slider State
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [isLightboxAutoPlay, setIsLightboxAutoPlay] = useState(false);
+  const [galleryActiveSlide, setGalleryActiveSlide] = useState(0);
+  const [galleryViewMode, setGalleryViewMode] = useState<"slide" | "grid">("slide");
+  const [isGallerySliderPaused, setIsGallerySliderPaused] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
 
   // Live gallery media state (populated via props or client-side fetch fallback)
@@ -309,6 +336,62 @@ export function PublicBusinessProfileClient({
   const galleryImages: string[] = useMemo(() => {
     return sliderItems.map((item) => item.url);
   }, [sliderItems]);
+
+  // Open lightbox at specific image index or url
+  const openLightboxAt = useCallback((indexOrUrl: number | string) => {
+    if (typeof indexOrUrl === "number") {
+      setLightboxIndex(indexOrUrl >= 0 && indexOrUrl < galleryImages.length ? indexOrUrl : 0);
+    } else {
+      const idx = galleryImages.findIndex((url) => url === indexOrUrl);
+      setLightboxIndex(idx >= 0 ? idx : 0);
+    }
+    setIsLightboxAutoPlay(false);
+  }, [galleryImages]);
+
+  const closeLightbox = useCallback(() => {
+    setLightboxIndex(null);
+    setIsLightboxAutoPlay(false);
+  }, []);
+
+  const nextLightboxSlide = useCallback(() => {
+    if (galleryImages.length === 0) return;
+    setLightboxIndex((prev) => (prev === null ? 0 : (prev + 1) % galleryImages.length));
+  }, [galleryImages.length]);
+
+  const prevLightboxSlide = useCallback(() => {
+    if (galleryImages.length === 0) return;
+    setLightboxIndex((prev) => (prev === null ? 0 : (prev - 1 + galleryImages.length) % galleryImages.length));
+  }, [galleryImages.length]);
+
+  // Keyboard navigation for lightbox
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") nextLightboxSlide();
+      else if (e.key === "ArrowLeft") prevLightboxSlide();
+      else if (e.key === "Escape") closeLightbox();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [lightboxIndex, nextLightboxSlide, prevLightboxSlide, closeLightbox]);
+
+  // Lightbox auto-advance slideshow
+  useEffect(() => {
+    if (lightboxIndex === null || !isLightboxAutoPlay || galleryImages.length <= 1) return;
+    const timer = setInterval(() => {
+      nextLightboxSlide();
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [lightboxIndex, isLightboxAutoPlay, galleryImages.length, nextLightboxSlide]);
+
+  // Auto-advance in-page gallery slider
+  useEffect(() => {
+    if (galleryViewMode !== "slide" || galleryImages.length <= 1 || isGallerySliderPaused) return;
+    const interval = setInterval(() => {
+      setGalleryActiveSlide((prev) => (prev + 1) % galleryImages.length);
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [galleryViewMode, galleryImages.length, isGallerySliderPaused]);
 
   // Home Page Top Gallery Slider State
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -644,12 +727,13 @@ export function PublicBusinessProfileClient({
   }, [filteredJobs]);
 
   // Cart store actions
-  const { addItem, updateQuantity, getItemQuantity, toggleCart } = useCartStore();
+  const { addItem, updateQuantity, getItemQuantity, toggleCart, getTotalCount } = useCartStore();
   const [cartMounted, setCartMounted] = useState(false);
   useEffect(() => {
     setCartMounted(true);
   }, []);
   const safeCartQty = (id: string | number) => (cartMounted ? getItemQuantity(id) : 0);
+  const totalCartCount = cartMounted ? getTotalCount() : 0;
 
   // Enquiry form state
   const [enquiryForm, setEnquiryForm] = useState({
@@ -665,14 +749,49 @@ export function PublicBusinessProfileClient({
     "https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1400&q=80";
   const logoImg = business.logo_url;
 
-  const fullAddress = [business.address, business.locality, business.city, business.state, business.postal_code]
-    .filter(Boolean)
-    .join(", ");
-  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    `${business.name} ${fullAddress}`
-  )}`;
-  const cleanPhone = (business.phone || "").replace(/[^0-9]/g, "");
-  const cleanWhatsapp = (business.whatsapp || business.phone || "").replace(/[^0-9]/g, "");
+  const normalizedBranches = useMemo(
+    () => normalizeBusinessBranches(business, branches),
+    [business, branches]
+  );
+
+  const effectiveCountryCode = (urlCountry || userCountryCode || business.country_code || "IN").toUpperCase();
+
+  const activeBranch = useMemo(
+    () =>
+      pickBranchForContext(normalizedBranches, {
+        countryCode: effectiveCountryCode,
+        city: urlCity,
+        location: userLocation,
+        branchId: selectedBranchId || urlBranchId,
+      }),
+    [normalizedBranches, effectiveCountryCode, urlCity, userLocation, selectedBranchId, urlBranchId]
+  );
+
+  const activeBranchMeta = useMemo(
+    () => (activeBranch?.country_code ? getCatalogCountryMeta(activeBranch.country_code) : null),
+    [activeBranch]
+  );
+
+  const fullAddress = useMemo(() => {
+    if (activeBranch) {
+      const formatted = formatBranchAddress(activeBranch, true);
+      if (formatted) return formatted;
+    }
+    return [business.address, business.locality, business.city, business.state, business.postal_code]
+      .filter(Boolean)
+      .join(", ");
+  }, [activeBranch, business.address, business.locality, business.city, business.state, business.postal_code]);
+
+  const mapsUrl = useMemo(
+    () => buildBranchMapsUrl(activeBranch, business.name, fullAddress),
+    [activeBranch, business.name, fullAddress]
+  );
+
+  const displayPhone = activeBranch?.phone || business.phone || "";
+  const displayWhatsapp = activeBranch?.whatsapp || business.whatsapp || displayPhone;
+  const displayEmail = activeBranch?.email || business.email || "";
+  const cleanPhone = displayPhone.replace(/[^0-9]/g, "");
+  const cleanWhatsapp = displayWhatsapp.replace(/[^0-9]/g, "");
 
   // Local state for dynamically submitted reviews
   const [submittedReviews, setSubmittedReviews] = useState<any[]>([]);
@@ -810,6 +929,162 @@ export function PublicBusinessProfileClient({
     }
   }
 
+  const renderBranchesSection = () => {
+    if (normalizedBranches.length === 0) return null;
+    return (
+      <Card className="rounded-2xl border shadow-xs">
+        <CardHeader className="pb-3 border-b bg-muted/20">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <MapPin className="size-4 text-primary" />
+                <span>All Branches &amp; Locations ({normalizedBranches.length})</span>
+              </CardTitle>
+              <CardDescription className="text-xs mt-0.5">
+                Showing {activeBranchMeta?.flag} {activeBranchMeta?.name || activeBranch?.country_code} branch direction on top based on your selected country.
+              </CardDescription>
+            </div>
+            {normalizedBranches.length > 1 && selectedBranchId && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedBranchId(null)}
+                className="h-8 text-xs font-semibold cursor-pointer"
+              >
+                Reset to Auto Country Match ({effectiveCountryCode})
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {normalizedBranches.map((branch) => {
+              const isSelectedTop = activeBranch?.id === branch.id;
+              const cMeta = getCatalogCountryMeta(branch.country_code);
+              const branchAddr = formatBranchAddress(branch, true);
+              const branchMapHref = buildBranchMapsUrl(branch, business.name, branchAddr);
+              const bPhoneClean = branch.phone.replace(/[^0-9]/g, "");
+              const bWhatsappClean = (branch.whatsapp || branch.phone).replace(/[^0-9]/g, "");
+
+              return (
+                <div
+                  key={branch.id}
+                  className={cn(
+                    "p-4 rounded-xl border bg-card flex flex-col justify-between gap-3 transition-all",
+                    isSelectedTop ? "border-primary/60 ring-1 ring-primary/20 bg-primary/[0.02]" : "hover:border-primary/40"
+                  )}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="font-bold text-sm text-foreground">{branch.name}</h4>
+                          {branch.is_main && (
+                            <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
+                              Main
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Badge variant="outline" className="text-[10px] font-semibold gap-1">
+                            <span>{cMeta.flag}</span>
+                            <span>{cMeta.name}</span>
+                          </Badge>
+                          {isSelectedTop && (
+                            <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white text-[10px] py-0 px-1.5">
+                              Active on Top
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {branchAddr || [branch.city, branch.state, cMeta.name].filter(Boolean).join(", ")}
+                    </p>
+
+                    <div className="space-y-1 text-xs">
+                      {branch.phone && (
+                        <a
+                          href={`tel:${bPhoneClean || branch.phone}`}
+                          onClick={(e) => {
+                            if (!checkAuthOrPrompt("Please sign in to call this branch", e)) return;
+                          }}
+                          className="flex items-center gap-1.5 text-muted-foreground hover:text-primary"
+                        >
+                          <Phone className="size-3.5 text-primary shrink-0" />
+                          <span>{branch.phone}</span>
+                        </a>
+                      )}
+                      {branch.email && (
+                        <a
+                          href={`mailto:${branch.email}`}
+                          className="flex items-center gap-1.5 text-muted-foreground hover:text-primary truncate"
+                        >
+                          <Mail className="size-3.5 text-primary shrink-0" />
+                          <span className="truncate">{branch.email}</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={branchMapHref}
+                        onClick={(e) => {
+                          if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                        }}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-bold transition-colors"
+                      >
+                        <Navigation className="size-3" />
+                        <span>Directions</span>
+                      </a>
+                      {bWhatsappClean && (
+                        <a
+                          href={`https://wa.me/${bWhatsappClean}`}
+                          onClick={(e) => {
+                            if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                          }}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center justify-center size-7 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400"
+                          title="WhatsApp Branch"
+                        >
+                          <MessageCircle className="size-3.5" />
+                        </a>
+                      )}
+                    </div>
+
+                    {normalizedBranches.length > 1 && !isSelectedTop && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedBranchId(branch.id);
+                          if (typeof window !== "undefined") {
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }
+                        }}
+                        className="h-7 px-2 text-[11px] font-semibold text-primary hover:bg-primary/10 cursor-pointer"
+                      >
+                        Show on Top
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-background pb-16">
       {/* ================= HERO HEADER & COVER BANNER ================= */}
@@ -883,7 +1158,7 @@ export function PublicBusinessProfileClient({
                       className={`object-cover transition-transform duration-7000 ease-out cursor-pointer ${
                         isActive ? "scale-105" : "scale-100"
                       }`}
-                      onClick={() => setSelectedGalleryImage(item.url)}
+                      onClick={() => openLightboxAt(idx)}
                     />
                   </div>
                 );
@@ -1070,17 +1345,50 @@ export function PublicBusinessProfileClient({
                   )}
                 </div>
 
-                {/* Location */}
-                <a
-                  href={mapsUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors pt-1 group"
-                  title="View on Google Maps"
-                >
-                  <MapPin className="size-3.5 text-primary shrink-0 group-hover:scale-110 transition-transform" />
-                  <span className="hover:underline">{fullAddress || "Address provided upon enquiry"}</span>
-                </a>
+                {/* Country-Based Branch Location & Quick Jump */}
+                <div className="space-y-1.5 pt-1">
+                  {normalizedBranches.length > 1 && activeBranch && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] font-bold gap-1 px-2 py-0.5 bg-primary/10 text-primary border border-primary/20"
+                      >
+                        <span>{activeBranchMeta?.flag}</span>
+                        <span>
+                          {activeBranchMeta?.name || activeBranch.country_code} • {activeBranch.name}
+                        </span>
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isHomePage) {
+                            setActiveTab("branches");
+                          } else {
+                            document.getElementById("all-branches-section")?.scrollIntoView({ behavior: "smooth" });
+                          }
+                        }}
+                        className="text-[11px] font-bold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>View all {normalizedBranches.length} branches</span>
+                        <ChevronRight className="size-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  <a
+                    href={mapsUrl}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                    }}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors group"
+                    title="View on Google Maps"
+                  >
+                    <MapPin className="size-3.5 text-primary shrink-0 group-hover:scale-110 transition-transform" />
+                    <span className="hover:underline">{fullAddress || "Address provided upon enquiry"}</span>
+                  </a>
+                </div>
 
                 {/* Ratings */}
                 {reviewCount > 0 ? (
@@ -1117,7 +1425,10 @@ export function PublicBusinessProfileClient({
             <div className="flex flex-col sm:flex-row md:flex-col lg:flex-row items-stretch sm:items-center gap-2.5 shrink-0 pt-2 md:pt-0">
               <Button
                 type="button"
-                onClick={() => setEnquiryOpen(true)}
+                onClick={(e) => {
+                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                  setEnquiryOpen(true);
+                }}
                 className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
               >
                 <Send className="size-4" />
@@ -1126,6 +1437,9 @@ export function PublicBusinessProfileClient({
 
               <a
                 href={mapsUrl}
+                onClick={(e) => {
+                  if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                }}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-xl border bg-background hover:bg-muted text-foreground shadow-xs text-xs font-bold transition-colors cursor-pointer"
@@ -1139,6 +1453,9 @@ export function PublicBusinessProfileClient({
                 {cleanWhatsapp && (
                   <a
                     href={`https://wa.me/${cleanWhatsapp}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                    }}
                     target="_blank"
                     rel="noreferrer"
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors"
@@ -1147,18 +1464,21 @@ export function PublicBusinessProfileClient({
                     <MessageCircle className="size-5" />
                   </a>
                 )}
-                {business.phone && (
+                {displayPhone && (
                   <a
-                    href={`tel:${business.phone}`}
+                    href={`tel:${cleanPhone || displayPhone}`}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
+                    }}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
                     title="Call Phone"
                   >
                     <Phone className="size-4" />
                   </a>
                 )}
-                {business.email && (
+                {displayEmail && (
                   <a
-                    href={`mailto:${business.email}`}
+                    href={`mailto:${displayEmail}`}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
                     title="Send Email"
                   >
@@ -1211,83 +1531,110 @@ export function PublicBusinessProfileClient({
         )}
 
         {/* ================= TABS & CONTENT SECTIONS ================= */}
-        <div className={isHomePage ? "mt-0" : "mt-8"}>
+        <div className={cn(isHomePage ? "mt-0" : "mt-8", totalCartCount > 0 ? "pb-32 sm:pb-24" : "pb-24 sm:pb-8")}>
+          {!isHomePage && (
+            <PortalBannerAd
+              section="business"
+              placement="top"
+              pageKind="detail"
+              city={business.city || null}
+              area={business.locality || null}
+              businessCategoryId={business.category_id || null}
+              categoryId={business.category_id || null}
+              subcategoryId={business.subcategory_id || null}
+              hideFallback
+              className="mb-5"
+            />
+          )}
           <Tabs value={isHomePage ? "overview" : activeTab} onValueChange={setActiveTab} className="w-full">
             {!isHomePage && (
-              <TabsList className="bg-card border p-1 rounded-xl h-auto gap-1 flex-wrap">
-              <TabsTrigger value="overview" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                <Building2 className="size-3.5" />
-                <span>Overview</span>
-              </TabsTrigger>
-              {properties.length > 0 && (
-                <TabsTrigger value="properties" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Home className="size-3.5" />
-                  <span>Properties ({properties.length})</span>
-                </TabsTrigger>
-              )}
-              {vehicles.length > 0 && (
-                <TabsTrigger value="vehicles" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Car className="size-3.5" />
-                  <span>Vehicles ({vehicles.length})</span>
-                </TabsTrigger>
-              )}
-              {events.length > 0 && (
-                <TabsTrigger value="events" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <CalendarDays className="size-3.5" />
-                  <span>Events ({events.length})</span>
-                </TabsTrigger>
-              )}
-              {dishes.length > 0 && (
-                <TabsTrigger value="dishes" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Utensils className="size-3.5" />
-                  <span>Dishes & Menu ({dishes.length})</span>
-                </TabsTrigger>
-              )}
-              {rooms.length > 0 && (
-                <TabsTrigger value="rooms" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Bed className="size-3.5" />
-                  <span>Rooms & Stays ({rooms.length})</span>
-                </TabsTrigger>
-              )}
-              {products.length > 0 && (
-                <TabsTrigger value="products" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Package className="size-3.5" />
-                  <span>Products ({products.length})</span>
-                </TabsTrigger>
-              )}
-              {services.length > 0 && (
-                <TabsTrigger value="services" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Wrench className="size-3.5" />
-                  <span>Services ({services.length})</span>
-                </TabsTrigger>
-              )}
-              {courses.length > 0 && (
-                <TabsTrigger value="courses" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <GraduationCap className="size-3.5" />
-                  <span>Courses ({courses.length})</span>
-                </TabsTrigger>
-              )}
-              {jobs.length > 0 && (
-                <TabsTrigger value="jobs" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Briefcase className="size-3.5" />
-                  <span>Jobs ({jobs.length})</span>
-                </TabsTrigger>
-              )}
-              <TabsTrigger value="team" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                <Users className="size-3.5" />
-                <span>Team ({professionals.length})</span>
-              </TabsTrigger>
-              <TabsTrigger value="about" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                <Info className="size-3.5" />
-                <span>About</span>
-              </TabsTrigger>
-              {galleryImages.length > 0 && (
-                <TabsTrigger value="gallery" className="rounded-lg text-xs font-semibold py-2 px-4 cursor-pointer gap-1.5">
-                  <Camera className="size-3.5" />
-                  <span>Photo Gallery ({galleryImages.length})</span>
-                </TabsTrigger>
-              )}
-            </TabsList>
+              <div className="relative w-full my-1">
+                {/* Modern Horizontal Sliding Tabs Bar */}
+                <div className="relative w-full overflow-hidden">
+                  <div className="overflow-x-auto no-scrollbar scroll-smooth touch-pan-x py-1 px-0.5">
+                    <TabsList className="inline-flex flex-nowrap items-center justify-start gap-1.5 sm:gap-2 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/80 p-1.5 rounded-2xl h-auto shadow-2xs w-max min-w-full">
+                      <TabsTrigger value="overview" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                        <Building2 className="size-4 shrink-0" />
+                        <span>Overview</span>
+                      </TabsTrigger>
+                      {properties.length > 0 && (
+                        <TabsTrigger value="properties" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Home className="size-4 shrink-0" />
+                          <span>Properties ({properties.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {vehicles.length > 0 && (
+                        <TabsTrigger value="vehicles" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Car className="size-4 shrink-0" />
+                          <span>Vehicles ({vehicles.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {events.length > 0 && (
+                        <TabsTrigger value="events" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <CalendarDays className="size-4 shrink-0" />
+                          <span>Events ({events.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {dishes.length > 0 && (
+                        <TabsTrigger value="dishes" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Utensils className="size-4 shrink-0" />
+                          <span>Dishes &amp; Menu ({dishes.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {rooms.length > 0 && (
+                        <TabsTrigger value="rooms" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Bed className="size-4 shrink-0" />
+                          <span>Rooms &amp; Stays ({rooms.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {products.length > 0 && (
+                        <TabsTrigger value="products" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Package className="size-4 shrink-0" />
+                          <span>Products ({products.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {services.length > 0 && (
+                        <TabsTrigger value="services" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Wrench className="size-4 shrink-0" />
+                          <span>Services ({services.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {courses.length > 0 && (
+                        <TabsTrigger value="courses" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <GraduationCap className="size-4 shrink-0" />
+                          <span>Courses ({courses.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {jobs.length > 0 && (
+                        <TabsTrigger value="jobs" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Briefcase className="size-4 shrink-0" />
+                          <span>Jobs ({jobs.length})</span>
+                        </TabsTrigger>
+                      )}
+                      <TabsTrigger value="team" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                        <Users className="size-4 shrink-0" />
+                        <span>Team ({professionals.length})</span>
+                      </TabsTrigger>
+                      <TabsTrigger value="about" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                        <Info className="size-4 shrink-0" />
+                        <span>About</span>
+                      </TabsTrigger>
+                      {normalizedBranches.length > 0 && (
+                        <TabsTrigger value="branches" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <MapPin className="size-4 shrink-0" />
+                          <span>Branches ({normalizedBranches.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {galleryImages.length > 0 && (
+                        <TabsTrigger value="gallery" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Camera className="size-4 shrink-0" />
+                          <span>Photo Gallery ({galleryImages.length})</span>
+                        </TabsTrigger>
+                      )}
+                    </TabsList>
+                  </div>
+                </div>
+              </div>
             )}
 
             {/* ================= OVERVIEW TAB ================= */}
@@ -1527,51 +1874,198 @@ export function PublicBusinessProfileClient({
                     </Card>
                   )}
 
-                  {/* Gallery Images Preview */}
+                  {/* Gallery Images Showcase with Slide */}
                   {galleryImages.length > 0 && (
-                    <Card className="rounded-2xl border shadow-xs">
-                      <CardHeader className="flex flex-row items-center justify-between pb-3">
+                    <Card className="rounded-2xl border shadow-xs overflow-hidden">
+                      <CardHeader className="flex flex-row items-center justify-between pb-3 bg-muted/20 border-b">
                         <div>
                           <CardTitle className="text-base font-bold flex items-center gap-2">
                             <Camera className="size-4 text-primary" />
-                            <span>Photo Gallery</span>
+                            <span>Photo Showcase ({galleryImages.length})</span>
                           </CardTitle>
                           <CardDescription className="text-xs">
-                            Workplace, office, and portfolio photos
+                            Premises, facilities, and verified activity photos
                           </CardDescription>
                         </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setActiveTab("gallery")}
-                          className="text-xs font-bold text-primary gap-1 cursor-pointer"
-                        >
-                          View All ({galleryImages.length})
-                          <ChevronRight className="size-3.5" />
-                        </Button>
-                      </CardHeader>
-                      <CardContent>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                          {galleryImages.slice(0, 4).map((imgUrl: string, idx: number) => (
-                            <div
-                              key={idx}
-                              onClick={() => setSelectedGalleryImage(imgUrl)}
-                              className="relative aspect-square rounded-xl overflow-hidden border bg-muted group cursor-pointer shadow-xs hover:shadow-md transition-all"
-                            >
-                              <Image
-                                src={imgUrl}
-                                alt={`${business.name} gallery image ${idx + 1}`}
-                                fill
-                                sizes="(max-width: 768px) 50vw, 25vw"
-                                className="object-cover group-hover:scale-105 transition-transform duration-300"
-                              />
-                              <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-medium">
-                                View Photo
-                              </div>
-                            </div>
-                          ))}
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant={galleryViewMode === "slide" ? "secondary" : "ghost"}
+                            size="sm"
+                            onClick={() => setGalleryViewMode("slide")}
+                            className="h-8 px-2.5 text-xs font-semibold gap-1"
+                            title="Slide View"
+                          >
+                            <SlidersHorizontal className="size-3.5" />
+                            <span className="hidden sm:inline">Slide</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant={galleryViewMode === "grid" ? "secondary" : "ghost"}
+                            size="sm"
+                            onClick={() => setGalleryViewMode("grid")}
+                            className="h-8 px-2.5 text-xs font-semibold gap-1"
+                            title="Grid View"
+                          >
+                            <LayoutGrid className="size-3.5" />
+                            <span className="hidden sm:inline">Grid</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openLightboxAt(galleryActiveSlide)}
+                            className="h-8 px-2.5 text-xs font-bold text-primary gap-1 cursor-pointer"
+                            title="Open Fullscreen Slide Showcase"
+                          >
+                            <ZoomIn className="size-3.5" />
+                            <span className="hidden sm:inline">Full View</span>
+                          </Button>
                         </div>
+                      </CardHeader>
+                      <CardContent className="p-4 sm:p-5">
+                        {galleryViewMode === "slide" ? (
+                          <div className="space-y-3">
+                            {/* Main Featured Slide in requested 16:10 / 4:3 size */}
+                            <div
+                              className="relative w-full aspect-4/3 sm:aspect-16/10 rounded-2xl overflow-hidden border bg-black group select-none shadow-md cursor-pointer"
+                              onMouseEnter={() => setIsGallerySliderPaused(true)}
+                              onMouseLeave={() => setIsGallerySliderPaused(false)}
+                              onClick={() => openLightboxAt(galleryActiveSlide)}
+                            >
+                              {galleryImages.map((imgUrl, idx) => {
+                                const isActive = idx === galleryActiveSlide;
+                                return (
+                                  <div
+                                    key={idx}
+                                    className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+                                      isActive ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
+                                    }`}
+                                  >
+                                    <Image
+                                      src={imgUrl}
+                                      alt={`${business.name} slide photo ${idx + 1}`}
+                                      fill
+                                      priority={idx === 0}
+                                      sizes="(max-width: 1200px) 100vw, 1000px"
+                                      className="object-cover"
+                                    />
+                                  </div>
+                                );
+                              })}
+
+                              {/* Gradient Overlay */}
+                              <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/85 via-black/20 to-black/30 pointer-events-none" />
+
+                              {/* Top Badges */}
+                              <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+                                <Badge className="bg-black/60 backdrop-blur-md text-white border-white/20 text-xs px-2.5 py-1 flex items-center gap-1.5 shadow-md">
+                                  <Camera className="size-3.5 text-sky-400" />
+                                  <span>{galleryActiveSlide + 1} / {galleryImages.length}</span>
+                                </Badge>
+                                <span className="bg-black/60 backdrop-blur-md text-white border border-white/20 text-[11px] font-medium px-2.5 py-1 rounded-full flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shadow-md">
+                                  <ZoomIn className="size-3 text-white" /> Click to Expand
+                                </span>
+                              </div>
+
+                              {/* Prev Slide Arrow */}
+                              {galleryImages.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setGalleryActiveSlide((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
+                                  }}
+                                  className="absolute left-3 top-1/2 -translate-y-1/2 z-20 size-10 rounded-full bg-black/50 hover:bg-black/85 text-white backdrop-blur-md border border-white/20 flex items-center justify-center opacity-85 sm:opacity-0 group-hover:opacity-100 transition-all shadow-xl hover:scale-110 cursor-pointer"
+                                  aria-label="Previous slide"
+                                >
+                                  <ChevronLeft className="size-5" />
+                                </button>
+                              )}
+
+                              {/* Next Slide Arrow */}
+                              {galleryImages.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setGalleryActiveSlide((prev) => (prev + 1) % galleryImages.length);
+                                  }}
+                                  className="absolute right-3 top-1/2 -translate-y-1/2 z-20 size-10 rounded-full bg-black/50 hover:bg-black/85 text-white backdrop-blur-md border border-white/20 flex items-center justify-center opacity-85 sm:opacity-0 group-hover:opacity-100 transition-all shadow-xl hover:scale-110 cursor-pointer"
+                                  aria-label="Next slide"
+                                >
+                                  <ChevronRight className="size-5" />
+                                </button>
+                              )}
+
+                              {/* Bottom Slide Caption */}
+                              {sliderItems[galleryActiveSlide]?.title && (
+                                <div className="absolute bottom-3 left-3 right-3 z-20 text-white pointer-events-none">
+                                  <p className="font-bold text-sm sm:text-base drop-shadow-md truncate">
+                                    {sliderItems[galleryActiveSlide]?.title}
+                                  </p>
+                                  {sliderItems[galleryActiveSlide]?.description && (
+                                    <p className="text-xs text-white/85 line-clamp-1 drop-shadow-sm mt-0.5">
+                                      {sliderItems[galleryActiveSlide]?.description}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Thumbnail Slider Bar */}
+                            {galleryImages.length > 1 && (
+                              <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 no-scrollbar">
+                                {galleryImages.map((imgUrl, idx) => {
+                                  const isActive = idx === galleryActiveSlide;
+                                  return (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      onClick={() => setGalleryActiveSlide(idx)}
+                                      className={`relative shrink-0 w-16 sm:w-20 h-11 sm:h-13 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                                        isActive
+                                          ? "border-primary scale-105 shadow-sm ring-2 ring-primary/40"
+                                          : "border-border/60 opacity-60 hover:opacity-100"
+                                      }`}
+                                      title={`Slide to photo ${idx + 1}`}
+                                    >
+                                      <Image
+                                        src={imgUrl}
+                                        alt={`Slide thumb ${idx + 1}`}
+                                        fill
+                                        sizes="80px"
+                                        className="object-cover"
+                                      />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            {galleryImages.map((imgUrl: string, idx: number) => (
+                              <div
+                                key={idx}
+                                onClick={() => openLightboxAt(idx)}
+                                className="relative aspect-square rounded-xl overflow-hidden border bg-muted group cursor-pointer shadow-xs hover:shadow-md transition-all"
+                              >
+                                <Image
+                                  src={imgUrl}
+                                  alt={`${business.name} gallery image ${idx + 1}`}
+                                  fill
+                                  sizes="(max-width: 768px) 50vw, 25vw"
+                                  className="object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-semibold gap-1">
+                                  <ZoomIn className="size-3.5" />
+                                  <span>View Slide</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </CardContent>
                     </Card>
                   )}
@@ -1727,10 +2221,24 @@ export function PublicBusinessProfileClient({
                       </div>
                     );
                   })()}
+                  {!isHomePage && (
+                    <PortalBannerAd
+                      section="business"
+                      placement="middle"
+                      pageKind="detail"
+                      city={business.city || null}
+                      area={business.locality || null}
+                      businessCategoryId={business.category_id || null}
+                      categoryId={business.category_id || null}
+                      subcategoryId={business.subcategory_id || null}
+                      spotIndex={1}
+                      hideFallback
+                    />
+                  )}
                 </div>
 
                 {/* Right 1 Col: Reviews & Business Hours */}
-                <div className="space-y-6">
+                <div className="space-y-6 sticky-right-sidebar">
                   {/* Latest Customer Reviews Card (Only if reviews exist) */}
                   {allReviews.length > 0 && (
                     <Card className="rounded-2xl border shadow-xs">
@@ -1984,8 +2492,27 @@ export function PublicBusinessProfileClient({
                       </CardContent>
                     </Card>
                   )}
+                  {!isHomePage && (
+                    <PortalBannerAd
+                      section="business"
+                      placement="right_sidebar"
+                      pageKind="detail"
+                      city={activeBranch?.city || business.city || null}
+                      area={activeBranch?.locality || business.locality || null}
+                      businessCategoryId={business.category_id || null}
+                      categoryId={business.category_id || null}
+                      subcategoryId={business.subcategory_id || null}
+                      spotIndex={2}
+                      hideFallback
+                    />
+                  )}
                 </div>
               </div>
+              {normalizedBranches.length > 1 && (
+                <div id="all-branches-section">
+                  {renderBranchesSection()}
+                </div>
+              )}
             </TabsContent>
 
             {/* ================= PROPERTIES TAB ================= */}
@@ -3299,6 +3826,13 @@ export function PublicBusinessProfileClient({
                                 </h4>
                               </Link>
 
+                              {c.branch_name && (
+                                <Badge variant="secondary" className="text-[10px] font-medium gap-1">
+                                  <MapPin className="size-2.5 text-primary" />
+                                  {c.branch_name}
+                                </Badge>
+                              )}
+
                               <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
                                 {c.description || "Comprehensive academic syllabus and live practical training."}
                               </p>
@@ -3613,6 +4147,13 @@ export function PublicBusinessProfileClient({
                                 </h4>
                               </Link>
 
+                              {j.branch_name && (
+                                <Badge variant="secondary" className="text-[10px] font-medium gap-1">
+                                  <MapPin className="size-2.5 text-primary" />
+                                  {j.branch_name}
+                                </Badge>
+                              )}
+
                               <p className="text-xs text-muted-foreground line-clamp-2">
                                 {j.description || "Exciting career opportunity at our store & operations network."}
                               </p>
@@ -3670,6 +4211,12 @@ export function PublicBusinessProfileClient({
                               {prof.name}
                             </h4>
                           </Link>
+                          {prof.branch_name && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary mt-0.5">
+                              <MapPin className="size-2.5 shrink-0" />
+                              <span className="truncate max-w-[140px]">{prof.branch_name}</span>
+                            </span>
+                          )}
                           <p className="text-xs text-muted-foreground line-clamp-1">
                             {prof.designation || prof.profession_type || "Staff Specialist"}
                           </p>
@@ -3837,36 +4384,68 @@ export function PublicBusinessProfileClient({
                         <div className="flex items-start gap-2.5">
                           <MapPin className="size-4 text-primary shrink-0 mt-0.5" />
                           <div>
-                            <span className="font-bold text-foreground block">Address</span>
+                            <span className="font-bold text-foreground block">
+                              {activeBranch ? `${activeBranch.name} (${activeBranchMeta?.name || activeBranch.country_code})` : "Address"}
+                            </span>
                             <span className="text-muted-foreground">{fullAddress}</span>
-                            <div className="pt-1.5">
+                            <div className="pt-1.5 flex flex-wrap items-center gap-3">
                               <a
                                 href={mapsUrl}
+                                onClick={(e) => {
+                                  if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
+                                }}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
                               >
                                 <Navigation className="size-3" /> Get Directions
                               </a>
+                              {normalizedBranches.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab("branches")}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                                >
+                                  View all {normalizedBranches.length} branches →
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
                       )}
-                      {business.phone && (
+                      {displayPhone && (
                         <div className="flex items-center gap-2.5 pt-1 border-t">
                           <Phone className="size-4 text-primary shrink-0" />
                           <div>
                             <span className="font-bold text-foreground block">Phone</span>
-                            <a href={`tel:${cleanPhone}`} className="text-primary hover:underline font-medium">{business.phone}</a>
+                            <a
+                              href={`tel:${cleanPhone || displayPhone}`}
+                              onClick={(e) => {
+                                if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
+                              }}
+                              className="text-primary hover:underline font-medium"
+                            >
+                              {displayPhone}
+                            </a>
                           </div>
                         </div>
                       )}
-                      {business.whatsapp && (
+                      {displayWhatsapp && (
                         <div className="flex items-center gap-2.5 pt-1 border-t">
                           <MessageCircle className="size-4 text-emerald-600 shrink-0" />
                           <div>
                             <span className="font-bold text-foreground block">WhatsApp</span>
-                            <a href={`https://wa.me/${cleanWhatsapp}`} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-medium">Chat on WhatsApp</a>
+                            <a
+                              href={`https://wa.me/${cleanWhatsapp}`}
+                              onClick={(e) => {
+                                if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                              }}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-emerald-600 hover:underline font-medium"
+                            >
+                              Chat on WhatsApp
+                            </a>
                           </div>
                         </div>
                       )}
@@ -4051,9 +4630,9 @@ export function PublicBusinessProfileClient({
                       {galleryImages.map((imgUrl: string, idx: number) => (
                         <div
                           key={idx}
-                          onClick={() => setSelectedGalleryImage(imgUrl)}
+                          onClick={() => openLightboxAt(idx)}
                           className="group relative aspect-square rounded-2xl overflow-hidden border bg-muted/50 cursor-pointer shadow-xs hover:shadow-lg transition-all duration-300 ring-offset-background hover:ring-2 hover:ring-primary/40"
-                          title="Click to expand full size"
+                          title="Click to view in slide showcase"
                         >
                           <Image
                             src={imgUrl}
@@ -4079,6 +4658,13 @@ export function PublicBusinessProfileClient({
                 </CardContent>
               </Card>
             </TabsContent>
+
+            {/* ================= BRANCHES TAB ================= */}
+            {normalizedBranches.length > 0 && (
+              <TabsContent value="branches" className="mt-6 space-y-6">
+                {renderBranchesSection()}
+              </TabsContent>
+            )}
 
           </Tabs>
         </div>
@@ -4296,25 +4882,139 @@ export function PublicBusinessProfileClient({
         </DialogContent>
       </Dialog>
 
-      {/* ================= PHOTO LIGHTBOX DIALOG ================= */}
-      <Dialog open={Boolean(selectedGalleryImage)} onOpenChange={(open) => !open && setSelectedGalleryImage(null)}>
-        <DialogContent className="max-w-4xl p-2 bg-background/95 backdrop-blur-md border shadow-2xl overflow-hidden rounded-2xl">
-          <DialogHeader className="px-3 pt-2 pb-1">
-            <DialogTitle className="text-sm font-semibold truncate flex items-center gap-2">
-              <Camera className="size-4 text-primary" />
-              <span>{business.name} — Photo Showcase</span>
-            </DialogTitle>
-          </DialogHeader>
-          {selectedGalleryImage && (
-            <div className="relative w-full aspect-4/3 sm:aspect-16/10 rounded-xl overflow-hidden bg-black/5 dark:bg-black/40 border">
+      {/* ================= PHOTO LIGHTBOX & SLIDER DIALOG ================= */}
+      <Dialog open={lightboxIndex !== null} onOpenChange={(open) => !open && closeLightbox()}>
+        <DialogContent className="max-w-5xl p-0 bg-black/95 text-white border-zinc-800 shadow-2xl overflow-hidden rounded-2xl sm:rounded-3xl gap-0">
+          {/* Header Bar */}
+          <div className="px-4 py-3 sm:px-6 sm:py-3.5 flex items-center justify-between border-b border-white/10 bg-zinc-950/80 backdrop-blur-md z-20">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Camera className="size-4.5 text-primary shrink-0" />
+              <div className="min-w-0">
+                <DialogTitle className="text-sm sm:text-base font-bold text-white truncate">
+                  {business.name} — Photo Showcase
+                </DialogTitle>
+                {lightboxIndex !== null && sliderItems[lightboxIndex]?.title && (
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {sliderItems[lightboxIndex]?.title}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 pr-6">
+              {galleryImages.length > 1 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setIsLightboxAutoPlay(!isLightboxAutoPlay)}
+                  className="h-8 px-2.5 text-xs text-zinc-300 hover:text-white hover:bg-white/10 gap-1.5 cursor-pointer"
+                  title={isLightboxAutoPlay ? "Pause Slideshow" : "Play Slideshow"}
+                >
+                  {isLightboxAutoPlay ? (
+                    <>
+                      <Pause className="size-3.5 text-amber-400 animate-pulse" />
+                      <span className="hidden sm:inline">Pause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="size-3.5 text-emerald-400" />
+                      <span className="hidden sm:inline">Auto Slide</span>
+                    </>
+                  )}
+                </Button>
+              )}
+
+              {lightboxIndex !== null && galleryImages.length > 0 && (
+                <Badge variant="outline" className="border-white/20 text-white bg-white/10 text-xs px-2.5 py-0.5">
+                  {lightboxIndex + 1} / {galleryImages.length}
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          {/* Main Slide Area in exact requested size (aspect-4/3 sm:aspect-16/10) */}
+          {lightboxIndex !== null && galleryImages[lightboxIndex] && (
+            <div className="relative w-full aspect-4/3 sm:aspect-16/10 bg-black overflow-hidden flex items-center justify-center select-none group">
               <Image
-                src={selectedGalleryImage}
-                alt={`${business.name} full photo view`}
+                key={galleryImages[lightboxIndex]}
+                src={galleryImages[lightboxIndex]}
+                alt={`${business.name} photo ${lightboxIndex + 1}`}
                 fill
-                sizes="(max-width: 1200px) 95vw, 1000px"
-                className="object-contain"
+                sizes="(max-width: 1400px) 95vw, 1200px"
+                className="object-contain transition-all duration-300"
                 priority
               />
+
+              {/* Prev Slide Arrow */}
+              {galleryImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    prevLightboxSlide();
+                  }}
+                  className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-30 size-10 sm:size-12 rounded-full bg-black/60 hover:bg-black/90 text-white backdrop-blur-md border border-white/20 flex items-center justify-center shadow-2xl hover:scale-110 transition-all cursor-pointer"
+                  aria-label="Previous photo slide"
+                >
+                  <ChevronLeft className="size-6" />
+                </button>
+              )}
+
+              {/* Next Slide Arrow */}
+              {galleryImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    nextLightboxSlide();
+                  }}
+                  className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-30 size-10 sm:size-12 rounded-full bg-black/60 hover:bg-black/90 text-white backdrop-blur-md border border-white/20 flex items-center justify-center shadow-2xl hover:scale-110 transition-all cursor-pointer"
+                  aria-label="Next photo slide"
+                >
+                  <ChevronRight className="size-6" />
+                </button>
+              )}
+
+              {/* Optional Caption Overlay at bottom of picture */}
+              {sliderItems[lightboxIndex]?.description && (
+                <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-4 sm:p-5 pt-8 pointer-events-none">
+                  <p className="text-xs sm:text-sm text-zinc-200 line-clamp-2 max-w-2xl drop-shadow-md">
+                    {sliderItems[lightboxIndex]?.description}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Thumbnail Slide Track */}
+          {galleryImages.length > 1 && (
+            <div className="p-3 bg-zinc-950/90 border-t border-white/10 flex items-center justify-center gap-2 overflow-x-auto max-w-full no-scrollbar">
+              {galleryImages.map((thumbUrl, idx) => {
+                const isActive = idx === lightboxIndex;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setLightboxIndex(idx);
+                      setIsLightboxAutoPlay(false);
+                    }}
+                    className={`relative shrink-0 w-14 sm:w-16 h-10 sm:h-11 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
+                      isActive
+                        ? "border-primary scale-105 shadow-md shadow-primary/30 ring-2 ring-primary/40"
+                        : "border-white/20 opacity-60 hover:opacity-100 hover:border-white/50"
+                    }`}
+                  >
+                    <Image
+                      src={thumbUrl}
+                      alt={`Thumbnail ${idx + 1}`}
+                      fill
+                      sizes="64px"
+                      className="object-cover"
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
         </DialogContent>

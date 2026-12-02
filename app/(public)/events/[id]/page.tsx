@@ -21,6 +21,10 @@ async function fetchEventRecord(idOrSlug: string) {
     }
 
     if (
+      rawSlug === "event" ||
+      rawSlug === "events" ||
+      withoutLocation === "event" ||
+      withoutLocation === "events" ||
       rawSlug.startsWith("in-") ||
       rawSlug.startsWith("all-") ||
       rawSlug.startsWith("event-") ||
@@ -32,7 +36,10 @@ async function fetchEventRecord(idOrSlug: string) {
 
     try {
       const catCheck = await db.query(
-        `SELECT 1 FROM categories WHERE slug = $1 OR slug = $2 LIMIT 1`,
+        `SELECT 1 FROM categories
+         WHERE slug = $1 OR slug = $2
+            OR (category_type IN ('event', 'events') AND (slug = ('event-' || $1) OR slug LIKE ('%-' || $1)))
+         LIMIT 1`,
         [withoutLocation, rawSlug]
       );
       if (catCheck.rows.length > 0) {
@@ -166,13 +173,14 @@ export default async function EventAliasOrListingPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const isRootEventAlias = categorySlug === "event" || categorySlug === "events";
 
   return (
     <CustomerExplorePage
       key={`event-${rawId}`}
       initialType="event"
-      initialCategory={categorySlug}
-      initialCategoryName={categoryName}
+      initialCategory={isRootEventAlias ? "" : categorySlug}
+      initialCategoryName={isRootEventAlias ? "" : categoryName}
       initialCity={city}
       initialQuery={query}
     />
