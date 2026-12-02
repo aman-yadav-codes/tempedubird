@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { readJsonResponse } from "@/lib/api/read-json-response";
 import { usePageSeo } from "@/hooks/use-page-seo";
 import { useAuthStore } from "@/store";
+import { CONSENT_CHANGE_EVENT, hasAnalyticsConsent } from "@/lib/privacy/consent";
 
 const TOKEN_KEY = "visitor_tracking_token";
 const UTM_KEY = "visitor_tracking_utm";
@@ -94,7 +95,22 @@ export function LeadTrackerProvider({ children }: { children: React.ReactNode })
     const [fullName, setFullName] = useState("");
     const [email, setEmail] = useState("");
     const [phone, setPhone] = useState("");
+    const [consentGranted, setConsentGranted] = useState(false);
     const lastTrackedUrlRef = useRef("");
+
+    useEffect(() => {
+        const sync = () => {
+            const allowed = hasAnalyticsConsent();
+            setConsentGranted(allowed);
+            if (!allowed) lastTrackedUrlRef.current = "";
+        };
+        const t = window.setTimeout(sync, 0);
+        window.addEventListener(CONSENT_CHANGE_EVENT, sync);
+        return () => {
+            window.clearTimeout(t);
+            window.removeEventListener(CONSENT_CHANGE_EVENT, sync);
+        };
+    }, []);
 
     const isAdmin = Boolean(
         isAuthenticated &&
@@ -105,7 +121,7 @@ export function LeadTrackerProvider({ children }: { children: React.ReactNode })
     );
 
     const track = useCallback(async (type: string, updateOnly = false) => {
-        if (isAdmin) return;
+        if (isAdmin || !hasAnalyticsConsent()) return;
         const token = localStorage.getItem(TOKEN_KEY);
         if (!token || settings?.tracking_enabled === false) return;
 
@@ -125,30 +141,32 @@ export function LeadTrackerProvider({ children }: { children: React.ReactNode })
 
     useEffect(() => {
         if (isAdmin) return;
-        rememberUtm();
+        if (consentGranted) {
+            rememberUtm();
+        }
         fetch("/api/tracker/settings")
             .then((res) => readJsonResponse<{ data?: TrackerSettings }>(res))
             .then((json) => setSettings(json.data || null))
             .catch(() => setSettings({ tracking_enabled: true, tracker_update_interval_minutes: 60 }));
-    }, [isAdmin]);
+    }, [isAdmin, consentGranted]);
 
     useEffect(() => {
-        if (isAdmin || !settings?.tracking_enabled) return;
+        if (isAdmin || !consentGranted || !settings?.tracking_enabled) return;
         const url = currentUrl();
         const token = localStorage.getItem(TOKEN_KEY);
         if (!token || lastTrackedUrlRef.current === url) return;
         lastTrackedUrlRef.current = url;
         track("page_view");
-    }, [isAdmin, pathname, settings?.tracking_enabled, track]);
+    }, [isAdmin, consentGranted, pathname, settings?.tracking_enabled, track]);
 
     useEffect(() => {
-        if (isAdmin || !settings?.tracking_enabled) return;
+        if (isAdmin || !consentGranted || !settings?.tracking_enabled) return;
         const minutes = Math.max(1, settings.tracker_update_interval_minutes || 60);
         const interval = window.setInterval(() => {
             track("page_view", true);
         }, minutes * 60 * 1000);
         return () => window.clearInterval(interval);
-    }, [isAdmin, settings, track]);
+    }, [isAdmin, consentGranted, settings, track]);
 
     useEffect(() => {
         if (isAdmin) return;

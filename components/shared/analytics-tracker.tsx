@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/store";
+import { CONSENT_CHANGE_EVENT, hasAnalyticsConsent } from "@/lib/privacy/consent";
 
 const ANON_STORAGE_KEY = "edubird_anon_id";
 
@@ -53,7 +54,7 @@ export async function sendAnalyticsEvent(data: {
       user?.primary_role === "institution_admin"
     );
 
-    if (isAdmin) return;
+    if (isAdmin || !hasAnalyticsConsent()) return;
 
     const anonymous_id = getOrCreateAnonymousId();
     const referrer = document.referrer || "";
@@ -112,6 +113,7 @@ export function AnalyticsTracker() {
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
   const lastTrackedUrlRef = useRef<string>("");
+  const [consentGranted, setConsentGranted] = useState<boolean>(false);
 
   const isAdmin = Boolean(
     user?.is_super_admin ||
@@ -126,9 +128,25 @@ export function AnalyticsTracker() {
     pathname?.startsWith("/platformadmin")
   );
 
-  // 1. Track Page View & URL-based Searches on navigation
   useEffect(() => {
-    if (typeof window === "undefined" || isAdmin || isAdminRoute) return;
+    const syncConsent = () => {
+      const allowed = hasAnalyticsConsent();
+      setConsentGranted(allowed);
+      if (!allowed) {
+        lastTrackedUrlRef.current = "";
+      }
+    };
+    const t = window.setTimeout(syncConsent, 0);
+    window.addEventListener(CONSENT_CHANGE_EVENT, syncConsent);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener(CONSENT_CHANGE_EVENT, syncConsent);
+    };
+  }, []);
+
+  // 1. Track Page View & URL-based Searches on navigation (only after explicit consent)
+  useEffect(() => {
+    if (typeof window === "undefined" || isAdmin || isAdminRoute || !consentGranted) return;
 
     const fullUrl = window.location.href;
     if (lastTrackedUrlRef.current === fullUrl) return;
@@ -153,11 +171,11 @@ export function AnalyticsTracker() {
         keywords: queryTerm.trim(),
       });
     }
-  }, [pathname, searchParams, isAdmin, isAdminRoute]);
+  }, [pathname, searchParams, isAdmin, isAdminRoute, consentGranted]);
 
-  // 2. Global Smart Click Tracking (Buttons, Tabs, Interactive CTAs)
+  // 2. Global Smart Click Tracking (Buttons, Tabs, Interactive CTAs — only after explicit consent)
   useEffect(() => {
-    if (typeof window === "undefined" || isAdmin || isAdminRoute) return;
+    if (typeof window === "undefined" || isAdmin || isAdminRoute || !consentGranted) return;
 
     const handleDocumentClick = (e: MouseEvent) => {
       try {
@@ -187,7 +205,7 @@ export function AnalyticsTracker() {
     return () => {
       document.removeEventListener("click", handleDocumentClick);
     };
-  }, [isAdmin, isAdminRoute]);
+  }, [isAdmin, isAdminRoute, consentGranted]);
 
   return null;
 }

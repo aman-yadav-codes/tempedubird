@@ -10,9 +10,14 @@ import {
   getInstitutionIdFromUrl,
   getRequestPermission,
   hasPermission,
+  isCustomerUser,
+  isInstitutionAdminUser,
+  isParentUser,
   isPlatformAdminUser,
   isPlatformFullAccess,
   isPlatformOnlyPermission,
+  isStaffUser,
+  isStudentUser,
 } from "@/lib/auth/permissions";
 import { getSuspensionStatus } from "@/lib/auth/suspension";
 
@@ -148,6 +153,21 @@ export async function requirePermission(
 
 export async function requireAdmin(req: Request) {
   return requirePermission(req, getRequestPermission(req.method, req.url));
+}
+
+export async function requireBusinessOrPlatformAdmin(req: Request) {
+  const user = await getAuthenticatedUser(req);
+  const allowed =
+    isPlatformAdminUser(user) ||
+    isInstitutionAdminUser(user) ||
+    isStaffUser(user) ||
+    Boolean((user as { has_business_profile?: boolean }).has_business_profile) ||
+    Boolean((user as { has_professional_profile?: boolean }).has_professional_profile);
+
+  if (!allowed || isStudentUser(user) || isParentUser(user) || isCustomerUser(user)) {
+    throw new Error(FORBIDDEN_MESSAGE);
+  }
+  return user;
 }
 
 export async function requireSuperAdmin(req: Request) {

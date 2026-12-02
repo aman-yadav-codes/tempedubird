@@ -118,6 +118,8 @@ const ADMIN_CHILD_SEGMENTS = new Set([
   "reviews",
   "sales",
   "seo-locations",
+  "seo-links",
+  "text-content",
   "settings",
   "staff",
   "students",

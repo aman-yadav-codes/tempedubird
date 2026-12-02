@@ -80,6 +80,7 @@ import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
 import { PortalBannerAd, type AdListingSection } from "@/components/public/portal-banner-ad";
+import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
 import {
   isListingTypeAllowedForBusinessCategory,
   resolveValidListingType,
@@ -443,8 +444,9 @@ function CustomerExplorePageContent({
       ? "places"
       : (activeType as AdListingSection);
   const [country, setCountry] = useState<string>(urlCountry);
+  const normalizedUrlCity = urlCity && !["all", "all locations", "worldwide", "india", "united states", "usa", "us", "south africa", "za"].includes(urlCity.trim().toLowerCase()) ? urlCity.trim() : "";
   const [city, setCity] = useState<string>(
-    extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || ""
+    extractCleanCity(urlCity) || normalizedUrlCity || extractCleanCity(userGlobalLocation) || ""
   );
   const [locality, setLocality] = useState<string>("");
   const [postalCode, setPostalCode] = useState<string>("");
@@ -1868,8 +1870,65 @@ function CustomerExplorePageContent({
     }
   };
 
+  const firstVisibleSection =
+    (activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0
+      ? "business"
+      : (activeType === "all" || activeType === "professional") && filteredProfessionals.length > 0
+      ? "professional"
+      : (activeType === "all" || activeType === "product") && filteredProducts.length > 0
+      ? "product"
+      : (activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0
+      ? "service"
+      : (activeType === "all" || activeType === "course") && filteredCourses.length > 0
+      ? "course"
+      : (activeType === "all" || activeType === "job") && filteredJobs.length > 0
+      ? "job"
+      : (activeType === "all" || activeType === "property") && filteredProperties.length > 0
+      ? "property"
+      : (activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0
+      ? "vehicle"
+      : (activeType === "all" || activeType === "event") && filteredEvents.length > 0
+      ? "event"
+      : (activeType === "all" || activeType === "dish") && filteredDishes.length > 0
+      ? "dish"
+      : (activeType === "all" || activeType === "room") && filteredRooms.length > 0
+      ? "room"
+      : null;
+
+  const matchingCountBadge = loading ? (
+    <div className="h-5 w-36 bg-slate-200 animate-pulse rounded-md" />
+  ) : (
+    <div className="text-xs sm:text-sm font-semibold text-slate-700 shrink-0">
+      <span className="text-blue-600 font-extrabold text-sm sm:text-base">{totalFilteredCount}</span>{" "}
+      matching{" "}
+      {activeType === "business"
+        ? "businesses"
+        : activeType === "service"
+        ? "services"
+        : activeType === "product"
+        ? "products"
+        : activeType === "course"
+        ? "courses"
+        : activeType === "job"
+        ? "jobs"
+        : activeType === "property"
+        ? "properties"
+        : activeType === "vehicle"
+        ? "vehicles"
+        : activeType === "event"
+        ? "events"
+        : activeType === "dish"
+        ? "dishes"
+        : activeType === "room"
+        ? "rooms"
+        : activeType === "professional"
+        ? "professionals"
+        : "listings"}
+    </div>
+  );
+
   const renderFiltersContent = (isMobile = false) => (
-    <div className={cn("space-y-6", !isMobile ? "bg-white border border-slate-200 rounded-2xl p-5 shadow-xs sticky top-24" : "p-1")}>
+    <div className={cn("space-y-6", !isMobile ? "bg-white border border-slate-200 rounded-2xl p-5 shadow-xs" : "p-1")}>
       <div className="flex items-center justify-between pb-3 border-b border-slate-200">
         <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
           <SlidersHorizontal className="size-4 text-amber-500" />
@@ -2185,7 +2244,8 @@ function CustomerExplorePageContent({
   );
 
   return (
-    <div className="min-h-screen bg-slate-50/50 text-slate-900 py-6 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-slate-50/50 text-slate-900 flex flex-col">
+      <div className="w-full py-6 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-6 flex-1">
       {/* 1. Hero Section with Panoramic Skyline & Floating Search Bar */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-sky-100/90 via-sky-50 to-blue-100/70 border border-sky-200/70 p-6 sm:p-10 shadow-xs">
         {/* Right scenic overlay */}
@@ -2351,18 +2411,7 @@ function CustomerExplorePageContent({
         </button>
       </div>
 
-      {/* 3. Results Header Row with Count (Grid/List toggle removed as requested) */}
-      <div className="flex items-center justify-between pt-1">
-        {loading ? (
-          <div className="h-5 w-44 bg-slate-200 animate-pulse rounded-md" />
-        ) : (
-          <div className="text-sm sm:text-base font-semibold text-slate-700 pl-1">
-            <span className="text-blue-600 font-extrabold text-base sm:text-lg">{totalFilteredCount}</span> matching {activeType === "business" ? "businesses" : activeType === "service" ? "services" : activeType === "product" ? "products" : activeType === "course" ? "courses" : activeType === "job" ? "jobs" : "listings"}
-          </div>
-        )}
-      </div>
-
-      {/* 4. Top Listing Advertisement Spot */}
+      {/* 3. Top Listing Advertisement Spot */}
       <PortalBannerAd
         section={adSection}
         placement="top"
@@ -2414,7 +2463,7 @@ function CustomerExplorePageContent({
               {/* Section: Businesses & Places to Visit */}
               {(activeType === "all" || activeType === "business" || activeType === "places" || activeType === "place") && filteredBusinesses.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
                       {activeType === "places" || activeType === "place" ? (
                         <MapPin className="size-5 text-blue-600" />
@@ -2425,6 +2474,7 @@ function CustomerExplorePageContent({
                         ? `Places to Visit (${filteredBusinesses.length})`
                         : `Businesses & Establishments (${filteredBusinesses.length})`}
                     </h2>
+                    {firstVisibleSection === "business" && matchingCountBadge}
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -2586,11 +2636,12 @@ function CustomerExplorePageContent({
               {/* Section: Professionals */}
               {(activeType === "all" || activeType === "professional") && filteredProfessionals.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
                       <Briefcase className="size-5 text-purple-600" />
                       Top Professionals & Consultants ({filteredProfessionals.length})
                     </h2>
+                    {firstVisibleSection === "professional" && matchingCountBadge}
                   </div>
 
                   <div className={viewMode === "grid" ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" : "grid grid-cols-1 gap-4"}>
@@ -2723,10 +2774,13 @@ function CustomerExplorePageContent({
               {/* Section: Products */}
               {(activeType === "all" || activeType === "product") && filteredProducts.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <Package className="size-5 text-indigo-600" />
-                    Featured Products & Master Catalog ({filteredProducts.length})
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Package className="size-5 text-indigo-600" />
+                      Featured Products & Master Catalog ({filteredProducts.length})
+                    </h2>
+                    {firstVisibleSection === "product" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                     {filteredProducts.map((prod) => (
@@ -2749,10 +2803,13 @@ function CustomerExplorePageContent({
               {/* Section: Services */}
               {(activeType === "all" || activeType === "service" || activeType === "financial") && filteredServices.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <Sparkles className="size-5 text-emerald-600" />
-                    {activeType === "financial" ? `Financial Services (${filteredServices.length})` : `Featured Services & Master Services (${filteredServices.length})`}
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Sparkles className="size-5 text-emerald-600" />
+                      {activeType === "financial" ? `Financial Services (${filteredServices.length})` : `Featured Services & Master Services (${filteredServices.length})`}
+                    </h2>
+                    {firstVisibleSection === "service" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                     {filteredServices.map((srv) => (
@@ -2792,10 +2849,13 @@ function CustomerExplorePageContent({
               {/* Section: Courses */}
               {(activeType === "all" || activeType === "course") && filteredCourses.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <BookOpen className="size-5 text-amber-600" />
-                    Featured Academic Courses & Programs ({filteredCourses.length})
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <BookOpen className="size-5 text-amber-600" />
+                      Featured Academic Courses & Programs ({filteredCourses.length})
+                    </h2>
+                    {firstVisibleSection === "course" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredCourses.map((c) => {
@@ -2903,10 +2963,13 @@ function CustomerExplorePageContent({
               {/* Section: Jobs */}
               {(activeType === "all" || activeType === "job") && filteredJobs.length > 0 && (
                 <div className="space-y-4">
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <Briefcase className="size-5 text-blue-600" />
-                    Featured Job Openings & Vacancies ({filteredJobs.length})
-                  </h2>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Briefcase className="size-5 text-blue-600" />
+                      Featured Job Openings & Vacancies ({filteredJobs.length})
+                    </h2>
+                    {firstVisibleSection === "job" && matchingCountBadge}
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredJobs.map((j) => {
@@ -3035,11 +3098,12 @@ function CustomerExplorePageContent({
               {/* Properties Section */}
               {(activeType === "all" || activeType === "property") && filteredProperties.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Home className="size-4 text-emerald-600" />
                       Featured Properties & Real Estate ({filteredProperties.length})
                     </h2>
+                    {firstVisibleSection === "property" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredProperties.map((p) => {
@@ -3165,11 +3229,12 @@ function CustomerExplorePageContent({
               {/* Vehicles Section */}
               {(activeType === "all" || activeType === "vehicle") && filteredVehicles.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Car className="size-4 text-blue-600" />
                       Featured Vehicles & Mobility ({filteredVehicles.length})
                     </h2>
+                    {firstVisibleSection === "vehicle" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredVehicles.map((v) => {
@@ -3300,11 +3365,12 @@ function CustomerExplorePageContent({
               {/* Events Section */}
               {(activeType === "all" || activeType === "event") && filteredEvents.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Calendar className="size-4 text-purple-600" />
                       Upcoming Events & Expos ({filteredEvents.length})
                     </h2>
+                    {firstVisibleSection === "event" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredEvents.map((e) => {
@@ -3433,11 +3499,12 @@ function CustomerExplorePageContent({
               {/* Dishes Section */}
               {(activeType === "all" || activeType === "dish") && filteredDishes.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <UtensilsCrossed className="size-4 text-rose-600" />
                       Popular Dishes & Menus ({filteredDishes.length})
                     </h2>
+                    {firstVisibleSection === "dish" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredDishes.map((d) => {
@@ -3558,11 +3625,12 @@ function CustomerExplorePageContent({
               {/* Rooms Section */}
               {(activeType === "all" || activeType === "room") && filteredRooms.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <BedDouble className="size-4 text-indigo-600" />
                       Hotel Rooms & Stays ({filteredRooms.length})
                     </h2>
+                    {firstVisibleSection === "room" && matchingCountBadge}
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredRooms.map((r) => {
@@ -3754,6 +3822,18 @@ function CustomerExplorePageContent({
           />
         </aside>
       </div>
+      </div>
+
+      {/* Full-Width Active SEO Categories & Locations Internal Links Section */}
+      <SeoDiscoveryLinks
+        activeType={activeType}
+        categorySlug={selectedCategorySlug}
+        categoryName={selectedCategoryName}
+        subcategorySlug={selectedSubcategorySlug}
+        subcategoryName={selectedSubcategoryName}
+        city={city}
+        countryCode={country || undefined}
+      />
 
       {/* Mobile Sticky Floating Filter Button */}
       <div className={cn(

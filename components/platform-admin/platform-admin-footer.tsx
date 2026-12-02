@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { openPrivacyPreferences } from "@/lib/privacy/consent";
 
 function AppleIcon({ className = "size-4" }: { className?: string }) {
   return (
@@ -402,6 +403,15 @@ export function PlatformAdminFooter({
                   <li><Link href="/faqs" className="hover:text-white transition-colors">FAQ</Link></li>
                   <li><Link href="/terms" className="hover:text-white transition-colors">Terms &amp; Conditions</Link></li>
                   <li><Link href="/privacy" className="hover:text-white transition-colors">Privacy Policy</Link></li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={openPrivacyPreferences}
+                      className="hover:text-white transition-colors cursor-pointer text-left"
+                    >
+                      Privacy Preferences
+                    </button>
+                  </li>
                   <li><Link href="/refund-policy" className="hover:text-white transition-colors">Refund Policy</Link></li>
                   <li><Link href="/copyright" className="hover:text-white transition-colors">Copyright Policy</Link></li>
                   <li><Link href="/explore" className="hover:text-white transition-colors">Explore Locations</Link></li>
@@ -527,6 +537,14 @@ export function PlatformAdminFooter({
               <Link href="/privacy" className="hover:text-white transition-colors">
                 Privacy Policy
               </Link>{" "}
+              |{" "}
+              <button
+                type="button"
+                onClick={openPrivacyPreferences}
+                className="hover:text-white transition-colors cursor-pointer"
+              >
+                Privacy Preferences
+              </button>{" "}
               |{" "}
               <Link href="/terms" className="hover:text-white transition-colors">
                 Terms

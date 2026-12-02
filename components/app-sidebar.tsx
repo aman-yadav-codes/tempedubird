@@ -96,6 +96,7 @@ import {
     User,
     CalendarCheck2,
     Heart,
+    Link2,
 } from "lucide-react";
 import { CreateBusinessProfileDialog } from "@/components/business/create-business-profile-dialog";
 import { AdminStorefrontHeaderButton } from "@/components/business/admin-storefront-header-button";
@@ -265,12 +266,9 @@ const navItems: SidebarItem[] = [
         icon: Globe,
         children: [
             { title: "SEO Locations", url: "/platformadmin/seo-locations", icon: MapPin },
+            { title: "Links", url: "/platformadmin/seo-links", icon: Link2 },
             { title: "Page Creation with SEO Tags", url: "/platformadmin/marketing/seo", icon: Tags },
             { title: "Advertisements", url: "/platformadmin/marketing/ads", icon: Megaphone },
-            { title: "Analytics Overview", url: "/admin/analytics?tab=overview", permissionPath: "/admin/analytics", icon: BarChart3 },
-            { title: "Option Clicks", url: "/admin/analytics?tab=clicks", permissionPath: "/admin/analytics", icon: MousePointerClick },
-            { title: "Views", url: "/admin/analytics?tab=views", permissionPath: "/admin/analytics", icon: Eye },
-            { title: "Impressions", url: "/admin/analytics?tab=impressions", permissionPath: "/admin/analytics", icon: Layers },
             { title: "Search History", url: "/admin/analytics?tab=searches", permissionPath: "/admin/analytics", icon: Search },
             { title: "User Journey", url: "/admin/analytics?tab=journeys", permissionPath: "/admin/analytics", icon: Compass },
         ],
@@ -1105,7 +1103,10 @@ export function AppSidebar() {
                 } else {
                     if (item.url === "/admin/profiles" || item.url.startsWith("/admin/profiles")) return [];
                     if (item.url === "/admin/business-type-access") return [];
-                    if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") return [];
+                    if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") {
+                        if (isStudent || isParent) return [];
+                        return [item];
+                    }
                     if (item.url === "/platformadmin/content/blog") return [];
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [];
                     if (item.url === "/admin/catalog/products") return [];

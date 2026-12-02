@@ -72,12 +72,13 @@ export async function GET(req: NextRequest) {
       if (cleanCity) {
         city = cleanCity;
       } else {
-        // If cleanCity returned empty, city was actually a country or invalid city string
         const lowerCity = city.toLowerCase().trim();
         if (COUNTRY_CODES[lowerCity]) {
           if (!country) country = COUNTRY_CODES[lowerCity];
+          city = "";
+        } else if (lowerCity === "all locations" || lowerCity === "all" || lowerCity === "worldwide") {
+          city = "";
         }
-        city = "";
       }
     }
     let categoryId = searchParams.get("categoryId") ? Number(searchParams.get("categoryId")) : null;

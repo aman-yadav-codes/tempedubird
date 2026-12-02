@@ -8,6 +8,7 @@ import { Search, MapPin, Building2, Briefcase, Star, Phone, MessageSquare, Exter
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PortalBannerAd } from "@/components/public/portal-banner-ad";
+import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
 
 type Props = {
   params: Promise<{ category: string }>;
@@ -179,7 +180,7 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
   );
 
   return (
-    <div className="min-h-screen bg-background text-foreground space-y-12 pb-16">
+    <div className="min-h-screen bg-background text-foreground space-y-12">
       {/* Hero Section */}
       <section className="relative overflow-hidden bg-gradient-to-b from-primary/10 via-background to-background py-16 sm:py-24 border-b">
         <div className="container mx-auto px-4 max-w-5xl text-center space-y-6">
@@ -393,6 +394,8 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
       <div className="container mx-auto px-4 max-w-6xl">
         <PortalBannerAd section="general" placement="middle" pageKind="listing" spotIndex={1} hideFallback />
       </div>
+
+      <SeoDiscoveryLinks activeType="business" countryCode={upper} />
     </div>
   );
 }
