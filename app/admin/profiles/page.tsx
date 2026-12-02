@@ -120,13 +120,15 @@ export const getPublicUrl = (type: ListingVertical, item: any): string => {
     case "services":
       return `/services/${item.id}`;
     case "room":
+      return `/rooms?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
     case "vehicle":
+      return `/vehicles?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
     case "dish":
+      return `/dishes?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
     case "event":
+      return `/events?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
     case "property":
-      return item.slug
-        ? `/explore?q=${encodeURIComponent(item.slug)}`
-        : `/explore?type=${type}&q=${encodeURIComponent(item.name || item.title || "")}`;
+      return `/properties?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
     default:
       return `/explore?q=${encodeURIComponent(item.name || item.title || "")}`;
   }
@@ -553,7 +555,7 @@ function PlatformListingsManagementPageContent() {
                   const businessName = item.business_name || item.owner_name || "Platform Direct";
                   const contactText = item.phone || item.email || item.owner_phone || "—";
                   const publicUrl = getPublicUrl(activeTab, item);
-                  
+
                   // Format price text
                   let priceText = "—";
                   if (item.price !== undefined && item.price !== null && item.price !== "") {
@@ -591,9 +593,8 @@ function PlatformListingsManagementPageContent() {
                               href={publicUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className={`font-bold truncate block cursor-pointer transition-colors hover:underline ${
-                                isActive ? "!text-emerald-600 dark:!text-emerald-400 hover:!text-emerald-700" : "!text-rose-600 dark:!text-rose-400 hover:!text-rose-700"
-                              }`}
+                              className={`font-bold truncate block cursor-pointer transition-colors hover:underline ${isActive ? "!text-emerald-600 dark:!text-emerald-400 hover:!text-emerald-700" : "!text-rose-600 dark:!text-rose-400 hover:!text-rose-700"
+                                }`}
                               title={`${itemTitle} (Click to open listing details in new tab)`}
                             >
                               {itemTitle}
@@ -710,9 +711,8 @@ function PlatformListingsManagementPageContent() {
                                   isActive: !isActive,
                                 })
                               }
-                              className={`cursor-pointer text-xs ${
-                                isActive ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400 font-medium"
-                              }`}
+                              className={`cursor-pointer text-xs ${isActive ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400 font-medium"
+                                }`}
                             >
                               {isActive ? (
                                 <>
@@ -809,11 +809,10 @@ function PlatformListingsManagementPageContent() {
               <div className="p-5 border-b flex items-start justify-between bg-card">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`flex size-11 items-center justify-center rounded-xl border shadow-xs ${
-                      selectedProfile.type === "business"
+                    className={`flex size-11 items-center justify-center rounded-xl border shadow-xs ${selectedProfile.type === "business"
                         ? "bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400 border-blue-200/50"
                         : "bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-400 border-purple-200/50"
-                    }`}
+                      }`}
                   >
                     {selectedProfile.type === "business" ? (
                       <Building2 className="size-6" />
@@ -1484,9 +1483,9 @@ function EditListingDialog({ editingListing, onClose, onSave }: EditListingDialo
       const price = item.price !== undefined && item.price !== null ? String(item.price) : item.fee_amount !== undefined && item.fee_amount !== null ? String(item.fee_amount) : item.salary_range || "";
       const extra = (
         item.stock !== undefined ? String(item.stock) :
-        item.duration ? String(item.duration) :
-        item.openings_count ? String(item.openings_count) :
-        item.experience_years ? String(item.experience_years) : ""
+          item.duration ? String(item.duration) :
+            item.openings_count ? String(item.openings_count) :
+              item.experience_years ? String(item.experience_years) : ""
       );
       const isActive = item.is_active !== undefined ? Boolean(item.is_active) : true;
       const isFeatured = Boolean(item.is_featured);

@@ -1,8 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
+import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 export const dynamic = "force-dynamic";
+
+async function resolveScopedCategoryIds(scope: BusinessScopeContext): Promise<number[] | null> {
+  if (!scope.isBusinessMode || !scope.businessId) return null;
+  if (scope.categoryIds.length === 0 && scope.businessCategoryIds.length === 0) {
+    return [];
+  }
+
+  const res = await db.query<{ id: number }>(
+    `WITH RECURSIVE direct_match AS (
+      SELECT id, parent_id
+      FROM categories
+      WHERE is_deleted = FALSE
+        AND (
+          id = ANY($1::int[])
+          OR parent_id = ANY($1::int[])
+          OR business_subcategory_id = ANY($1::int[])
+          OR business_category_id = ANY($2::int[])
+        )
+    ),
+    ancestors AS (
+      SELECT id, parent_id FROM direct_match
+      UNION
+      SELECT p.id, p.parent_id
+      FROM categories p
+      JOIN ancestors a ON a.parent_id = p.id
+      WHERE p.is_deleted = FALSE
+    )
+    SELECT DISTINCT id FROM ancestors`,
+    [scope.categoryIds, scope.businessCategoryIds]
+  );
+
+  return res.rows.map((r) => Number(r.id));
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,6 +45,9 @@ export async function GET(req: NextRequest) {
     const businessCategorySlug = searchParams.get("business_category_slug") || searchParams.get("category_slug");
     const listingTypeParam = searchParams.get("listing_type") || searchParams.get("vertical") || "product";
     const search = searchParams.get("search")?.trim() || "";
+
+    const scope = await resolveBusinessScopeContext(db);
+    const scopedCategoryIds = await resolveScopedCategoryIds(scope);
 
     // Normalize listing type / vertical
     let lt = listingTypeParam.toLowerCase().trim();
@@ -29,13 +66,20 @@ export async function GET(req: NextRequest) {
     if (lt === "place" || lt === "places-to-visit") lt = "places";
 
     // 1. Overall Summary Stats for Categories
-    const summaryRes = await db.query(`
-      SELECT 
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
-        COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
-      FROM categories
-    `);
+    const summaryRes = await db.query(
+      scopedCategoryIds !== null
+        ? `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
+          FROM categories`
+        : `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
+          FROM categories`,
+      scopedCategoryIds !== null ? [scopedCategoryIds] : []
+    );
 
     const summary = {
       seoActive: Number(summaryRes.rows[0]?.active_count || 0),
@@ -46,6 +90,14 @@ export async function GET(req: NextRequest) {
     // 2. Fetch Root Categories for the chosen listing type (for Step 2 Category dropdown)
     let typeCategoriesSql = "";
     const typeCategoriesParams: any[] = [];
+    const scopeFilterForType =
+      scopedCategoryIds !== null
+        ? (() => {
+            typeCategoriesParams.push(scopedCategoryIds);
+            return `AND id = ANY($${typeCategoriesParams.length}::int[])`;
+          })()
+        : "";
+
     if (lt === "course") {
       typeCategoriesSql = `
         SELECT id, name, slug, icon_url
@@ -53,6 +105,7 @@ export async function GET(req: NextRequest) {
         WHERE category_type IN ('academic', 'course', 'courses')
           AND parent_id IS NULL
           AND is_deleted = FALSE
+          ${scopeFilterForType}
         ORDER BY name ASC
       `;
     } else if (lt === "places") {
@@ -62,6 +115,7 @@ export async function GET(req: NextRequest) {
         WHERE category_type = 'places'
           AND (parent_id = 9652 OR parent_id IS NULL)
           AND is_deleted = FALSE
+          ${scopeFilterForType}
         ORDER BY name ASC
       `;
     } else {
@@ -69,9 +123,10 @@ export async function GET(req: NextRequest) {
       typeCategoriesSql = `
         SELECT id, name, slug, icon_url
         FROM categories
-        WHERE category_type = $1
+        WHERE category_type = $${typeCategoriesParams.length}
           AND parent_id IS NULL
           AND is_deleted = FALSE
+          ${scopeFilterForType}
         ORDER BY name ASC
       `;
     }
@@ -80,6 +135,11 @@ export async function GET(req: NextRequest) {
     // 3. Query root categories for the view
     const conditions: string[] = ["c.is_deleted = FALSE"];
     const params: any[] = [];
+
+    if (scopedCategoryIds !== null) {
+      params.push(scopedCategoryIds);
+      conditions.push(`c.id = ANY($${params.length}::int[])`);
+    }
 
     // Listing Type condition
     if (lt === "course") {
@@ -107,12 +167,19 @@ export async function GET(req: NextRequest) {
     if (search) {
       params.push(`%${search}%`);
       const sIdx = params.length;
+      const subScopeClause =
+        scopedCategoryIds !== null
+          ? (() => {
+              params.push(scopedCategoryIds);
+              return ` AND sub.id = ANY($${params.length}::int[])`;
+            })()
+          : "";
       conditions.push(`(
         c.name ILIKE $${sIdx} 
         OR c.slug ILIKE $${sIdx}
         OR EXISTS (
           SELECT 1 FROM categories sub 
-          WHERE sub.parent_id = c.id AND (sub.name ILIKE $${sIdx} OR sub.slug ILIKE $${sIdx})
+          WHERE sub.parent_id = c.id${subScopeClause} AND (sub.name ILIKE $${sIdx} OR sub.slug ILIKE $${sIdx})
         )
       )`);
     }
@@ -141,6 +208,14 @@ export async function GET(req: NextRequest) {
     // 4. Fetch Subcategories for these root categories
     if (rootCategories.length > 0) {
       const rootIds = rootCategories.map((r: any) => r.id);
+      const subParams: any[] = [rootIds];
+      const subScopeFilter =
+        scopedCategoryIds !== null
+          ? (() => {
+              subParams.push(scopedCategoryIds);
+              return ` AND id = ANY($${subParams.length}::int[])`;
+            })()
+          : "";
       const subRes = await db.query(
         `
         SELECT 
@@ -155,10 +230,10 @@ export async function GET(req: NextRequest) {
           COALESCE(is_seo_active, TRUE) AS is_seo_active
         FROM categories
         WHERE parent_id = ANY($1)
-          AND is_deleted = FALSE
+          AND is_deleted = FALSE${subScopeFilter}
         ORDER BY name ASC
       `,
-        [rootIds]
+        subParams
       );
 
       const subcategoriesByParent = new Map<number, any[]>();
@@ -249,13 +324,22 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Refresh summary stats
-    const summaryRes = await db.query(`
-      SELECT 
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
-        COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
-        COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
-      FROM categories
-    `);
+    const scope = await resolveBusinessScopeContext(db);
+    const scopedCategoryIds = await resolveScopedCategoryIds(scope);
+    const summaryRes = await db.query(
+      scopedCategoryIds !== null
+        ? `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
+          FROM categories`
+        : `SELECT 
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
+            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
+            COUNT(*) FILTER (WHERE is_deleted = FALSE) AS total_count
+          FROM categories`,
+      scopedCategoryIds !== null ? [scopedCategoryIds] : []
+    );
 
     const summary = {
       seoActive: Number(summaryRes.rows[0]?.active_count || 0),

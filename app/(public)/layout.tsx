@@ -15,7 +15,54 @@ import {
   type PublicNavbarBrand,
 } from "@/lib/api/public-nav";
 import { getInstitutionTenantByHost } from "@/lib/tenancy/institution-domain";
-import { getCurrentPublicInstitutionProfile } from "@/lib/api/public-institutions";
+import {
+  getCurrentPublicInstitutionProfile,
+  getPlatformCompanyPublicProfile,
+  type PublicInstitutionProfile,
+} from "@/lib/api/public-institutions";
+
+function toFooterContact(
+  profile: PublicInstitutionProfile | null,
+  isBusinessMode: boolean,
+  fallbackBrand?: { name?: string | null; logoUrl?: string | null; id?: number | null } | null,
+) {
+  if (!profile) {
+    return isBusinessMode
+      ? {
+          isBusinessMode: true,
+          businessId: fallbackBrand?.id ?? null,
+          brandName: fallbackBrand?.name || null,
+          logoUrl: fallbackBrand?.logoUrl || null,
+        }
+      : null;
+  }
+  return {
+    businessId: profile.business_id || profile.id || fallbackBrand?.id || null,
+    brandName: profile.brand_name || profile.company_name || profile.name || fallbackBrand?.name || null,
+    logoUrl: profile.logo_url || fallbackBrand?.logoUrl || null,
+    tagline: profile.tagline || null,
+    about: profile.about || null,
+    businessType: profile.business_type || profile.type_name || null,
+    establishedYear: profile.established_year ?? null,
+    address:
+      profile.full_address ||
+      [
+        profile.headquarters_address || profile.address,
+        profile.locality,
+        profile.city,
+        profile.state,
+        profile.pincode,
+      ]
+        .filter(Boolean)
+        .join(", ") ||
+      null,
+    phone: profile.phone || null,
+    whatsapp: profile.whatsapp || null,
+    email: profile.email || null,
+    website: profile.website || null,
+    isBusinessMode,
+  };
+}
 
 export default async function PublicLayout({ children }: { children: React.ReactNode }) {
   const frontendConfig = getFrontendConfig();
@@ -27,7 +74,14 @@ export default async function PublicLayout({ children }: { children: React.React
 
   // 2. Scenario B: Platform Admin Mode
   if (frontendConfig.mode === "platform_admin") {
-    return <PlatformAdminLayout>{children}</PlatformAdminLayout>;
+    let platformContact = null;
+    try {
+      const platformProfile = await getPlatformCompanyPublicProfile();
+      platformContact = toFooterContact(platformProfile, false);
+    } catch {
+      platformContact = null;
+    }
+    return <PlatformAdminLayout companyContact={platformContact}>{children}</PlatformAdminLayout>;
   }
 
   // 3. Scenario A: Institution Mode (or legacy fallback)
@@ -70,24 +124,23 @@ export default async function PublicLayout({ children }: { children: React.React
   }
 
   let footerCompanyContact = null;
+  const isBusinessMode = frontendConfig.mode === "business";
   try {
     const profile = await getCurrentPublicInstitutionProfile(host);
-    if (profile) {
-      footerCompanyContact = {
-        brandName: profile.brand_name || profile.company_name || profile.name,
-        tagline: profile.tagline || null,
-        address:
-          profile.full_address ||
-          [profile.headquarters_address || profile.address, profile.city, profile.state, profile.pincode]
-            .filter(Boolean)
-            .join(", ") ||
-          null,
-        phone: profile.phone || null,
-        email: profile.email || null,
-      };
-    }
+    footerCompanyContact = toFooterContact(profile, isBusinessMode, {
+      name: brand?.name,
+      logoUrl: brand?.logoUrl,
+      id: configuredInstId,
+    });
   } catch {
-    footerCompanyContact = null;
+    footerCompanyContact = isBusinessMode
+      ? {
+          isBusinessMode: true,
+          businessId: configuredInstId ?? null,
+          brandName: brand?.name || null,
+          logoUrl: brand?.logoUrl || null,
+        }
+      : null;
   }
 
   return (
@@ -99,6 +152,7 @@ export default async function PublicLayout({ children }: { children: React.React
             showInstitutesLink={!tenant}
             institutionNavItems={institutionNavItems}
             configuredInstitutionId={configuredInstId}
+            isBusinessMode={frontendConfig.mode === "business"}
           />
         </Suspense>
         <main className="flex-1">{children}</main>

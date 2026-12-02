@@ -221,7 +221,7 @@ export function SeoTextContentManager() {
             <span>{editingId ? "Edit Page Text Content" : "Add Text Content by Page URL"}</span>
           </CardTitle>
           <CardDescription className="text-xs">
-            Paste a full page URL (e.g. <code>http://localhost:3000/explore?type=course</code> or <code>/vehicles/in-varanasi</code>) and write the text content to display below the Explore Locations links.
+            Paste a full page URL (e.g. <code>http://localhost:3000/courses</code> or <code>/vehicles/in-varanasi</code>) and write the text content to display below the Explore Locations links.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -237,7 +237,7 @@ export function SeoTextContentManager() {
                     id="seo-page-url"
                     value={pageUrl}
                     onChange={(e) => setPageUrl(e.target.value)}
-                    placeholder="e.g. /explore?type=course or /courses/in-varanasi"
+                    placeholder="e.g. /courses or /courses/in-varanasi"
                     className="pl-9 text-xs"
                     required
                   />

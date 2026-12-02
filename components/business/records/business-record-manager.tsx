@@ -237,7 +237,7 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
           setBusinessCategories(data.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleSwitchListingType = (newType: string) => {
@@ -737,19 +737,19 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                     const q = encodeURIComponent(r.slug || r.title || "");
                     switch (vertical) {
                       case "vehicles":
-                        return `/explore?type=vehicles&q=${q}`;
+                        return `/vehicles?q=${q}`;
                       case "properties":
-                        return `/explore?type=properties&q=${q}`;
+                        return `/properties?q=${q}`;
                       case "events":
-                        return `/explore?type=events&q=${q}`;
+                        return `/events?q=${q}`;
                       case "restaurants":
-                        return `/explore?type=dishes&q=${q}`;
+                        return `/dishes?q=${q}`;
                       case "hotels":
-                        return `/explore?type=rooms&q=${q}`;
+                        return `/rooms?q=${q}`;
                       case "education":
-                        return `/explore?type=courses&q=${q}`;
+                        return `/courses?q=${q}`;
                       default:
-                        return `/explore?q=${q}`;
+                        return `/businesses?q=${q}`;
                     }
                   })();
 
@@ -773,11 +773,10 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
                               href={publicUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className={`font-bold truncate max-w-xs flex items-center gap-1 group hover:underline ${
-                                (r.is_active !== undefined && r.is_active !== null ? Boolean(r.is_active) : (r.status === "published" || r.status === "active"))
+                              className={`font-bold truncate max-w-xs flex items-center gap-1 group hover:underline ${(r.is_active !== undefined && r.is_active !== null ? Boolean(r.is_active) : (r.status === "published" || r.status === "active"))
                                   ? "!text-emerald-600 dark:!text-emerald-400 hover:!text-emerald-700"
                                   : "!text-rose-600 dark:!text-rose-400 hover:!text-rose-700"
-                              }`}
+                                }`}
                             >
                               <span>{r.title}</span>
                               <ExternalLink className="size-3 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />

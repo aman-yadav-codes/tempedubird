@@ -79,7 +79,7 @@ export function PublicJobDetailView({ job, employer }: Props) {
           <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
             <Link href="/" className="hover:text-primary transition-colors">Home</Link>
             <ChevronRight className="size-3" />
-            <Link href="/explore?type=job" className="hover:text-primary transition-colors">Jobs</Link>
+            <Link href="/jobs" className="hover:text-primary transition-colors">Jobs</Link>
             {job.department && (
               <>
                 <ChevronRight className="size-3" />

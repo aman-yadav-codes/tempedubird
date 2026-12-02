@@ -89,7 +89,7 @@ export function PublicCourseDetailView({
           <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
             <Link href="/" className="hover:text-primary transition-colors">Home</Link>
             <ChevronRight className="size-3" />
-            <Link href="/explore?type=course" className="hover:text-primary transition-colors">Courses</Link>
+            <Link href="/courses" className="hover:text-primary transition-colors">Courses</Link>
             {course.category_name && (
               <>
                 <ChevronRight className="size-3" />

@@ -76,11 +76,16 @@ export async function sendAnalyticsEvent(data: {
       } catch {}
     }
 
+    const envBusinessId =
+      process.env.NEXT_PUBLIC_APP_MODE === "business" && process.env.NEXT_PUBLIC_BUSINESS_ID
+        ? Number(process.env.NEXT_PUBLIC_BUSINESS_ID) || null
+        : null;
+
     const payload = {
       anonymous_id,
       user_id: user?.id || null,
       user_name: user?.full_name || (user?.email ? user.email.split("@")[0] : null),
-      institution_id: data.institution_id || null,
+      institution_id: data.institution_id || envBusinessId || null,
       event_type: data.event_type,
       page_url,
       page_name: data.page_name || document.title || "Page View",
@@ -88,7 +93,9 @@ export async function sendAnalyticsEvent(data: {
       keywords: keywords || null,
       referrer: referrer || null,
       device_type: window.innerWidth < 768 ? "mobile" : window.innerWidth < 1024 ? "tablet" : "desktop",
-      metadata: data.metadata || {},
+      metadata: envBusinessId
+        ? { ...(data.metadata || {}), business_id: envBusinessId }
+        : (data.metadata || {}),
     };
 
     // Use sendBeacon if available for non-blocking analytics delivery, else fetch

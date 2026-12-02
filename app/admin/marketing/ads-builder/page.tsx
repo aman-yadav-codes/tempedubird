@@ -196,8 +196,8 @@ const TARGET_SECTIONS = [
   { id: "dish", label: "Dishes", icon: UtensilsCrossed, path: "/dishes", desc: "Restaurants, Cafes & Food Menu" },
   { id: "course", label: "Courses", icon: GraduationCap, path: "/courses", desc: "Courses & Academic Programs" },
   { id: "job", label: "Jobs", icon: Briefcase, path: "/jobs", desc: "Job Openings & Recruitment" },
-  { id: "financial", label: "Financial", icon: Landmark, path: "/explore?type=financial", desc: "Loans, Insurance & Tax Services" },
-  { id: "places", label: "Places to Visit", icon: MapPin, path: "/explore?type=places", desc: "Attractions & Sightseeing" },
+  { id: "financial", label: "Financial", icon: Landmark, path: "/financial", desc: "Loans, Insurance & Tax Services" },
+  { id: "places", label: "Places to Visit", icon: MapPin, path: "/places", desc: "Attractions & Sightseeing" },
   { id: "institute", label: "Institute", icon: Building2, path: "/institutes", desc: "Institute & College Directory" },
   { id: "teacher", label: "Teacher", icon: Users, path: "/teachers", desc: "Faculty & Teacher Profiles" },
   { id: "notes", label: "Notes", icon: FileText, path: "/notes", desc: "Study Material & PDF Notes" },
@@ -376,14 +376,14 @@ export default function AdsBuilderPage() {
       .then((d) => {
         if (active && Array.isArray(d.data)) setAllBusinessCategories(d.data);
       })
-      .catch(() => {});
+      .catch(() => { });
 
     fetch("/api/public/locations?type=city")
       .then((r) => r.json())
       .then((d) => {
         if (active && Array.isArray(d.data)) setLocationCities(d.data);
       })
-      .catch(() => {});
+      .catch(() => { });
 
     return () => {
       active = false;
@@ -888,8 +888,8 @@ export default function AdsBuilderPage() {
                         {ad.ads_type === "top"
                           ? "Top Banner"
                           : ad.ads_type === "middle"
-                          ? "Middle Banner"
-                          : "Right Sidebar"}
+                            ? "Middle Banner"
+                            : "Right Sidebar"}
                       </Badge>
 
                       {/* Section Badge */}
@@ -903,13 +903,12 @@ export default function AdsBuilderPage() {
 
                       <Badge
                         variant="outline"
-                        className={`text-[10px] font-black uppercase shadow-2xs ${
-                          ad.status === "active"
+                        className={`text-[10px] font-black uppercase shadow-2xs ${ad.status === "active"
                             ? "bg-emerald-500 text-white border-transparent"
                             : ad.status === "paused"
-                            ? "bg-amber-500 text-white border-transparent"
-                            : "bg-muted text-muted-foreground"
-                        }`}
+                              ? "bg-amber-500 text-white border-transparent"
+                              : "bg-muted text-muted-foreground"
+                          }`}
                       >
                         {ad.status}
                       </Badge>
@@ -1298,8 +1297,8 @@ export default function AdsBuilderPage() {
                       formTargetCity && locationCities.some((c) => c.name.toLowerCase() === formTargetCity.toLowerCase())
                         ? locationCities.find((c) => c.name.toLowerCase() === formTargetCity.toLowerCase())!.name
                         : formTargetCity
-                        ? "__custom__"
-                        : "all"
+                          ? "__custom__"
+                          : "all"
                     }
                     onValueChange={(val) => {
                       if (val === "all") {
@@ -1482,11 +1481,10 @@ export default function AdsBuilderPage() {
                 <button
                   type="button"
                   onClick={() => handleSelectInstitution(null)}
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                    !formInstitutionName
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer ${!formInstitutionName
                       ? "bg-primary text-primary-foreground"
                       : "bg-muted hover:bg-primary/20 hover:text-primary"
-                  }`}
+                    }`}
                 >
                   EduBird Universal / All
                 </button>
@@ -1495,11 +1493,10 @@ export default function AdsBuilderPage() {
                     key={inst.id}
                     type="button"
                     onClick={() => handleSelectInstitution(inst)}
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                      formInstitutionName === inst.name
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md transition-colors cursor-pointer ${formInstitutionName === inst.name
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted hover:bg-primary/20 hover:text-primary"
-                    }`}
+                      }`}
                   >
                     {inst.name.split(" ")[0]} {inst.name.split(" ")[1] || ""}
                   </button>
@@ -1512,9 +1509,8 @@ export default function AdsBuilderPage() {
                   <button
                     type="button"
                     onClick={() => handleSelectInstitution(null)}
-                    className={`w-full text-left p-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${
-                      !formInstitutionName ? "bg-primary/10 text-primary" : "hover:bg-muted text-foreground"
-                    }`}
+                    className={`w-full text-left p-2 rounded-lg text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${!formInstitutionName ? "bg-primary/10 text-primary" : "hover:bg-muted text-foreground"
+                      }`}
                   >
                     <div className="flex items-center gap-2">
                       <Globe className="w-3.5 h-3.5 text-primary" />
@@ -1535,11 +1531,10 @@ export default function AdsBuilderPage() {
                           key={inst.id}
                           type="button"
                           onClick={() => handleSelectInstitution(inst)}
-                          className={`w-full text-left p-2 rounded-lg text-xs transition-colors flex items-center justify-between cursor-pointer ${
-                            isSelected
+                          className={`w-full text-left p-2 rounded-lg text-xs transition-colors flex items-center justify-between cursor-pointer ${isSelected
                               ? "bg-primary/10 text-primary font-bold"
                               : "hover:bg-muted text-foreground"
-                          }`}
+                            }`}
                         >
                           <div className="truncate min-w-0 pr-2">
                             <span className="block truncate font-bold">{inst.name}</span>
@@ -1572,11 +1567,10 @@ export default function AdsBuilderPage() {
                     <div
                       key={pt.id}
                       onClick={() => setFormAdsType(pt.id as any)}
-                      className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex flex-col justify-between gap-2 ${
-                        isSelected
+                      className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex flex-col justify-between gap-2 ${isSelected
                           ? "bg-primary/10 border-primary shadow-xs font-bold text-primary"
                           : "bg-background border-border/80 text-foreground hover:bg-muted/60"
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-extrabold text-sm">{pt.label}</span>

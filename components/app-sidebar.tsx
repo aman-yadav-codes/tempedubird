@@ -212,20 +212,6 @@ const navItems: SidebarItem[] = [
         ],
     },
     {
-        title: "Analytics",
-        url: "/admin/analytics",
-        icon: BarChart3,
-        children: [
-            { title: "Overview", url: "/admin/analytics?tab=overview", permissionPath: "/admin/analytics", icon: Activity },
-            { title: "Enquiry", url: "/admin/analytics?tab=enquiries", permissionPath: "/admin/analytics", icon: MessageSquare },
-            { title: "Option Clicks", url: "/admin/analytics?tab=clicks", permissionPath: "/admin/analytics", icon: MousePointerClick },
-            { title: "Views", url: "/admin/analytics?tab=views", permissionPath: "/admin/analytics", icon: Eye },
-            { title: "Impressions", url: "/admin/analytics?tab=impressions", permissionPath: "/admin/analytics", icon: Layers },
-            { title: "Search History", url: "/admin/analytics?tab=searches", permissionPath: "/admin/analytics", icon: Search },
-            { title: "User Journey", url: "/admin/analytics?tab=journeys", permissionPath: "/admin/analytics", icon: Compass },
-        ],
-    },
-    {
         title: "Users & Accounts",
         url: "/admin/users",
         icon: Users,

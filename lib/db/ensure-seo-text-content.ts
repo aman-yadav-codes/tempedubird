@@ -1,4 +1,5 @@
 import { db } from "@/lib/db/db";
+import { getFrontendConfig } from "@/lib/config/frontend-config";
 
 let ensured = false;
 let ensuredLinkStates = false;
@@ -8,8 +9,9 @@ export async function ensureSeoTextContentTable() {
   await db.query(`
     CREATE TABLE IF NOT EXISTS seo_page_text_contents (
       id SERIAL PRIMARY KEY,
+      business_id INTEGER,
       page_url TEXT NOT NULL,
-      normalized_url TEXT NOT NULL UNIQUE,
+      normalized_url TEXT NOT NULL,
       heading TEXT,
       content TEXT NOT NULL,
       is_active BOOLEAN DEFAULT TRUE,
@@ -17,6 +19,12 @@ export async function ensureSeoTextContentTable() {
       updated_at TIMESTAMPTZ DEFAULT NOW()
     );
   `);
+  await db.query(`ALTER TABLE seo_page_text_contents ADD COLUMN IF NOT EXISTS business_id INTEGER`);
+  await db.query(`ALTER TABLE seo_page_text_contents DROP CONSTRAINT IF EXISTS seo_page_text_contents_normalized_url_key`);
+  await db.query(`DROP INDEX IF EXISTS seo_page_text_contents_normalized_url_key`);
+  await db.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_seo_page_text_contents_scope_url ON seo_page_text_contents ((COALESCE(business_id, 0)), normalized_url)`
+  );
   ensured = true;
 }
 
@@ -24,19 +32,40 @@ export async function ensureSeoLinkStatesTable() {
   if (ensuredLinkStates) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS seo_link_states (
-      normalized_url TEXT PRIMARY KEY,
+      business_id INTEGER NOT NULL DEFAULT 0,
+      normalized_url TEXT NOT NULL,
       url TEXT NOT NULL,
       is_active BOOLEAN NOT NULL DEFAULT TRUE,
-      updated_at TIMESTAMPTZ DEFAULT NOW()
+      updated_at TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (business_id, normalized_url)
     );
+  `);
+  await db.query(`ALTER TABLE seo_link_states ADD COLUMN IF NOT EXISTS business_id INTEGER NOT NULL DEFAULT 0`);
+  await db.query(`
+    DO $$
+    DECLARE
+      pk_cols INTEGER;
+    BEGIN
+      SELECT array_length(conkey, 1) INTO pk_cols
+      FROM pg_constraint
+      WHERE conrelid = 'seo_link_states'::regclass
+        AND contype = 'p';
+      IF pk_cols = 1 THEN
+        ALTER TABLE seo_link_states DROP CONSTRAINT seo_link_states_pkey;
+        ALTER TABLE seo_link_states ADD PRIMARY KEY (business_id, normalized_url);
+      END IF;
+    END $$;
   `);
   ensuredLinkStates = true;
 }
 
 export async function getInactiveSeoUrls(): Promise<string[]> {
   await ensureSeoLinkStatesTable();
+  const cfg = getFrontendConfig();
+  const bizScope = cfg.mode === "business" && cfg.businessId ? cfg.businessId : 0;
   const res = await db.query(
-    `SELECT normalized_url FROM seo_link_states WHERE is_active = FALSE`
+    `SELECT normalized_url FROM seo_link_states WHERE business_id = $1 AND is_active = FALSE`,
+    [bizScope]
   );
   return res.rows.map((r) => String(r.normalized_url || "").toLowerCase()).filter(Boolean);
 }
@@ -119,14 +148,26 @@ export async function findSeoTextContentForUrl(rawPageUrl: string) {
     candidates.push(pathOnly);
   }
 
+  const cfg = getFrontendConfig();
+  const bizId = cfg.mode === "business" && cfg.businessId ? cfg.businessId : null;
+
   const res = await db.query(
-    `SELECT id, page_url, normalized_url, heading, content
-     FROM seo_page_text_contents
-     WHERE COALESCE(is_active, TRUE) = TRUE
-       AND normalized_url = ANY($1::text[])
-     ORDER BY array_position($1::text[], normalized_url) ASC
-     LIMIT 1`,
-    [candidates]
+    bizId
+      ? `SELECT id, page_url, normalized_url, heading, content
+         FROM seo_page_text_contents
+         WHERE COALESCE(is_active, TRUE) = TRUE
+           AND business_id = $2
+           AND normalized_url = ANY($1::text[])
+         ORDER BY array_position($1::text[], normalized_url) ASC
+         LIMIT 1`
+      : `SELECT id, page_url, normalized_url, heading, content
+         FROM seo_page_text_contents
+         WHERE COALESCE(is_active, TRUE) = TRUE
+           AND business_id IS NULL
+           AND normalized_url = ANY($1::text[])
+         ORDER BY array_position($1::text[], normalized_url) ASC
+         LIMIT 1`,
+    bizId ? [candidates, bizId] : [candidates]
   );
 
   return res.rows[0] || null;

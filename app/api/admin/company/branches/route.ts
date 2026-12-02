@@ -54,6 +54,73 @@ async function ensureBranchColumns() {
   `);
 }
 
+async function syncHeadquartersToCompanyInfo(bizId: number | null) {
+  try {
+    const hqRes = bizId
+      ? await db.query(
+          `SELECT branch_name, city, state, locality, pincode, address, phone, email
+           FROM platform_branches
+           WHERE (business_id = $1 OR institution_id = $1) AND status = 'active'
+           ORDER BY is_headquarters DESC, id ASC
+           LIMIT 1`,
+          [bizId]
+        )
+      : await db.query(
+          `SELECT branch_name, city, state, locality, pincode, address, phone, email
+           FROM platform_branches
+           WHERE business_id IS NULL AND status = 'active'
+           ORDER BY is_headquarters DESC, id ASC
+           LIMIT 1`
+        );
+
+    const hq = hqRes.rows[0];
+    if (!hq) return;
+
+    if (bizId) {
+      await db.query(
+        `UPDATE platform_company_info
+         SET headquarters_address = COALESCE(NULLIF(TRIM($1), ''), headquarters_address),
+             city = COALESCE(NULLIF(TRIM($2), ''), city),
+             state = COALESCE(NULLIF(TRIM($3), ''), state),
+             pincode = COALESCE(NULLIF(TRIM($4), ''), pincode),
+             phone = COALESCE(NULLIF(TRIM($5), ''), phone),
+             support_email = COALESCE(NULLIF(TRIM($6), ''), support_email),
+             updated_at = timezone('Asia/Kolkata', NOW())
+         WHERE business_id = $7 OR institution_id = $7`,
+        [hq.address, hq.city, hq.state, hq.pincode, hq.phone, hq.email, bizId]
+      );
+      await db.query(
+        `UPDATE business_profiles
+         SET address = COALESCE(NULLIF(TRIM($1), ''), address),
+             locality = COALESCE(NULLIF(TRIM($2), ''), locality),
+             city = COALESCE(NULLIF(TRIM($3), ''), city),
+             state = COALESCE(NULLIF(TRIM($4), ''), state),
+             postal_code = COALESCE(NULLIF(TRIM($5), ''), postal_code),
+             phone = COALESCE(NULLIF(TRIM($6), ''), phone),
+             email = COALESCE(NULLIF(TRIM($7), ''), email),
+             updated_at = NOW()
+         WHERE id = $8 OR institution_profile_id = $8`,
+        [hq.address, hq.locality, hq.city, hq.state, hq.pincode, hq.phone, hq.email, bizId]
+      );
+    } else {
+      await db.query(
+        `UPDATE platform_company_info
+         SET headquarters_address = COALESCE(NULLIF(TRIM($1), ''), headquarters_address),
+             city = COALESCE(NULLIF(TRIM($2), ''), city),
+             state = COALESCE(NULLIF(TRIM($3), ''), state),
+             pincode = COALESCE(NULLIF(TRIM($4), ''), pincode),
+             phone = COALESCE(NULLIF(TRIM($5), ''), phone),
+             support_email = COALESCE(NULLIF(TRIM($6), ''), support_email),
+             updated_at = timezone('Asia/Kolkata', NOW())
+         WHERE business_id IS NULL`,
+        [hq.address, hq.city, hq.state, hq.pincode, hq.phone, hq.email]
+      );
+    }
+  } catch (err) {
+    console.warn("[Branches] Failed to sync HQ contact to company info:", err);
+  }
+}
+
 async function syncBusinessBranches(bizId: number) {
   try {
     const branchesRes = await db.query(
@@ -245,6 +312,7 @@ export async function POST(req: Request) {
     if (activeBizId) {
       await syncBusinessBranches(activeBizId);
     }
+    await syncHeadquartersToCompanyInfo(activeBizId);
 
     return NextResponse.json({ branch: res.rows[0], message: "Branch added successfully" });
   } catch (error: any) {
@@ -346,6 +414,7 @@ export async function PUT(req: Request) {
     if (activeBizId) {
       await syncBusinessBranches(activeBizId);
     }
+    await syncHeadquartersToCompanyInfo(activeBizId);
 
     return NextResponse.json({ branch: res.rows[0], message: "Branch updated successfully" });
   } catch (error: any) {
@@ -376,6 +445,7 @@ export async function DELETE(req: Request) {
     if (activeBizId) {
       await syncBusinessBranches(activeBizId);
     }
+    await syncHeadquartersToCompanyInfo(activeBizId);
 
     return NextResponse.json({ message: "Branch deleted successfully" });
   } catch (error: any) {

@@ -1,17 +1,44 @@
-import { NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { NextRequest, NextResponse } from "next/server";
+import { getAuthenticatedUser, requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
+import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
 
-export async function GET(req: Request) {
+async function authorizeLegacyAds(req: NextRequest, scope: BusinessScopeContext): Promise<NextResponse | null> {
+  if (scope.isBusinessMode) {
+    try {
+      await requireBusinessOrPlatformAdmin(req);
+      return null;
+    } catch (err: unknown) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Forbidden" },
+        { status: 403 }
+      );
+    }
+  }
+  const user = await getAuthenticatedUser(req);
+  if (!isPlatformAdminUser(user)) {
+    return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
+  }
+  return null;
+}
+
+export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
+    const scope = await resolveBusinessScopeContext(db);
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const url = new URL(req.url);
     const placement = url.searchParams.get("placement")?.trim();
 
     let query = `SELECT * FROM ads_campaigns WHERE 1=1`;
-    const params: string[] = [];
+    const params: unknown[] = [];
+
+    if (isScopedBusiness) {
+      params.push(scope.scopeIds);
+      query += ` AND institution_id = ANY($${params.length}::int[])`;
+    }
 
     if (placement && placement !== "all") {
       params.push(placement);
@@ -22,20 +49,23 @@ export async function GET(req: Request) {
 
     const res = await db.query(query, params);
     return NextResponse.json({ ads: res.rows });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads GET] Error:", error);
-    return NextResponse.json({ error: error.message || "Failed to fetch ads" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to fetch ads" },
+      { status: 500 }
+    );
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const user = await getAuthenticatedUser(req);
-    if (!isPlatformAdminUser(user)) {
-      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
-    }
+    const scope = await resolveBusinessScopeContext(db);
+    const authErr = await authorizeLegacyAds(req, scope);
+    if (authErr) return authErr;
 
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const body = await req.json();
     const {
       title,
@@ -56,12 +86,14 @@ export async function POST(req: Request) {
     const res = await db.query(
       `
       INSERT INTO ads_campaigns (
-        title, placement_slot, banner_image_url, target_url, call_to_action, sponsor_name, start_date, end_date, status, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+        title, institution_id, institution_name, placement_slot, banner_image_url, target_url, call_to_action, sponsor_name, start_date, end_date, status, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
       RETURNING *
       `,
       [
         title.trim(),
+        isScopedBusiness ? scope.businessId! : null,
+        isScopedBusiness ? (scope.businessName || sponsor_name?.trim() || null) : null,
         placement_slot,
         banner_image_url.trim(),
         target_url.trim(),
@@ -74,20 +106,23 @@ export async function POST(req: Request) {
     );
 
     return NextResponse.json({ ad: res.rows[0], message: "Ad campaign created successfully" });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads POST] Error:", error);
-    return NextResponse.json({ error: error.message || "Failed to create ad" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to create ad" },
+      { status: 500 }
+    );
   }
 }
 
-export async function PUT(req: Request) {
+export async function PUT(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const user = await getAuthenticatedUser(req);
-    if (!isPlatformAdminUser(user)) {
-      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
-    }
+    const scope = await resolveBusinessScopeContext(db);
+    const authErr = await authorizeLegacyAds(req, scope);
+    if (authErr) return authErr;
 
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const body = await req.json();
     const {
       id,
@@ -106,6 +141,25 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Ad ID is required" }, { status: 400 });
     }
 
+    const params: unknown[] = [
+      title,
+      placement_slot,
+      banner_image_url,
+      target_url,
+      call_to_action,
+      sponsor_name,
+      start_date,
+      end_date,
+      status,
+      id,
+    ];
+    const scopeClause = isScopedBusiness
+      ? (() => {
+          params.push(scope.scopeIds);
+          return ` AND institution_id = ANY($${params.length}::int[])`;
+        })()
+      : "";
+
     const res = await db.query(
       `
       UPDATE ads_campaigns
@@ -119,38 +173,34 @@ export async function PUT(req: Request) {
           end_date = COALESCE($8, end_date),
           status = COALESCE($9, status),
           updated_at = NOW()
-      WHERE id = $10
+      WHERE id = $10${scopeClause}
       RETURNING *
       `,
-      [
-        title,
-        placement_slot,
-        banner_image_url,
-        target_url,
-        call_to_action,
-        sponsor_name,
-        start_date,
-        end_date,
-        status,
-        id,
-      ]
+      params
     );
 
+    if (res.rowCount === 0) {
+      return NextResponse.json({ error: "Ad not found" }, { status: 404 });
+    }
+
     return NextResponse.json({ ad: res.rows[0], message: "Ad updated successfully" });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads PUT] Error:", error);
-    return NextResponse.json({ error: error.message || "Failed to update ad" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to update ad" },
+      { status: 500 }
+    );
   }
 }
 
-export async function DELETE(req: Request) {
+export async function DELETE(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const user = await getAuthenticatedUser(req);
-    if (!isPlatformAdminUser(user)) {
-      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
-    }
+    const scope = await resolveBusinessScopeContext(db);
+    const authErr = await authorizeLegacyAds(req, scope);
+    if (authErr) return authErr;
 
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
 
@@ -158,10 +208,21 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Ad ID is required" }, { status: 400 });
     }
 
-    await db.query(`DELETE FROM ads_campaigns WHERE id = $1`, [id]);
+    const delRes = await db.query(
+      isScopedBusiness
+        ? `DELETE FROM ads_campaigns WHERE id = $1 AND institution_id = ANY($2::int[]) RETURNING id`
+        : `DELETE FROM ads_campaigns WHERE id = $1 RETURNING id`,
+      isScopedBusiness ? [id, scope.scopeIds] : [id]
+    );
+    if (delRes.rowCount === 0) {
+      return NextResponse.json({ error: "Ad not found" }, { status: 404 });
+    }
     return NextResponse.json({ message: "Ad deleted successfully" });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Ads DELETE] Error:", error);
-    return NextResponse.json({ error: error.message || "Failed to delete ad" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to delete ad" },
+      { status: 500 }
+    );
   }
 }

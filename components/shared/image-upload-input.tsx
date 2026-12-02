@@ -38,8 +38,8 @@ export function ImageUploadInput({
   async function handleFileSelect(file: File) {
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please select a valid image file (PNG, JPG, WebP, SVG, GIF)");
+    if (!file.type.startsWith("image/") && !file.name.toLowerCase().endsWith(".ico")) {
+      toast.error("Please select a valid image or ICO file (PNG, JPG, WebP, SVG, GIF, ICO)");
       return;
     }
 

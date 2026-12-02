@@ -2593,7 +2593,7 @@ export function MyProfileClient() {
                 className="font-bold text-xs gap-1.5 bg-white text-slate-900 hover:bg-slate-100 shadow-md cursor-pointer"
               >
                 <a
-                  href={`/explore?type=professional&q=${encodeURIComponent(professionalProfile.name)}`}
+                  href={`/professionals?q=${encodeURIComponent(professionalProfile.name)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -2797,7 +2797,7 @@ export function MyProfileClient() {
                   className="font-bold text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white shadow-xs cursor-pointer"
                 >
                   <a
-                    href={`/explore?type=professional&q=${encodeURIComponent(professionalProfile.name)}`}
+                    href={`/professionals?q=${encodeURIComponent(professionalProfile.name)}`}
                     target="_blank"
                     rel="noopener noreferrer"
                   >

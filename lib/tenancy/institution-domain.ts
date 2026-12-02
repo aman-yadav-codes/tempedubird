@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 
 export type InstitutionTenant = {
   institution_id: number;
+  business_id?: number | null;
   institution_name: string;
   institution_slug: string | null;
   domain: string | null;
@@ -135,12 +136,43 @@ export function getTenantSlugFromHost(host: string | null | undefined) {
 
 export async function getInstitutionTenantByHost(db: Queryable, host: string | null | undefined): Promise<InstitutionTenant | null> {
   const configuredInstitutionId = getConfiguredInstitutionId();
+  const frontendConfig = getFrontendConfig();
   try {
     await ensureInstitutionDomainSchema(db);
     if (configuredInstitutionId) {
+      if (frontendConfig.mode === "business") {
+        const bizResult = await db.query<{
+          id: number;
+          institution_profile_id: number | null;
+          name: string | null;
+          slug: string | null;
+        }>(
+          `SELECT id, institution_profile_id, name, slug
+           FROM business_profiles
+           WHERE (id = $1 OR institution_profile_id = $1)
+             AND COALESCE(is_active, TRUE) = TRUE
+           ORDER BY (id = $1) DESC
+           LIMIT 1`,
+          [configuredInstitutionId],
+        );
+        const bp = bizResult.rows[0];
+        if (bp) {
+          return {
+            institution_id: bp.institution_profile_id || bp.id,
+            business_id: bp.id,
+            institution_name: bp.name || "Business",
+            institution_slug: bp.slug ?? null,
+            domain: null,
+            is_primary: true,
+            config: {},
+          };
+        }
+      }
+
       const institutionResult = await db.query<InstitutionTenant>(`
         SELECT
           ip.id AS institution_id,
+          (SELECT bp.id FROM business_profiles bp WHERE bp.institution_profile_id = ip.id OR bp.id = $1 ORDER BY (bp.id = $1) DESC LIMIT 1) AS business_id,
           ip.name AS institution_name,
           ip.slug AS institution_slug,
           NULL::text AS domain,

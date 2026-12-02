@@ -70,9 +70,9 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
         <div className="max-w-7xl mx-auto flex items-center flex-wrap gap-2 text-xs text-muted-foreground font-medium">
           <Link href="/" className="hover:text-foreground transition-colors">Home</Link>
           <ChevronRight className="size-3.5" />
-          <Link href="/explore?type=rooms" className="hover:text-foreground transition-colors">Hotel Rooms & Stays</Link>
+          <Link href="/rooms" className="hover:text-foreground transition-colors">Hotel Rooms & Stays</Link>
           <ChevronRight className="size-3.5" />
-          <Link href={`/explore?type=rooms&city=${encodeURIComponent(room.business_city || "Varanasi")}`} className="hover:text-foreground transition-colors">
+          <Link href={`/rooms/in-${(room.business_city || "varanasi").toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-")}`} className="hover:text-foreground transition-colors">
             {room.business_city || "Varanasi"}
           </Link>
           <ChevronRight className="size-3.5" />

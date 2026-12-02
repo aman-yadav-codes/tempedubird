@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { getCurrentPublicInstitutionProfile } from "@/lib/api/public-institutions";
 import { getCompanyPageBySlug } from "@/lib/queries/company";
+import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { db } from "@/lib/db/db";
 import { ContactPageView } from "@/components/public/contact-page-view";
 
@@ -25,23 +26,34 @@ export async function generateMetadata() {
 
 export default async function ContactPage() {
   const host = await getHost();
+  const frontendConfig = getFrontendConfig();
+  const isBusinessMode = frontendConfig.mode === "business";
+  const configuredBusinessId = isBusinessMode ? frontendConfig.businessId : null;
+
   const profile = await getCurrentPublicInstitutionProfile(host);
-  const companyPage = await getCompanyPageBySlug(db, "contact-us");
+  const companyPage = isBusinessMode ? null : await getCompanyPageBySlug(db, "contact-us");
 
   let programs: any[] = [];
-  if (profile?.id && profile.id > 0) {
+  const programInstIds = Array.from(
+    new Set(
+      [profile?.institution_profile_id, profile?.id, profile?.business_id].filter(
+        (v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0,
+      ),
+    ),
+  );
+  if (programInstIds.length > 0) {
     try {
       const res = await db.query(
         `
-        SELECT id, name AS title, COALESCE(description, '') AS about
+        SELECT id, title, COALESCE(about, '') AS about, fee_amount
         FROM institution_programs
-        WHERE institution_id = $1
+        WHERE institution_id = ANY($1::int[])
           AND is_active = TRUE
           AND COALESCE(is_deleted, FALSE) = FALSE
         ORDER BY id ASC
         LIMIT 50
         `,
-        [profile.id]
+        [programInstIds],
       );
       programs = res.rows;
     } catch {
@@ -54,6 +66,8 @@ export default async function ContactPage() {
       initialInstitutionInfo={profile}
       initialCompanyPage={companyPage}
       initialPrograms={programs}
+      isBusinessMode={isBusinessMode}
+      configuredBusinessId={configuredBusinessId}
     />
   );
 }

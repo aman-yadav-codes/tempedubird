@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { parseSearchIntent } from "@/lib/utils/search-intent";
+import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 
@@ -159,7 +160,7 @@ export async function GET(req: NextRequest) {
             slug: r.slug,
             href: `/business/${r.slug || r.id}`,
             profileHref: `/business/${r.slug || r.id}`,
-            listingHref: `/explore?type=business&q=${encodeURIComponent(r.name)}`,
+            listingHref: `/businesses?q=${encodeURIComponent(r.name)}`,
             logo_url: r.logo_url,
             type: "business",
           };
@@ -220,7 +221,7 @@ export async function GET(req: NextRequest) {
           slug: r.slug,
           href: `/professional/${r.slug || r.id}`,
           profileHref: `/professional/${r.slug || r.id}`,
-          listingHref: `/explore?type=professional&q=${encodeURIComponent(r.name)}`,
+          listingHref: `/professionals?q=${encodeURIComponent(r.name)}`,
           logo_url: r.avatar_url,
           type: "professional",
         }));
@@ -275,7 +276,7 @@ export async function GET(req: NextRequest) {
           const bizSlug = r.business_slug;
           const storeUrl = bizSlug
             ? `/business/${bizSlug}?tab=products&highlight=${r.id}`
-            : `/explore?type=product&q=${encodeURIComponent(r.name)}`;
+            : `/products?q=${encodeURIComponent(r.name)}`;
 
           return {
             id: r.id,
@@ -347,7 +348,7 @@ export async function GET(req: NextRequest) {
             ? `/business/${bizSlug}?tab=services&highlight=${r.id}`
             : profSlug
               ? `/professional/${profSlug}?tab=services&highlight=${r.id}`
-              : `/explore?type=service&q=${encodeURIComponent(r.name)}`;
+              : `/services?q=${encodeURIComponent(r.name)}`;
 
           return {
             id: r.id,
@@ -402,14 +403,18 @@ export async function GET(req: NextRequest) {
           const typeLabel = r.category_type
             ? r.category_type.charAt(0).toUpperCase() + r.category_type.slice(1)
             : "General";
+          const catSeoHref = buildDiscoverySeoUrl({
+            type: r.category_type || "business",
+            category: r.slug || r.name,
+          });
           return {
             id: r.id,
             title: r.name,
             category_name: r.name,
             category_type: r.category_type || "all",
             subtitle: [r.parent_name ? `Under ${r.parent_name}` : null, `${typeLabel} Category`].filter(Boolean).join(" • "),
-            href: `/explore?categoryId=${r.id}&categoryName=${encodeURIComponent(r.name)}&type=all`,
-            listingHref: `/explore?categoryId=${r.id}&categoryName=${encodeURIComponent(r.name)}&type=all`,
+            href: catSeoHref,
+            listingHref: catSeoHref,
             type: "category",
           };
         });

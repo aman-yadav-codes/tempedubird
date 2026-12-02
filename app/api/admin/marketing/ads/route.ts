@@ -1,8 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
-import { getAuthUser } from "@/lib/auth/auth";
+import { getAuthUser, requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { isPlatformAdminUser, isPlatformFullAccess } from "@/lib/auth/permissions";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
+import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
+
+async function authorizeAdsRequest(req: NextRequest, scope: BusinessScopeContext): Promise<NextResponse | null> {
+  if (scope.isBusinessMode) {
+    try {
+      await requireBusinessOrPlatformAdmin(req);
+      return null;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Forbidden: Admin access required";
+      const status = msg.toLowerCase().includes("unauthorized") ? 401 : 403;
+      return NextResponse.json({ error: msg }, { status });
+    }
+  }
+  const user = await getAuthUser(req);
+  if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
+    return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
+  }
+  return null;
+}
 
 function normalizeAdListingType(value?: string | null): string {
   const v = String(value || "general").trim().toLowerCase();
@@ -33,11 +52,11 @@ function normalizeAdListingType(value?: string | null): string {
 export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const user = await getAuthUser(req);
-    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
-      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
-    }
+    const scope = await resolveBusinessScopeContext(db);
+    const authError = await authorizeAdsRequest(req, scope);
+    if (authError) return authError;
 
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search")?.trim();
     const adsType = searchParams.get("ads_type");
@@ -47,6 +66,11 @@ export async function GET(req: NextRequest) {
 
     const conditions: string[] = [];
     const params: unknown[] = [];
+
+    if (isScopedBusiness) {
+      params.push(scope.scopeIds);
+      conditions.push(`ac.institution_id = ANY($${params.length}::int[])`);
+    }
 
     if (search) {
       params.push(`%${search}%`);
@@ -72,7 +96,7 @@ export async function GET(req: NextRequest) {
       conditions.push(`ac.status = $${params.length}`);
     }
 
-    if (institutionIdParam && !isNaN(Number(institutionIdParam)) && institutionIdParam !== "all") {
+    if (!isScopedBusiness && institutionIdParam && !isNaN(Number(institutionIdParam)) && institutionIdParam !== "all") {
       params.push(Number(institutionIdParam));
       conditions.push(`ac.institution_id = $${params.length}`);
     }
@@ -81,10 +105,11 @@ export async function GET(req: NextRequest) {
     const query = `
       SELECT
         ac.*,
-        ip.name AS profile_institution_name,
-        ip.logo_url AS institution_logo
+        COALESCE(ip.name, bp.name) AS profile_institution_name,
+        COALESCE(ip.logo_url, bp.logo_url) AS institution_logo
       FROM ads_campaigns ac
       LEFT JOIN institution_profiles ip ON ip.id = ac.institution_id
+      LEFT JOIN business_profiles bp ON bp.id = ac.institution_id OR bp.institution_profile_id = ac.institution_id
       ${whereClause}
       ORDER BY ac.id DESC
     `;
@@ -94,13 +119,36 @@ export async function GET(req: NextRequest) {
 
     let institutions: { id: number; name: string; city?: string | null; state?: string | null; logo_url?: string | null }[] = [];
     try {
-      const instRes = await db.query(`
-        SELECT id, name, city, state, logo_url
-        FROM institution_profiles
-        ORDER BY name ASC
-        LIMIT 300
-      `);
-      institutions = instRes.rows || [];
+      if (isScopedBusiness) {
+        const bpRes = await db.query(
+          `SELECT id, name, city, state, logo_url
+           FROM business_profiles
+           WHERE id = $1 OR institution_profile_id = $1
+           ORDER BY (id = $1) DESC
+           LIMIT 5`,
+          [scope.businessId]
+        );
+        if (bpRes.rows.length > 0) {
+          institutions = bpRes.rows;
+        } else {
+          const instRes = await db.query(
+            `SELECT id, name, city, state, logo_url
+             FROM institution_profiles
+             WHERE id = ANY($1::int[])
+             ORDER BY name ASC`,
+            [scope.scopeIds]
+          );
+          institutions = instRes.rows || [];
+        }
+      } else {
+        const instRes = await db.query(`
+          SELECT id, name, city, state, logo_url
+          FROM institution_profiles
+          ORDER BY name ASC
+          LIMIT 300
+        `);
+        institutions = instRes.rows || [];
+      }
     } catch {
       institutions = [];
     }
@@ -141,11 +189,11 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const user = await getAuthUser(req);
-    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
-      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
-    }
+    const scope = await resolveBusinessScopeContext(db);
+    const authError = await authorizeAdsRequest(req, scope);
+    if (authError) return authError;
 
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const body = await req.json();
 
     const {
@@ -185,6 +233,13 @@ export async function POST(req: NextRequest) {
     if (!title?.trim()) {
       return NextResponse.json({ error: "Campaign title is required" }, { status: 400 });
     }
+
+    const resolvedInstitutionId = isScopedBusiness
+      ? scope.businessId!
+      : (institution_id ? Number(institution_id) : null);
+    const resolvedInstitutionName = isScopedBusiness
+      ? (institution_name?.trim() || scope.businessName || null)
+      : (institution_name?.trim() || null);
 
     const finalSection = normalizeAdListingType(target_section);
     const finalImage =
@@ -241,8 +296,8 @@ export async function POST(req: NextRequest) {
       `,
       [
         title.trim(),
-        institution_id ? Number(institution_id) : null,
-        institution_name?.trim() || null,
+        resolvedInstitutionId,
+        resolvedInstitutionName,
         ads_type || "top",
         ads_type || "top",
         finalSection,
@@ -295,11 +350,11 @@ export async function POST(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const user = await getAuthUser(req);
-    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
-      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
-    }
+    const scope = await resolveBusinessScopeContext(db);
+    const authError = await authorizeAdsRequest(req, scope);
+    if (authError) return authError;
 
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const body = await req.json();
     const { id } = body;
 
@@ -307,7 +362,12 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Ad ID is required for update" }, { status: 400 });
     }
 
-    const existingRes = await db.query(`SELECT * FROM ads_campaigns WHERE id = $1 LIMIT 1`, [Number(id)]);
+    const existingRes = await db.query(
+      isScopedBusiness
+        ? `SELECT * FROM ads_campaigns WHERE id = $1 AND institution_id = ANY($2::int[]) LIMIT 1`
+        : `SELECT * FROM ads_campaigns WHERE id = $1 LIMIT 1`,
+      isScopedBusiness ? [Number(id), scope.scopeIds] : [Number(id)]
+    );
     if (existingRes.rows.length === 0) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
@@ -380,13 +440,15 @@ export async function PUT(req: NextRequest) {
       `,
       [
         body.title !== undefined ? String(body.title).trim() : existing.title,
-        body.institution_id !== undefined
-          ? body.institution_id
-            ? Number(body.institution_id)
-            : null
-          : existing.institution_id,
+        isScopedBusiness
+          ? (existing.institution_id ?? scope.businessId)
+          : body.institution_id !== undefined
+            ? body.institution_id
+              ? Number(body.institution_id)
+              : null
+            : existing.institution_id,
         body.institution_name !== undefined
-          ? body.institution_name?.trim() || null
+          ? body.institution_name?.trim() || (isScopedBusiness ? scope.businessName : null)
           : existing.institution_name,
         finalAdsType,
         finalAdsType,
@@ -475,11 +537,11 @@ export async function PUT(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const user = await getAuthUser(req);
-    if (!user?.id || (!isPlatformAdminUser(user) && !isPlatformFullAccess(user))) {
-      return NextResponse.json({ error: "Platform Admin access required." }, { status: 403 });
-    }
+    const scope = await resolveBusinessScopeContext(db);
+    const authError = await authorizeAdsRequest(req, scope);
+    if (authError) return authError;
 
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
 
@@ -487,7 +549,15 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Ad ID is required" }, { status: 400 });
     }
 
-    await db.query("DELETE FROM ads_campaigns WHERE id = $1", [Number(id)]);
+    const delRes = await db.query(
+      isScopedBusiness
+        ? "DELETE FROM ads_campaigns WHERE id = $1 AND institution_id = ANY($2::int[]) RETURNING id"
+        : "DELETE FROM ads_campaigns WHERE id = $1 RETURNING id",
+      isScopedBusiness ? [Number(id), scope.scopeIds] : [Number(id)]
+    );
+    if (delRes.rowCount === 0) {
+      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    }
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
     console.error("[Ads API DELETE Error]:", error);

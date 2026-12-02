@@ -53,6 +53,7 @@ import {
   getRequiredBusinessCategorySlug,
   filterBusinessCategoriesForListingType,
 } from "@/lib/catalog/listing-types";
+import { SeoDefaultValuesTab } from "./seo-default-values-tab";
 
 // 13 Platform Canonical Listing Types for SEO Locations Management
 export const SEO_LISTING_TYPES = [
@@ -115,7 +116,7 @@ interface BreadcrumbItem {
 
 export function SeoLocationsManager() {
   const { accessToken } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<"category" | "location">("category");
+  const [activeTab, setActiveTab] = useState<"category" | "location" | "defaults">("category");
 
   // ==========================================
   // Category Tab States (1. Listing Type -> 2. Business Category -> 3. Subcategories)
@@ -497,7 +498,8 @@ export function SeoLocationsManager() {
         </p>
       </div>
 
-      {/* Summary KPI Cards (Matching Image 1 & 2 dark styling) */}
+      {/* Summary KPI Cards (Category & Location tabs) */}
+      {activeTab !== "defaults" && (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* SEO Active Card */}
         <div className="rounded-2xl p-6 bg-slate-950 text-white border border-slate-800 shadow-xl relative overflow-hidden">
@@ -529,13 +531,14 @@ export function SeoLocationsManager() {
           </div>
         </div>
       </div>
+      )}
 
       {/* Main Tab Controls */}
-      <div className="flex items-center gap-6 border-b border-border">
+      <div className="flex items-center gap-6 border-b border-border overflow-x-auto">
         <button
           onClick={() => setActiveTab("category")}
           className={cn(
-            "pb-3 text-sm font-bold transition-all relative",
+            "pb-3 text-sm font-bold transition-all relative whitespace-nowrap cursor-pointer",
             activeTab === "category"
               ? "text-primary border-b-2 border-primary"
               : "text-muted-foreground hover:text-foreground"
@@ -546,7 +549,7 @@ export function SeoLocationsManager() {
         <button
           onClick={() => setActiveTab("location")}
           className={cn(
-            "pb-3 text-sm font-bold transition-all relative",
+            "pb-3 text-sm font-bold transition-all relative whitespace-nowrap cursor-pointer",
             activeTab === "location"
               ? "text-primary border-b-2 border-primary"
               : "text-muted-foreground hover:text-foreground"
@@ -554,7 +557,23 @@ export function SeoLocationsManager() {
         >
           Location
         </button>
+        <button
+          onClick={() => setActiveTab("defaults")}
+          className={cn(
+            "pb-3 text-sm font-bold transition-all relative whitespace-nowrap cursor-pointer",
+            activeTab === "defaults"
+              ? "text-primary border-b-2 border-primary"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          SEO Default Values
+        </button>
       </div>
+
+      {/* ================================================================= */}
+      {/* TAB 3: SEO DEFAULT VALUES TAB VIEW                                */}
+      {/* ================================================================= */}
+      {activeTab === "defaults" && <SeoDefaultValuesTab />}
 
       {/* ================================================================= */}
       {/* TAB 1: CATEGORY TAB VIEW                                          */}

@@ -1565,6 +1565,7 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/platformadmin/seo-locations")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/platformadmin/seo-links")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/platformadmin/seo-text-content")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/platformadmin/seo-defaults")) return AUTHENTICATED_LOOKUP_PERMISSION;
 
   return FULL_ACCESS_PERMISSION;
 }
@@ -1743,6 +1744,22 @@ export function hasAdminPagePermission(
 
   if (normalized === "/admin/marketing" || normalized.startsWith("/admin/marketing")) {
     return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || Boolean(user?.role_codes?.includes("business_owner")) || hasPermission(user, getPageViewPermission(normalized)) || Boolean(user?.permissions?.some(p => p.startsWith("marketing.")));
+  }
+
+  if (
+    normalized === "/admin/seo-links" ||
+    normalized.startsWith("/admin/seo-links/") ||
+    normalized === "/admin/seo-locations" ||
+    normalized.startsWith("/admin/seo-locations/") ||
+    normalized === "/admin/text-content" ||
+    normalized.startsWith("/admin/text-content/")
+  ) {
+    return (
+      isPlatformAdminUser(user) ||
+      isInstitutionAdminUser(user) ||
+      Boolean(user?.role_codes?.includes("business_owner")) ||
+      Boolean(user?.permissions?.some(p => p.startsWith("marketing.")))
+    );
   }
 
   if (normalized === "/admin/sales" || normalized.startsWith("/admin/sales")) {

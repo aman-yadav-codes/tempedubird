@@ -384,6 +384,7 @@ export default function AdminCompanyPage() {
     cin_number: "",
     registration_no: "",
     phone: "",
+    whatsapp: "",
     support_email: "support@edubird.com",
     support_phone: "+91 98765 43210",
     helpline_toll_free: "1800 123 4567",
@@ -698,6 +699,12 @@ export default function AdminCompanyPage() {
             support_email: json.data.support_email || json.data.email || prev.support_email || "",
             support_phone: json.data.support_phone || json.data.phone || prev.support_phone || "",
             phone: json.data.phone || json.data.support_phone || prev.phone || "",
+            whatsapp: json.data.whatsapp || prev.whatsapp || "",
+            helpline_toll_free: json.data.helpline_toll_free || json.data.toll_free || prev.helpline_toll_free || "",
+            address_street: json.data.address_street || json.data.headquarters_address || prev.address_street || "",
+            address_city: json.data.address_city || json.data.city || prev.address_city || "",
+            address_state: json.data.address_state || json.data.state || prev.address_state || "",
+            address_pincode: json.data.address_pincode || json.data.pincode || prev.address_pincode || "",
             about: json.data.about || json.data.about_text || prev.about || "",
             about_text: json.data.about_text || json.data.about || prev.about_text || "",
             founder_name: json.data.founder_name || prev.founder_name || "",
@@ -2647,6 +2654,107 @@ export default function AdminCompanyPage() {
                       </div>
                     </div>
                   )}
+
+                  {/* Direct Contact & Headquarters Summary */}
+                  <div className="p-5 rounded-xl border bg-muted/20 space-y-4">
+                    <div className="flex items-center gap-2 border-b pb-3">
+                      <Phone className="h-4 w-4 text-primary" />
+                      <h3 className="font-semibold text-sm tracking-wide uppercase text-foreground">Direct Contact, Website &amp; Headquarters</h3>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-phone" className="text-xs font-semibold">Primary Phone / Helpline</Label>
+                        <Input
+                          id="ci-phone"
+                          value={companyInfo.phone || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, phone: e.target.value, support_phone: e.target.value }))}
+                          placeholder="e.g. +91 98765 43210"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-whatsapp" className="text-xs font-semibold">WhatsApp Number</Label>
+                        <Input
+                          id="ci-whatsapp"
+                          value={companyInfo.whatsapp || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, whatsapp: e.target.value }))}
+                          placeholder="e.g. +91 98765 43210"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-support-email" className="text-xs font-semibold">Support / Official Email</Label>
+                        <Input
+                          id="ci-support-email"
+                          type="email"
+                          value={companyInfo.support_email || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, support_email: e.target.value }))}
+                          placeholder="e.g. support@example.com"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-website" className="text-xs font-semibold">Official Website</Label>
+                        <Input
+                          id="ci-website"
+                          value={companyInfo.website_url || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, website_url: e.target.value }))}
+                          placeholder="https://example.com"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-toll-free" className="text-xs font-semibold">Toll-Free Helpline</Label>
+                        <Input
+                          id="ci-toll-free"
+                          value={companyInfo.helpline_toll_free || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, helpline_toll_free: e.target.value }))}
+                          placeholder="e.g. 1800-123-4567"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-pincode" className="text-xs font-semibold">Headquarters Pincode</Label>
+                        <Input
+                          id="ci-pincode"
+                          value={companyInfo.address_pincode || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, address_pincode: e.target.value }))}
+                          placeholder="e.g. 221002"
+                        />
+                      </div>
+
+                      <div className="space-y-2 md:col-span-1">
+                        <Label htmlFor="ci-hq-street" className="text-xs font-semibold">Headquarters Street Address</Label>
+                        <Input
+                          id="ci-hq-street"
+                          value={companyInfo.address_street || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, address_street: e.target.value }))}
+                          placeholder="Street, building, landmark"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-hq-city" className="text-xs font-semibold">Headquarters City</Label>
+                        <Input
+                          id="ci-hq-city"
+                          value={companyInfo.address_city || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, address_city: e.target.value }))}
+                          placeholder="e.g. Varanasi"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ci-hq-state" className="text-xs font-semibold">Headquarters State</Label>
+                        <Input
+                          id="ci-hq-state"
+                          value={companyInfo.address_state || ""}
+                          onChange={(e) => setCompanyInfo((prev) => ({ ...prev, address_state: e.target.value }))}
+                          placeholder="e.g. Uttar Pradesh"
+                        />
+                      </div>
+                    </div>
+                  </div>
 
                   {/* Images & Media Gallery Section */}
                   <div className="p-5 rounded-xl border bg-muted/20 space-y-5">

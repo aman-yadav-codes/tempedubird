@@ -108,7 +108,7 @@ export function PublicServiceDetailView({
           <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
             <Link href="/" className="hover:text-primary transition-colors">Home</Link>
             <ChevronRight className="size-3" />
-            <Link href="/explore?type=service" className="hover:text-primary transition-colors">Services</Link>
+            <Link href="/services" className="hover:text-primary transition-colors">Services</Link>
             {service.category_name && (
               <>
                 <ChevronRight className="size-3" />

@@ -586,7 +586,7 @@ export function MyRolesProfilesView() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => window.open(`/explore?type=professional&q=${encodeURIComponent(professionalProfile.name)}`, "_blank")}
+                      onClick={() => window.open(`/professionals?q=${encodeURIComponent(professionalProfile.name)}`, "_blank")}
                       className="w-full text-xs font-semibold gap-1.5 cursor-pointer"
                     >
                       <ExternalLink className="size-3.5 text-purple-600" /> View Live Profile Page

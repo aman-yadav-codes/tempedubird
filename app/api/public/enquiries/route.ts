@@ -40,7 +40,14 @@ export async function POST(req: NextRequest) {
     let email = String(body.email || body.email_address || authUser?.email || "").trim();
     let preferredProgram = String(body.preferred_program || body.course || "").trim();
     let programId = body.program_id && !isNaN(Number(body.program_id)) ? Number(body.program_id) : null;
-    let institutionId = body.institution_id && !isNaN(Number(body.institution_id)) && Number(body.institution_id) > 0 ? Number(body.institution_id) : null;
+    const rawBusinessId =
+      body.business_id && !isNaN(Number(body.business_id)) && Number(body.business_id) > 0
+        ? Number(body.business_id)
+        : null;
+    let institutionId =
+      body.institution_id && !isNaN(Number(body.institution_id)) && Number(body.institution_id) > 0
+        ? Number(body.institution_id)
+        : null;
     const source = String(body.source || "").trim();
     const notes = String(body.notes || body.message || "").trim();
 
@@ -132,6 +139,33 @@ export async function POST(req: NextRequest) {
       `Source: ${displaySource}`,
     ].filter(Boolean).join(" | ");
 
+    // Ensure institution_id satisfies visitor_sessions.institution_id FK if business_id differs from institution_profiles.id
+    let validInstitutionId: number | null = institutionId;
+    if (rawBusinessId && !validInstitutionId) {
+      try {
+        const bpLink = await db.query<{ institution_profile_id: number | null }>(
+          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
+          [rawBusinessId],
+        );
+        if (bpLink.rows[0]?.institution_profile_id) {
+          validInstitutionId = bpLink.rows[0].institution_profile_id;
+        }
+      } catch {}
+    }
+    if (validInstitutionId) {
+      try {
+        const ipExists = await db.query<{ id: number }>(
+          `SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`,
+          [validInstitutionId],
+        );
+        if (ipExists.rows.length === 0) {
+          validInstitutionId = null;
+        }
+      } catch {
+        validInstitutionId = null;
+      }
+    }
+
     const res = await db.query(
       `
       INSERT INTO visitor_sessions (
@@ -157,7 +191,7 @@ export async function POST(req: NextRequest) {
       `,
       [
         trackingToken,
-        institutionId,
+        validInstitutionId,
         programId,
         userId,
         studentName,
@@ -167,6 +201,7 @@ export async function POST(req: NextRequest) {
         preferredProgram || "/courses",
         storedSourceType,
         JSON.stringify({
+          business_id: rawBusinessId || null,
           source: displaySource,
           source_type: storedSourceType,
           origin_source: displaySource,
@@ -181,7 +216,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       id: res.rows[0]?.id,
-      institution_id: institutionId,
+      business_id: rawBusinessId,
+      institution_id: validInstitutionId,
       source: displaySource,
       source_type: storedSourceType,
       origin_source: displaySource,

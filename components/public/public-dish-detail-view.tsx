@@ -73,9 +73,9 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
         <div className="max-w-7xl mx-auto flex items-center flex-wrap gap-2 text-xs text-muted-foreground font-medium">
           <Link href="/" className="hover:text-foreground transition-colors">Home</Link>
           <ChevronRight className="size-3.5" />
-          <Link href="/explore?type=dishes" className="hover:text-foreground transition-colors">Dishes & Menu</Link>
+          <Link href="/dishes" className="hover:text-foreground transition-colors">Dishes & Menu</Link>
           <ChevronRight className="size-3.5" />
-          <Link href={`/explore?type=dishes&city=${encodeURIComponent(dish.business_city || "Varanasi")}`} className="hover:text-foreground transition-colors">
+          <Link href={`/dishes/in-${(dish.business_city || "varanasi").toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-")}`} className="hover:text-foreground transition-colors">
             {dish.business_city || "Varanasi"}
           </Link>
           <ChevronRight className="size-3.5" />

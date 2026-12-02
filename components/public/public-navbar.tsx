@@ -74,17 +74,18 @@ type PublicNavbarProps = {
   showInstitutesLink?: boolean;
   institutionNavItems?: PublicInstitutionNavItem[];
   configuredInstitutionId?: number | null;
+  isBusinessMode?: boolean;
 };
 
 const CATEGORY_ITEMS: { key: CategoryKey; label: string; href: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: "courses", label: "Courses", href: "/courses", icon: BookOpen },
   { key: "products", label: "Product", href: "/products", icon: ShoppingCart },
-  { key: "teachers", label: "Staff", href: "/teachers", icon: UserCheck },
+  { key: "teachers", label: "Staff", href: "/professionals", icon: UserCheck },
   { key: "gallery", label: "Gallery", href: "/gallery", icon: ImageIcon },
   { key: "jobs", label: "Jobs", href: "/jobs", icon: Briefcase },
   { key: "blogs", label: "Blog", href: "/blogs", icon: FileText },
   { key: "contact", label: "Contact Us", href: "/contact", icon: PhoneCall },
-  { key: "services", label: "Services", href: "/explore?type=service", icon: Layers },
+  { key: "services", label: "Services", href: "/services", icon: Layers },
 ];
 
 function getInitials(name?: string | null) {
@@ -105,6 +106,7 @@ export function PublicNavbar({
   showInstitutesLink,
   institutionNavItems,
   configuredInstitutionId,
+  isBusinessMode: isBusinessModeProp,
 }: PublicNavbarProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -119,10 +121,26 @@ export function PublicNavbar({
   const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 
+  const isBusinessMode =
+    isBusinessModeProp ??
+    process.env.NEXT_PUBLIC_APP_MODE?.trim().toLowerCase() === "business";
+
   const isPlatformAdmin = Boolean(
     user?.role_codes?.includes("platform_admin") ||
     user?.role_codes?.includes("super_admin") ||
     user?.is_super_admin
+  );
+
+  const renderDashboardMenuItem = () => (
+    <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
+      <Link href={toRoleRoutePath("/admin", user)} className="flex items-center justify-between w-full">
+        <div className="flex items-center gap-2.5">
+          <LayoutDashboard className="h-4 w-4 text-gray-700" />
+          <span className="text-xs font-semibold text-gray-900">Dashboard</span>
+        </div>
+        <span className="text-[10px] text-gray-400">Overview & stats</span>
+      </Link>
+    </DropdownMenuItem>
   );
 
   const defaultEnvInstId =
@@ -143,7 +161,8 @@ export function PublicNavbar({
   useEffect(() => {
     const instId = defaultEnvInstId || activeInstitutionId || user?.memberships?.[0]?.institution_id;
     if (instId) {
-      fetch(`/api/public/institution/info?institutionId=${instId}`)
+      const paramKey = isBusinessMode ? "businessId" : "institutionId";
+      fetch(`/api/public/institution/info?${paramKey}=${instId}`)
         .then((res) => res.json())
         .then((json) => {
           if (json.data) {
@@ -154,7 +173,7 @@ export function PublicNavbar({
     } else {
       setInstitutionInfo(null);
     }
-  }, [activeInstitutionId, user, defaultEnvInstId]);
+  }, [activeInstitutionId, user, defaultEnvInstId, isBusinessMode]);
 
   const activeUrlParam = searchParams?.get("view") || searchParams?.get("mode") || searchParams?.get("portal");
   const activeInstParamId = searchParams?.get("institution_id") || searchParams?.get("institute_id") || searchParams?.get("inst_id") || searchParams?.get("institution");
@@ -562,6 +581,8 @@ export function PublicNavbar({
                   </div>
 
                   {/* Dropdown Items */}
+                  {isBusinessMode && renderDashboardMenuItem()}
+
                   <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
                     <Link href="/packages" className="flex items-center justify-between w-full">
                       <div className="flex items-center gap-2.5">
@@ -587,15 +608,7 @@ export function PublicNavbar({
                     </DropdownMenuItem>
                   )}
 
-                  <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
-                    <Link href={toRoleRoutePath("/admin", user)} className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2.5">
-                        <LayoutDashboard className="h-4 w-4 text-gray-700" />
-                        <span className="text-xs font-semibold text-gray-900">Dashboard</span>
-                      </div>
-                      <span className="text-[10px] text-gray-400">Overview & stats</span>
-                    </Link>
-                  </DropdownMenuItem>
+                  {!isBusinessMode && renderDashboardMenuItem()}
 
                   <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
                     <Link href={toRoleRoutePath("/admin/account", user)} className="flex items-center justify-between w-full">
@@ -637,16 +650,18 @@ export function PublicNavbar({
                     </Link>
                   </DropdownMenuItem>
 
-                  <DropdownMenuItem
-                    onClick={() => setSwitchAccountOpen(true)}
-                    className="cursor-pointer py-2.5 px-3 rounded-lg text-primary hover:bg-primary/5 focus:bg-primary/5 focus:text-primary flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Sparkles className="h-4 w-4 text-[#800000]" />
-                      <span className="text-xs font-bold text-[#800000]">Switch Account</span>
-                    </div>
-                    <span className="text-[10px] text-muted-foreground font-medium">All role accounts</span>
-                  </DropdownMenuItem>
+                  {!isBusinessMode && (
+                    <DropdownMenuItem
+                      onClick={() => setSwitchAccountOpen(true)}
+                      className="cursor-pointer py-2.5 px-3 rounded-lg text-primary hover:bg-primary/5 focus:bg-primary/5 focus:text-primary flex items-center justify-between"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Sparkles className="h-4 w-4 text-[#800000]" />
+                        <span className="text-xs font-bold text-[#800000]">Switch Account</span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground font-medium">All role accounts</span>
+                    </DropdownMenuItem>
+                  )}
 
                   <DropdownMenuSeparator className="my-1" />
 
@@ -855,10 +870,12 @@ export function PublicNavbar({
       />
 
       {/* Multi-Role Account Switcher Dialog */}
-      <AccountSwitcherDialog
-        open={switchAccountOpen}
-        onOpenChange={setSwitchAccountOpen}
-      />
+      {!isBusinessMode && (
+        <AccountSwitcherDialog
+          open={switchAccountOpen}
+          onOpenChange={setSwitchAccountOpen}
+        />
+      )}
 
       {/* Live Location Permission Prompt Banner */}
       {!isInstitutionView && <LocationPermissionBanner />}
