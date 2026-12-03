@@ -54,6 +54,7 @@ async function resolveScopedLocationIds(scope: BusinessScopeContext): Promise<nu
 
 export async function GET(req: NextRequest) {
   try {
+    await requireBusinessOrPlatformAdmin(req);
     const { searchParams } = new URL(req.url);
     const parentIdParam = searchParams.get("parent_id");
     const parentId = parentIdParam && /^\d+$/.test(parentIdParam) ? Number(parentIdParam) : null;
@@ -188,7 +189,9 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     console.error("[SEO Locations GET] error:", err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    const msg = err?.message || "Failed to load locations";
+    const status = msg === "Unauthorized" || msg === "User not found" ? 401 : msg.includes("Forbidden") ? 403 : 500;
+    return NextResponse.json({ error: msg }, { status });
   }
 }
 
@@ -206,6 +209,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     const numId = Number(id);
+
+    const scope = await resolveBusinessScopeContext(db);
+    const scopedLocationIds = await resolveScopedLocationIds(scope);
+    if (scopedLocationIds !== null && !scopedLocationIds.includes(numId)) {
+      return NextResponse.json(
+        { error: "Forbidden: Location is outside your business scope." },
+        { status: 403 }
+      );
+    }
 
     // Update location
     const updateRes = await db.query(
@@ -246,8 +258,6 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Refresh summary
-    const scope = await resolveBusinessScopeContext(db);
-    const scopedLocationIds = await resolveScopedLocationIds(scope);
     const summaryRes = await db.query(
       scopedLocationIds !== null
         ? `SELECT 

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth/auth";
+import { requireAdmin, requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureAnalyticsSchema } from "@/lib/db/ensure-analytics-schema";
@@ -49,9 +49,11 @@ function buildEventScopeFilter(
 
 export async function GET(req: Request) {
   try {
-    const currentUser = await requireAdmin(req);
     await ensureAnalyticsSchema();
     const businessScope = await resolveBusinessScopeContext(db);
+    const currentUser = businessScope.isBusinessMode
+      ? await requireBusinessOrPlatformAdmin(req)
+      : await requireAdmin(req);
     const isScopedBusiness = Boolean(businessScope.isBusinessMode && businessScope.businessId);
 
     const url = new URL(req.url);
@@ -554,9 +556,11 @@ export async function GET(req: Request) {
     });
   } catch (err: unknown) {
     console.error("Admin analytics error:", err);
+    const msg = err instanceof Error ? err.message : "Failed to load analytics";
+    const status = msg === "Unauthorized" ? 401 : msg.includes("Forbidden") ? 403 : 500;
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to load analytics" },
-      { status: 500 }
+      { error: msg },
+      { status }
     );
   }
 }

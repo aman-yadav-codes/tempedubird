@@ -193,7 +193,9 @@ export default function SeoManagementPage() {
   const fetchTags = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/seo");
+      const headers: Record<string, string> = {};
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      const res = await fetch("/api/admin/seo", { headers });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load SEO tags");
       setTags(data.tags || []);
@@ -206,7 +208,7 @@ export default function SeoManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [accessToken]);
 
   useEffect(() => {
     fetchTags();
@@ -244,9 +246,12 @@ export default function SeoManagementPage() {
         body.toggle_follow = true;
       }
 
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+
       const res = await fetch("/api/admin/seo", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(body),
       });
       const data = await res.json();
@@ -389,9 +394,12 @@ export default function SeoManagementPage() {
     e.preventDefault();
     setSavingGlobal(true);
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+
       const res = await fetch("/api/admin/seo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           action: "save_global_settings",
           ...globalForm,
@@ -412,7 +420,9 @@ export default function SeoManagementPage() {
   const handleDelete = async (id: number) => {
     if (!confirm("Are you sure you want to remove this SEO meta configuration?")) return;
     try {
-      const res = await fetch(`/api/admin/seo?id=${id}`, { method: "DELETE" });
+      const headers: Record<string, string> = {};
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      const res = await fetch(`/api/admin/seo?id=${id}`, { method: "DELETE", headers });
       if (res.ok) {
         toast.success("SEO configuration deleted");
         fetchTags();

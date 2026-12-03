@@ -1,7 +1,15 @@
 import { NextResponse } from "next/server";
+import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+
+function getAuthErrorStatus(error: unknown, fallback = 500) {
+  const msg = error instanceof Error ? error.message : "";
+  if (msg === "Unauthorized" || msg === "User not found") return 401;
+  if (msg.includes("Forbidden")) return 403;
+  return fallback;
+}
 
 const DEFAULT_PRESET_TEMPLATES = [
   {
@@ -187,6 +195,7 @@ async function ensureSeoTables() {
 
 export async function GET(req: Request) {
   try {
+    await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
     const scope = await resolveBusinessScopeContext(db);
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
@@ -307,12 +316,13 @@ export async function GET(req: Request) {
     });
   } catch (error: any) {
     console.error("[SEO GET] Error:", error);
-    return NextResponse.json({ error: error.message || "Failed to fetch SEO tags" }, { status: 500 });
+    return NextResponse.json({ error: error.message || "Failed to fetch SEO tags" }, { status: getAuthErrorStatus(error) });
   }
 }
 
 export async function POST(req: Request) {
   try {
+    await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
     const scope = await resolveBusinessScopeContext(db);
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
@@ -469,12 +479,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ tag: res.rows[0], message: "SEO configuration saved successfully" });
   } catch (error: any) {
     console.error("[SEO POST] Error:", error);
-    return NextResponse.json({ error: error.message || "Failed to save SEO meta configuration" }, { status: 500 });
+    return NextResponse.json({ error: error.message || "Failed to save SEO meta configuration" }, { status: getAuthErrorStatus(error) });
   }
 }
 
 export async function PATCH(req: Request) {
   try {
+    await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
     const scope = await resolveBusinessScopeContext(db);
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
@@ -538,12 +549,13 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ success: true, tag: res.rows[0], message: "SEO configuration updated" });
   } catch (error: any) {
     console.error("[SEO PATCH] Error:", error);
-    return NextResponse.json({ error: error.message || "Failed to update SEO tag" }, { status: 500 });
+    return NextResponse.json({ error: error.message || "Failed to update SEO tag" }, { status: getAuthErrorStatus(error) });
   }
 }
 
 export async function DELETE(req: Request) {
   try {
+    await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
     const scope = await resolveBusinessScopeContext(db);
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
@@ -565,6 +577,6 @@ export async function DELETE(req: Request) {
     }
     return NextResponse.json({ message: "SEO configuration deleted successfully" });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Failed to delete SEO tag" }, { status: 500 });
+    return NextResponse.json({ error: error.message || "Failed to delete SEO tag" }, { status: getAuthErrorStatus(error) });
   }
 }

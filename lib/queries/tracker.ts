@@ -31,6 +31,26 @@ async function ensureTrackerSchema(db: Pool) {
         ADD COLUMN IF NOT EXISTS lead_status VARCHAR(30) NOT NULL DEFAULT 'new'
     `);
 
+    await db.query(`
+        ALTER TABLE visitor_sessions
+        ADD COLUMN IF NOT EXISTS institution_id INTEGER REFERENCES institution_profiles(id) ON DELETE SET NULL
+    `);
+
+    await db.query(`
+        ALTER TABLE visitor_sessions
+        ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+    `);
+
+    await db.query(`
+        ALTER TABLE visitor_sessions
+        ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb
+    `);
+
+    await db.query(`
+        ALTER TABLE visitor_sessions
+        ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) DEFAULT 'edubird'
+    `);
+
     schemaReady = true;
 }
 
@@ -143,7 +163,14 @@ export async function trackVisitorActivity(db: Pool, data: TrackVisitorActivityD
 
 export async function listVisitorSessions(
     db: Pool,
-    opts: { search?: string; leadStatus?: string; limit?: number; offset?: number }
+    opts: {
+        search?: string;
+        leadStatus?: string;
+        limit?: number;
+        offset?: number;
+        scopeIds?: number[];
+        userId?: number | null;
+    }
 ) {
     await ensureTrackerSchema(db);
 
@@ -153,13 +180,30 @@ export async function listVisitorSessions(
     const params: unknown[] = [];
     const where: string[] = [];
 
+    const scopeIds = Array.isArray(opts.scopeIds)
+        ? opts.scopeIds.filter((n) => Number.isInteger(n) && n > 0)
+        : [];
+    if (scopeIds.length > 0 || (opts.userId && opts.userId > 0)) {
+        params.push(scopeIds);
+        const sIdx = params.length;
+        params.push(scopeIds.map(String));
+        const ssIdx = params.length;
+        params.push(opts.userId || -1);
+        const uIdx = params.length;
+        where.push(`(
+            (cardinality($${sIdx}::int[]) > 0 AND vs.institution_id = ANY($${sIdx}::int[]))
+            OR (cardinality($${ssIdx}::text[]) > 0 AND COALESCE(vs.metadata, '{}'::jsonb)->>'business_id' = ANY($${ssIdx}::text[]))
+            OR ($${uIdx} > 0 AND vs.user_id = $${uIdx})
+        )`);
+    }
+
     if (search) {
         params.push(`%${search}%`);
-        where.push(`(full_name ILIKE $${params.length} OR email ILIKE $${params.length} OR phone ILIKE $${params.length} OR tracking_token::text ILIKE $${params.length})`);
+        where.push(`(vs.full_name ILIKE $${params.length} OR vs.email ILIKE $${params.length} OR vs.phone ILIKE $${params.length} OR vs.tracking_token::text ILIKE $${params.length})`);
     }
     if (opts.leadStatus && leadStatuses.has(opts.leadStatus)) {
         params.push(opts.leadStatus);
-        where.push(`lead_status = $${params.length}`);
+        where.push(`vs.lead_status = $${params.length}`);
     }
 
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
@@ -209,7 +253,12 @@ function normalizeFollowUp(value: unknown) {
 
 const leadStatuses = new Set([
     "new",
+    "new enquiry",
+    "qualified",
+    "garbage",
     "contacted",
+    "waiting_for_response",
+    "negotiation",
     "follow_up",
     "won",
     "lost",
@@ -221,7 +270,76 @@ const leadStatuses = new Set([
 
 function normalizeLeadStatus(value: unknown) {
     if (typeof value !== "string") return "new";
-    return leadStatuses.has(value) ? value : "new";
+    const cleaned = value.trim().toLowerCase();
+    return leadStatuses.has(cleaned) ? cleaned : "new";
+}
+
+export async function createManualLead(
+    db: Pool,
+    input: {
+        fullName: string;
+        email?: string | null;
+        phone?: string | null;
+        leadStatus?: string | null;
+        followUp?: string | null;
+        currentPageUrl?: string | null;
+        institutionId?: number | null;
+        businessId?: number | null;
+        userId?: number | null;
+        source?: string | null;
+    }
+) {
+    await ensureTrackerSchema(db);
+
+    const token = crypto.randomUUID();
+    let validInstitutionId = input.institutionId ?? null;
+    if (validInstitutionId) {
+        const ipRes = await db
+            .query<{ id: number }>(`SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`, [validInstitutionId])
+            .catch(() => ({ rows: [] }));
+        if (!ipRes.rows[0]) {
+            validInstitutionId = null;
+        }
+    }
+
+    const res = await db.query(
+        `INSERT INTO visitor_sessions (
+            tracking_token,
+            institution_id,
+            user_id,
+            full_name,
+            email,
+            phone,
+            lead_status,
+            follow_up,
+            current_page_url,
+            first_page_url,
+            source_type,
+            metadata,
+            created_at,
+            last_seen_at
+        )
+        VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11::jsonb, NOW(), NOW())
+        RETURNING *, 0::int AS activity_count`,
+        [
+            token,
+            validInstitutionId,
+            input.userId ?? null,
+            input.fullName.trim(),
+            input.email?.trim() || null,
+            input.phone?.trim() || null,
+            normalizeLeadStatus(input.leadStatus),
+            normalizeFollowUp(input.followUp),
+            input.currentPageUrl?.trim() || "/workspace/sales/leads",
+            input.source?.trim() || "manual",
+            JSON.stringify({
+                business_id: input.businessId ?? null,
+                source: input.source?.trim() || "Manual Lead",
+            }),
+        ]
+    );
+
+    return res.rows[0];
 }
 
 export async function updateVisitorSessionFollowUp(

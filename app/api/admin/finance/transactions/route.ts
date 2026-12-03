@@ -362,6 +362,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  await ensureFinanceIncomeSchema(db).catch(() => {});
   const client = await db.connect();
   try {
     const user = await getAuthenticatedUser(req);
@@ -401,7 +402,23 @@ export async function POST(req: Request) {
       updateInventory = false,
     } = body;
 
-    const { scope, institutionId } = resolveScope(user, reqInstitutionId ? Number(reqInstitutionId) : null);
+    const { scope, institutionId: rawInstitutionId } = resolveScope(user, reqInstitutionId ? Number(reqInstitutionId) : null);
+    let institutionId = rawInstitutionId;
+    if (institutionId) {
+      const ipCheck = await client.query<{ id: number }>(
+        `SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`,
+        [institutionId]
+      ).catch(() => ({ rows: [] }));
+      if (!ipCheck.rows[0]) {
+        const bpLink = await client.query<{ institution_profile_id: number | null }>(
+          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
+          [institutionId]
+        ).catch(() => ({ rows: [] }));
+        institutionId = bpLink.rows[0]?.institution_profile_id ?? null;
+      }
+    }
+    const receiverIdStr = String(body.paidTo || user.id);
+    const receiverLabel = String(body.paidToLabel || (user as any)?.full_name || (user as any)?.email || "Admin").trim();
     const subtotal = Number(rawSubtotal || 0);
     const discount = Number(rawDiscount || 0);
     const tax = Number(rawTax || 0);
@@ -447,19 +464,24 @@ export async function POST(req: Request) {
       const incomeRes = await client.query(
         `INSERT INTO finance_income_entries (
           scope_type, institution_id, category_id, payment_method, payment_status,
+          paid_to, paid_to_label, paid_by, paid_by_label,
           amount, income_date, description, reference_no, notes,
           customer_id, customer_phone, customer_email, payer_name,
           subtotal, discount_amount, tax_amount, amount_received, pending_amount,
           items, invoice_url, transaction_status, created_by, updated_by, created_at, updated_at
         ) VALUES (
           $1, $2, $3, $4, $5,
-          $6, $7, $8, $9, $10,
-          $11, $12, $13, $14,
-          $15, $16, $17, $18, $19,
-          $20, $21, 'completed', $22, $22, NOW(), NOW()
+          $6, $7, $8, $9,
+          $10, $11, $12, $13, $14,
+          $15, $16, $17, $18,
+          $19, $20, $21, $22, $23,
+          $24, $25, 'completed', $26, $26, NOW(), NOW()
         ) RETURNING id`,
         [
           scope, institutionId, categoryId || null, paymentMethod, paymentStatus,
+          receiverIdStr, receiverLabel,
+          finalCustomerId ? String(finalCustomerId) : (finalCustomerName || "Customer"),
+          finalCustomerName || "Customer",
           total, transactionDate || new Date().toISOString().slice(0, 10), description || null, referenceNo || null, notes || null,
           finalCustomerId, finalCustomerPhone || null, finalCustomerEmail || null, finalCustomerName || "Customer",
           subtotal, discount, tax, settled, pending,
@@ -483,7 +505,13 @@ export async function POST(req: Request) {
       let institutionName = "EduBird Business";
       let institutionAddress = "";
       if (institutionId) {
-        const instRes = await client.query(`SELECT name, address, phone, email FROM institution_profiles WHERE id = $1 LIMIT 1`, [institutionId]);
+        const instRes = await client.query(
+          `SELECT ip.name, COALESCE(loc.name, '') AS address, ip.phone, ip.email
+           FROM institution_profiles ip
+           LEFT JOIN locations loc ON loc.id = ip.location_id
+           WHERE ip.id = $1 LIMIT 1`,
+          [institutionId]
+        );
         if (instRes.rows[0]) {
           institutionName = instRes.rows[0].name || institutionName;
           institutionAddress = instRes.rows[0].address || "";
@@ -549,8 +577,8 @@ export async function POST(req: Request) {
       } else if (finalVendorName && institutionId) {
         // Create new vendor in vendors table
         const newVendorRes = await client.query(
-          `INSERT INTO vendors (name, phone, email, institution_id, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, NOW(), NOW())
+          `INSERT INTO vendors (name, category, phone, email, institution_id, created_at, updated_at)
+           VALUES ($1, 'General', $2, $3, $4, NOW(), NOW())
            RETURNING id`,
           [finalVendorName, finalVendorPhone || null, finalVendorEmail || null, institutionId]
         );
@@ -561,19 +589,24 @@ export async function POST(req: Request) {
       const expenseRes = await client.query(
         `INSERT INTO finance_expense_entries (
           scope_type, institution_id, category_id, payment_method, payment_status,
+          paid_by, paid_by_label, paid_to, paid_to_label,
           amount, expense_date, description, reference_no, invoice_no, notes,
           vendor_id, vendor_name, vendor_phone, vendor_email,
           subtotal, discount_amount, tax_amount, amount_paid, outstanding_amount,
           items, invoice_url, transaction_status, created_by, updated_by, created_at, updated_at
         ) VALUES (
           $1, $2, $3, $4, $5,
-          $6, $7, $8, $9, $10, $11,
-          $12, $13, $14, $15,
-          $16, $17, $18, $19, $20,
-          $21, $22, 'completed', $23, $23, NOW(), NOW()
+          $6, $7, $8, $9,
+          $10, $11, $12, $13, $14, $15,
+          $16, $17, $18, $19,
+          $20, $21, $22, $23, $24,
+          $25, $26, 'completed', $27, $27, NOW(), NOW()
         ) RETURNING id`,
         [
           scope, institutionId, categoryId || null, paymentMethod, paymentStatus,
+          receiverIdStr, receiverLabel,
+          finalVendorId ? String(finalVendorId) : (finalVendorName || "Vendor"),
+          finalVendorName || "Vendor",
           total, transactionDate || new Date().toISOString().slice(0, 10), description || null, referenceNo || null, supplierInvoiceNo || null, notes || null,
           finalVendorId, finalVendorName || "Vendor", finalVendorPhone || null, finalVendorEmail || null,
           subtotal, discount, tax, settled, pending,

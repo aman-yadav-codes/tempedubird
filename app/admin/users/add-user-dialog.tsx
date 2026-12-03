@@ -39,7 +39,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useProgressiveSave } from "@/hooks/use-progressive-save";
-import { ProgressiveSaveIndicator } from "@/components/shared/progressive-save-indicator";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,8 +72,7 @@ import {
   GoogleLocationPicker,
 } from "@/components/shared/google-location-picker";
 import { AsyncSearchPopover } from "@/components/shared/async-search-popover";
-import { DocumentFileUpload, type UploadedDocumentFile } from "@/components/shared/document-file-upload";
-import { ImageUploader } from "@/components/shared/image-uploader";
+import type { UploadedDocumentFile } from "@/components/shared/document-file-upload";
 import { useAuthStore } from "@/store";
 import { getApiErrorMessage } from "@/lib/auth/client-permission-errors";
 import { hasPermission } from "@/lib/auth/permissions";
@@ -365,7 +363,9 @@ export function AddUserDialog({
           code === "guest" ||
           name.includes("guest") ||
           code === "vendor" ||
-          name.includes("vendor")
+          name.includes("vendor") ||
+          code === "customer" ||
+          code === "client"
         ) {
           return false;
         }
@@ -466,11 +466,51 @@ function getRoleDisplay(role: RoleOption) {
   const showSecurityStep = false;
   const editUserId = user?.id;
   const userFormKey = `user:${isEdit ? editUserId ?? "edit" : "new"}`;
-  const { saveStatus, handleBlur, restoreDraft, clearDraft } = useProgressiveSave({
+  const { handleBlur, restoreDraft, clearDraft } = useProgressiveSave({
     formKey: userFormKey,
     formState: form,
     enabled: actualOpen,
   });
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleProfileAvatarUpload = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select an image file.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Profile image must be 5MB or smaller.");
+      return;
+    }
+    if (!accessToken) {
+      toast.error("Session expired. Please log in again.");
+      return;
+    }
+    setUploadingAvatar(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/admin/uploads/documents", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: formData,
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.data?.url) {
+        throw new Error(json?.error || "Failed to upload profile image");
+      }
+      updateForm("avatar_url", json.data.url);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to upload profile image");
+    } finally {
+      setUploadingAvatar(false);
+      if (avatarInputRef.current) {
+        avatarInputRef.current.value = "";
+      }
+    }
+  };
 
   const dialogSteps = useMemo(
     () => [
@@ -1391,17 +1431,22 @@ function getRoleDisplay(role: RoleOption) {
     const compactCertifications = form.certifications.filter((certification) =>
       Boolean(safeTrim(certification.name))
     );
-    const isPlatformStaff = currentUserIsPlatformAdmin || selectedRoleIsPlatformAdmin || !selectedRoleIsInstitutionScoped;
+    const isPlatformStaff =
+      currentUserIsPlatformAdmin ||
+      selectedRoleIsPlatformAdmin ||
+      (!selectedRoleIsInstitutionScoped && !effectivePreferredInstitution && !form.under_institution_id);
     const selectedInstitutionIds = isPlatformStaff
       ? (form.under_institution_id ? [Number(form.under_institution_id)].filter((value) => Number.isInteger(value) && value > 0) : [])
       : showInstitutionMultiSelect
         ? form.institution_ids
           .map((value) => Number(value))
           .filter((value) => Number.isInteger(value) && value > 0)
-        : (showInstitutionSingleSelect || selectedRoleIsTeacher) && form.under_institution_id
+        : (showInstitutionSingleSelect || selectedRoleIsTeacher || Boolean(effectivePreferredInstitution) || Boolean(form.under_institution_id)) && form.under_institution_id
           ? [Number(form.under_institution_id)].filter((value) => Number.isInteger(value) && value > 0)
-          : [];
-    const primaryInstitutionId = selectedInstitutionIds[0] ?? (form.under_institution_id ? Number(form.under_institution_id) : null);
+          : effectivePreferredInstitution?.id
+            ? [Number(effectivePreferredInstitution.id)].filter((value) => Number.isInteger(value) && value > 0)
+            : [];
+    const primaryInstitutionId = selectedInstitutionIds[0] ?? (form.under_institution_id ? Number(form.under_institution_id) : (effectivePreferredInstitution?.id ? Number(effectivePreferredInstitution.id) : null));
 
     return {
       full_name: normalizeText(form.full_name),
@@ -1743,7 +1788,7 @@ function getRoleDisplay(role: RoleOption) {
         </DialogTrigger>
       )}
       <DialogContent
-        className="max-h-[92vh] overflow-x-hidden overflow-y-auto sm:max-w-5xl"
+        className="flex flex-col max-h-[92dvh] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto p-4 sm:w-full sm:max-w-5xl sm:p-6"
         onInteractOutside={(event) => {
           if (isGooglePlacesTarget(event.target)) {
             event.preventDefault();
@@ -1755,12 +1800,12 @@ function getRoleDisplay(role: RoleOption) {
           }
         }}
       >
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <UserPlus className="size-4" />
-            {isEdit ? `Edit ${entityLabel}` : createLabel}
+        <DialogHeader className="pr-8 min-w-0 text-left">
+          <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
+            <UserPlus className="size-4 shrink-0" />
+            <span className="truncate">{isEdit ? `Edit ${entityLabel}` : createLabel}</span>
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-xs sm:text-sm">
             {isEdit
               ? `Update this ${entityLabel.toLowerCase()} profile and background details.`
               : `Create a ${entityLabel.toLowerCase()} profile from the admin backend.`}
@@ -1769,9 +1814,9 @@ function getRoleDisplay(role: RoleOption) {
 
         <form
           onSubmit={(event) => event.preventDefault()}
-          className="space-y-5 min-w-0"
+          className="space-y-4 sm:space-y-5 min-w-0 w-full"
         >
-          <div className="relative -mx-4 px-4 pb-2 sm:mx-0 sm:px-0">
+          <div className="relative pb-2 w-full min-w-0">
             {tabScrollHints.left && (
               <div className="pointer-events-none absolute left-1 top-0 z-10 flex h-12 items-center">
                 <span className="grid size-7 animate-pulse place-items-center rounded-full border bg-background/90 text-muted-foreground shadow">
@@ -1880,7 +1925,7 @@ function getRoleDisplay(role: RoleOption) {
 
               {/* Employment Dates & Shift Timing Card */}
               <div className="p-3.5 rounded-lg border bg-card/60 shadow-xs space-y-3">
-                <div className="flex items-center justify-between border-b pb-2">
+                <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:justify-between border-b pb-2">
                   <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
                     <Calendar className="size-3.5 text-primary" />
                     Employment Dates & Work Schedule
@@ -2025,15 +2070,24 @@ function getRoleDisplay(role: RoleOption) {
                               hourly_charges: "",
                             }
                             : {
-                              institution_ids: [],
-                              under_institution_id: nextRoleIsTeacher
-                                ? preferredInstitutionId || prev.under_institution_id
-                                : "",
-                              under_institution_name: nextRoleIsTeacher
-                                ? (preferredInstitutionId && preferredInstitution
+                              institution_ids:
+                                !currentUserIsPlatformAdmin && preferredInstitution
+                                  ? [String(preferredInstitution.id)]
+                                  : [],
+                              under_institution_id:
+                                !currentUserIsPlatformAdmin && preferredInstitution
+                                  ? String(preferredInstitution.id)
+                                  : nextRoleIsTeacher
+                                    ? preferredInstitutionId || prev.under_institution_id
+                                    : "",
+                              under_institution_name:
+                                !currentUserIsPlatformAdmin && preferredInstitution
                                   ? preferredInstitution.name
-                                  : prev.under_institution_name)
-                                : "",
+                                  : nextRoleIsTeacher
+                                    ? (preferredInstitutionId && preferredInstitution
+                                      ? preferredInstitution.name
+                                      : prev.under_institution_name)
+                                    : "",
                               ...(!nextRoleIsTeacher
                                 ? {
                                   teaching_categories: [],
@@ -2076,24 +2130,10 @@ function getRoleDisplay(role: RoleOption) {
                 
               </div>
 
-              {/* Institution Selection for Institution-Scoped Staff Roles (Hidden on Platform Admin side) */}
-              {selectedRoleIsInstitutionScoped && !currentUserIsPlatformAdmin && (
+              {/* Institution Selection for Institution-Scoped Staff Roles (Hidden when Active Workspace already scopes it) */}
+              {selectedRoleIsInstitutionScoped && !currentUserIsPlatformAdmin && !effectivePreferredInstitution && (
                 <div className="space-y-1.5">
-                  {effectivePreferredInstitution ? (
-                    <div className="p-3 rounded-xl border border-primary/20 bg-primary/[0.03] flex items-center justify-between shadow-2xs">
-                      <div className="flex items-center gap-2">
-                        <Building2 className="h-4 w-4 text-primary" />
-                        <div>
-                          <span className="text-xs font-bold text-foreground block">Assigned Institution</span>
-                          <span className="text-[11px] text-muted-foreground">{effectivePreferredInstitution.name}</span>
-                        </div>
-                      </div>
-                      <Badge variant="outline" className="text-[10px] bg-background text-primary border-primary/30">
-                        Active Workspace
-                      </Badge>
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5 p-3 rounded-xl border border-border/80 bg-muted/10">
+                  <div className="space-y-1.5 p-3 rounded-xl border border-border/80 bg-muted/10">
                       <div className="flex items-center justify-between">
                         <Label htmlFor="add-user-institution" className="text-xs font-semibold flex items-center gap-1.5">
                           <Building2 className="h-3.5 w-3.5 text-primary" />
@@ -2143,8 +2183,7 @@ function getRoleDisplay(role: RoleOption) {
                         getLabel={(item) => item.name}
                       />
                       <FieldError message={errors.under_institution_id} />
-                    </div>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
@@ -2153,7 +2192,7 @@ function getRoleDisplay(role: RoleOption) {
                     {/* STEP 1: About Staff Profile & Marketplace */}
           {activeStep === 1 && (
             <div className="space-y-4">
-              <div className="space-y-4 rounded-xl border bg-card/60 p-5 shadow-xs">
+              <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                     <Info className="h-4 w-4 text-primary" />
@@ -2166,82 +2205,94 @@ function getRoleDisplay(role: RoleOption) {
 
                 {/* 2-column layout matching design */}
                 <div className="grid gap-4 sm:grid-cols-2">
-                  {/* Profile Picture */}
-                  <div className="space-y-2 rounded-lg border bg-muted/10 p-3 flex flex-col justify-between">
-                    <div className="flex items-center justify-between">
+                  {/* Profile Picture (Single image upload only, no URL input) */}
+                  <div className="space-y-3 rounded-lg border bg-muted/10 p-3 flex flex-col justify-between min-w-0">
+                    <div className="flex items-center justify-between gap-2">
                       <Label className="text-xs font-semibold flex items-center gap-1.5">
                         <ImageIcon className="h-3.5 w-3.5 text-primary" />
                         Profile Picture
                       </Label>
-                      <span className="text-[10px] text-muted-foreground">Upload or paste URL</span>
+                      <span className="text-[10px] text-muted-foreground">Max 1 image</span>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        void handleProfileAvatarUpload(file);
+                      }}
+                    />
+
+                    <div className="flex items-center gap-3 min-w-0">
                       {form.avatar_url ? (
                         <div className="relative group shrink-0">
                           <img
                             src={form.avatar_url}
-                            alt="Avatar"
-                            className="h-14 w-14 rounded-full object-cover border-2 border-primary/30 shadow-xs"
+                            alt="Profile Avatar"
+                            className="h-16 w-16 rounded-full object-cover border-2 border-primary/30 shadow-xs"
                           />
                           <button
                             type="button"
                             onClick={() => updateForm("avatar_url", "")}
-                            className="absolute -top-1 -right-1 bg-destructive text-white rounded-full p-0.5 shadow-xs hover:scale-110 transition-transform"
+                            className="absolute -top-1 -right-1 bg-destructive text-white rounded-full p-0.5 shadow-xs hover:scale-110 transition-transform cursor-pointer"
                             title="Remove photo"
                           >
                             <XIcon className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       ) : (
-                        <div className="h-14 w-14 rounded-full bg-primary/10 border-2 border-dashed border-primary/30 grid place-items-center text-xs font-black text-primary shrink-0">
+                        <div className="h-16 w-16 rounded-full bg-primary/10 border-2 border-dashed border-primary/30 grid place-items-center text-xs font-black text-primary shrink-0">
                           {form.full_name?.slice(0, 2)?.toUpperCase() || "AV"}
                         </div>
                       )}
 
                       <div className="flex-1 min-w-0 space-y-1.5">
-                        <DocumentFileUpload
-                          accessToken={accessToken}
-                          files={
-                            form.avatar_url
-                              ? [
-                                  {
-                                    url: form.avatar_url,
-                                    publicId: "",
-                                    resourceType: "image",
-                                    fileType: "image/*",
-                                    name: "Profile Photo",
-                                  },
-                                ]
-                              : []
-                          }
-                          onFilesChange={(files) => {
-                            if (files.length > 0) {
-                              updateForm("avatar_url", files[0].url);
-                            } else {
-                              updateForm("avatar_url", "");
-                            }
-                          }}
-                          maxFiles={1}
-                          maxSize={5 * 1024 * 1024}
-                          compact
-                          buttonLabel="Upload"
-                          emptyText="Drop or browse image"
-                        />
-                        <Input
-                          type="text"
-                          placeholder="Image URL (https://...)"
-                          value={form.avatar_url || ""}
-                          onChange={(e) => updateForm("avatar_url", e.target.value)}
-                          className="h-8 text-xs bg-background"
-                        />
+                        {!form.avatar_url ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={uploadingAvatar}
+                              onClick={() => avatarInputRef.current?.click()}
+                              className="w-full sm:w-auto gap-1.5 text-xs"
+                            >
+                              {uploadingAvatar ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Plus className="h-3.5 w-3.5" />
+                              )}
+                              {uploadingAvatar ? "Uploading..." : "Upload Photo"}
+                            </Button>
+                            <p className="text-[11px] text-muted-foreground">
+                              Upload 1 profile image (max 5MB)
+                            </p>
+                          </>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                              1/1 image uploaded
+                            </span>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => updateForm("avatar_url", "")}
+                              className="text-xs text-destructive hover:text-destructive"
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <FieldError message={errors.avatar_url} />
                   </div>
 
                   {/* About Staff / Bio */}
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 min-w-0">
                     <Label htmlFor="add-user-about" className="text-xs font-semibold">About Staff / Bio</Label>
                     <Textarea
                       id="add-user-about"
@@ -2256,7 +2307,7 @@ function getRoleDisplay(role: RoleOption) {
 
                 {/* Account Options - Marketplace */}
                 {showAdminControls && (
-                  <div className="flex h-11 items-center gap-2.5 rounded-lg border px-3.5 bg-primary/5 border-primary/20">
+                  <div className="flex min-h-11 items-center gap-2.5 rounded-lg border px-3.5 py-2 bg-primary/5 border-primary/20">
                     <Checkbox
                       id="add-user-marketplace"
                       checked={Boolean(form.is_marketplace_enabled ?? true)}
@@ -2265,7 +2316,7 @@ function getRoleDisplay(role: RoleOption) {
                       }
                     />
                     <Label htmlFor="add-user-marketplace" className="cursor-pointer text-xs font-medium">
-                      Show on EduBird Marketplace
+                      Show on Marketplace
                     </Label>
                   </div>
                 )}
@@ -2279,6 +2330,7 @@ function getRoleDisplay(role: RoleOption) {
               <div className="space-y-3 rounded-xl border bg-card/60 p-4 shadow-xs">
                 <GoogleLocationPicker
                   layout="side-by-side"
+                  showCoordinates={false}
                   value={form.location}
                   onChange={(location) => {
                     setForm((prev) => ({
@@ -2298,8 +2350,8 @@ function getRoleDisplay(role: RoleOption) {
           {/* STEP 3: Education & Qualifications */}
           {activeStep === 3 && (
             <div className="space-y-4">
-              <div className="space-y-4 rounded-xl border bg-card/60 p-5 shadow-xs">
-                <div className="flex items-center justify-between border-b pb-3">
+              <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs min-w-0">
+                <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b pb-3">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                       <GraduationCap className="h-4 w-4 text-primary" />
@@ -2344,12 +2396,16 @@ function getRoleDisplay(role: RoleOption) {
                         errors={errors}
                         accessToken={accessToken}
                         onChange={(patch) => {
-                          const next = form.education.map((item, i) => (i === idx ? { ...item, ...patch } : item));
-                          updateForm("education", next);
+                          setForm((prev) => ({
+                            ...prev,
+                            education: prev.education.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+                          }));
                         }}
                         onDelete={() => {
-                          const next = form.education.filter((_, i) => i !== idx);
-                          updateForm("education", next);
+                          setForm((prev) => ({
+                            ...prev,
+                            education: prev.education.filter((_, i) => i !== idx),
+                          }));
                         }}
                       />
                     ))}
@@ -2362,8 +2418,8 @@ function getRoleDisplay(role: RoleOption) {
           {/* STEP 4: Previous Work Experience & Institutions */}
           {activeStep === 4 && (
             <div className="space-y-4">
-              <div className="space-y-4 rounded-xl border bg-card/60 p-5 shadow-xs">
-                <div className="flex items-center justify-between border-b pb-3">
+              <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs min-w-0">
+                <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b pb-3">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                       <Briefcase className="h-4 w-4 text-primary" />
@@ -2408,12 +2464,16 @@ function getRoleDisplay(role: RoleOption) {
                         errors={errors}
                         accessToken={accessToken}
                         onChange={(patch) => {
-                          const next = form.experiences.map((item, i) => (i === idx ? { ...item, ...patch } : item));
-                          updateForm("experiences", next);
+                          setForm((prev) => ({
+                            ...prev,
+                            experiences: prev.experiences.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+                          }));
                         }}
                         onDelete={() => {
-                          const next = form.experiences.filter((_, i) => i !== idx);
-                          updateForm("experiences", next);
+                          setForm((prev) => ({
+                            ...prev,
+                            experiences: prev.experiences.filter((_, i) => i !== idx),
+                          }));
                         }}
                       />
                     ))}
@@ -2426,8 +2486,8 @@ function getRoleDisplay(role: RoleOption) {
           {/* STEP 5: Certifications & Specialized Training */}
           {activeStep === 5 && (
             <div className="space-y-4">
-              <div className="space-y-4 rounded-xl border bg-card/60 p-5 shadow-xs">
-                <div className="flex items-center justify-between border-b pb-3">
+              <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs min-w-0">
+                <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b pb-3">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                       <Award className="h-4 w-4 text-primary" />
@@ -2486,57 +2546,48 @@ function getRoleDisplay(role: RoleOption) {
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 border-t pt-4">
-            <ProgressiveSaveIndicator
-              status={saveStatus}
-              onClearDraft={() => {
-                clearDraft();
-                resetForm();
-                toast.info("Draft cleared");
-              }}
-            />
-            <div className="flex items-center gap-2">
-              {activeStep > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setActiveStep((prev) => Math.max(prev - 1, 0))}
-                  disabled={submitting}
-                  className="gap-1.5"
-                >
-                  <ArrowLeft className="size-4" />
-                  Previous
-                </Button>
-              )}
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4 w-full min-w-0">
+            {activeStep > 0 && (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setDialogOpen(false)}
+                onClick={() => setActiveStep((prev) => Math.max(prev - 1, 0))}
                 disabled={submitting}
+                className="gap-1.5 px-3 sm:px-4"
               >
-                Cancel
+                <ArrowLeft className="size-4 shrink-0" />
+                <span>Previous</span>
               </Button>
-              {!isLastStep ? (
-                <Button
-                  type="button"
-                  onClick={goNext}
-                  className="gap-1.5"
-                >
-                  Next
-                  <ArrowRight className="size-4" />
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleSubmit}
-                  className="gap-1.5"
-                >
-                  {submitting && <Loader2 className="size-4 animate-spin" />}
-                  {isEdit ? "Save Changes" : "Create User"}
-                </Button>
-              )}
-            </div>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDialogOpen(false)}
+              disabled={submitting}
+              className="px-3 sm:px-4"
+            >
+              Cancel
+            </Button>
+            {!isLastStep ? (
+              <Button
+                type="button"
+                onClick={goNext}
+                className="gap-1.5 px-3.5 sm:px-4"
+              >
+                <span>Next</span>
+                <ArrowRight className="size-4 shrink-0" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={submitting}
+                onClick={handleSubmit}
+                className="gap-1.5 px-3.5 sm:px-4"
+              >
+                {submitting && <Loader2 className="size-4 animate-spin shrink-0" />}
+                <span>{isEdit ? "Save Changes" : "Create User"}</span>
+              </Button>
+            )}
           </div>
         </form>
       </DialogContent>

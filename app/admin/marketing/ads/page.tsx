@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useAuthStore } from "@/store";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
@@ -66,11 +65,16 @@ export type AdCampaign = {
   impressions_count: number;
   clicks_count: number;
   created_at: string;
+  is_platform_ad?: boolean;
+  business_is_active?: boolean;
 };
 
 export default function AdsManagementPage() {
-  const { accessToken, user } = useAuthStore();
+  const { accessToken } = useAuthStore();
   const [ads, setAds] = useState<AdCampaign[]>([]);
+  const [isBusinessMode, setIsBusinessMode] = useState(
+    process.env.NEXT_PUBLIC_APP_MODE === "business",
+  );
   const [loading, setLoading] = useState(true);
   const [selectedSlot, setSelectedSlot] = useState("all");
 
@@ -96,16 +100,19 @@ export default function AdsManagementPage() {
       const params = new URLSearchParams();
       if (selectedSlot !== "all") params.set("placement", selectedSlot);
 
-      const res = await fetch(`/api/admin/ads?${params.toString()}`);
+      const res = await fetch(`/api/admin/ads?${params.toString()}`, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load ad campaigns");
+      if (typeof data.isBusinessMode === "boolean") setIsBusinessMode(data.isBusinessMode);
       setAds(data.ads || []);
     } catch (err: any) {
       toast.error(err.message || "Failed to load ads");
     } finally {
       setLoading(false);
     }
-  }, [selectedSlot]);
+  }, [accessToken, selectedSlot]);
 
   useEffect(() => {
     fetchAds();
@@ -192,12 +199,34 @@ export default function AdsManagementPage() {
         method: "DELETE",
         headers,
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         toast.success("Ad campaign deleted");
         fetchAds();
+      } else {
+        toast.error(data.error || "Failed to delete ad");
       }
     } catch {
       toast.error("Failed to delete ad");
+    }
+  };
+
+  const handleToggleBusinessAd = async (ad: AdCampaign) => {
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      const nextActive = ad.business_is_active === false;
+      const res = await fetch("/api/admin/ads", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ id: ad.id, is_active: nextActive }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update ad status");
+      toast.success(nextActive ? "Advertisement activated for your business" : "Advertisement deactivated for your business");
+      fetchAds();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update ad");
     }
   };
 
@@ -350,12 +379,21 @@ export default function AdsManagementPage() {
                 <CardFooter className="p-4 bg-muted/20 border-t flex items-center justify-between gap-2">
                   <span className="text-[11px] text-muted-foreground">CTA: &quot;{ad.call_to_action}&quot;</span>
                   <div className="flex items-center gap-1.5">
-                    <Button variant="outline" size="sm" onClick={() => handleOpenEdit(ad)} className="h-8 text-xs font-semibold">
-                      <Edit className="w-3.5 h-3.5 mr-1" /> Edit
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => handleDelete(ad.id)} className="h-8 text-xs text-destructive hover:bg-destructive/10">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
+                    {isBusinessMode && (
+                      <Button variant="outline" size="sm" onClick={() => handleToggleBusinessAd(ad)} className="h-8 text-xs font-semibold">
+                        {ad.business_is_active === false ? "Activate" : "Deactivate"}
+                      </Button>
+                    )}
+                    {(!isBusinessMode || ad.is_platform_ad === false) && (
+                      <>
+                        <Button variant="outline" size="sm" onClick={() => handleOpenEdit(ad)} className="h-8 text-xs font-semibold">
+                          <Edit className="w-3.5 h-3.5 mr-1" /> Edit
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => handleDelete(ad.id)} className="h-8 text-xs text-destructive hover:bg-destructive/10">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </CardFooter>
               </Card>

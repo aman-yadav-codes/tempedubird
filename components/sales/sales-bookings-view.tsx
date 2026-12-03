@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useState, useMemo } from "react";
 import {
   CalendarCheck2,
   Search,
@@ -21,11 +21,14 @@ import {
   ExternalLink,
   Store,
   Globe,
+  Plus,
+  Loader2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -49,7 +52,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { AdminSalesTabs } from "./admin-sales-tabs";
+import { useAuthStore } from "@/store";
 import { toast } from "sonner";
 
 interface Booking {
@@ -96,6 +99,7 @@ interface SalesBookingsViewProps {
 }
 
 export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
+  const { accessToken } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [search, setSearch] = useState("");
@@ -103,12 +107,37 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
+  // Add Booking modal states matching service_bookings columns
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creatingBooking, setCreatingBooking] = useState(false);
+  const [formCustomerName, setFormCustomerName] = useState("");
+  const [formCustomerPhone, setFormCustomerPhone] = useState("");
+  const [formCustomerEmail, setFormCustomerEmail] = useState("");
+  const [formVerticalType, setFormVerticalType] = useState("service");
+  const [formServiceName, setFormServiceName] = useState("");
+  const [formBookingDate, setFormBookingDate] = useState("");
+  const [formCheckOutDate, setFormCheckOutDate] = useState("");
+  const [formBookingTime, setFormBookingTime] = useState("");
+  const [formBookingMode, setFormBookingMode] = useState("In-Person / Venue");
+  const [formGuests, setFormGuests] = useState("1");
+  const [formTotalPrice, setFormTotalPrice] = useState("");
+  const [formStatus, setFormStatus] = useState("pending");
+  const [formPaymentStatus, setFormPaymentStatus] = useState("pending");
+  const [formPaymentMethod, setFormPaymentMethod] = useState("Pay at Venue / Appointment");
+  const [formNotes, setFormNotes] = useState("");
+
   const endpoint = scope === "workspace" ? "/api/business/bookings" : "/api/admin/sales/bookings";
 
-  const loadBookings = async () => {
+  const authHeaders = useMemo(() => {
+    const headers: Record<string, string> = {};
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    return headers;
+  }, [accessToken]);
+
+  const loadBookings = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(endpoint);
+      const res = await fetch(endpoint, { headers: authHeaders });
       const json = await res.json();
       if (res.ok && json.bookings) {
         setBookings(json.bookings);
@@ -120,11 +149,86 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [endpoint, authHeaders]);
 
   useEffect(() => {
-    loadBookings();
-  }, [endpoint]);
+    if (!accessToken) return;
+    let active = true;
+    const run = async () => {
+      if (!active) return;
+      await loadBookings();
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [accessToken, loadBookings]);
+
+  const resetCreateForm = () => {
+    setFormCustomerName("");
+    setFormCustomerPhone("");
+    setFormCustomerEmail("");
+    setFormVerticalType("service");
+    setFormServiceName("");
+    setFormBookingDate("");
+    setFormCheckOutDate("");
+    setFormBookingTime("");
+    setFormBookingMode("In-Person / Venue");
+    setFormGuests("1");
+    setFormTotalPrice("");
+    setFormStatus("pending");
+    setFormPaymentStatus("pending");
+    setFormPaymentMethod("Pay at Venue / Appointment");
+    setFormNotes("");
+  };
+
+  const handleCreateBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formCustomerName.trim() || !formServiceName.trim()) {
+      toast.error("Customer name and service / booking item name are required");
+      return;
+    }
+
+    setCreatingBooking(true);
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
+        body: JSON.stringify({
+          customer_name: formCustomerName.trim(),
+          customer_phone: formCustomerPhone.trim() || null,
+          customer_email: formCustomerEmail.trim() || null,
+          vertical_type: formVerticalType,
+          service_name: formServiceName.trim(),
+          booking_date: formBookingDate || null,
+          check_out_date: formCheckOutDate || null,
+          booking_time: formBookingTime.trim() || null,
+          booking_mode: formBookingMode.trim() || null,
+          guests_or_attendees: formGuests ? Number(formGuests) : null,
+          total_price: formTotalPrice ? Number(formTotalPrice) : 0,
+          status: formStatus,
+          payment_status: formPaymentStatus,
+          payment_method: formPaymentMethod,
+          notes: formNotes.trim() || null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to add booking");
+      }
+      toast.success("Booking added successfully");
+      setCreateOpen(false);
+      resetCreateForm();
+      loadBookings();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to add booking");
+    } finally {
+      setCreatingBooking(false);
+    }
+  };
 
   const handleUpdateStatus = async (status: string) => {
     if (!selectedBooking) return;
@@ -132,7 +236,10 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
     try {
       const res = await fetch(endpoint, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({ id: selectedBooking.id, status }),
       });
       const data = await res.json();
@@ -209,9 +316,6 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
-      {/* Sales Navigation Tabs */}
-      <AdminSalesTabs scope={scope} />
-
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
@@ -225,9 +329,18 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
           </p>
         </div>
 
-        <Button size="sm" variant="outline" onClick={loadBookings} className="h-9 text-xs">
-          <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} /> Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            onClick={() => setCreateOpen(true)}
+            className="h-9 text-xs bg-rose-600 hover:bg-rose-700 text-white"
+          >
+            <Plus className="size-3.5 mr-1.5" /> Add Booking
+          </Button>
+          <Button size="sm" variant="outline" onClick={loadBookings} className="h-9 text-xs">
+            <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </Button>
+        </div>
       </div>
 
       {/* Metrics Row */}
@@ -518,6 +631,232 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
               Close
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {/* Add Booking Modal */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <CalendarCheck2 className="size-4 text-primary" />
+              Add New Booking
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Create a booking or appointment record directly in your bookings table.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateBooking} className="space-y-4 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Customer Name *</label>
+                <Input
+                  value={formCustomerName}
+                  onChange={(e) => setFormCustomerName(e.target.value)}
+                  placeholder="e.g. Rahul Verma"
+                  className="text-xs h-9"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Customer Phone</label>
+                <Input
+                  type="tel"
+                  value={formCustomerPhone}
+                  onChange={(e) => setFormCustomerPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Customer Email</label>
+                <Input
+                  type="email"
+                  value={formCustomerEmail}
+                  onChange={(e) => setFormCustomerEmail(e.target.value)}
+                  placeholder="customer@example.com"
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Booking Type</label>
+                <Select value={formVerticalType} onValueChange={setFormVerticalType}>
+                  <SelectTrigger className="w-full text-xs h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(BOOKING_VERTICAL_LABELS).map(([val, label]) => (
+                      <SelectItem key={val} value={val} className="text-xs">
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-xs font-semibold text-foreground">Service / Appointment Item *</label>
+                <Input
+                  value={formServiceName}
+                  onChange={(e) => setFormServiceName(e.target.value)}
+                  placeholder="e.g. Career Counseling Session / Deluxe Room / Site Visit"
+                  className="text-xs h-9"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Booking / Check-in Date</label>
+                <Input
+                  type="date"
+                  value={formBookingDate}
+                  onChange={(e) => setFormBookingDate(e.target.value)}
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Check-out / End Date (Optional)</label>
+                <Input
+                  type="date"
+                  value={formCheckOutDate}
+                  onChange={(e) => setFormCheckOutDate(e.target.value)}
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Time Slot</label>
+                <Input
+                  value={formBookingTime}
+                  onChange={(e) => setFormBookingTime(e.target.value)}
+                  placeholder="e.g. 10:30 AM - 11:30 AM"
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Booking Mode</label>
+                <Select value={formBookingMode} onValueChange={setFormBookingMode}>
+                  <SelectTrigger className="w-full text-xs h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="In-Person / Venue" className="text-xs">In-Person / Venue</SelectItem>
+                    <SelectItem value="Online / Virtual" className="text-xs">Online / Virtual</SelectItem>
+                    <SelectItem value="Home Visit" className="text-xs">Home Visit</SelectItem>
+                    <SelectItem value="Phone Consultation" className="text-xs">Phone Consultation</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Guests / Attendees</label>
+                <Input
+                  type="number"
+                  min="1"
+                  value={formGuests}
+                  onChange={(e) => setFormGuests(e.target.value)}
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Total Price (₹)</label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={formTotalPrice}
+                  onChange={(e) => setFormTotalPrice(e.target.value)}
+                  placeholder="0.00"
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Booking Status</label>
+                <Select value={formStatus} onValueChange={setFormStatus}>
+                  <SelectTrigger className="w-full text-xs h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="pending" className="text-xs">Pending</SelectItem>
+                    <SelectItem value="confirmed" className="text-xs">Confirmed</SelectItem>
+                    <SelectItem value="completed" className="text-xs">Completed</SelectItem>
+                    <SelectItem value="cancelled" className="text-xs">Cancelled</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">Payment Status</label>
+                <Select value={formPaymentStatus} onValueChange={setFormPaymentStatus}>
+                  <SelectTrigger className="w-full text-xs h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="pending" className="text-xs">Pending</SelectItem>
+                    <SelectItem value="paid" className="text-xs">Paid</SelectItem>
+                    <SelectItem value="partial" className="text-xs">Partial</SelectItem>
+                    <SelectItem value="refunded" className="text-xs">Refunded</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-xs font-semibold text-foreground">Payment Method</label>
+                <Select value={formPaymentMethod} onValueChange={setFormPaymentMethod}>
+                  <SelectTrigger className="w-full text-xs h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Pay at Venue / Appointment" className="text-xs">Pay at Venue / Appointment</SelectItem>
+                    <SelectItem value="Cash" className="text-xs">Cash</SelectItem>
+                    <SelectItem value="UPI" className="text-xs">UPI</SelectItem>
+                    <SelectItem value="Card" className="text-xs">Card</SelectItem>
+                    <SelectItem value="Online Payment" className="text-xs">Online Payment</SelectItem>
+                    <SelectItem value="Bank Transfer" className="text-xs">Bank Transfer</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-xs font-semibold text-foreground">Notes / Special Requests</label>
+                <Textarea
+                  rows={3}
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  placeholder="Additional details, address, or appointment instructions..."
+                  className="text-xs"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2 border-t gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-xs"
+                onClick={() => setCreateOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={creatingBooking}
+                className="text-xs bg-rose-600 hover:bg-rose-700 text-white"
+              >
+                {creatingBooking && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
+                Save Booking
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

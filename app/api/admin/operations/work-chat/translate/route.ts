@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +43,13 @@ async function googleTranslateText(
 
 export async function POST(req: NextRequest) {
   try {
-    await getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     const body = await req.json();
     const rawText = typeof body?.text === "string" ? body.text.trim() : "";
     const targetLang: TargetLang = body?.targetLang === "hi" ? "hi" : body?.targetLang === "en" ? "en" : "en";

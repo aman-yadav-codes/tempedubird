@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { ensureWorkChatTables, getAccessibleWorkById } from "@/lib/db/work-chat";
 import { subscribeWorkChatEvents, type WorkChatRealtimeEvent } from "@/lib/realtime/work-chat-bus";
 
@@ -12,6 +13,9 @@ export async function GET(req: NextRequest) {
     user = await getAuthenticatedUser(req);
   } catch {
     return new Response("Unauthorized", { status: 401 });
+  }
+  if (!isWorkChatAllowed(user)) {
+    return new Response("Forbidden: Work Chat is only available in Business Mode", { status: 403 });
   }
 
   await ensureWorkChatTables();

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Layers,
   UserCheck,
+  Users,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -64,7 +65,7 @@ type SelectedClient = {
 };
 
 interface AdminGenerateDocumentPageProps {
-  sourceSection?: "operation" | "administration" | "sales";
+  sourceSection?: "operation" | "administration" | "sales" | "staff";
 }
 
 export default function AdminGenerateDocumentPage({
@@ -74,19 +75,21 @@ export default function AdminGenerateDocumentPage({
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  // Determine section: operation vs administration vs sales
-  const section: "operation" | "administration" | "sales" = useMemo(() => {
+  // Determine section: operation vs administration vs sales vs staff
+  const section: "operation" | "administration" | "sales" | "staff" = useMemo(() => {
     if (propSourceSection) return propSourceSection;
+    if (pathname?.includes("/staff/")) return "staff";
     if (pathname?.includes("/administration/")) return "administration";
     if (pathname?.includes("/sales/")) return "sales";
     if (pathname?.includes("/operations/")) return "operation";
     const q = searchParams?.get("section");
-    if (q === "administration" || q === "sales" || q === "operation") return q;
+    if (q === "administration" || q === "sales" || q === "operation" || q === "staff") return q;
     return "operation";
   }, [propSourceSection, pathname, searchParams]);
 
   const isOperation = section === "operation";
   const isAdministration = section === "administration";
+  const isStaff = section === "staff";
 
   const { user, accessToken } = useAuthStore();
   const {
@@ -178,7 +181,7 @@ export default function AdminGenerateDocumentPage({
     fetchTemplates();
   }, [fetchTemplates]);
 
-  // Search Clients (Clients ONLY, never students or staff)
+  // Search Clients or Staff Members depending on sourceSection
   useEffect(() => {
     if (!accessToken) {
       setClientSearchResults([]);
@@ -188,29 +191,61 @@ export default function AdminGenerateDocumentPage({
     const timer = setTimeout(async () => {
       setSearchingClients(true);
       try {
-        const params = new URLSearchParams({
-          limit: "25",
-        });
-        if (clientSearch.trim()) params.set("search", clientSearch.trim());
-        if (currentInstitutionId) params.set("institution_id", String(currentInstitutionId));
+        if (isStaff) {
+          const params = new URLSearchParams({
+            page: "1",
+            limit: "25",
+            includeCurrentUser: "true",
+            staffScope: "all",
+          });
+          if (clientSearch.trim()) params.set("search", clientSearch.trim());
+          if (currentInstitutionId) params.set("institutionId", String(currentInstitutionId));
 
-        const res = await fetch(`/api/admin/sales/clients?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        const json = await res.json();
-        const list = Array.isArray(json.data) ? json.data : Array.isArray(json.clients) ? json.clients : [];
-        const mapped: SelectedClient[] = list.map((c: any) => ({
-          id: c.id,
-          name: c.name || c.company_name || `Client #${c.id}`,
-          company_name: c.company_name,
-          email: c.email,
-          phone: c.phone,
-          role: c.company_name ? `${c.company_name} (Client)` : "Client",
-          identifier: `CLI-${c.id}`,
-          subtext: c.company_name ? `${c.company_name} • ${c.email || c.phone || ""}` : (c.email || c.phone || "Client Partner"),
-          avatarUrl: c.profile_image,
-        }));
-        setClientSearchResults(mapped);
+          const res = await fetch(`/api/admin/users?${params.toString()}`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          const json = await res.json();
+          const list = Array.isArray(json.data) ? json.data : [];
+          const mapped: SelectedClient[] = list.map((u: any) => {
+            const roleLabel = u.designation_name || u.role_name || (u.role_code ? String(u.role_code).replace(/_/g, " ") : "Staff");
+            return {
+              id: u.id,
+              name: u.full_name || u.email || `Staff #${u.id}`,
+              company_name: roleLabel,
+              email: u.email,
+              phone: u.phone,
+              role: roleLabel,
+              identifier: `EMP-${u.id}`,
+              subtext: [roleLabel, u.email || u.phone].filter(Boolean).join(" • "),
+              avatarUrl: u.avatar_url,
+            };
+          });
+          setClientSearchResults(mapped);
+        } else {
+          const params = new URLSearchParams({
+            limit: "25",
+          });
+          if (clientSearch.trim()) params.set("search", clientSearch.trim());
+          if (currentInstitutionId) params.set("institution_id", String(currentInstitutionId));
+
+          const res = await fetch(`/api/admin/sales/clients?${params.toString()}`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          const json = await res.json();
+          const list = Array.isArray(json.data) ? json.data : Array.isArray(json.clients) ? json.clients : [];
+          const mapped: SelectedClient[] = list.map((c: any) => ({
+            id: c.id,
+            name: c.name || c.company_name || `Client #${c.id}`,
+            company_name: c.company_name,
+            email: c.email,
+            phone: c.phone,
+            role: c.company_name ? `${c.company_name} (Client)` : "Client",
+            identifier: `CLI-${c.id}`,
+            subtext: c.company_name ? `${c.company_name} • ${c.email || c.phone || ""}` : (c.email || c.phone || "Client Partner"),
+            avatarUrl: c.profile_image,
+          }));
+          setClientSearchResults(mapped);
+        }
       } catch {
         // ignore
       } finally {
@@ -219,7 +254,7 @@ export default function AdminGenerateDocumentPage({
     }, 280);
 
     return () => clearTimeout(timer);
-  }, [accessToken, currentInstitutionId, clientSearch]);
+  }, [accessToken, currentInstitutionId, clientSearch, isStaff]);
 
   // Filtered Categories based on section
   const availableCategories = useMemo(() => {
@@ -227,19 +262,26 @@ export default function AdminGenerateDocumentPage({
       // Operation section: category is Project Documentation
       return projDocCategory ? [projDocCategory] : categories.filter((c) => c.slug === "project-documentation");
     }
+    if (isStaff) {
+      const staffCategories = categories.filter((c) => (c.target_audience || "student") === "staff");
+      return staffCategories.length > 0 ? staffCategories : categories.filter((c) => c.slug !== "project-documentation");
+    }
     // Administration & Sales section: all existing available document categories
     return categories.filter((c) => c.slug !== "project-documentation");
-  }, [isOperation, categories, projDocCategory]);
+  }, [isOperation, isStaff, categories, projDocCategory]);
 
   // Filtered Templates
   const displayedTemplates = useMemo(() => {
     return templates.filter((tpl) => {
+      if (isStaff && (tpl.category_target_audience || "student") !== "staff") {
+        return false;
+      }
       if (selectedCategory !== "all" && String(tpl.card_category_id) !== selectedCategory) {
         return false;
       }
       return true;
     });
-  }, [selectedCategory, templates]);
+  }, [isStaff, selectedCategory, templates]);
 
   // Handle Opening Generator
   const handleOpenGenerator = async (template: DocumentTemplateRow) => {
@@ -280,6 +322,8 @@ export default function AdminGenerateDocumentPage({
               <span>
                 {isOperation
                   ? "Operation • Document Generator"
+                  : isStaff
+                  ? "Manage Staff • Document Generator"
                   : isAdministration
                   ? "Administration • Document Generator"
                   : "Sales • Document Generator"}
@@ -288,6 +332,8 @@ export default function AdminGenerateDocumentPage({
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
               {isOperation
                 ? "Generate Project Documentation"
+                : isStaff
+                ? "Generate Staff Documents"
                 : isAdministration
                 ? "Generate Administrative Documents"
                 : "Generate Sales Documents"}
@@ -295,6 +341,8 @@ export default function AdminGenerateDocumentPage({
             <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl">
               {isOperation
                 ? "Generate client project documentation, deliverables, and official records. All documents generated here are automatically categorised as Project Documentation for clients."
+                : isStaff
+                ? "Generate official offer letters, joining letters, experience letters, certificates, salary slips, and official records category-wise for your staff members."
                 : "Generate administrative letters, certificates, agreements, and official records using existing system categories exclusively for clients."}
             </p>
           </div>
@@ -321,14 +369,14 @@ export default function AdminGenerateDocumentPage({
           </div>
         </div>
 
-        {/* Exclusively For Clients Badge Strip */}
+        {/* Target Audience Badge Strip */}
         <div className="mt-6 flex flex-wrap items-center gap-3 pt-4 border-t border-border/40">
           <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider mr-1">
             Document For:
           </span>
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-primary text-primary-foreground shadow-xs">
-            <Building2 className="w-4 h-4" />
-            <span>Clients Only</span>
+            {isStaff ? <Users className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
+            <span>{isStaff ? "Staff Members Only" : "Clients Only"}</span>
           </div>
 
           <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground font-medium ml-2">
@@ -336,6 +384,8 @@ export default function AdminGenerateDocumentPage({
             <Badge variant="outline" className="font-bold text-xs bg-background/80">
               {isOperation
                 ? "Project Documentation (Auto-Assigned)"
+                : isStaff
+                ? "Staff Document Categories"
                 : "Existing System Categories"}
             </Badge>
           </div>
@@ -373,12 +423,12 @@ export default function AdminGenerateDocumentPage({
           )}
         </div>
 
-        {/* 2. Client Selection (Exclusively Clients, never students or staff) */}
+        {/* 2. Client or Staff Selection */}
         <div className="md:col-span-5 space-y-1.5 relative">
           <div className="flex items-center justify-between">
             <Label className="text-xs font-bold flex items-center gap-1.5">
               <UserCheck className="w-3.5 h-3.5 text-primary" />
-              <span>Select Client (Optional)</span>
+              <span>{isStaff ? "Select Staff Member (Optional)" : "Select Client (Optional)"}</span>
             </Label>
             {selectedClient && (
               <button
@@ -424,7 +474,7 @@ export default function AdminGenerateDocumentPage({
                 }}
                 onFocus={() => setClientDropdownOpen(true)}
                 onBlur={() => setTimeout(() => setClientDropdownOpen(false), 250)}
-                placeholder="Search client by name, company, email..."
+                placeholder={isStaff ? "Search staff by name, email, phone..." : "Search client by name, company, email..."}
                 className="h-9 text-xs bg-background pr-8"
               />
               {searchingClients && (
@@ -454,7 +504,7 @@ export default function AdminGenerateDocumentPage({
                         </div>
                       </div>
                       <Badge variant="outline" className="text-[10px]">
-                        Select Client
+                        {isStaff ? "Select Staff" : "Select Client"}
                       </Badge>
                     </button>
                   ))}
@@ -491,11 +541,11 @@ export default function AdminGenerateDocumentPage({
               <div className="flex items-center gap-2">
                 <h3 className="font-black text-sm text-foreground">{selectedClient.name}</h3>
                 <Badge className="text-[10px] h-4.5 bg-primary text-primary-foreground font-semibold">
-                  Client Partner
+                  {isStaff ? "Staff Member" : "Client Partner"}
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                Company: <span className="font-semibold text-foreground">{selectedClient.company_name || selectedClient.name}</span>
+                {isStaff ? "Role: " : "Company: "}<span className="font-semibold text-foreground">{selectedClient.company_name || selectedClient.role || selectedClient.name}</span>
                 {selectedClient.email ? ` • ${selectedClient.email}` : ""}
                 {selectedClient.phone ? ` • ${selectedClient.phone}` : ""}
               </p>
@@ -503,7 +553,9 @@ export default function AdminGenerateDocumentPage({
           </div>
 
           <div className="text-right">
-            <p className="text-[11px] font-semibold text-primary">Client details will auto-fill into template</p>
+            <p className="text-[11px] font-semibold text-primary">
+              {isStaff ? "Staff details will auto-fill into template" : "Client details will auto-fill into template"}
+            </p>
             <span className="text-[10px] text-muted-foreground">Choose any template below to generate</span>
           </div>
         </div>
@@ -516,11 +568,11 @@ export default function AdminGenerateDocumentPage({
             <h2 className="text-lg font-black text-foreground flex items-center gap-2">
               <Layers className="w-4 h-4 text-primary" />
               <span>
-                Available Templates for Clients
+                {isStaff ? "Available Templates for Staff" : "Available Templates for Clients"}
               </span>
             </h2>
             <p className="text-xs text-muted-foreground">
-              Showing {displayedTemplates.length} document template{displayedTemplates.length === 1 ? "" : "s"} ready for client document generation
+              Showing {displayedTemplates.length} document template{displayedTemplates.length === 1 ? "" : "s"} ready for {isStaff ? "staff" : "client"} document generation
             </p>
           </div>
         </div>
@@ -592,7 +644,7 @@ export default function AdminGenerateDocumentPage({
                         variant="outline"
                         className="text-[9px] font-bold h-4.5 bg-primary/10 text-primary border-primary/30"
                       >
-                        Client
+                        {isStaff ? "Staff" : "Client"}
                       </Badge>
                     </div>
                   </div>
@@ -635,8 +687,8 @@ export default function AdminGenerateDocumentPage({
                   <span>Generate Document: {selectedTemplate?.name}</span>
                 </DialogTitle>
                 <DialogDescription className="text-xs">
-                  Category: {isOperation ? "Project Documentation" : (selectedTemplate?.category_name || "General")} • Document For: Client
-                  {selectedClient ? ` • Client: ${selectedClient.name} (${selectedClient.company_name || selectedClient.identifier})` : ""}
+                  Category: {isOperation ? "Project Documentation" : (selectedTemplate?.category_name || "General")} • Document For: {isStaff ? "Staff" : "Client"}
+                  {selectedClient ? ` • ${isStaff ? "Staff" : "Client"}: ${selectedClient.name} (${selectedClient.company_name || selectedClient.identifier})` : ""}
                 </DialogDescription>
               </div>
             </div>
@@ -652,7 +704,7 @@ export default function AdminGenerateDocumentPage({
                 initialStudentId={selectedClient?.id}
                 initialStudentName={selectedClient?.name}
                 lockStudentSelection={false}
-                recipientType="client"
+                recipientType={isStaff ? "staff" : "client"}
                 sourceSection={section}
                 overrideCategoryId={isOperation ? (projDocCategory?.id || 70) : (selectedCategory !== "all" ? Number(selectedCategory) : null)}
               />
@@ -666,7 +718,7 @@ export default function AdminGenerateDocumentPage({
         open={documentsModalOpen}
         onOpenChange={setDocumentsModalOpen}
         accessToken={accessToken}
-        audience="client"
+        audience={isStaff ? "staff" : "client"}
         sourceSection={section}
         categories={categories as any}
         institutionId={currentInstitutionId || undefined}
@@ -680,6 +732,8 @@ export default function AdminGenerateDocumentPage({
         templates={templates}
         categories={categories}
         institutionId={currentInstitutionId || undefined}
+        defaultAudience={isStaff ? "staff" : "student"}
+        lockedAudience={isStaff}
         onSuccess={() => {
           fetchTemplates();
         }}

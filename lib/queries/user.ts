@@ -86,6 +86,10 @@ async function ensureUserProfileCompleteSchema(db: Queryable) {
         ADD COLUMN IF NOT EXISTS salary_frequency VARCHAR(30),
         ADD COLUMN IF NOT EXISTS salary_notes TEXT
       `);
+      await db.query(`
+        ALTER TABLE user_education
+        ADD COLUMN IF NOT EXISTS institution_name TEXT
+      `);
     })().catch((error) => {
       userProfileCompleteSchemaReady = null;
       throw error;
@@ -1709,16 +1713,54 @@ function toOrgSlug(text: string | null | undefined) {
 }
 
 async function resolveEducationInstitutionId(
-  _db: Queryable,
+  db: Queryable,
   education: {
     institution_id?: number | null;
   },
   _adminId: number
 ) {
   if (Number.isInteger(education.institution_id) && (education.institution_id ?? 0) > 0) {
-    return education.institution_id ?? null;
+    const res = await db.query<{ id: number }>(
+      `SELECT id FROM institution_profiles WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`,
+      [education.institution_id]
+    );
+    return res.rows[0]?.id ?? null;
   }
   return null;
+}
+
+async function insertUserEducationRows(
+  client: Queryable,
+  targetUserId: number,
+  educationList: AdminCreateUserInput["education"],
+  adminId: number
+) {
+  for (const education of educationList) {
+    if (!education.qualification && !education.institution_name) continue;
+    const institutionId = await resolveEducationInstitutionId(client, education, adminId);
+
+    await client.query(
+      `
+        INSERT INTO user_education (
+          user_id,
+          qualification,
+          institution_id,
+          institution_name,
+          from_year,
+          to_year
+        )
+        VALUES ($1,$2,$3,$4,$5,$6)
+      `,
+      [
+        targetUserId,
+        education.qualification || "Education",
+        institutionId,
+        education.institution_name?.trim() || null,
+        education.from_year ?? null,
+        education.to_year ?? null,
+      ]
+    );
+  }
 }
 
 const hasLocationData = (
@@ -1923,6 +1965,58 @@ export const assertTeachingSubjectsMatchInstitutionBoard = async (
   }
 };
 
+/** Resolves an institution fallback for staff creation/updates from the acting admin's owned or active institution before defaulting to EduBird (1). */
+async function resolveFallbackInstitutionScope(
+  client: Queryable,
+  underInstitutionId: number | null | undefined,
+  institutionIds: number[] | null | undefined,
+  adminId?: number | null
+): Promise<{ institutionId: number; institutionIds: number[] }> {
+  const existingIds = (institutionIds ?? []).filter((id) => Number.isInteger(id) && id > 0);
+  if (underInstitutionId || existingIds.length > 0) {
+    return {
+      institutionId: underInstitutionId ?? existingIds[0],
+      institutionIds: existingIds.length > 0 ? existingIds : [underInstitutionId!],
+    };
+  }
+
+  if (adminId) {
+    const adminInstResult = await client.query<{ institution_id: number }>(
+      `
+        SELECT institution_id FROM (
+          SELECT im.institution_id
+          FROM institution_memberships im
+          WHERE im.user_id = $1 AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
+          UNION
+          SELECT bp.institution_profile_id AS institution_id
+          FROM business_profiles bp
+          WHERE bp.user_id = $1 AND bp.institution_profile_id IS NOT NULL AND COALESCE(bp.is_active, TRUE) = TRUE
+          UNION
+          SELECT pp.institution_profile_id AS institution_id
+          FROM professional_profiles pp
+          WHERE pp.user_id = $1 AND pp.institution_profile_id IS NOT NULL AND COALESCE(pp.is_active, TRUE) = TRUE
+          UNION
+          SELECT ip.id AS institution_id
+          FROM institution_profiles ip
+          WHERE ip.created_by = $1 AND COALESCE(ip.is_active, TRUE) = TRUE AND COALESCE(ip.is_deleted, FALSE) = FALSE
+          UNION
+          SELECT up.under_institution_id AS institution_id
+          FROM user_profiles up
+          WHERE up.user_id = $1 AND up.under_institution_id IS NOT NULL
+        ) inst
+        LIMIT 1
+      `,
+      [adminId]
+    );
+    if (adminInstResult.rows[0]?.institution_id) {
+      const ownedId = adminInstResult.rows[0].institution_id;
+      return { institutionId: ownedId, institutionIds: [ownedId] };
+    }
+  }
+
+  return { institutionId: 1, institutionIds: [1] };
+}
+
 export const createAdminUserWithDetails = async (
   db: Pool,
   data: AdminCreateUserInput,
@@ -1982,13 +2076,15 @@ export const createAdminUserWithDetails = async (
     }
 
     const roleMeta = await getRoleScope(client, roleId);
-    let resolvedInstitutionId = data.profile.under_institution_id ?? null;
-    let resolvedInstitutionIds = data.profile.institution_ids ?? [];
-
-    if (!resolvedInstitutionId && resolvedInstitutionIds.length === 0) {
-      resolvedInstitutionId = 1;
-      resolvedInstitutionIds = [1];
-    }
+    const {
+      institutionId: resolvedInstitutionId,
+      institutionIds: resolvedInstitutionIds,
+    } = await resolveFallbackInstitutionScope(
+      client,
+      data.profile.under_institution_id,
+      data.profile.institution_ids,
+      adminId
+    );
 
     await assignScopedRole(
       client,
@@ -2062,7 +2158,7 @@ export const createAdminUserWithDetails = async (
         data.profile.hourly_charges ?? null,
         data.profile.is_teacher ?? false,
         data.profile.is_teacher ? data.profile.teacher_type ?? null : null,
-        data.profile.under_institution_id ?? null,
+        resolvedInstitutionId ?? data.profile.under_institution_id ?? null,
         data.profile.designation_id ?? null,
         safeDateOrNull(data.profile.joining_date),
         safeDateOrNull(data.profile.date_of_birth),
@@ -2172,30 +2268,7 @@ export const createAdminUserWithDetails = async (
       );
     }
 
-    for (const education of data.education) {
-      if (!education.qualification && !education.institution_name) continue;
-      const institutionId = await resolveEducationInstitutionId(client, education, adminId);
-
-      await client.query(
-        `
-      INSERT INTO user_education (
-        user_id,
-        qualification,
-        institution_id,
-        from_year,
-        to_year
-      )
-      VALUES ($1,$2,$3,$4,$5)
-    `,
-        [
-          user.id,
-          education.qualification || "Education",
-          institutionId,
-          education.from_year ?? null,
-          education.to_year ?? null,
-        ]
-      );
-    }
+    await insertUserEducationRows(client, user.id, data.education, adminId);
 
     for (const certification of data.certifications) {
       if (!certification.name) continue;
@@ -2481,7 +2554,7 @@ ORDER BY ue.is_current DESC, ue.from_year DESC, ue.from_month DESC, ue.id DESC
   ue.id,
   ue.qualification,
   ue.institution_id,
-  ip.name AS institution_name,
+  COALESCE(NULLIF(ue.institution_name, ''), ip.name) AS institution_name,
   ue.from_year,
   ue.to_year
 FROM user_education ue
@@ -2720,13 +2793,15 @@ export const updateAdminUserWithDetails = async (
     }
 
     const roleMeta = await getRoleScope(client, roleId);
-    let resolvedInstitutionId = data.profile.under_institution_id ?? null;
-    let resolvedInstitutionIds = data.profile.institution_ids ?? [];
-
-    if (!resolvedInstitutionId && resolvedInstitutionIds.length === 0) {
-      resolvedInstitutionId = 1;
-      resolvedInstitutionIds = [1];
-    }
+    const {
+      institutionId: resolvedInstitutionId,
+      institutionIds: resolvedInstitutionIds,
+    } = await resolveFallbackInstitutionScope(
+      client,
+      data.profile.under_institution_id,
+      data.profile.institution_ids,
+      adminId
+    );
 
     await assignScopedRole(
       client,
@@ -2802,7 +2877,7 @@ export const updateAdminUserWithDetails = async (
         data.profile.hourly_charges ?? null,
         data.profile.is_teacher ?? false,
         data.profile.is_teacher ? data.profile.teacher_type ?? null : null,
-        data.profile.under_institution_id ?? null,
+        resolvedInstitutionId ?? data.profile.under_institution_id ?? null,
         data.profile.designation_id ?? null,
         safeDateOrNull(data.profile.joining_date),
         safeDateOrNull(data.profile.date_of_birth),
@@ -2931,30 +3006,7 @@ export const updateAdminUserWithDetails = async (
       );
     }
 
-    for (const education of data.education) {
-      if (!education.qualification && !education.institution_name) continue;
-      const institutionId = await resolveEducationInstitutionId(client, education, adminId);
-
-      await client.query(
-        `
-          INSERT INTO user_education (
-            user_id,
-            qualification,
-            institution_id,
-            from_year,
-            to_year
-          )
-          VALUES ($1,$2,$3,$4,$5)
-        `,
-        [
-          id,
-          education.qualification || "Education",
-          institutionId,
-          education.from_year ?? null,
-          education.to_year ?? null,
-        ]
-      );
-    }
+    await insertUserEducationRows(client, id, data.education, adminId);
 
     for (const certification of data.certifications) {
       if (!certification.name) continue;

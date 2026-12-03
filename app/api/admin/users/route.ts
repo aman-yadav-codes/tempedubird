@@ -19,7 +19,7 @@ import {
   getScopedInstitutionIds,
   getUserInstitutionIds,
 } from "@/lib/auth/institution-scope";
-import { getStaffPermissionModule, hasPermission, isPlatformAdminUser, type PermissionUser } from "@/lib/auth/permissions";
+import { getStaffPermissionModule, hasPermission, isInstitutionAdminUser, isPlatformAdminUser, type PermissionUser } from "@/lib/auth/permissions";
 
 function getErrorMessage(err: unknown) {
   return err instanceof Error ? err.message : "Something went wrong";
@@ -134,7 +134,7 @@ function getRoleAssignmentError(
     if (!roleMeta || roleMeta.code === "student") return null;
   }
 
-  if (!currentUser.role_codes.includes("institution_admin")) {
+  if (!isInstitutionAdminUser(currentUser)) {
     return "Only Platform Admin or Institution Admin can manage user admin controls";
   }
   if (!roleMeta) return null;
@@ -316,11 +316,22 @@ export async function GET(req: Request) {
             : null;
 
     const currentUser = await requireAdmin(req);
+    const isPlatformAdmin = isPlatformAdminUser(currentUser);
+    let scopedInstitutionIds = getScopedInstitutionIds(currentUser, institutionId);
+
     if (institutionId && !canAccessInstitution(currentUser, institutionId)) {
-      return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
+      const dbInstitutionIds = await getUserInstitutionIds(db, currentUser.id);
+      if (!dbInstitutionIds.includes(institutionId)) {
+        return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
+      }
+      scopedInstitutionIds = [institutionId];
+    } else if (!isPlatformAdmin && scopedInstitutionIds && scopedInstitutionIds.length === 0) {
+      const dbInstitutionIds = await getUserInstitutionIds(db, currentUser.id);
+      if (dbInstitutionIds.length > 0) {
+        scopedInstitutionIds = dbInstitutionIds;
+      }
     }
 
-    const isPlatformAdmin = isPlatformAdminUser(currentUser);
     const includeCurrentUser = url.searchParams.has("includeCurrentUser")
       ? url.searchParams.get("includeCurrentUser") === "true"
       : true;
@@ -333,7 +344,7 @@ export async function GET(req: Request) {
       currentUser.id,
       limit,
       offset,
-      getScopedInstitutionIds(currentUser, institutionId),
+      scopedInstitutionIds,
       {
         search,
         institutionId,
@@ -491,17 +502,22 @@ export async function POST(req: Request) {
 
     const userData = normalizeRoleProfile(parsed.data, roleMeta);
     const allowedInstitutionIds = getAllowedInstitutionIds(currentUser);
+    const effectiveAllowedInstitutionIds = allowedInstitutionIds
+      ? (allowedInstitutionIds.length > 0
+          ? allowedInstitutionIds
+          : await getUserInstitutionIds(db, currentUser.id))
+      : null;
     let targetInstitutionIds = getTargetInstitutionIds(userData);
 
     if (
       targetInstitutionIds.length === 0 &&
-      allowedInstitutionIds &&
-      allowedInstitutionIds.length > 0 &&
-      roleMeta?.scope_code === "institution"
+      effectiveAllowedInstitutionIds &&
+      effectiveAllowedInstitutionIds.length > 0 &&
+      roleMeta?.scope_code !== "platform"
     ) {
-      userData.profile.under_institution_id = allowedInstitutionIds[0];
-      userData.profile.institution_ids = [allowedInstitutionIds[0]];
-      targetInstitutionIds = [allowedInstitutionIds[0]];
+      userData.profile.under_institution_id = effectiveAllowedInstitutionIds[0];
+      userData.profile.institution_ids = [effectiveAllowedInstitutionIds[0]];
+      targetInstitutionIds = [effectiveAllowedInstitutionIds[0]];
     }
 
     if (
@@ -519,11 +535,21 @@ export async function POST(req: Request) {
         { status: 403 }
       );
     }
-    if (allowedInstitutionIds && !isGuardianCreatingStudent) {
+    if (effectiveAllowedInstitutionIds && !isGuardianCreatingStudent) {
+      const dbInstitutionIds = targetInstitutionIds.every(
+        (institutionId) => canAccessInstitution(currentUser, institutionId) || effectiveAllowedInstitutionIds.includes(institutionId)
+      )
+        ? effectiveAllowedInstitutionIds
+        : await getUserInstitutionIds(db, currentUser.id);
       if (
         roleMeta?.scope_code !== "institution" ||
         targetInstitutionIds.length === 0 ||
-        !targetInstitutionIds.every((institutionId) => canAccessInstitution(currentUser, institutionId))
+        !targetInstitutionIds.every(
+          (institutionId) =>
+            canAccessInstitution(currentUser, institutionId) ||
+            effectiveAllowedInstitutionIds.includes(institutionId) ||
+            dbInstitutionIds.includes(institutionId)
+        )
       ) {
         return NextResponse.json(
           { error: "Forbidden: Admin access required" },
@@ -677,8 +703,8 @@ export async function DELETE(req: Request) {
       await assertCanBulkManageUser(currentUser, id, "delete");
     }
 
-    const allowedInstitutionIds = getAllowedInstitutionIds(currentUser);
-    if (!allowedInstitutionIds) {
+    const rawAllowedInstitutionIds = getAllowedInstitutionIds(currentUser);
+    if (!rawAllowedInstitutionIds) {
       const deletedIds: number[] = [];
       for (const id of ids) {
         const deleted = await softDeleteAdminUser(db, id, currentUser.id);
@@ -692,6 +718,11 @@ export async function DELETE(req: Request) {
         },
       });
     }
+
+    const allowedInstitutionIds =
+      rawAllowedInstitutionIds.length > 0
+        ? rawAllowedInstitutionIds
+        : await getUserInstitutionIds(db, currentUser.id);
 
     const removedIds: number[] = [];
     const institutionIds = new Set<number>();

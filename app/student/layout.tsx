@@ -185,7 +185,7 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
                   { label: "My Fee", href: "/student/classroom/fees" },
                   { label: "Calendar", href: "/student/institution/calendar" },
                   { label: "Noticeboard", href: "/student/institutions/news" },
-                  { label: "Complaints", href: "/student/institution/complaints" },
+                  { label: "Queries & Complaints", href: "/student/institution/complaints" },
                 ],
               },
             ]

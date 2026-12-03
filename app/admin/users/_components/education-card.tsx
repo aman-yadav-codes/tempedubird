@@ -1,11 +1,11 @@
 import { GraduationCap, Trash2 } from "lucide-react";
 
-import { AsyncSearchPopover } from "@/components/shared/async-search-popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 import { FieldError } from "./field-error";
+import { SearchOrManualField } from "./search-or-manual-field";
 import type {
     EducationForm,
     MasterOrgOption,
@@ -43,24 +43,22 @@ export function EducationCard({
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                    <Label>Qualification</Label>
-                    <AsyncSearchPopover<QualificationOption>
-                        value={education.qualification}
-                        onChange={(value) => onChange({ qualification: value })}
-                        allowCustomValue
-                        customValueLabel={(value) => `Use custom qualification: ${value}`}
-                        onCreateCustomValue={(value) => onChange({ qualification: value })}
-                        placeholder="Select qualification"
-                        searchPlaceholder="Search qualification..."
+                    <SearchOrManualField<QualificationOption>
+                        label="Qualification"
+                        selectedValue={education.qualification}
+                        displayText={education.qualification}
+                        placeholder="Select or type qualification"
+                        searchPlaceholder="Search qualification or type manually..."
+                        manualPlaceholder="Enter qualification (e.g. B.Tech, M.Sc, MBA)"
                         emptyText="No qualification found"
-                        selectedLabel={education.qualification}
+                        customValueLabel={(value) => `Use custom qualification: "${value}"`}
                         fetcher={async (search, page) => {
                             const res = await fetch(
                                 `/api/admin/categories/qualifications?search=${encodeURIComponent(search)}&page=${page}&limit=10`,
                                 {
-                                    headers: {
-                                        Authorization: `Bearer ${accessToken}`,
-                                    },
+                                    headers: accessToken
+                                        ? { Authorization: `Bearer ${accessToken}` }
+                                        : {},
                                 }
                             );
 
@@ -71,52 +69,62 @@ export function EducationCard({
                             const json = await res.json();
 
                             return {
-                                data: json.data as QualificationOption[],
-                                hasMore: page < json.pageCount,
+                                data: (json.data || []) as QualificationOption[],
+                                hasMore: page < (json.pageCount || 1),
                             };
                         }}
                         getValue={(item) => item.name}
                         getLabel={(item) => item.name}
                         onSelectItem={(item) => onChange({ qualification: item.name })}
+                        onManualChange={(value) => onChange({ qualification: value })}
                     />
                     <FieldError message={errors[`education.${index}.qualification`]} />
                 </div>
                 <div className="space-y-1.5">
-                    <Label>Institution</Label>
-                    <AsyncSearchPopover<MasterOrgOption>
-                        value={education.institution_id || education.institution_name}
-                        onChange={(value) => onChange({ institution_id: value })}
-                        allowCustomValue
-                        customValueLabel={(value) => `Use custom institution: "${value}"`}
-                        onCreateCustomValue={(value) =>
-                            onChange({
-                                institution_id: "",
-                                institution_name: value,
-                            })
+                    <SearchOrManualField<MasterOrgOption>
+                        label="Institution"
+                        selectedValue={
+                            education.institution_id
+                                ? `institution_profile:${education.institution_id}`
+                                : education.institution_name || ""
                         }
+                        displayText={education.institution_name || ""}
                         placeholder="Select or type institution"
-                        searchPlaceholder="Search institution or type name..."
+                        searchPlaceholder="Search institute/university or type name..."
+                        manualPlaceholder="Enter institute / university name manually"
                         emptyText="No institution found"
-                        selectedLabel={education.institution_name}
+                        customValueLabel={(value) => `Use custom institution: "${value}"`}
+                        isInitiallyManual={Boolean(education.institution_name && !education.institution_id)}
                         fetcher={async (search, page) => {
                             const res = await fetch(
-                                `/api/institutions?search=${encodeURIComponent(search)}&page=${page}&limit=10`
+                                `/api/admin/master-data/organizations?type=institution&search=${encodeURIComponent(search)}&page=${page}&limit=10`,
+                                {
+                                    headers: accessToken
+                                        ? { Authorization: `Bearer ${accessToken}` }
+                                        : {},
+                                }
                             );
 
                             if (!res.ok) throw new Error("Failed to fetch institutions");
 
                             const json = await res.json();
                             return {
-                                data: json.data as MasterOrgOption[],
-                                hasMore: page < json.pageCount,
+                                data: (json.data || []) as MasterOrgOption[],
+                                hasMore: page < (json.pageCount || 1),
                             };
                         }}
-                        getValue={(item) => String(item.id)}
+                        getValue={(item) => `${item.source || "institution_profile"}:${item.id}`}
                         getLabel={(item) => item.name}
                         onSelectItem={(item) =>
                             onChange({
-                                institution_id: String(item.id),
+                                institution_id: item.source === "institution_profile" ? String(item.id) : "",
                                 institution_name: item.name,
+                            })
+                        }
+                        onManualChange={(value) =>
+                            onChange({
+                                institution_id: "",
+                                institution_name: value,
                             })
                         }
                     />

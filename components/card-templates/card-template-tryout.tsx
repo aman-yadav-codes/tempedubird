@@ -103,7 +103,7 @@ type CardTemplateTryoutProps = {
   initialFieldValues?: Record<string, string>;
   lockStudentSelection?: boolean;
   recipientType?: "student" | "staff" | "client";
-  sourceSection?: "operation" | "administration" | "sales";
+  sourceSection?: "operation" | "administration" | "sales" | "staff";
   overrideCategoryId?: number | null;
 };
 
@@ -874,8 +874,19 @@ export function CardTemplateTryout({
   const currentTemplate = editedTemplate ?? template;
   const [tryoutAcademicYearId, setTryoutAcademicYearId] = useState<number | null>(null);
   const fields = useMemo(() => currentTemplate.fields ?? [], [currentTemplate.fields]);
-  const isClientTarget = recipientType === "client" || (currentTemplate.category_target_audience as string) === "client" || Boolean(sourceSection);
-  const targetAudience = isClientTarget ? "client" : (currentTemplate.category_target_audience === "staff" ? "staff" : "student");
+  const isStaffTarget = recipientType === "staff" || sourceSection === "staff";
+  const isClientTarget =
+    !isStaffTarget &&
+    (recipientType === "client" ||
+      (currentTemplate.category_target_audience as string) === "client" ||
+      (Boolean(sourceSection) && recipientType !== "student"));
+  const targetAudience = isStaffTarget
+    ? "staff"
+    : isClientTarget
+    ? "client"
+    : currentTemplate.category_target_audience === "staff"
+    ? "staff"
+    : "student";
   const recipientLabel = targetAudience === "client" ? "Client" : targetAudience === "staff" ? "Staff" : "Student";
   const recipientNoun = targetAudience === "client" ? "client" : targetAudience === "staff" ? "staff member" : "student";
   const saveDocumentLabel = getSaveDocumentLabel(currentTemplate);
@@ -1513,6 +1524,7 @@ export function CardTemplateTryout({
             ? {
                 institutionId,
                 templateId: currentTemplate.id,
+                cardCategoryId: overrideCategoryId || currentTemplate.card_category_id,
                 staffUserId: Number(studentId),
                 renderedHtml: saveHtml,
                 fieldValues: values,

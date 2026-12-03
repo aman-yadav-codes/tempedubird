@@ -15,6 +15,7 @@ import {
 import { MONTHS } from "@/lib/utils/user-form.constants";
 
 import { FieldError } from "./field-error";
+import { SearchOrManualField } from "./search-or-manual-field";
 import type {
     DesignationOption,
     ExperienceForm,
@@ -100,66 +101,48 @@ export function ExperienceCard({
                     <FieldError message={errors[`experience.${index}.job_title`]} />
                 </div>
                 <div className="space-y-1.5">
-                    <Label>Company</Label>
-                    <AsyncSearchPopover<MasterOrgOption>
-                        value={experience.company_id || experience.company_name}
-                        onChange={(value) => onChange({ company_id: value })}
-                        allowCustomValue
-                        customValueLabel={(value) => `Use custom company: "${value}"`}
-                        onCreateCustomValue={(value) =>
-                            onChange({
-                                company_id: "",
-                                company_name: value,
-                            })
-                        }
+                    <SearchOrManualField<MasterOrgOption>
+                        label="Company"
+                        selectedValue={experience.company_id || experience.company_name}
+                        displayText={experience.company_name}
                         placeholder="Select or type company"
                         searchPlaceholder="Search company or type name..."
+                        manualPlaceholder="Enter company name manually"
                         emptyText="No company found"
-                        selectedLabel={experience.company_name}
+                        customValueLabel={(value) => `Use custom company: "${value}"`}
+                        isInitiallyManual={Boolean(experience.company_name && !experience.company_id)}
                         fetcher={async (search, page) => {
-                            try {
-                                const res = await fetch(
-                                    `/api/admin/master-data/organizations?type=company&search=${encodeURIComponent(search)}&page=${page}&limit=10`,
-                                    {
-                                        headers: accessToken
-                                            ? { Authorization: `Bearer ${accessToken}` }
-                                            : {},
-                                    }
-                                );
-
-                                if (res.ok) {
-                                    const json = await res.json();
-                                    return {
-                                        data: (json.data || []) as MasterOrgOption[],
-                                        hasMore: page < (json.pageCount || 1),
-                                    };
+                            const res = await fetch(
+                                `/api/admin/master-data/organizations?type=company&search=${encodeURIComponent(search)}&page=${page}&limit=10`,
+                                {
+                                    headers: accessToken
+                                        ? { Authorization: `Bearer ${accessToken}` }
+                                        : {},
                                 }
-                            } catch (err) {
-                                console.warn("Failed to fetch companies, using client fallback list", err);
+                            );
+
+                            if (!res.ok) {
+                                throw new Error("Failed to fetch companies");
                             }
 
-                            const fallback = [
-                                { id: 1, name: "EduBird Technologies Pvt Ltd" },
-                                { id: 2, name: "Tata Consultancy Services (TCS)" },
-                                { id: 3, name: "Infosys Limited" },
-                                { id: 4, name: "Wipro Technologies" },
-                                { id: 5, name: "Tech Mahindra" },
-                                { id: 6, name: "Allen Career Institute" },
-                                { id: 7, name: "Physics Wallah (PW)" },
-                                { id: 8, name: "Aakash Educational Services" },
-                            ].filter((c) => !search || c.name.toLowerCase().includes(search.toLowerCase()));
-
+                            const json = await res.json();
                             return {
-                                data: fallback as MasterOrgOption[],
-                                hasMore: false,
+                                data: (json.data || []) as MasterOrgOption[],
+                                hasMore: page < (json.pageCount || 1),
                             };
                         }}
-                        getValue={(item) => String(item.id)}
+                        getValue={(item) => `${item.source || "master_company"}:${item.id}`}
                         getLabel={(item) => item.name}
                         onSelectItem={(item) =>
                             onChange({
-                                company_id: String(item.id),
+                                company_id: item.source === "master_company" ? String(item.id) : "",
                                 company_name: item.name,
+                            })
+                        }
+                        onManualChange={(value) =>
+                            onChange({
+                                company_id: "",
+                                company_name: value,
                             })
                         }
                     />

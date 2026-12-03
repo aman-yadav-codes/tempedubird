@@ -24,6 +24,7 @@ import {
 import {
   hasPermission,
   getStaffPermissionModule,
+  isInstitutionAdminUser,
   isPlatformAdminUser,
   type PermissionUser,
 } from "@/lib/auth/permissions";
@@ -193,13 +194,7 @@ async function requireTargetUserPermission(req: Request, targetUserId: number) {
       ? targetInstitutionIds.filter((instId) => canAccessInstitution(currentUser, instId))
       : currentInstitutionIds;
 
-  const isInstitutionAdmin = Boolean(
-    currentUser.role_codes?.includes("institution_admin") ||
-    currentUser.role_codes?.includes("school_owner") ||
-    currentUser.role_codes?.includes("college_owner") ||
-    currentUser.role_codes?.includes("university_owner") ||
-    currentUser.roles?.includes("Institution Admin")
-  );
+  const isInstitutionAdmin = isInstitutionAdminUser(currentUser);
 
   const allowed =
     isInstitutionAdmin ||
@@ -364,7 +359,7 @@ function getRoleAssignmentError(
     if (!roleMeta || roleMeta.code === "student") return null;
   }
 
-  if (!currentUser.role_codes.includes("institution_admin")) {
+  if (!isInstitutionAdminUser(currentUser)) {
     return "Only Platform Admin or Institution Admin can manage user admin controls";
   }
   if (!roleMeta) return null;
@@ -476,13 +471,21 @@ export async function PATCH(
       userData.profile.institution_ids = [edubird.id];
       targetInstitutionIds = [edubird.id];
     }
-    if (
-      targetInstitutionIds.length > 0 &&
-      !targetInstitutionIds.every((institutionId) =>
+    if (targetInstitutionIds.length > 0) {
+      const hasDirectAccess = targetInstitutionIds.every((institutionId) =>
         canAccessInstitution(currentUser, institutionId),
-      )
-    ) {
-      throw new Error("Forbidden: Admin access required");
+      );
+      if (!hasDirectAccess) {
+        const dbInstitutionIds = await getUserInstitutionIds(db, currentUser.id);
+        const hasDbAccess = targetInstitutionIds.every(
+          (institutionId) =>
+            canAccessInstitution(currentUser, institutionId) ||
+            dbInstitutionIds.includes(institutionId),
+        );
+        if (!hasDbAccess) {
+          throw new Error("Forbidden: Admin access required");
+        }
+      }
     }
     await assertTeachingSubjectsMatchInstitutionBoard(
       db,
@@ -641,8 +644,8 @@ export async function DELETE(
 
     await assertCanAccessUser(currentUser, userId);
 
-    const allowedInstitutionIds = getAllowedInstitutionIds(currentUser);
-    if (!allowedInstitutionIds) {
+    const rawAllowedInstitutionIds = getAllowedInstitutionIds(currentUser);
+    if (!rawAllowedInstitutionIds) {
       const deleted = await softDeleteAdminUser(db, userId, currentUser.id);
       if (!deleted) {
         return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -655,6 +658,11 @@ export async function DELETE(
         },
       });
     }
+
+    const allowedInstitutionIds =
+      rawAllowedInstitutionIds.length > 0
+        ? rawAllowedInstitutionIds
+        : await getUserInstitutionIds(db, currentUser.id);
 
     const removal = await removeUserFromInstitutions(
       db,

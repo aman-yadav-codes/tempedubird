@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth/auth";
+import { requireAdmin, requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 async function ensureGeneratedDocumentsTables() {
   await db.query(`
@@ -80,12 +81,13 @@ async function ensureGeneratedDocumentsTables() {
 
 export async function GET(req: Request) {
   try {
-    const currentUser = await requireAdmin(req);
+    const currentUser = await requireBusinessOrPlatformAdmin(req);
     await ensureGeneratedDocumentsTables();
+    const scope = await resolveBusinessScopeContext(db);
 
     const url = new URL(req.url);
     const audience = url.searchParams.get("audience"); // "staff" | "student" | "client" | null
-    const section = url.searchParams.get("section"); // "operation" | "administration" | "sales" | null
+    const section = url.searchParams.get("section"); // "operation" | "administration" | "sales" | "staff" | null
     const categoryId = url.searchParams.get("categoryId");
     const search = url.searchParams.get("search")?.trim() || "";
     const isPlatformAdmin = isPlatformAdminUser(currentUser);
@@ -93,8 +95,8 @@ export async function GET(req: Request) {
 
     const documents: any[] = [];
 
-    // 1. Fetch Client Generated Documents (if audience is "client" or section is given)
-    if (audience === "client" || section) {
+    // 1. Fetch Client Generated Documents (if audience is "client" or client section is given)
+    if (audience === "client" || (section && section !== "staff")) {
       let clientWhere = [
         "COALESCE(igd.is_deleted, FALSE) = FALSE",
         "igd.reference_type = 'client'",
@@ -171,12 +173,15 @@ export async function GET(req: Request) {
       documents.push(...clientRes.rows);
     }
 
-    // 2. Fetch Staff Generated Letters (if audience is staff or all and NOT in client section)
-    if (!section && (!audience || audience === "staff")) {
+    // 2. Fetch Staff Generated Letters (if audience is staff or all and in staff/global mode)
+    if ((section === "staff" || !section) && (!audience || audience === "staff")) {
       let staffWhere = ["COALESCE(sgl.is_deleted, FALSE) = FALSE"];
       const staffParams: any[] = [];
 
-      if (!isPlatformAdmin && institutionId) {
+      if (scope.isBusinessMode && scope.scopeIds.length > 0) {
+        staffParams.push(scope.scopeIds);
+        staffWhere.push(`sgl.institution_id = ANY($${staffParams.length}::int[])`);
+      } else if (!isPlatformAdmin && institutionId) {
         staffParams.push(Number(institutionId));
         staffWhere.push(`sgl.institution_id = $${staffParams.length}`);
       } else if (isPlatformAdmin) {
@@ -328,16 +333,18 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const currentUser = await requireAdmin(req);
+    const currentUser = await requireBusinessOrPlatformAdmin(req);
     await ensureGeneratedDocumentsTables();
+    const scope = await resolveBusinessScopeContext(db);
 
     const body = await req.json();
     const {
       recipientType, // "client" | "staff" | "student"
       clientId,
+      staffUserId,
       templateId,
       cardCategoryId,
-      sourceSection, // "operation" | "administration" | "sales"
+      sourceSection, // "operation" | "administration" | "sales" | "staff"
       title,
       renderedHtml,
       fieldValues = {},
@@ -350,6 +357,68 @@ export async function POST(req: Request) {
 
     if (!templateId || !renderedHtml) {
       return NextResponse.json({ error: "templateId and renderedHtml are required" }, { status: 400 });
+    }
+
+    // Staff Document Generation
+    if (recipientType === "staff" || staffUserId) {
+      const targetStaffId = Number(staffUserId);
+      if (!targetStaffId) {
+        return NextResponse.json({ error: "staffUserId is required for staff document generation" }, { status: 400 });
+      }
+      const staffRes = await db.query(
+        `SELECT id, full_name, email FROM users WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`,
+        [targetStaffId]
+      );
+      if (!staffRes.rows.length) {
+        return NextResponse.json({ error: "Selected staff member not found" }, { status: 404 });
+      }
+      const tplRes = await db.query(
+        `SELECT id, name, card_category_id FROM document_templates WHERE id = $1 LIMIT 1`,
+        [Number(templateId)]
+      );
+      const tplRow = tplRes.rows[0];
+      const finalCategoryId = cardCategoryId ? Number(cardCategoryId) : (tplRow?.card_category_id ?? null);
+      const catRes = finalCategoryId
+        ? await db.query(`SELECT name, slug FROM card_categories WHERE id = $1 LIMIT 1`, [finalCategoryId])
+        : { rows: [] as any[] };
+      const catSlug = String(catRes.rows[0]?.slug || "staff_letter").replace(/[^a-z0-9]+/g, "_");
+      const docTitle = title || `${staffRes.rows[0].full_name} ${catRes.rows[0]?.name || tplRow?.name || "Staff Document"}`;
+      const resolvedInstitutionId =
+        (scope.isBusinessMode ? (scope.institutionId ?? scope.businessId) : null) ??
+        (institutionId ? Number(institutionId) : null);
+
+      const insertRes = await db.query(
+        `
+        INSERT INTO staff_generated_letters (
+          institution_id, staff_user_id, template_id, card_category_id,
+          title, letter_type, rendered_html, field_values,
+          image_url, pdf_url, canvas_width, canvas_height, generated_by
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
+        RETURNING id, title, created_at
+        `,
+        [
+          resolvedInstitutionId,
+          targetStaffId,
+          Number(templateId),
+          finalCategoryId,
+          docTitle,
+          catSlug,
+          renderedHtml,
+          JSON.stringify(fieldValues),
+          imageUrl || null,
+          pdfUrl || null,
+          canvasWidth ? Number(canvasWidth) : null,
+          canvasHeight ? Number(canvasHeight) : null,
+          currentUser.id,
+        ]
+      );
+
+      return NextResponse.json({
+        success: true,
+        data: insertRes.rows[0],
+        message: `Document saved for ${staffRes.rows[0].full_name}`,
+      });
     }
 
     // Client Document Generation
@@ -440,7 +509,8 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    const currentUser = await requireAdmin(req);
+    const currentUser = await requireBusinessOrPlatformAdmin(req);
+    const scope = await resolveBusinessScopeContext(db);
     const url = new URL(req.url);
     const id = Number(url.searchParams.get("id"));
     const audience = url.searchParams.get("audience") || "client";
@@ -450,12 +520,21 @@ export async function DELETE(req: Request) {
     }
 
     if (audience === "staff") {
-      await db.query(
-        `UPDATE staff_generated_letters
-         SET is_deleted = TRUE, deleted_at = CURRENT_TIMESTAMP, deleted_by = $1
-         WHERE id = $2`,
-        [currentUser.id, id]
-      );
+      if (scope.isBusinessMode && scope.scopeIds.length > 0 && !isPlatformAdminUser(currentUser)) {
+        await db.query(
+          `UPDATE staff_generated_letters
+           SET is_deleted = TRUE, deleted_at = CURRENT_TIMESTAMP, deleted_by = $1
+           WHERE id = $2 AND institution_id = ANY($3::int[])`,
+          [currentUser.id, id, scope.scopeIds]
+        );
+      } else {
+        await db.query(
+          `UPDATE staff_generated_letters
+           SET is_deleted = TRUE, deleted_at = CURRENT_TIMESTAMP, deleted_by = $1
+           WHERE id = $2`,
+          [currentUser.id, id]
+        );
+      }
     } else {
       await db.query(
         `UPDATE institution_generated_documents

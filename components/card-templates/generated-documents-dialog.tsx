@@ -72,7 +72,7 @@ type GeneratedDocumentsDialogProps = {
   onOpenChange: (open: boolean) => void;
   accessToken: string | null;
   audience?: "staff" | "student" | "client";
-  sourceSection?: "operation" | "administration" | "sales";
+  sourceSection?: "operation" | "administration" | "sales" | "staff";
   categories: Array<{ id: number; name: string; target_audience?: "staff" | "student" | "client" }>;
   institutionId?: number | null;
 };

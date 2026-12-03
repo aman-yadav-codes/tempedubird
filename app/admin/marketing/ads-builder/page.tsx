@@ -80,6 +80,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { filterBusinessCategoriesForListingType } from "@/lib/catalog/listing-types";
+import { useAuthStore } from "@/store";
 
 type CategoryOption = {
   id: number;
@@ -155,6 +156,7 @@ export type AdCampaignRecord = {
   impressions: number;
   clicks: number;
   status: "active" | "paused" | "scheduled" | "draft";
+  is_platform_ad?: boolean;
   business_is_active?: boolean;
   created_at: string;
   profile_institution_name?: string | null;
@@ -268,9 +270,11 @@ const ADS_PLACEMENT_TYPES = [
 ] as const;
 
 export default function AdsBuilderPage() {
+  const { accessToken } = useAuthStore();
   const [isBusinessMode, setIsBusinessMode] = useState(
     process.env.NEXT_PUBLIC_APP_MODE === "business",
   );
+  const [businessId, setBusinessId] = useState<number | null>(null);
   const [businessName, setBusinessName] = useState<string | null>(null);
   const [togglingBusinessAdId, setTogglingBusinessAdId] = useState<number | null>(null);
   const [ads, setAds] = useState<AdCampaignRecord[]>([]);
@@ -352,10 +356,18 @@ export default function AdsBuilderPage() {
       if (selectedSection !== "all") params.set("target_section", selectedSection);
       if (selectedStatus !== "all") params.set("status", selectedStatus);
 
-      const res = await fetch(`/api/admin/marketing/ads?${params.toString()}`);
+      const res = await fetch(`/api/admin/marketing/ads?${params.toString()}`, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to load banner ad campaigns");
+      }
       if (typeof data.isBusinessMode === "boolean") {
         setIsBusinessMode(data.isBusinessMode);
+      }
+      if (typeof data.businessId === "number") {
+        setBusinessId(data.businessId);
       }
       if (typeof data.businessName === "string" || data.businessName === null) {
         setBusinessName(data.businessName);
@@ -369,12 +381,12 @@ export default function AdsBuilderPage() {
       if (data.stats) {
         setStats(data.stats);
       }
-    } catch {
-      toast.error("Failed to load banner ad campaigns");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to load banner ad campaigns");
     } finally {
       setLoading(false);
     }
-  }, [search, selectedType, selectedSection, selectedStatus]);
+  }, [accessToken, search, selectedType, selectedSection, selectedStatus]);
 
   useEffect(() => {
     fetchCampaigns();
@@ -491,9 +503,9 @@ export default function AdsBuilderPage() {
   const handleOpenCreate = () => {
     setEditingAd(null);
     setFormTitle("");
-    setFormInstitutionId("all");
-    setFormInstitutionName("");
-    setFormInstitutionSearch("");
+    setFormInstitutionId(isBusinessMode && businessId ? String(businessId) : "all");
+    setFormInstitutionName(isBusinessMode ? businessName || "" : "");
+    setFormInstitutionSearch(isBusinessMode ? businessName || "" : "");
     setFormAdsType("all");
     setFormTargetSection("general");
     setFormAppearanceScope("all");
@@ -634,9 +646,11 @@ export default function AdsBuilderPage() {
       };
 
       const method = editingAd ? "PUT" : "POST";
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
       const res = await fetch("/api/admin/marketing/ads", {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
       });
 
@@ -661,9 +675,11 @@ export default function AdsBuilderPage() {
       const nextActive = ad.business_is_active === false;
       setTogglingBusinessAdId(ad.id);
       try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
         const res = await fetch("/api/admin/marketing/ads", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({ id: ad.id, is_active: nextActive }),
         });
         const data = await res.json();
@@ -689,9 +705,11 @@ export default function AdsBuilderPage() {
 
     const newStatus = ad.status === "active" ? "paused" : "active";
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
       const res = await fetch("/api/admin/marketing/ads", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ id: ad.id, status: newStatus }),
       });
       if (!res.ok) throw new Error("Failed to update status");
@@ -706,12 +724,15 @@ export default function AdsBuilderPage() {
   const handleDeleteAd = async (id: number) => {
     if (!confirm("Are you sure you want to delete this ad campaign?")) return;
     try {
-      const res = await fetch(`/api/admin/marketing/ads?id=${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete campaign");
+      const headers: Record<string, string> = {};
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      const res = await fetch(`/api/admin/marketing/ads?id=${id}`, { method: "DELETE", headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to delete campaign");
       toast.success("Ad campaign deleted successfully");
       fetchCampaigns();
-    } catch {
-      toast.error("Failed to delete campaign");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete campaign");
     }
   };
 
@@ -757,17 +778,15 @@ export default function AdsBuilderPage() {
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
             {isBusinessMode
-              ? `View all advertisements added by Platform Admin. Deactivate any advertisement to hide it from ${businessName || "your business"} pages.`
+              ? `View advertisements added by Platform Admin (deactivate to hide on ${businessName || "your business"} pages) or create and manage your own business ads.`
               : "Create sponsored advertisements, select the target Listing Type (Property, Vehicle, Event, Room, Dish, Product, Service, Course, Job, etc.) and placement spot on listing detail pages."}
           </p>
         </div>
 
-        {!isBusinessMode && (
-          <Button onClick={handleOpenCreate} className="gap-2 font-bold shadow-md cursor-pointer h-10 px-4">
-            <Plus className="h-4 w-4" />
-            <span>Create Banner Ad Campaign</span>
-          </Button>
-        )}
+        <Button onClick={handleOpenCreate} className="gap-2 font-bold shadow-md cursor-pointer h-10 px-4">
+          <Plus className="h-4 w-4" />
+          <span>{isBusinessMode ? "Create Business Ad" : "Create Banner Ad Campaign"}</span>
+        </Button>
       </div>
 
       {/* STATS OVERVIEW CARDS */}
@@ -900,15 +919,13 @@ export default function AdsBuilderPage() {
             <h3 className="font-bold text-base text-foreground">No Banner Campaigns Found</h3>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto">
               {isBusinessMode
-                ? "No advertisements from Platform Admin matched your current filters."
+                ? "No advertisements matched your current filters. You can also create a new advertisement for your business."
                 : "Launch your first high-converting portal advertisement with custom target sections, appearance caps, and placement positions."}
             </p>
           </div>
-          {!isBusinessMode && (
-            <Button onClick={handleOpenCreate} className="gap-2 font-bold text-xs h-9">
-              <Plus className="h-3.5 w-3.5" /> Create Banner Ad
-            </Button>
-          )}
+          <Button onClick={handleOpenCreate} className="gap-2 font-bold text-xs h-9">
+            <Plus className="h-3.5 w-3.5" /> {isBusinessMode ? "Create Business Ad" : "Create Banner Ad"}
+          </Button>
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -952,22 +969,30 @@ export default function AdsBuilderPage() {
                       </Badge>
 
                       {isBusinessMode ? (
-                        <Badge
-                          variant="outline"
-                          className={`text-[10px] font-black uppercase shadow-2xs ${
-                            ad.status !== "active"
-                              ? "bg-muted text-muted-foreground"
+                        <>
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] font-black uppercase shadow-2xs ${
+                              ad.status !== "active"
+                                ? "bg-muted text-muted-foreground"
+                                : ad.business_is_active === false
+                                  ? "bg-rose-600 text-white border-transparent"
+                                  : "bg-emerald-500 text-white border-transparent"
+                            }`}
+                          >
+                            {ad.status !== "active"
+                              ? `Global: ${ad.status}`
                               : ad.business_is_active === false
-                                ? "bg-rose-600 text-white border-transparent"
-                                : "bg-emerald-500 text-white border-transparent"
-                          }`}
-                        >
-                          {ad.status !== "active"
-                            ? `Global: ${ad.status}`
-                            : ad.business_is_active === false
-                              ? "Deactivated for Business"
-                              : "Active on Business"}
-                        </Badge>
+                                ? "Deactivated for Business"
+                                : "Active on Business"}
+                          </Badge>
+                          <Badge
+                            variant="secondary"
+                            className="text-[10px] font-bold bg-background/90 text-foreground shadow-2xs"
+                          >
+                            {ad.is_platform_ad === false ? "My Business Ad" : "Platform Admin Ad"}
+                          </Badge>
+                        </>
                       ) : (
                         <Badge
                           variant="outline"
@@ -1161,7 +1186,7 @@ export default function AdsBuilderPage() {
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
-                    {!isBusinessMode && (
+                    {(!isBusinessMode || ad.is_platform_ad === false) && (
                       <>
                         <Button
                           variant="outline"
@@ -1518,7 +1543,18 @@ export default function AdsBuilderPage() {
               </div>
             </div>
 
-            {/* 2. ADVERTISED FOR: INSTITUTION SUGGESTION BOX (ALWAYS VISIBLE & SEARCHABLE) */}
+            {/* 2. ADVERTISED FOR: INSTITUTION SUGGESTION BOX */}
+            {isBusinessMode ? (
+              <div className="p-3 bg-muted/20 border border-border rounded-xl flex items-center justify-between">
+                <span className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+                  <Building2 className="w-3.5 h-3.5 text-primary" />
+                  Advertised For Business
+                </span>
+                <Badge variant="secondary" className="text-xs font-bold">
+                  {businessName || "Current Business"}
+                </Badge>
+              </div>
+            ) : (
             <div className="p-3.5 bg-muted/20 border border-border rounded-xl space-y-3">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-bold flex items-center gap-1.5 text-foreground">
@@ -1647,6 +1683,7 @@ export default function AdsBuilderPage() {
                 </div>
               )}
             </div>
+            )}
 
             {/* 3. ADS TYPE (TOP, MIDDLE, RIGHT SIDEBAR) */}
             <div className="space-y-2 p-3.5 bg-muted/20 border border-border rounded-xl">

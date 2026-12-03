@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { publishRealtimeNotification } from "@/lib/notifications/socket-publisher";
 import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
 import {
@@ -25,6 +26,12 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     if (!canUserAddSubTask(user)) {
       return NextResponse.json(
         { error: "Only team members and admins can add sub-tasks" },
@@ -156,6 +163,12 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     if (!canUserAddSubTask(user)) {
       return NextResponse.json(
         { error: "Only team members and admins can post task updates" },

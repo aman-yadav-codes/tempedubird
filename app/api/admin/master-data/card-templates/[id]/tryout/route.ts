@@ -48,7 +48,14 @@ function allowedInstitutionIds(currentUser: Awaited<ReturnType<typeof requireAdm
   return currentUser.memberships
     .filter((membership) =>
       membership.permissions.includes("*") ||
-      membership.permissions.includes("content.card_templates.view")
+      membership.permissions.includes("content.card_templates.view") ||
+      membership.permissions.includes("admin.generate.view") ||
+      membership.permissions.includes("admin.generate") ||
+      membership.permissions.includes("managestaff.allstaff.view") ||
+      membership.permissions.includes("managestaff.letters.view") ||
+      ["institution_admin", "school_owner", "college_owner", "university_owner", "business_owner", "admin", "head_of_operations", "business_operations_manager"].includes(
+        String(membership.role_code || "").toLowerCase()
+      )
     )
     .map((membership) => membership.institution_id);
 }

@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
-import { hasPermission } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser } from "@/lib/auth/permissions";
 import { getApiErrorMessage, readJsonResponse } from "@/lib/auth/client-permission-errors";
 import type { AdminUserDetails } from "@/lib/queries/user";
 import { AddUserDialog, type RoleOption } from "@/app/admin/users/add-user-dialog";
@@ -226,18 +226,15 @@ export function StaffProfileList() {
     if (!accessToken) return;
 
     try {
-      const isPlatformAdmin = Boolean(
-        currentUser?.is_super_admin || currentUser?.role_codes?.includes("platform_admin")
-      );
+      const params = new URLSearchParams();
+      if (activeInstitution?.id) {
+        params.set("institutionId", String(activeInstitution.id));
+      }
+      const url = params.toString()
+        ? `/api/admin/roles?${params.toString()}`
+        : "/api/admin/roles";
 
-      // Fetch standard system roles
-      const params = new URLSearchParams({
-        type: isPlatformAdmin ? "roles" : "institutionRoles",
-        search: "",
-        page: "1",
-        limit: "100",
-      });
-      const res = await fetch(`/api/admin/access/options?${params.toString()}`, {
+      const res = await fetch(url, {
         headers: authHeader(),
       });
       const json = await readJsonResponse(res);
@@ -257,7 +254,7 @@ export function StaffProfileList() {
     } catch (err: unknown) {
       toast.error(getErrorMessage(err));
     }
-  }, [accessToken, authHeader, currentUser]);
+  }, [accessToken, activeInstitution?.id, authHeader]);
 
   const fetchUserDetails = useCallback(async (userId: number, forbiddenMessage: string) => {
     if (!accessToken) return null;
@@ -330,13 +327,9 @@ export function StaffProfileList() {
     hasPermission(currentUser, "managestaff.allstaff.edit") ||
     hasPermission(currentUser, "users.allusers.edit") ||
     hasPermission(currentUser, "managestudents.allstudents.edit") ||
+    isInstitutionAdminUser(currentUser) ||
     Boolean(
       currentUser?.role_codes?.includes("platform_admin") ||
-      currentUser?.role_codes?.includes("institution_admin") ||
-      currentUser?.role_codes?.includes("school_owner") ||
-      currentUser?.role_codes?.includes("college_owner") ||
-      currentUser?.role_codes?.includes("university_owner") ||
-      currentUser?.roles?.includes("Institution Admin") ||
       currentUser?.is_super_admin
     );
 
@@ -344,13 +337,9 @@ export function StaffProfileList() {
     hasPermission(currentUser, "managestaff.allstaff.delete", { institutionId: activeInstitution?.id }) ||
     hasPermission(currentUser, "managestaff.allstaff.delete") ||
     hasPermission(currentUser, "users.allusers.delete") ||
+    isInstitutionAdminUser(currentUser) ||
     Boolean(
       currentUser?.role_codes?.includes("platform_admin") ||
-      currentUser?.role_codes?.includes("institution_admin") ||
-      currentUser?.role_codes?.includes("school_owner") ||
-      currentUser?.role_codes?.includes("college_owner") ||
-      currentUser?.role_codes?.includes("university_owner") ||
-      currentUser?.roles?.includes("Institution Admin") ||
       currentUser?.is_super_admin
     );
 

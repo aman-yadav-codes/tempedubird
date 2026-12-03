@@ -3,7 +3,7 @@ import { verifyToken } from "@/lib/auth/jwt";
 import { getUserById } from "@/lib/queries/user";
 import { getSession } from "@/models/sessionModel";
 import { db } from "@/lib/db/db";
-import { getAppModeForHost } from "@/lib/deployment/app-mode";
+import { getAppModeForHost, isBusinessDeployment } from "@/lib/deployment/app-mode";
 import { getInstitutionTenantByHost, getRequestHost } from "@/lib/tenancy/institution-domain";
 import {
   AUTHENTICATED_LOOKUP_PERMISSION,
@@ -157,6 +157,12 @@ export async function requireAdmin(req: Request) {
 
 export async function requireBusinessOrPlatformAdmin(req: Request) {
   const user = await getAuthenticatedUser(req);
+  if (isStudentUser(user) || isParentUser(user) || isCustomerUser(user)) {
+    throw new Error(FORBIDDEN_MESSAGE);
+  }
+  if (isBusinessDeployment()) {
+    return user;
+  }
   const allowed =
     isPlatformAdminUser(user) ||
     isInstitutionAdminUser(user) ||
@@ -164,7 +170,7 @@ export async function requireBusinessOrPlatformAdmin(req: Request) {
     Boolean((user as { has_business_profile?: boolean }).has_business_profile) ||
     Boolean((user as { has_professional_profile?: boolean }).has_professional_profile);
 
-  if (!allowed || isStudentUser(user) || isParentUser(user) || isCustomerUser(user)) {
+  if (!allowed) {
     throw new Error(FORBIDDEN_MESSAGE);
   }
   return user;

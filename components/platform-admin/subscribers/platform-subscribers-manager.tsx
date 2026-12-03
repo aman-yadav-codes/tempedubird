@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { useAuthStore } from "@/store";
 import { toast } from "sonner";
 
 interface SubscriberItem {
@@ -49,6 +50,7 @@ interface TopPageStat {
 }
 
 export function PlatformSubscribersManager() {
+  const { accessToken } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [subscribers, setSubscribers] = useState<SubscriberItem[]>([]);
   const [stats, setStats] = useState<SubscribersStats>({ total: 0, today: 0, thisWeek: 0, active: 0 });
@@ -74,6 +76,7 @@ export function PlatformSubscribersManager() {
   }, [search]);
 
   const loadSubscribers = useCallback(async () => {
+    if (!accessToken) return;
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -83,9 +86,11 @@ export function PlatformSubscribersManager() {
       if (selectedPage && selectedPage !== "all") params.set("page_name", selectedPage);
       if (selectedStatus && selectedStatus !== "all") params.set("status", selectedStatus);
 
-      const res = await fetch(`/api/platformadmin/subscribers?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to load subscribers");
-      const json = await res.json();
+      const res = await fetch(`/api/platformadmin/subscribers?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || "Failed to load subscribers");
 
       if (json.success) {
         setSubscribers(json.data || []);
@@ -103,17 +108,21 @@ export function PlatformSubscribersManager() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, selectedPage, selectedStatus]);
+  }, [accessToken, page, debouncedSearch, selectedPage, selectedStatus]);
 
   useEffect(() => {
-    loadSubscribers();
-  }, [loadSubscribers]);
+    if (accessToken) {
+      loadSubscribers();
+    }
+  }, [accessToken, loadSubscribers]);
 
   const handleDelete = async (id: number) => {
+    if (!accessToken) return;
     if (!confirm("Are you sure you want to remove this subscriber?")) return;
     try {
       const res = await fetch(`/api/platformadmin/subscribers?id=${id}`, {
         method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` },
       });
       const json = await res.json();
       if (json.success) {

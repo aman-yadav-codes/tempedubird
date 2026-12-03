@@ -31,7 +31,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { AdminSalesTabs } from "@/components/sales/admin-sales-tabs";
 import { DataTable } from "@/components/ui/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -188,6 +187,7 @@ export default function SalesEnquiriesPage() {
     const pathname = typeof window !== "undefined" ? window.location.pathname : "";
     const isPlatformSide = useMemo(() => {
         if (pathname.includes("/platformadmin")) return true;
+        if (pathname.includes("/workspace")) return false;
         if (!activeInstitution || activeInstitution.name?.toLowerCase().includes("edubird")) return true;
         const roles = (user as any)?.role_codes || user?.roles || [];
         return roles.some((r: string) =>
@@ -205,9 +205,10 @@ export default function SalesEnquiriesPage() {
     const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 20 });
     const [totalRows, setTotalRows] = useState(0);
 
-    // Modal dialog states for New Enquiry
+    // Modal dialog states for New Enquiry (aligned with Contact Us enquiry form)
     const [createOpen, setCreateOpen] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [formEnquiryFor, setFormEnquiryFor] = useState("General Business Enquiry");
     const [formName, setFormName] = useState("");
     const [formParent, setFormParent] = useState("");
     const [formPhone, setFormPhone] = useState("");
@@ -215,7 +216,7 @@ export default function SalesEnquiriesPage() {
     const [formEnquiryType, setFormEnquiryType] = useState<"package" | "program">("package");
     const [formPackageId, setFormPackageId] = useState("");
     const [formProgram, setFormProgram] = useState("");
-    const [formSource, setFormSource] = useState("Walk-in");
+    const [formSource, setFormSource] = useState("Contact Us Form");
     const [formNotes, setFormNotes] = useState("");
 
     // Packages list fetched from marketing packages API
@@ -312,13 +313,10 @@ export default function SalesEnquiriesPage() {
             if (!res.ok) throw new Error(json.error || "Failed to load enquiries");
             setEnquiries(json.data || []);
             setTotalRows(json.total || (json.data || []).length);
-        } catch {
-            // Fallback sample data if endpoint not seeded yet
-            setEnquiries([
-                { id: 1, student_name: "Rahul Verma", parent_name: "Suresh Verma", phone: "+91 98765 43210", email: "suresh@example.com", preferred_program: "Class 10 - Science", source: "Walk-in", status: "new", notes: "Inquired about admission fees & schedule", created_at: new Date().toISOString() },
-                { id: 2, student_name: "Priya Sharma", parent_name: "Anita Sharma", phone: "+91 98123 45678", email: "priya.sharma@example.com", preferred_program: "Class 12 - Commerce", source: "Website", status: "contacted", notes: "Sent prospectus on email", created_at: new Date().toISOString() },
-            ]);
-            setTotalRows(2);
+        } catch (err: unknown) {
+            setEnquiries([]);
+            setTotalRows(0);
+            toast.error(err instanceof Error ? err.message : "Failed to load enquiries");
         } finally {
             setLoading(false);
         }
@@ -397,6 +395,7 @@ export default function SalesEnquiriesPage() {
                     parent_name: formParent,
                     phone: formPhone,
                     email: formEmail,
+                    enquiry_for: formEnquiryFor,
                     enquiry_type: formEnquiryType,
                     package_id: selectedPkg?.id || null,
                     package_name: selectedPkg?.name || (formEnquiryType === "package" ? formPackageId : null),
@@ -406,7 +405,7 @@ export default function SalesEnquiriesPage() {
                         ? `${selectedPkg.validity_count} ${selectedPkg.validity_unit || "month"}`
                         : null,
                     package_price_num: selectedPkg?.price_yearly || selectedPkg?.price_monthly || selectedPkg?.price || null,
-                    preferred_program: formEnquiryType === "package" ? (selectedPkg?.name || formPackageId) : formProgram,
+                    preferred_program: formEnquiryType === "package" ? (selectedPkg?.name || formPackageId) : (formProgram || formEnquiryFor),
                     source: formSource,
                     notes: formNotes,
                 }),
@@ -415,6 +414,7 @@ export default function SalesEnquiriesPage() {
             if (!res.ok) throw new Error(json.error || "Failed to add enquiry");
             toast.success(formEnquiryType === "package" ? "Package enquiry recorded successfully" : "New enquiry recorded successfully");
             setCreateOpen(false);
+            setFormEnquiryFor("General Business Enquiry");
             setFormName("");
             setFormParent("");
             setFormPhone("");
@@ -802,7 +802,6 @@ export default function SalesEnquiriesPage() {
     return (
         <TooltipProvider>
             <div className="space-y-6">
-                <AdminSalesTabs />
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Sales — Enquiries</h1>
@@ -913,12 +912,35 @@ export default function SalesEnquiriesPage() {
                             <DialogDescription>Add a new walk-in, phone call, or online admission inquiry.</DialogDescription>
                         </DialogHeader>
                         <div className="grid gap-4 py-3 sm:grid-cols-2">
+                            <div className="space-y-1.5 sm:col-span-2 min-w-0">
+                                <label className="text-xs font-semibold">Enquiry For *</label>
+                                <Select value={formEnquiryFor} onValueChange={setFormEnquiryFor}>
+                                    <SelectTrigger className="w-full text-xs">
+                                        <SelectValue placeholder="Choose enquiry category..." />
+                                    </SelectTrigger>
+                                    <SelectContent className="max-h-64">
+                                        <SelectItem value="General Business Enquiry" className="text-xs">General Enquiry &amp; Information</SelectItem>
+                                        <SelectItem value="Programs & Training" className="text-xs">Courses &amp; Programs Guidance</SelectItem>
+                                        <SelectItem value="Product & Order Enquiry" className="text-xs">Product &amp; Order Inquiry</SelectItem>
+                                        <SelectItem value="Service & Consultation" className="text-xs">Service &amp; Consultation Request</SelectItem>
+                                        <SelectItem value="Advertisement & Ad Spot" className="text-xs">Advertisement &amp; Ad Spot Enquiry</SelectItem>
+                                        <SelectItem value="List Business" className="text-xs">List Your Business</SelectItem>
+                                        <SelectItem value="Partnership" className="text-xs">Partnership &amp; Collaboration</SelectItem>
+                                        <SelectItem value="Website / App" className="text-xs">Website / App Development</SelectItem>
+                                        <SelectItem value="Digital Marketing" className="text-xs">Digital Marketing Services</SelectItem>
+                                        <SelectItem value="Franchise" className="text-xs">Franchise Enquiry</SelectItem>
+                                        <SelectItem value="Become Agent" className="text-xs">Become an Agent</SelectItem>
+                                        <SelectItem value="Pricing & Billing" className="text-xs">Pricing, Quotation &amp; Invoicing</SelectItem>
+                                        <SelectItem value="Support & Assistance" className="text-xs">Customer Support &amp; Helpdesk</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
                             <div className="space-y-1.5 sm:col-span-1 min-w-0">
-                                <label className="text-xs font-semibold">Student / Applicant Name *</label>
+                                <label className="text-xs font-semibold">Full Name *</label>
                                 <Input
                                     value={formName}
                                     onChange={(e) => setFormName(e.target.value)}
-                                    placeholder="e.g. Rahul Verma"
+                                    placeholder="e.g. Rahul Sharma"
                                     className="text-xs"
                                 />
                             </div>
@@ -927,13 +949,14 @@ export default function SalesEnquiriesPage() {
                                 <Input
                                     value={formPhone}
                                     onChange={(e) => setFormPhone(e.target.value)}
-                                    placeholder="+91 98765 43210"
+                                    placeholder="10-digit mobile"
                                     className="text-xs"
                                 />
                             </div>
                             <div className="space-y-1.5 sm:col-span-1 min-w-0">
                                 <label className="text-xs font-semibold">Email Address</label>
                                 <Input
+                                    type="email"
                                     value={formEmail}
                                     onChange={(e) => setFormEmail(e.target.value)}
                                     placeholder="applicant@example.com"
@@ -948,6 +971,7 @@ export default function SalesEnquiriesPage() {
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
+                                        <SelectItem value="Contact Us Form">Contact Us Form</SelectItem>
                                         <SelectItem value="Walk-in">Walk-in</SelectItem>
                                         <SelectItem value="Phone Call">Phone Call</SelectItem>
                                         <SelectItem value="Own Website">Own Website</SelectItem>
@@ -1178,11 +1202,11 @@ export default function SalesEnquiriesPage() {
                                 )}
                             </div>
                             <div className="space-y-1.5 sm:col-span-2">
-                                <label className="text-xs font-semibold">Enquiry Notes & Details</label>
+                                <label className="text-xs font-semibold">Question / Inquiry Details</label>
                                 <Textarea
                                     value={formNotes}
                                     onChange={(e) => setFormNotes(e.target.value)}
-                                    placeholder="Enter details of what the parent/student asked..."
+                                    placeholder="Enter your specific question or requirements..."
                                     rows={3}
                                 />
                             </div>

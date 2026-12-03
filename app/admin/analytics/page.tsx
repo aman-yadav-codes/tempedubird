@@ -314,43 +314,6 @@ export default function AnalyticsDashboardPage() {
         </div>
       </div>
 
-      {/* Top Quick Tab Navigation Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none border-b border-border/60">
-        {[
-          { key: "overview", label: "Overview", icon: Activity },
-          { key: "enquiries", label: "Enquiry", icon: MessageSquare, badge: enquiriesSummary.total_enquiries > 0 ? String(enquiriesSummary.total_enquiries) : undefined },
-          { key: "clicks", label: "Option Clicks", icon: MousePointerClick },
-          { key: "views", label: "Views", icon: Eye },
-          { key: "impressions", label: "Impressions", icon: Layers },
-          { key: "searches", label: "Search History", icon: Search },
-          { key: "journeys", label: "User Journey", icon: Compass },
-        ].map((tabItem) => {
-          const isActive = activeTab === tabItem.key || (tabItem.key === "enquiries" && activeTab === "enquiry");
-          const TabIcon = tabItem.icon;
-          return (
-            <Link
-              key={tabItem.key}
-              href={`/admin/analytics?tab=${tabItem.key}`}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                isActive
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-              }`}
-            >
-              <TabIcon className="h-4 w-4 shrink-0" />
-              <span>{tabItem.label}</span>
-              {tabItem.badge && (
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
-                  isActive ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground"
-                }`}>
-                  {tabItem.badge}
-                </span>
-              )}
-            </Link>
-          );
-        })}
-      </div>
-
       {/* Main Content Rendered Directly Based on Sidebar Selection */}
       <div className="space-y-6">
 

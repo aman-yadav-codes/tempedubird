@@ -266,6 +266,25 @@ export function AsyncSearchPopover<T>({
                             setSearch(nextSearch);
                             setPage(1);
                         }}
+                        onKeyDown={(e) => {
+                            if (
+                                e.key === "Enter" &&
+                                allowCustomValue &&
+                                search.trim() &&
+                                displayedItems.length === 0 &&
+                                !isSearching
+                            ) {
+                                e.preventDefault();
+                                const val = search.trim();
+                                if (onCreateCustomValue) {
+                                    onCreateCustomValue(val);
+                                } else {
+                                    onChange(val);
+                                }
+                                setInternalLabel(val);
+                                setOpen(false);
+                            }
+                        }}
                         className="shrink-0"
                     />
 
@@ -340,8 +359,11 @@ export function AsyncSearchPopover<T>({
                                                 value={`__custom__${search.trim()}`}
                                                 onSelect={() => {
                                                     const val = search.trim();
-                                                    onChange(val);
-                                                    onCreateCustomValue?.(val);
+                                                    if (onCreateCustomValue) {
+                                                        onCreateCustomValue(val);
+                                                    } else {
+                                                        onChange(val);
+                                                    }
                                                     setInternalLabel(val);
                                                     setOpen(false);
                                                 }}
@@ -360,8 +382,11 @@ export function AsyncSearchPopover<T>({
                                                     key={itemValue}
                                                     value={getLabel(item)}
                                                     onSelect={() => {
-                                                        onChange(itemValue);
-                                                        onSelectItem?.(item);
+                                                        if (onSelectItem) {
+                                                            onSelectItem(item);
+                                                        } else {
+                                                            onChange(itemValue);
+                                                        }
                                                         setInternalLabel(getLabel(item));
                                                         setOpen(false);
                                                     }}
@@ -389,7 +414,7 @@ export function AsyncSearchPopover<T>({
                                     {(!allowCustomValue || !search.trim()) && (
                                         <CommandEmpty>
                                             {allowCustomValue
-                                                ? "Type in the search box above to enter or add any custom company/item."
+                                                ? "Type above to search or enter a custom value."
                                                 : emptyText}
                                         </CommandEmpty>
                                     )}

@@ -22,6 +22,7 @@ import { AdminFetchScope } from "@/components/admin-fetch-scope";
 import { InstitutionSubscriptionGate } from "@/components/institution-subscription-gate";
 import { TenantDeploymentScope } from "@/components/tenant-deployment-scope";
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 
 export default function AdminLayout({
   children,
@@ -121,8 +122,8 @@ export default function AdminLayout({
                   <Search className="size-4" />
                 </button>
 
-                {/* Real-Time Work Chat */}
-                <WorkChatCenter />
+                {/* Real-Time Work Chat (Business Mode only, never Platform Admin) */}
+                {isWorkChatAllowed(user, pathname) && <WorkChatCenter />}
 
                 {/* Cart Option */}
                 <button
