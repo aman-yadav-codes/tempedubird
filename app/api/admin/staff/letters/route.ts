@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 
-import { requireAdmin } from "@/lib/auth/auth";
+import { requireAdmin, requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { canAccessInstitution } from "@/lib/auth/institution-scope";
 import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getPageCount, getPagination } from "@/lib/queries/pagination";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 type CurrentUser = Awaited<ReturnType<typeof requireAdmin>>;
 
@@ -18,7 +19,7 @@ function parsePositiveId(value: unknown, label: string) {
   return id;
 }
 
-function parseOptionalPositiveId(value: string | null) {
+function parseOptionalPositiveId(value: unknown) {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
 }
@@ -75,6 +76,8 @@ async function assertStaffLetterAccess(
     if (
       !isInstitutionAdminUser(currentUser) &&
       !hasPermission(currentUser, "managestaff.allstaff.view", { institutionId }) &&
+      !hasPermission(currentUser, "managestaff.letters.view", { institutionId }) &&
+      !hasPermission(currentUser, "admin.generate", { institutionId }) &&
       !hasPermission(currentUser, "admin.staff.view", { institutionId })
     ) {
       throw new Error("Forbidden: Admin access required");
@@ -178,17 +181,33 @@ function letterTypeFromSlug(slug: string) {
 
 export async function GET(req: Request) {
   try {
-    const currentUser = await requireAdmin(req);
+    const currentUser = await requireBusinessOrPlatformAdmin(req);
     await ensureStaffLettersSchema();
+    const scope = await resolveBusinessScopeContext(db);
     const url = new URL(req.url);
     const mode = url.searchParams.get("mode") === "self" ? "self" : "admin";
-    const requestedInstitutionId = parseOptionalPositiveId(url.searchParams.get("institutionId"));
-    const institutionId = isPlatformAdminUser(currentUser)
-      ? requestedInstitutionId
-      : (requestedInstitutionId ?? (currentUser as any).institution_id ?? (currentUser as any).active_institution_id ?? currentUser.memberships?.[0]?.institution_id ?? null);
+    const requestedInstitutionId = parseOptionalPositiveId(
+      url.searchParams.get("institutionId") ?? url.searchParams.get("institution_id")
+    );
     const isPlatform = isPlatformAdminUser(currentUser);
+    const institutionId = isPlatform
+      ? requestedInstitutionId
+      : ((scope.isBusinessMode ? (scope.institutionId ?? scope.businessId) : null) ??
+        requestedInstitutionId ??
+        (currentUser as any).institution_id ??
+        (currentUser as any).active_institution_id ??
+        currentUser.memberships?.[0]?.institution_id ??
+        null);
     const isInstAdmin = isInstitutionAdminUser(currentUser);
-    const canManageAll = isPlatform || isInstAdmin || (institutionId ? hasPermission(currentUser, "managestaff.allstaff.view", { institutionId }) || hasPermission(currentUser, "admin.staff.view", { institutionId }) : false);
+    const canManageAll =
+      isPlatform ||
+      isInstAdmin ||
+      (institutionId
+        ? hasPermission(currentUser, "managestaff.allstaff.view", { institutionId }) ||
+          hasPermission(currentUser, "managestaff.letters.view", { institutionId }) ||
+          hasPermission(currentUser, "admin.generate", { institutionId }) ||
+          hasPermission(currentUser, "admin.staff.view", { institutionId })
+        : false);
     const effectiveMode = mode === "self" || !canManageAll ? "self" : "admin";
 
     await assertStaffLetterAccess(currentUser, institutionId, effectiveMode);
@@ -199,17 +218,57 @@ export async function GET(req: Request) {
     );
     const search = url.searchParams.get("search")?.trim() ?? "";
     const searchValue = `%${search}%`;
-    const listParams: unknown[] = [institutionId, search, searchValue, limit, offset];
-    const countParams: unknown[] = [institutionId, search, searchValue];
     const requestedStaffUserId = parseOptionalPositiveId(url.searchParams.get("staffUserId"));
-    const targetUserId = (canManageAll && requestedStaffUserId) ? requestedStaffUserId : currentUser.id;
-    const selfFilter = (effectiveMode === "self" || (canManageAll && requestedStaffUserId)) ? "AND sgl.staff_user_id = $6" : "";
-    if (selfFilter) {
-      listParams.push(targetUserId);
-      countParams.push(targetUserId);
+    const requestedCategoryId = parseOptionalPositiveId(url.searchParams.get("categoryId"));
+
+    const whereClauses: string[] = ["COALESCE(sgl.is_deleted, FALSE) = FALSE"];
+    const filterParams: unknown[] = [];
+
+    if (scope.isBusinessMode && scope.scopeIds.length > 0 && !isPlatform) {
+      filterParams.push(scope.scopeIds);
+      whereClauses.push(`sgl.institution_id = ANY($${filterParams.length}::int[])`);
+    } else if (institutionId) {
+      filterParams.push(institutionId);
+      whereClauses.push(`sgl.institution_id = $${filterParams.length}`);
+    } else if (!isPlatform) {
+      // Without an institution scope, non-platform callers may only see their own rows
+      filterParams.push(currentUser.id);
+      whereClauses.push(`sgl.staff_user_id = $${filterParams.length}`);
     }
 
-    const institutionWhere = (effectiveMode === "self" || !institutionId) ? "(sgl.institution_id = $1 OR $1::integer IS NULL OR 1=1)" : "sgl.institution_id = $1";
+    const targetUserId =
+      effectiveMode === "self"
+        ? currentUser.id
+        : canManageAll && requestedStaffUserId
+        ? requestedStaffUserId
+        : null;
+
+    if (targetUserId) {
+      filterParams.push(targetUserId);
+      whereClauses.push(`sgl.staff_user_id = $${filterParams.length}`);
+    }
+
+    if (requestedCategoryId) {
+      filterParams.push(requestedCategoryId);
+      whereClauses.push(`sgl.card_category_id = $${filterParams.length}`);
+    }
+
+    if (search) {
+      filterParams.push(searchValue);
+      const idx = filterParams.length;
+      whereClauses.push(`(
+        staff.full_name ILIKE $${idx}
+        OR staff.email ILIKE $${idx}
+        OR sgl.title ILIKE $${idx}
+        OR COALESCE(template.name, '') ILIKE $${idx}
+        OR COALESCE(category.name, '') ILIKE $${idx}
+      )`);
+    }
+
+    const whereSql = whereClauses.join(" AND ");
+    const limitParamIdx = filterParams.length + 1;
+    const offsetParamIdx = filterParams.length + 2;
+    const listParams = [...filterParams, limit, offset];
 
     const [rowsResult, countResult] = await Promise.all([
       db.query(
@@ -224,10 +283,12 @@ export async function GET(req: Request) {
             sgl.template_id,
             template.name AS template_name,
             sgl.card_category_id,
-            category.name AS category_name,
-            category.slug AS category_slug,
+            COALESCE(category.name, 'General Documents') AS category_name,
+            COALESCE(category.slug, 'general') AS category_slug,
             sgl.title,
             sgl.letter_type,
+            sgl.rendered_html,
+            sgl.field_values,
             sgl.image_url,
             sgl.pdf_url,
             sgl.canvas_width,
@@ -236,22 +297,12 @@ export async function GET(req: Request) {
             generator.full_name AS generated_by_name
           FROM staff_generated_letters sgl
           INNER JOIN users staff ON staff.id = sgl.staff_user_id
-          INNER JOIN document_templates template ON template.id = sgl.template_id
+          LEFT JOIN document_templates template ON template.id = sgl.template_id
           LEFT JOIN card_categories category ON category.id = sgl.card_category_id
           LEFT JOIN users generator ON generator.id = sgl.generated_by
-          WHERE ${institutionWhere}
-            AND COALESCE(sgl.is_deleted, FALSE) = FALSE
-            ${selfFilter}
-            AND (
-              $2 = ''
-              OR staff.full_name ILIKE $3
-              OR staff.email ILIKE $3
-              OR sgl.title ILIKE $3
-              OR template.name ILIKE $3
-              OR COALESCE(category.name, '') ILIKE $3
-            )
+          WHERE ${whereSql}
           ORDER BY sgl.created_at DESC, sgl.id DESC
-          LIMIT $4 OFFSET $5
+          LIMIT $${limitParamIdx} OFFSET $${offsetParamIdx}
         `,
         listParams
       ),
@@ -260,69 +311,18 @@ export async function GET(req: Request) {
           SELECT COUNT(*)::text AS count
           FROM staff_generated_letters sgl
           INNER JOIN users staff ON staff.id = sgl.staff_user_id
-          INNER JOIN document_templates template ON template.id = sgl.template_id
+          LEFT JOIN document_templates template ON template.id = sgl.template_id
           LEFT JOIN card_categories category ON category.id = sgl.card_category_id
-          WHERE ${institutionWhere}
-            AND COALESCE(sgl.is_deleted, FALSE) = FALSE
-            ${mode === "self" ? "AND sgl.staff_user_id = $4" : ""}
-            AND (
-              $2 = ''
-              OR staff.full_name ILIKE $3
-              OR staff.email ILIKE $3
-              OR sgl.title ILIKE $3
-              OR template.name ILIKE $3
-              OR COALESCE(category.name, '') ILIKE $3
-            )
+          WHERE ${whereSql}
         `,
-        countParams
+        filterParams
       ),
     ]);
 
-    let userDocs: any[] = [];
-    if (effectiveMode === "self") {
-      try {
-        const uDocsRes = await db.query(
-          `SELECT id, document_type, document_number, file_url, is_verified, created_at
-           FROM user_documents
-           WHERE user_id = $1
-           ORDER BY id DESC`,
-          [targetUserId]
-        );
-        userDocs = uDocsRes.rows.map((doc: any) => ({
-          id: `UD-${doc.id}`,
-          institution_id: institutionId || 1,
-          staff_user_id: targetUserId,
-          full_name: currentUser.full_name,
-          email: currentUser.email,
-          role_code: "staff",
-          template_id: 0,
-          template_name: doc.document_type ? String(doc.document_type).replace(/_/g, " ") : "Profile Document",
-          card_category_id: 0,
-          category_name: "Verification / Identity",
-          category_slug: "profile_document",
-          title: doc.document_type ? String(doc.document_type).replace(/_/g, " ") : "Personal Document",
-          letter_type: "profile_document",
-          image_url: doc.file_url,
-          pdf_url: doc.file_url,
-          file_url: doc.file_url,
-          canvas_width: null,
-          canvas_height: null,
-          created_at: doc.created_at,
-          generated_by_name: "Self Uploaded",
-          is_verified: doc.is_verified,
-          document_number: doc.document_number,
-        }));
-      } catch {
-        // safe fallback
-      }
-    }
-
-    const allData = [...rowsResult.rows, ...userDocs];
-    const total = Number(countResult.rows[0]?.count ?? 0) + userDocs.length;
+    const total = Number(countResult.rows[0]?.count ?? 0);
     return NextResponse.json({
-      data: allData,
+      data: rowsResult.rows,
       letters: rowsResult.rows,
-      profile_documents: userDocs,
       total,
       page,
       pageCount: getPageCount(total, limit),
@@ -339,12 +339,18 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const currentUser = await requireAdmin(req);
+    const currentUser = await requireBusinessOrPlatformAdmin(req);
     await ensureStaffLettersSchema();
+    const scope = await resolveBusinessScopeContext(db);
     const body = await req.json();
-    const institutionId = parseOptionalPositiveId(body.institutionId);
+    const institutionId =
+      (scope.isBusinessMode ? (scope.institutionId ?? scope.businessId) : null) ??
+      parseOptionalPositiveId(body.institutionId ?? body.institution_id) ??
+      currentUser.memberships?.[0]?.institution_id ??
+      null;
     const staffUserId = parsePositiveId(body.staffUserId, "staff member");
     const templateId = parsePositiveId(body.templateId, "template");
+    const requestedCategoryId = parseOptionalPositiveId(body.cardCategoryId);
     const renderedHtml = String(body.renderedHtml ?? "");
     const imageUrl = String(body.imageUrl ?? "");
     const fieldValues = body.fieldValues && typeof body.fieldValues === "object" ? body.fieldValues : {};
@@ -363,7 +369,13 @@ export async function POST(req: Request) {
 
     const canvasWidth = Number(canvasExport?.width);
     const canvasHeight = Number(canvasExport?.height);
-    const title = `${staff.full_name} ${template.category_name || template.template_name}`;
+    const finalCategoryId = requestedCategoryId ?? template.card_category_id;
+    const catMeta = requestedCategoryId
+      ? await db.query<{ name: string; slug: string }>(`SELECT name, slug FROM card_categories WHERE id = $1 LIMIT 1`, [requestedCategoryId])
+      : null;
+    const finalCategoryName = catMeta?.rows[0]?.name || template.category_name || template.template_name;
+    const finalCategorySlug = catMeta?.rows[0]?.slug || template.category_slug;
+    const title = `${staff.full_name} ${finalCategoryName}`;
     const result = await db.query(
       `
         INSERT INTO staff_generated_letters (
@@ -387,9 +399,9 @@ export async function POST(req: Request) {
         institutionId,
         staffUserId,
         templateId,
-        template.card_category_id,
+        finalCategoryId,
         title,
-        letterTypeFromSlug(template.category_slug),
+        letterTypeFromSlug(finalCategorySlug),
         renderedHtml,
         JSON.stringify(fieldValues),
         imageUrl,

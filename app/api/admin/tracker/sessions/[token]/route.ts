@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 
-import { requireAdmin } from "@/lib/auth/auth";
+import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { listVisitorActivities, updateVisitorSessionFollowUp } from "@/lib/queries/tracker";
 
 export async function GET(req: Request, { params }: { params: Promise<{ token: string }> }) {
     try {
-        await requireAdmin(req);
+        await requireBusinessOrPlatformAdmin(req);
         const { token } = await params;
         const data = await listVisitorActivities(db, token);
         if (!data.session) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -19,7 +19,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ token: string }> }) {
     try {
-        await requireAdmin(req);
+        await requireBusinessOrPlatformAdmin(req);
         const { token } = await params;
         const body = await req.json();
         const followUp = body?.follow_up;

@@ -24,12 +24,12 @@ export const TRACKED_SECTIONS: TrackedSectionDefinition[] = [
 
   // Manage Staff
   { key: "staff.all", group: "manage_staff", groupLabel: "Manage Staff", label: "All Staff", route: "/admin/staff" },
+  { key: "staff.generate_documents", group: "manage_staff", groupLabel: "Manage Staff", label: "Generate Documents", route: "/admin/staff/generate-documents" },
   { key: "staff.documents", group: "manage_staff", groupLabel: "Manage Staff", label: "Documents", route: "/admin/staff/my-data" },
   { key: "staff.noticeboard", group: "manage_staff", groupLabel: "Manage Staff", label: "Noticeboard", route: "/admin/noticeboard" },
-  { key: "staff.complaints", group: "manage_staff", groupLabel: "Manage Staff", label: "Complaints", route: "/admin/complaints" },
+  { key: "staff.complaints", group: "manage_staff", groupLabel: "Manage Staff", label: "Queries & Complaints", route: "/admin/complaints", aliases: ["/admin/staff/queries"] },
   { key: "staff.performance", group: "manage_staff", groupLabel: "Manage Staff", label: "Staff Performance", route: "/admin/staff/performance" },
   { key: "staff.attendance", group: "manage_staff", groupLabel: "Manage Staff", label: "Attendance", route: "/admin/staff/attendance" },
-  { key: "staff.queries", group: "manage_staff", groupLabel: "Manage Staff", label: "Queries", route: "/admin/staff/queries" },
   { key: "staff.jobs", group: "manage_staff", groupLabel: "Manage Staff", label: "Our Jobs", route: "/admin/staff/jobs" },
 
   // Sales
@@ -551,10 +551,9 @@ export async function getUserActivityCounts(
     "staff.all": stAll,
     "staff.documents": stDocs,
     "staff.noticeboard": stNotice,
-    "staff.complaints": stComplaints,
+    "staff.complaints": stComplaints + stQueries,
     "staff.performance": stPerf,
     "staff.attendance": stAttendance,
-    "staff.queries": stQueries,
     "staff.jobs": stJobs,
     "sales.enquiries": saEnquiries,
     "sales.bookings": saBookings,

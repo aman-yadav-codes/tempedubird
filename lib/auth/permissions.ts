@@ -1,4 +1,5 @@
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
+import { isBusinessDeployment } from "@/lib/deployment/app-mode";
 
 export const FULL_ACCESS_PERMISSION = "*";
 export const AUTHENTICATED_LOOKUP_PERMISSION = "__authenticated_lookup";
@@ -789,6 +790,28 @@ export function isAdminPathVisibleForRole(
     );
   }
   if (isClientUser(user)) {
+    if (
+      isBusinessDeployment() &&
+      !isStudentUser(user) &&
+      !isParentUser(user) &&
+      !isCustomerUser(user) &&
+      (
+        normalized === "/admin/analytics" ||
+        normalized.startsWith("/admin/analytics/") ||
+        normalized === "/admin/marketing" ||
+        normalized.startsWith("/admin/marketing/") ||
+        normalized === "/admin/content/blog" ||
+        normalized.startsWith("/admin/content/blog/") ||
+        normalized === "/admin/seo-links" ||
+        normalized.startsWith("/admin/seo-links/") ||
+        normalized === "/admin/seo-locations" ||
+        normalized.startsWith("/admin/seo-locations/") ||
+        normalized === "/admin/text-content" ||
+        normalized.startsWith("/admin/text-content/")
+      )
+    ) {
+      return true;
+    }
     return (
       normalized === "/admin/operations/tasks" ||
       normalized.startsWith("/admin/operations/tasks/") ||
@@ -849,6 +872,10 @@ export function isAdminPathVisibleForRole(
     return true;
   }
 
+  if (normalized === "/admin/operations/work-chat" || normalized === "/admin/work-chat") {
+    return isBusinessDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user);
+  }
+
   if (normalized === "/admin/operations" || normalized.startsWith("/admin/operations/")) {
     if (isStudentUser(user) || isParentUser(user)) return false;
     if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return true;
@@ -868,6 +895,13 @@ export function isAdminPathVisibleForRole(
     );
   }
 
+  if (normalized === "/admin/content/blog" || normalized.startsWith("/admin/content/blog/")) {
+    if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
+      return true;
+    }
+    return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || isTeacherUser(user);
+  }
+
   if (normalized === "/admin/content" || normalized.startsWith("/admin/content/")) {
     if (isInstitutionAdminUser(user)) return false;
     return isPlatformAdminUser(user) || isTeacherUser(user);
@@ -878,13 +912,16 @@ export function isAdminPathVisibleForRole(
     normalized.startsWith("/admin/generate/") ||
     normalized === "/admin/operations/generate-documents" ||
     normalized === "/admin/administration/generate-documents" ||
-    normalized === "/admin/sales/generate-documents"
+    normalized === "/admin/sales/generate-documents" ||
+    normalized === "/admin/staff/generate-documents"
   ) {
     return (
       isPlatformAdminUser(user) ||
       isInstitutionAdminUser(user) ||
       hasPermission(user, "admin.generate.view") ||
       hasPermission(user, "admin.generate") ||
+      hasPermission(user, "managestaff.letters.view") ||
+      hasPermission(user, "managestaff.allstaff.view") ||
       Boolean(user?.role_codes?.includes("head_of_operations"))
     );
   }
@@ -1693,7 +1730,8 @@ export function hasAdminPagePermission(
       normalized === "/admin/staff/salary" ||
       normalized === "/admin/staff/salary-slips" ||
       normalized === "/admin/staff/offer-letters" ||
-      normalized === "/admin/staff/letters"
+      normalized === "/admin/staff/letters" ||
+      normalized === "/admin/staff/generate-documents"
     ) {
       return true;
     }
@@ -1704,6 +1742,10 @@ export function hasAdminPagePermission(
       return true;
     }
     return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || hasPermission(user, getPageViewPermission(normalized));
+  }
+
+  if (normalized === "/admin/operations/work-chat" || normalized === "/admin/work-chat") {
+    return isBusinessDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user);
   }
 
   if (normalized === "/admin/operations" || normalized.startsWith("/admin/operations")) {
@@ -1737,7 +1779,17 @@ export function hasAdminPagePermission(
   }
 
   if (normalized === "/admin/analytics" || normalized.startsWith("/admin/analytics")) {
+    if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
+      return true;
+    }
     return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || hasPermission(user, getPageViewPermission(normalized));
+  }
+
+  if (normalized === "/admin/content/blog" || normalized.startsWith("/admin/content/blog/")) {
+    if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
+      return true;
+    }
+    return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || isTeacherUser(user);
   }
 
   if (normalized === "/admin/content" || normalized.startsWith("/admin/content")) {
@@ -1745,6 +1797,9 @@ export function hasAdminPagePermission(
   }
 
   if (normalized === "/admin/marketing" || normalized.startsWith("/admin/marketing")) {
+    if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
+      return true;
+    }
     return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || Boolean(user?.role_codes?.includes("business_owner")) || hasPermission(user, getPageViewPermission(normalized)) || Boolean(user?.permissions?.some(p => p.startsWith("marketing.")));
   }
 
@@ -1756,6 +1811,9 @@ export function hasAdminPagePermission(
     normalized === "/admin/text-content" ||
     normalized.startsWith("/admin/text-content/")
   ) {
+    if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
+      return true;
+    }
     return (
       isPlatformAdminUser(user) ||
       isInstitutionAdminUser(user) ||
@@ -1940,6 +1998,9 @@ export function hasAdminPagePermission(
   }
 
   if (normalized === "/admin/support") {
+    if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
+      return true;
+    }
     return (
       hasPermission(user, "support.tickets.view") ||
       hasPermission(user, "student.support.view") ||

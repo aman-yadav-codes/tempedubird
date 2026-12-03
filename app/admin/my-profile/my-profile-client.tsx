@@ -118,6 +118,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 
 import { ProfileLeaderboardTab } from "./_components/profile-leaderboard-tab";
+import { ResponsiveHtmlCanvas } from "@/components/card-templates/responsive-html-canvas";
 
 // Helper currency formatter
 function formatCurrency(amount: number | string) {
@@ -209,22 +210,22 @@ const tabMeta: Record<string, { label: string; title: string; icon: React.ReactN
     description: "Key performance indicators, review score, delivery metrics, and supervisor feedback."
   },
   "queries": {
-    label: "Queries",
-    title: "Queries & Internal Helpdesk",
-    icon: <HelpCircle className="h-5 w-5 text-indigo-500" />,
-    description: "Submit and track internal inquiries with HR, Accounts, Admin, and Operations teams."
+    label: "Queries & Complaints",
+    title: "Queries & Complaints Portal",
+    icon: <MessageSquare className="h-5 w-5 text-indigo-500" />,
+    description: "Submit and track support queries, internal helpdesk tickets, and complaints in one place."
   },
   "complaints": {
-    label: "Complaints",
-    title: "Complaints & Grievance Portal",
+    label: "Queries & Complaints",
+    title: "Queries & Complaints Portal",
     icon: <ShieldAlert className="h-5 w-5 text-rose-500" />,
-    description: "Confidential workplace grievance reporting and official committee resolution status."
+    description: "Submit and track support queries, internal helpdesk tickets, and complaints in one place."
   },
   "documents": {
-    label: "Documents",
-    title: "Official Letters & Documents",
+    label: "My Documents",
+    title: "My Documents",
     icon: <FileCheck className="h-5 w-5 text-teal-500" />,
-    description: "Official appointment letters, certificates, agreements, and identity credentials."
+    description: "Official documents, letters, and certificates generated for your account, organized category-wise."
   }
 };
 
@@ -280,10 +281,14 @@ export function MyProfileClient() {
     return codes.some((r: string) => String(r).toLowerCase() === "customer") && !codes.some((r: string) => ["platform_admin", "superadmin", "super_admin", "admin", "platformadmin", "institution_admin", "head_of_operations", "staff", "teacher", "faculty"].includes(String(r).toLowerCase()));
   }, [pathname, user]);
 
-  const activeTab = searchParams.get("tab") || "my-data";
+  const rawTab = searchParams.get("tab") || "my-data";
+  const activeTab = rawTab === "complaints" ? "queries" : rawTab;
   const setActiveTab = (tab: string) => {
     router.push(`${pathname}?tab=${tab}`);
   };
+  const [queryComplaintFilter, setQueryComplaintFilter] = useState<"all" | "queries" | "complaints">(
+    rawTab === "complaints" ? "complaints" : "all"
+  );
 
   const [dbUserProfile, setDbUserProfile] = useState<any>(null);
 
@@ -415,6 +420,9 @@ export function MyProfileClient() {
   // State data
   const [attendanceData, setAttendanceData] = useState<any>(null);
   const [salaryData, setSalaryData] = useState<any>(null);
+  const [salarySlips, setSalarySlips] = useState<any[]>([]);
+  const [selectedSalarySlip, setSelectedSalarySlip] = useState<any | null>(null);
+  const [salarySlipMonthFilter, setSalarySlipMonthFilter] = useState<string>("all");
   const [tasks, setTasks] = useState<any[]>([]);
   const [taskStatusTab, setTaskStatusTab] = useState<string>("pending");
 
@@ -999,6 +1007,40 @@ export function MyProfileClient() {
   const [queries, setQueries] = useState<any[]>([]);
   const [complaints, setComplaints] = useState<any[]>([]);
   const [documents, setDocuments] = useState<any[]>([]);
+  const [selectedDocCategory, setSelectedDocCategory] = useState<string>("all");
+  const [previewDoc, setPreviewDoc] = useState<any | null>(null);
+
+  const documentCategoryGroups = useMemo(() => {
+    const groups = new Map<string, { key: string; label: string; items: any[] }>();
+    for (const doc of documents) {
+      const catLabel =
+        doc.category_name ||
+        doc.template_name ||
+        (doc.letter_type ? String(doc.letter_type).replace(/_/g, " ") : "General Documents");
+      const key = String(catLabel).trim() || "General Documents";
+      if (!groups.has(key)) {
+        groups.set(key, { key, label: key, items: [] });
+      }
+      groups.get(key)!.items.push(doc);
+    }
+    return Array.from(groups.values());
+  }, [documents]);
+
+  const handlePrintStaffDoc = (doc: any) => {
+    const html = doc?.rendered_html;
+    const imgUrl = doc?.image_url;
+    const printWin = window.open("", "_blank", "width=900,height=700");
+    if (!printWin) {
+      toast.error("Please allow pop-ups to print this document");
+      return;
+    }
+    if (html) {
+      printWin.document.write(`<!DOCTYPE html><html><head><title>${doc.title || "Document"}</title><style>body{margin:0;padding:16px;display:flex;justify-content:center;}@media print{body{padding:0;}}</style></head><body>${html}<script>window.onload=function(){window.print();};</script></body></html>`);
+    } else if (imgUrl) {
+      printWin.document.write(`<!DOCTYPE html><html><head><title>${doc.title || "Document"}</title></head><body style="margin:0;text-align:center;"><img src="${imgUrl}" style="max-width:100%;height:auto;" onload="window.print()" /></body></html>`);
+    }
+    printWin.document.close();
+  };
 
   // Dialog States
   const [queryDialogOpen, setQueryDialogOpen] = useState(false);
@@ -1641,6 +1683,7 @@ export function MyProfileClient() {
       const [
         attRes,
         salRes,
+        slipsRes,
         taskRes,
         perfRes,
         ticketRes,
@@ -1649,11 +1692,12 @@ export function MyProfileClient() {
       ] = await Promise.allSettled([
         fetch(`/api/admin/staff/attendance?mode=self&month=${selectedMonth}${instQuery}`, { headers }),
         fetch(`/api/admin/staff/salary?mode=self&month=${selectedMonth}${instQuery}`, { headers }),
+        fetch(`/api/admin/staff/salary-slips?mine=1&limit=100${instQuery}`, { headers }),
         fetch(`/api/admin/operations/tasks?scope=me&employee_id=me${instQuery}`, { headers }),
         fetch(`/api/admin/staff/performance?mode=self${instQuery}`, { headers }),
         fetch(`/api/admin/support/tickets?mode=self&limit=25${instQuery}`, { headers }),
         fetch(`/api/admin/institution/complaints?mode=self&limit=25${instQuery}`, { headers }),
-        fetch(`/api/admin/staff/letters?mode=self&limit=25${instQuery}`, { headers })
+        fetch(`/api/admin/staff/letters?mode=self&limit=100${instQuery}`, { headers })
       ]);
 
       if (attRes.status === "fulfilled" && attRes.value.ok) {
@@ -1663,6 +1707,18 @@ export function MyProfileClient() {
       if (salRes.status === "fulfilled" && salRes.value.ok) {
         const d = await salRes.value.json();
         setSalaryData(d);
+      }
+      if (slipsRes.status === "fulfilled" && slipsRes.value.ok) {
+        const d = await slipsRes.value.json();
+        const list = Array.isArray(d.data) ? d.data : [];
+        setSalarySlips(list);
+        setSelectedSalarySlip((prev: any | null) => {
+          if (prev) {
+            const match = list.find((item: any) => String(item.id) === String(prev.id));
+            if (match) return match;
+          }
+          return list[0] ?? null;
+        });
       }
       if (taskRes.status === "fulfilled" && taskRes.value.ok) {
         const d = await taskRes.value.json();
@@ -1682,7 +1738,7 @@ export function MyProfileClient() {
       }
       if (docRes.status === "fulfilled" && docRes.value.ok) {
         const d = await docRes.value.json();
-        setDocuments(d.letters || d.documents || d.data || []);
+        setDocuments(Array.isArray(d.letters) ? d.letters : Array.isArray(d.documents) ? d.documents : Array.isArray(d.data) ? d.data : []);
       }
     } catch (err) {
       console.error("Error loading profile data:", err);
@@ -2529,336 +2585,7 @@ export function MyProfileClient() {
 
   return (
     <div className="container mx-auto p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl">
-      {/* 1. TOP PROFILE HEADER & IDENTITY BANNER */}
-      <div className="rounded-3xl bg-gradient-to-r from-slate-950 via-slate-900 to-rose-950 p-6 sm:p-7 text-white shadow-lg border border-rose-900/30 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="size-16 rounded-2xl bg-white/10 border-2 border-white/20 text-white flex items-center justify-center font-black text-2xl shadow-inner shrink-0">
-              {userName?.[0]?.toUpperCase() || "U"}
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Badge className="bg-primary text-white text-[10px] font-bold">
-                  {user?.primary_role?.replace(/_/g, " ").toUpperCase() || "USER PROFILE"}
-                </Badge>
-                {businessProfile && (
-                  <Badge variant="outline" className="bg-blue-500/20 text-blue-300 border-blue-400/40 text-[10px]">
-                    <Building2 className="size-3 mr-1" /> Business Owner
-                  </Badge>
-                )}
-                {professionalProfile && (
-                  <Badge variant="outline" className="bg-purple-500/20 text-purple-300 border-purple-400/40 text-[10px]">
-                    <Briefcase className="size-3 mr-1" /> Professional Provider
-                  </Badge>
-                )}
-              </div>
-              <h1 className="text-xl sm:text-2xl font-black text-white">{userName}</h1>
-              <p className="text-xs text-white/70 flex items-center gap-3 flex-wrap">
-                {userEmail && (
-                  <span className="flex items-center gap-1">
-                    <Mail className="size-3 text-white/50" /> {userEmail}
-                  </span>
-                )}
-                {userPhone && (
-                  <span className="flex items-center gap-1">
-                    <Phone className="size-3 text-white/50" /> {userPhone}
-                  </span>
-                )}
-                <span>Account ID: USR-#{user?.id || 101}</span>
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {businessProfile && (
-              <Button
-                size="sm"
-                asChild
-                className="font-bold text-xs gap-1.5 bg-white text-slate-900 hover:bg-slate-100 shadow-md cursor-pointer"
-              >
-                <a
-                  href={businessProfile.slug ? `/institutes/${businessProfile.slug}` : `/institutes/${businessProfile.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <ExternalLink className="size-3.5 text-primary" />
-                  View Business Page
-                </a>
-              </Button>
-            )}
-            {professionalProfile && (
-              <Button
-                size="sm"
-                asChild
-                className="font-bold text-xs gap-1.5 bg-white text-slate-900 hover:bg-slate-100 shadow-md cursor-pointer"
-              >
-                <a
-                  href={`/professionals?q=${encodeURIComponent(professionalProfile.name)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <ExternalLink className="size-3.5 text-purple-600" />
-                  View Professional Page
-                </a>
-              </Button>
-            )}
-            {!isCustomer && <AddBusinessProfileButton />}
-            {isCustomer && (
-              <Button
-                size="sm"
-                onClick={handleOpenEditProfile}
-                className="font-bold text-xs gap-1.5 bg-white text-slate-900 hover:bg-slate-100 shadow-md cursor-pointer"
-              >
-                <Pencil className="size-3.5 text-primary" />
-                Edit Profile
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. DEDICATED SHOWCASE: ADDED BUSINESS OR PROFESSIONAL PROFILES */}
-      <div className="space-y-4">
-        {/* Active Business Profile Card */}
-        {businessProfile && (
-          <div className="rounded-2xl border border-rose-200/80 dark:border-rose-900/40 bg-gradient-to-r from-rose-50/70 via-white to-amber-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 p-5 shadow-xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex items-start sm:items-center gap-4">
-                {businessProfile.logo_url ? (
-                  <img
-                    src={businessProfile.logo_url}
-                    alt={businessProfile.name}
-                    className="size-16 rounded-2xl object-cover border-2 border-white shadow-sm shrink-0 bg-white"
-                  />
-                ) : (
-                  <div className="size-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center font-black text-2xl border-2 border-white shadow-sm shrink-0">
-                    {businessProfile.name?.[0]?.toUpperCase() || <Building2 className="size-8" />}
-                  </div>
-                )}
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge className="bg-primary text-white text-[10px] font-bold">
-                      My Business Profile
-                    </Badge>
-                    {businessProfile.is_verified ? (
-                      <Badge variant="outline" className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 text-[10px]">
-                        <ShieldCheck className="size-3 mr-1 text-emerald-600" /> Verified
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-300 text-[10px]">
-                        Pending Verification
-                      </Badge>
-                    )}
-                    <Badge variant="outline" className="text-[10px] bg-white/80 dark:bg-slate-800">
-                      {businessProfile.category_name || businessProfile.business_type || "Business"}
-                    </Badge>
-                    {businessProfile.subcategory_name && (
-                      <Badge variant="secondary" className="text-[10px]">
-                        {businessProfile.subcategory_name}
-                      </Badge>
-                    )}
-                  </div>
-                  <h2 className="text-xl font-black text-foreground">
-                    {businessProfile.name}
-                  </h2>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-                    {(businessProfile.city || businessProfile.state) && (
-                      <span className="flex items-center gap-1 font-medium">
-                        <MapPin className="size-3.5 text-primary" />
-                        {[businessProfile.locality, businessProfile.city, businessProfile.state].filter(Boolean).join(", ")}
-                      </span>
-                    )}
-                    {businessProfile.phone && (
-                      <span className="flex items-center gap-1 font-medium">
-                        <Phone className="size-3.5 text-emerald-600" />
-                        {businessProfile.phone}
-                      </span>
-                    )}
-                    <span className="flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
-                      <Star className="size-3.5 fill-amber-400 text-amber-400" />
-                      {businessProfile.avg_rating || "5.0"} ({businessProfile.reviews_count || 0} reviews)
-                    </span>
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      • {businessProfile.products_count || 0} Products • {businessProfile.services_count || 0} Services
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-                <Button
-                  size="sm"
-                  asChild
-                  className="font-bold text-xs gap-1.5 bg-primary text-white hover:bg-primary/90 shadow-xs cursor-pointer"
-                >
-                  <a
-                    href={businessProfile.slug ? `/institutes/${businessProfile.slug}` : `/institutes/${businessProfile.id}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <ExternalLink className="size-3.5" />
-                    View Live Profile Page
-                  </a>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setActiveTab("roles-profiles")}
-                  className="text-xs font-semibold gap-1.5"
-                >
-                  <Briefcase className="size-3.5 text-muted-foreground" />
-                  Manage Business & Catalog
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Active Professional Profile Card */}
-        {professionalProfile && (
-          <div className="rounded-2xl border border-purple-200/80 dark:border-purple-900/40 bg-gradient-to-r from-purple-50/70 via-white to-blue-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 p-5 shadow-xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex items-start sm:items-center gap-4">
-                {professionalProfile.avatar_url ? (
-                  <img
-                    src={professionalProfile.avatar_url}
-                    alt={professionalProfile.name}
-                    className="size-16 rounded-2xl object-cover border-2 border-white shadow-sm shrink-0 bg-white"
-                  />
-                ) : (
-                  <div className="size-16 rounded-2xl bg-purple-600/10 text-purple-600 flex items-center justify-center font-black text-2xl border-2 border-white shadow-sm shrink-0">
-                    {professionalProfile.name?.[0]?.toUpperCase() || <UserCheck className="size-8" />}
-                  </div>
-                )}
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge className="bg-purple-600 text-white text-[10px] font-bold">
-                      My Professional Profile
-                    </Badge>
-                    {professionalProfile.is_verified ? (
-                      <Badge variant="outline" className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 text-[10px]">
-                        <ShieldCheck className="size-3 mr-1 text-emerald-600" /> Verified
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-300 text-[10px]">
-                        Pending Verification
-                      </Badge>
-                    )}
-                    {professionalProfile.designation && (
-                      <Badge variant="secondary" className="text-[10px] font-semibold">
-                        {professionalProfile.designation}
-                      </Badge>
-                    )}
-                    <Badge variant="outline" className="text-[10px] bg-white/80 dark:bg-slate-800">
-                      {professionalProfile.category_name || professionalProfile.profession_type || "Professional"}
-                    </Badge>
-                    {professionalProfile.subcategory_name && (
-                      <Badge variant="secondary" className="text-[10px]">
-                        {professionalProfile.subcategory_name}
-                      </Badge>
-                    )}
-                  </div>
-                  <h2 className="text-xl font-black text-foreground">
-                    {professionalProfile.name}
-                  </h2>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-                    {professionalProfile.experience_years ? (
-                      <span className="font-semibold text-foreground">
-                        {professionalProfile.experience_years} Years Experience
-                      </span>
-                    ) : null}
-                    {(professionalProfile.city || professionalProfile.state) && (
-                      <span className="flex items-center gap-1 font-medium">
-                        <MapPin className="size-3.5 text-purple-600" />
-                        {[professionalProfile.city, professionalProfile.state].filter(Boolean).join(", ")}
-                      </span>
-                    )}
-                    {professionalProfile.phone && (
-                      <span className="flex items-center gap-1 font-medium">
-                        <Phone className="size-3.5 text-emerald-600" />
-                        {professionalProfile.phone}
-                      </span>
-                    )}
-                    <span className="flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
-                      <Star className="size-3.5 fill-amber-400 text-amber-400" />
-                      {professionalProfile.avg_rating || "5.0"} ({professionalProfile.reviews_count || 0} reviews)
-                    </span>
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      • {professionalProfile.services_count || 0} Services Listed
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-                <Button
-                  size="sm"
-                  asChild
-                  className="font-bold text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white shadow-xs cursor-pointer"
-                >
-                  <a
-                    href={`/professionals?q=${encodeURIComponent(professionalProfile.name)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <ExternalLink className="size-3.5" />
-                    View Live Profile Page
-                  </a>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setActiveTab("roles-profiles")}
-                  className="text-xs font-semibold gap-1.5"
-                >
-                  <Briefcase className="size-3.5 text-muted-foreground" />
-                  Manage Professional Practice
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Empty State Banner (No business or professional profile yet) */}
-        {!isCustomer && !businessProfile && !professionalProfile && !loadingUserProfiles && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 px-5 rounded-2xl bg-gradient-to-r from-rose-50 via-white to-amber-50/50 border border-rose-200/70 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 shadow-2xs">
-            <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
-                <Building2 className="size-5" />
-              </div>
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  List Your Business or Professional Practice
-                </h3>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  You haven&apos;t added a business or professional listing yet. Add your listing to appear across the directory and manage services, products, and customer inquiries.
-                </p>
-              </div>
-            </div>
-            <div className="shrink-0">
-              <AddBusinessProfileButton />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 3. RESPONSIVE NAVIGATION TABS */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="bg-muted/60 p-1 rounded-xl w-full flex flex-wrap h-auto gap-1">
-          <TabsTrigger value="my-data" className="text-xs font-semibold gap-1.5 py-2">
-            <User className="size-3.5" /> Personal Information
-          </TabsTrigger>
-          {!isCustomer && (
-            <TabsTrigger value="roles-profiles" className="text-xs font-semibold gap-1.5 py-2">
-              <Layers className="size-3.5" /> Business & Professional Workspaces
-              {(businessProfile || professionalProfile) && (
-                <Badge variant="secondary" className="text-[9px] px-1.5 py-0 bg-primary/10 text-primary ml-1">
-                  Active
-                </Badge>
-              )}
-            </TabsTrigger>
-          )}
-        </TabsList>
         {/* ================= TAB: ROLES & PROFILES ================= */}
         <TabsContent value="roles-profiles" className="space-y-6">
           <MyRolesProfilesView />
@@ -3483,188 +3210,211 @@ export function MyProfileClient() {
 
         {/* ================= TAB 3: SALARY SLIP ================= */}
         <TabsContent value="salary-slip" className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-4 rounded-2xl border shadow-xs print:hidden">
-            <div>
-              <h3 className="font-bold text-base text-foreground">Monthly Salary Slip</h3>
-              <p className="text-xs text-muted-foreground">Official payslip breakdown of earnings, deductions, and tax compliance</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Input
-                type="month"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="w-40 text-xs h-9"
-              />
-              <Button size="sm" variant="outline" onClick={() => window.print()} className="gap-1.5 text-xs">
-                <Printer className="h-3.5 w-3.5" />
-                Print / Download
-              </Button>
-            </div>
-          </div>
+          {(() => {
+            const filteredSlips = salarySlips.filter((slip) => {
+              if (salarySlipMonthFilter === "all") return true;
+              const slipMonth = String(slip.field_values?.month || slip.salary_month || "");
+              if (slipMonth === salarySlipMonthFilter) return true;
+              const createdMonth = slip.created_at ? new Date(slip.created_at).toISOString().slice(0, 7) : "";
+              return createdMonth === salarySlipMonthFilter;
+            });
 
-          {/* Printable Salary Slip Card */}
-          <div className="bg-card rounded-2xl border border-border shadow-md overflow-hidden max-w-4xl mx-auto p-6 sm:p-8 space-y-6 print:border-none print:shadow-none print:p-0">
-            {/* Payslip Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b-2 border-border">
-              <div>
-                <div className="flex items-center gap-2">
-                  <div className="h-8 w-8 rounded-lg bg-primary text-white font-black flex items-center justify-center text-base">
-                    EB
-                  </div>
+            const activePreviewSlip =
+              filteredSlips.find((s) => String(s.id) === String(selectedSalarySlip?.id)) ??
+              filteredSlips[0] ??
+              null;
+
+            const printSlipHtml = (slip: any) => {
+              if (!slip?.rendered_html) {
+                window.print();
+                return;
+              }
+              const printWin = window.open("", "_blank", "width=900,height=700");
+              if (!printWin) {
+                toast.error("Please allow popups to print this salary slip");
+                return;
+              }
+              printWin.document.open();
+              printWin.document.write(
+                `<!DOCTYPE html><html><head><title>${slip.title || "Salary Slip"}</title><style>@page{margin:12mm;}body{margin:0;background:#fff;}</style></head><body>${slip.rendered_html}</body></html>`
+              );
+              printWin.document.close();
+              printWin.focus();
+              setTimeout(() => {
+                printWin.print();
+              }, 250);
+            };
+
+            return (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-4 rounded-2xl border shadow-xs print:hidden">
                   <div>
-                    <h2 className="text-xl font-black text-foreground tracking-tight">
-                      {activeInstitution?.institution_name || "EduBird Central Platform Pvt. Ltd."}
-                    </h2>
-                    <p className="text-xs text-muted-foreground">Affiliated Educational Institution & Learning Portal</p>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold text-base text-foreground">My Salary Slips</h3>
+                      <Badge variant="secondary" className="text-xs font-semibold">
+                        {filteredSlips.length} Slip{filteredSlips.length === 1 ? "" : "s"}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Official generated payslips for {userName} ({activeInstitution?.institution_name || businessProfile?.name || "Active Business"})
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      type="month"
+                      value={salarySlipMonthFilter === "all" ? "" : salarySlipMonthFilter}
+                      onChange={(e) => setSalarySlipMonthFilter(e.target.value || "all")}
+                      className="w-40 text-xs h-9"
+                    />
+                    {salarySlipMonthFilter !== "all" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setSalarySlipMonthFilter("all")}
+                        className="h-9 text-xs"
+                      >
+                        All Months
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline" onClick={loadData} className="gap-1.5 text-xs h-9">
+                      <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                      Refresh
+                    </Button>
+                    {activePreviewSlip && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => printSlipHtml(activePreviewSlip)}
+                        className="gap-1.5 text-xs h-9"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        Print / Download
+                      </Button>
+                    )}
                   </div>
                 </div>
-              </div>
 
-              <div className="text-left sm:text-right">
-                <Badge className="bg-emerald-600 text-white font-bold text-xs uppercase px-2.5 py-0.5">
-                  PAYSLIP FOR {new Date(selectedMonth + "-01").toLocaleDateString("en-IN", { month: "long", year: "numeric" }).toUpperCase()}
-                </Badge>
-                <p className="text-[11px] text-muted-foreground mt-1">Disbursed on: {currentSalary.paymentDate}</p>
-              </div>
-            </div>
+                {filteredSlips.length === 0 ? (
+                  <Card className="p-12 text-center border-dashed rounded-2xl">
+                    <Receipt className="h-10 w-10 mx-auto text-muted-foreground mb-3 opacity-50" />
+                    <h4 className="font-bold text-foreground">No Salary Slips Generated Yet</h4>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {salarySlipMonthFilter === "all"
+                        ? "No salary slips have been generated for your account in this business yet."
+                        : `No salary slip found for ${salarySlipMonthFilter}. Clear the month filter to see all slips.`}
+                    </p>
+                  </Card>
+                ) : (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 print:hidden">
+                      {filteredSlips.map((slip: any) => {
+                        const isSelected = String(activePreviewSlip?.id) === String(slip.id);
+                        const gross = slip.field_values?.gross_salary ?? slip.gross_salary;
+                        const deductions = slip.field_values?.deductions ?? slip.deductions;
+                        const net = slip.field_values?.net_salary ?? slip.net_salary;
+                        const slipMonth = slip.field_values?.month_name || slip.field_values?.month || slip.salary_month;
+                        const issuedDate = slip.created_at
+                          ? new Date(slip.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+                          : "Issued";
 
-            {/* Employee Information Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl bg-muted/30 border border-border/60 text-xs">
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">Employee Name</span>
-                <span className="font-bold text-foreground text-sm">{userName}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">Employee ID</span>
-                <span className="font-mono font-bold text-primary">{employeeId}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">Designation</span>
-                <span className="font-semibold text-foreground">{designation}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">Department</span>
-                <span className="font-semibold text-foreground">{department}</span>
-              </div>
+                        return (
+                          <Card
+                            key={slip.id}
+                            onClick={() => setSelectedSalarySlip(slip)}
+                            className={`p-4 rounded-xl border cursor-pointer transition-all space-y-3 ${
+                              isSelected
+                                ? "border-primary ring-2 ring-primary/20 bg-primary/5"
+                                : "hover:border-primary/40"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <h4 className="font-bold text-sm text-foreground truncate">{slip.title}</h4>
+                                <p className="text-[11px] text-muted-foreground mt-0.5">
+                                  {slip.institution_name || businessProfile?.name || "Business Workspace"}
+                                </p>
+                              </div>
+                              {slipMonth && (
+                                <Badge variant="outline" className="text-[10px] shrink-0">
+                                  {slipMonth}
+                                </Badge>
+                              )}
+                            </div>
 
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">Bank Name</span>
-                <span className="font-medium text-foreground">{currentSalary.bankName}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">Bank A/C</span>
-                <span className="font-mono font-medium text-foreground">{currentSalary.accountNumber}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">PAN Number</span>
-                <span className="font-mono font-medium text-foreground">{currentSalary.panNumber}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground block text-[10px] uppercase font-semibold">Paid Days</span>
-                <span className="font-bold text-foreground">{attSummary.present || 24} / {attSummary.totalWorking || 26} Days</span>
-              </div>
-            </div>
+                            {(gross !== undefined || net !== undefined) && (
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                                {gross !== undefined && (
+                                  <span className="text-muted-foreground">
+                                    Gross: <strong className="text-foreground">₹{Number(gross).toLocaleString("en-IN")}</strong>
+                                  </span>
+                                )}
+                                {deductions !== undefined && (
+                                  <span className="text-muted-foreground">
+                                    Ded: <strong className="text-destructive">₹{Number(deductions).toLocaleString("en-IN")}</strong>
+                                  </span>
+                                )}
+                                {net !== undefined && (
+                                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                    Net: ₹{Number(net).toLocaleString("en-IN")}
+                                  </span>
+                                )}
+                              </div>
+                            )}
 
-            {/* Two-Column Earnings & Deductions Table */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-              {/* Earnings */}
-              <div className="rounded-xl border border-border overflow-hidden">
-                <div className="bg-muted/40 p-3 font-bold text-xs uppercase tracking-wider text-foreground border-b flex justify-between">
-                  <span>Earnings (Components)</span>
-                  <span>Amount (INR)</span>
-                </div>
-                <div className="p-3 space-y-2.5 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Basic Pay</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.base)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">House Rent Allowance (HRA)</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.hra)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Dearness Allowance (DA)</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.da)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Special / Academic Allowance</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.specialAllowance)}</span>
-                  </div>
-                  <Separator />
-                  <div className="flex justify-between font-bold text-sm pt-1">
-                    <span className="text-foreground">Total Gross Earnings</span>
-                    <span className="font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(currentSalary.grossEarnings)}</span>
-                  </div>
-                </div>
-              </div>
+                            <div className="flex items-center justify-between pt-2 border-t text-[11px] text-muted-foreground">
+                              <span>Issued: {issuedDate}</span>
+                              <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setSelectedSalarySlip(slip)}
+                                  className="h-7 text-[11px] px-2.5 gap-1"
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  View
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => printSlipHtml(slip)}
+                                  className="h-7 text-[11px] px-2.5 gap-1"
+                                >
+                                  <Printer className="h-3 w-3" />
+                                  Print
+                                </Button>
+                              </div>
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
 
-              {/* Deductions */}
-              <div className="rounded-xl border border-border overflow-hidden">
-                <div className="bg-muted/40 p-3 font-bold text-xs uppercase tracking-wider text-foreground border-b flex justify-between">
-                  <span>Deductions & Statutory</span>
-                  <span>Amount (INR)</span>
-                </div>
-                <div className="p-3 space-y-2.5 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Provident Fund (Employee PF)</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.pf)}</span>
+                    {activePreviewSlip && (
+                      <div className="bg-white rounded-2xl border border-border shadow-md overflow-x-auto max-w-4xl mx-auto p-4 sm:p-6 print:border-none print:shadow-none print:p-0">
+                        {activePreviewSlip.rendered_html ? (
+                          <div dangerouslySetInnerHTML={{ __html: activePreviewSlip.rendered_html }} />
+                        ) : activePreviewSlip.pdf_url || activePreviewSlip.image_url ? (
+                          <div className="text-center py-8 space-y-3">
+                            <p className="text-xs text-muted-foreground">Attached salary slip file:</p>
+                            <Button
+                              size="sm"
+                              onClick={() => window.open(activePreviewSlip.pdf_url || activePreviewSlip.image_url, "_blank")}
+                            >
+                              <Download className="h-4 w-4 mr-1.5" /> Download Salary Slip
+                            </Button>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground text-center py-8">
+                            No rendered payslip content available for this record.
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Professional Tax (PT)</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.professionalTax)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Tax Deducted at Source (TDS)</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.tds)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Leave / LOP Deduction</span>
-                    <span className="font-mono font-semibold text-foreground">{formatCurrency(currentSalary.attendanceDeduction)}</span>
-                  </div>
-                  <Separator />
-                  <div className="flex justify-between font-bold text-sm pt-1">
-                    <span className="text-foreground">Total Deductions</span>
-                    <span className="font-mono text-destructive">{formatCurrency(currentSalary.totalDeductions)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Net Pay Highlight Card */}
-            <div className="p-5 rounded-2xl bg-primary/10 border-2 border-primary/30 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-primary">Net Payable Salary (Disbursed)</span>
-                <div className="text-2xl sm:text-3xl font-black text-foreground mt-0.5">
-                  {formatCurrency(currentSalary.netPay)}
-                </div>
-                <p className="text-xs text-muted-foreground font-medium italic mt-1">
-                  In Words: {numberToWordsINR(currentSalary.netPay)}
-                </p>
-              </div>
-
-              <div className="text-right shrink-0">
-                <Badge className="bg-emerald-600 text-white font-bold text-xs uppercase px-3 py-1">
-                  Status: {currentSalary.status}
-                </Badge>
-                <div className="text-[11px] text-muted-foreground mt-1 font-mono">Txn Ref: #CMS-{String(user?.id || 1).padStart(4, '0')}-{selectedMonth.replace('-', '')}</div>
-              </div>
-            </div>
-
-            {/* Note and Signatures */}
-            <div className="flex flex-col sm:flex-row items-end justify-between gap-6 pt-6 text-xs text-muted-foreground border-t">
-              <div>
-                <p className="font-medium text-foreground">Important Note:</p>
-                <p className="text-[11px] max-w-md mt-0.5 leading-relaxed">
-                  This is a computer-generated salary slip and does not require a physical signature. For any payroll queries, please raise a ticket under the Queries tab.
-                </p>
-              </div>
-
-              <div className="text-center">
-                <div className="font-bold text-foreground">Authorized Signatory</div>
-                <div className="text-[10px] text-muted-foreground mt-0.5">Finance & Accounts Department</div>
-              </div>
-            </div>
-          </div>
+                )}
+              </>
+            );
+          })()}
         </TabsContent>
 
         {/* ================= TAB 4: MY TASKS ================= */}
@@ -4759,208 +4509,386 @@ export function MyProfileClient() {
           <ProfileLeaderboardTab />
         </TabsContent>
 
-        {/* ================= TAB 6: QUERIES ================= */}
+        {/* ================= TAB 6: COMBINED QUERIES & COMPLAINTS ================= */}
         <TabsContent value="queries" className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-4 rounded-2xl border shadow-xs">
-            <div>
-              <h3 className="font-bold text-base text-foreground">My Queries & Support Tickets</h3>
-              <p className="text-xs text-muted-foreground">Internal questions, administrative assistance, and academic helpdesk</p>
+          <div className="flex flex-col gap-4 bg-card p-4 rounded-2xl border shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-base text-foreground">My Queries &amp; Complaints</h3>
+                <p className="text-xs text-muted-foreground">
+                  Manage support queries, administrative helpdesk tickets, and formal complaints together
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" onClick={() => setQueryDialogOpen(true)} className="gap-1.5">
+                  <Plus className="h-4 w-4" />
+                  Raise Query
+                </Button>
+                <Button size="sm" variant="destructive" onClick={() => setComplaintDialogOpen(true)} className="gap-1.5">
+                  <ShieldAlert className="h-4 w-4" />
+                  File Complaint
+                </Button>
+              </div>
             </div>
-            <Button size="sm" onClick={() => setQueryDialogOpen(true)} className="gap-1.5">
-              <Plus className="h-4 w-4" />
-              Raise New Query
-            </Button>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/50">
+              <Button
+                size="sm"
+                variant={queryComplaintFilter === "all" ? "default" : "outline"}
+                onClick={() => setQueryComplaintFilter("all")}
+                className="h-8 text-xs"
+              >
+                All ({queries.length + complaints.length})
+              </Button>
+              <Button
+                size="sm"
+                variant={queryComplaintFilter === "queries" ? "default" : "outline"}
+                onClick={() => setQueryComplaintFilter("queries")}
+                className="h-8 text-xs"
+              >
+                Queries ({queries.length})
+              </Button>
+              <Button
+                size="sm"
+                variant={queryComplaintFilter === "complaints" ? "default" : "outline"}
+                onClick={() => setQueryComplaintFilter("complaints")}
+                className="h-8 text-xs"
+              >
+                Complaints ({complaints.length})
+              </Button>
+            </div>
           </div>
 
-          {queries.length === 0 ? (
+          {(queryComplaintFilter === "all" && queries.length === 0 && complaints.length === 0) ||
+          (queryComplaintFilter === "queries" && queries.length === 0) ||
+          (queryComplaintFilter === "complaints" && complaints.length === 0) ? (
             <Card className="p-12 text-center border-dashed rounded-2xl">
-              <HelpCircle className="h-10 w-10 mx-auto text-muted-foreground mb-3 opacity-50" />
-              <h4 className="font-bold text-foreground">No Queries Raised Yet</h4>
-              <p className="text-xs text-muted-foreground mt-1 mb-4">Have an administrative question or need payroll help? Raise a ticket here.</p>
-              <Button size="sm" onClick={() => setQueryDialogOpen(true)}>
-                <Plus className="h-4 w-4 mr-1" /> Raise First Query
-              </Button>
+              <MessageSquare className="h-10 w-10 mx-auto text-muted-foreground mb-3 opacity-50" />
+              <h4 className="font-bold text-foreground">
+                {queryComplaintFilter === "queries"
+                  ? "No Queries Raised Yet"
+                  : queryComplaintFilter === "complaints"
+                  ? "No Complaints Filed or Received"
+                  : "No Queries or Complaints Yet"}
+              </h4>
+              <p className="text-xs text-muted-foreground mt-1 mb-4">
+                Raise a support query or file a complaint from here to track responses and resolutions.
+              </p>
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                <Button size="sm" onClick={() => setQueryDialogOpen(true)}>
+                  <Plus className="h-4 w-4 mr-1" /> Raise Query
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setComplaintDialogOpen(true)}>
+                  <ShieldAlert className="h-4 w-4 mr-1" /> File Complaint
+                </Button>
+              </div>
             </Card>
           ) : (
             <div className="space-y-3">
-              {queries.map((q) => (
-                <Card key={q.id} className="p-4 rounded-xl border shadow-xs hover:shadow-md transition-shadow">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-xs font-bold text-primary">{q.ticket_number || `#TKT-${q.id}`}</span>
-                        <Badge variant="outline" className="text-[10px] font-semibold">{q.category || "General"}</Badge>
-                        {Number(q.assigned_to) === Number(user?.id) && (
-                          <Badge className="text-[10px] bg-indigo-500/10 text-indigo-600 border-indigo-200">Assigned to You</Badge>
-                        )}
-                        {Number(q.created_by) === Number(user?.id) && (
-                          <Badge variant="outline" className="text-[10px] text-muted-foreground">Created by You</Badge>
-                        )}
+              {queryComplaintFilter !== "complaints" &&
+                queries.map((q) => (
+                  <Card key={`q-${q.id}`} className="p-4 rounded-xl border shadow-xs hover:shadow-md transition-shadow">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge className="text-[10px] bg-indigo-500/10 text-indigo-600 border-indigo-200">Query</Badge>
+                          <span className="font-mono text-xs font-bold text-primary">{q.ticket_number || `#TKT-${q.id}`}</span>
+                          <Badge variant="outline" className="text-[10px] font-semibold">{q.category || "General"}</Badge>
+                          {Number(q.assigned_to) === Number(user?.id) && (
+                            <Badge className="text-[10px] bg-indigo-500/10 text-indigo-600 border-indigo-200">Assigned to You</Badge>
+                          )}
+                          {Number(q.created_by) === Number(user?.id) && (
+                            <Badge variant="outline" className="text-[10px] text-muted-foreground">Created by You</Badge>
+                          )}
+                        </div>
+                        <h4 className="font-bold text-sm text-foreground truncate">{q.subject}</h4>
+                        {q.message && <p className="text-xs text-muted-foreground line-clamp-2">{q.message}</p>}
                       </div>
-                      <h4 className="font-bold text-sm text-foreground truncate">{q.subject}</h4>
-                      {q.message && <p className="text-xs text-muted-foreground line-clamp-2">{q.message}</p>}
-                    </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <Badge
-                        variant="secondary"
-                        className={`text-xs font-bold ${q.status === "RESOLVED" || q.status === "CLOSED" ? "bg-emerald-500/10 text-emerald-600" :
-                          q.status === "IN_PROGRESS" ? "bg-blue-500/10 text-blue-600" :
-                            "bg-amber-500/10 text-amber-600"
-                          }`}
-                      >
-                        {q.status || "OPEN"}
-                      </Badge>
-                      <span className="text-xs text-muted-foreground">
-                        {q.created_at ? new Date(q.created_at).toLocaleDateString("en-IN", { month: "short", day: "numeric" }) : "Recently"}
-                      </span>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <Badge
+                          variant="secondary"
+                          className={`text-xs font-bold ${q.status === "RESOLVED" || q.status === "CLOSED" ? "bg-emerald-500/10 text-emerald-600" :
+                            q.status === "IN_PROGRESS" ? "bg-blue-500/10 text-blue-600" :
+                              "bg-amber-500/10 text-amber-600"
+                            }`}
+                        >
+                          {q.status || "OPEN"}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground">
+                          {q.created_at ? new Date(q.created_at).toLocaleDateString("en-IN", { month: "short", day: "numeric" }) : "Recently"}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                </Card>
+                  </Card>
+                ))}
+
+              {queryComplaintFilter !== "queries" &&
+                complaints.map((c) => {
+                  const compDesc = c.description || c.last_message || c.subject;
+                  return (
+                    <Card key={`c-${c.id}`} className="p-4 rounded-xl border shadow-xs space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge variant="destructive" className="text-[10px]">Complaint</Badge>
+                          <Badge variant="outline" className="text-xs font-mono font-bold text-destructive border-destructive/30 bg-destructive/5">
+                            {c.complaint_number || `#CMP-${c.id}`}
+                          </Badge>
+                          <Badge variant="secondary" className="text-xs">{c.category || "Workplace"}</Badge>
+                          {Number(c.created_by) === Number(user?.id) && (
+                            <Badge variant="outline" className="text-[10px] text-muted-foreground">Filed by You</Badge>
+                          )}
+                          {Number(c.target_user_id) === Number(user?.id) && (
+                            <Badge className="text-[10px] bg-destructive/10 text-destructive border-destructive/20">Directed to You</Badge>
+                          )}
+                          <h4 className="font-bold text-sm text-foreground">{c.subject}</h4>
+                        </div>
+
+                        <Badge
+                          className={`text-[10px] font-bold uppercase ${c.status === "RESOLVED" ? "bg-emerald-600 text-white" :
+                            c.status === "INVESTIGATING" ? "bg-blue-600 text-white" :
+                              "bg-amber-500 text-white"
+                            }`}
+                        >
+                          {c.status || "PENDING"}
+                        </Badge>
+                      </div>
+
+                      <p className="text-xs text-muted-foreground leading-relaxed">{compDesc}</p>
+
+                      {c.resolution_notes && (
+                        <div className="p-3 rounded-lg bg-muted/40 border border-border text-xs space-y-1">
+                          <span className="font-bold text-foreground block">Official Resolution Remarks:</span>
+                          <p className="text-muted-foreground italic">&quot;{c.resolution_notes}&quot;</p>
+                        </div>
+                      )}
+
+                      <div className="text-[11px] text-muted-foreground pt-1 flex justify-between border-t border-border/40">
+                        <span>Filed On: {c.created_at ? new Date(c.created_at).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }) : "Recently"}</span>
+                        <span>Priority: <strong className="capitalize">{c.priority || "Medium"}</strong></span>
+                      </div>
+                    </Card>
+                  );
+                })}
+            </div>
+          )}
+        </TabsContent>
+
+        {/* ================= TAB 8: MY DOCUMENTS ================= */}
+        <TabsContent value="documents" className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card p-4 rounded-2xl border shadow-xs">
+            <div>
+              <h3 className="font-bold text-base text-foreground">My Documents</h3>
+              <p className="text-xs text-muted-foreground">
+                Showing documents generated specifically for your account, grouped category-wise
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant="secondary" className="text-xs font-semibold">
+                {documents.length} Document{documents.length === 1 ? "" : "s"}
+              </Badge>
+              <Badge variant="outline" className="text-xs font-semibold">
+                {documentCategoryGroups.length} Categor{documentCategoryGroups.length === 1 ? "y" : "ies"}
+              </Badge>
+            </div>
+          </div>
+
+          {documentCategoryGroups.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={selectedDocCategory === "all" ? "default" : "outline"}
+                onClick={() => setSelectedDocCategory("all")}
+                className="h-8 text-xs font-semibold rounded-full"
+              >
+                All Categories ({documents.length})
+              </Button>
+              {documentCategoryGroups.map((group) => (
+                <Button
+                  key={group.key}
+                  type="button"
+                  size="sm"
+                  variant={selectedDocCategory === group.key ? "default" : "outline"}
+                  onClick={() => setSelectedDocCategory(group.key)}
+                  className="h-8 text-xs font-semibold rounded-full"
+                >
+                  {group.label} ({group.items.length})
+                </Button>
               ))}
             </div>
           )}
-        </TabsContent>
-
-        {/* ================= TAB 7: COMPLAINTS ================= */}
-        <TabsContent value="complaints" className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-4 rounded-2xl border shadow-xs">
-            <div>
-              <h3 className="font-bold text-base text-foreground">Complaints & Grievances</h3>
-              <p className="text-xs text-muted-foreground">Track workplace grievances, facility issues, and institutional resolutions</p>
-            </div>
-            <Button size="sm" variant="destructive" onClick={() => setComplaintDialogOpen(true)} className="gap-1.5">
-              <ShieldAlert className="h-4 w-4" />
-              File Complaint
-            </Button>
-          </div>
-
-          {complaints.length === 0 ? (
-            <Card className="p-12 text-center border-dashed rounded-2xl">
-              <ShieldAlert className="h-10 w-10 mx-auto text-muted-foreground mb-3 opacity-50" />
-              <h4 className="font-bold text-foreground">No Complaints Filed or Received</h4>
-              <p className="text-xs text-muted-foreground mt-1 mb-4">Official workplace grievances and complaints will appear here with resolution updates.</p>
-              <Button size="sm" variant="outline" onClick={() => setComplaintDialogOpen(true)}>
-                File a Grievance
-              </Button>
-            </Card>
-          ) : (
-            <div className="space-y-3">
-              {complaints.map((c) => {
-                const compDesc = c.description || c.last_message || c.subject;
-                return (
-                  <Card key={c.id} className="p-4 rounded-xl border shadow-xs space-y-2">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Badge variant="outline" className="text-xs font-mono font-bold text-destructive border-destructive/30 bg-destructive/5">
-                          {c.complaint_number || `#CMP-${c.id}`}
-                        </Badge>
-                        <Badge variant="secondary" className="text-xs">{c.category || "Workplace"}</Badge>
-                        {Number(c.created_by) === Number(user?.id) && (
-                          <Badge variant="outline" className="text-[10px] text-muted-foreground">Filed by You</Badge>
-                        )}
-                        {Number(c.target_user_id) === Number(user?.id) && (
-                          <Badge className="text-[10px] bg-destructive/10 text-destructive border-destructive/20">Directed to You</Badge>
-                        )}
-                        <h4 className="font-bold text-sm text-foreground">{c.subject}</h4>
-                      </div>
-
-                      <Badge
-                        className={`text-[10px] font-bold uppercase ${c.status === "RESOLVED" ? "bg-emerald-600 text-white" :
-                          c.status === "INVESTIGATING" ? "bg-blue-600 text-white" :
-                            "bg-amber-500 text-white"
-                          }`}
-                      >
-                        {c.status || "PENDING"}
-                      </Badge>
-                    </div>
-
-                    <p className="text-xs text-muted-foreground leading-relaxed">{compDesc}</p>
-
-                    {c.resolution_notes && (
-                      <div className="p-3 rounded-lg bg-muted/40 border border-border text-xs space-y-1">
-                        <span className="font-bold text-foreground block">Official Resolution Remarks:</span>
-                        <p className="text-muted-foreground italic">"{c.resolution_notes}"</p>
-                      </div>
-                    )}
-
-                    <div className="text-[11px] text-muted-foreground pt-1 flex justify-between border-t border-border/40">
-                      <span>Filed On: {c.created_at ? new Date(c.created_at).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }) : "Recently"}</span>
-                      <span>Priority: <strong className="capitalize">{c.priority || "Medium"}</strong></span>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </TabsContent>
-
-        {/* ================= TAB 8: DOCUMENTS ================= */}
-        <TabsContent value="documents" className="space-y-6">
-          <div className="flex items-center justify-between bg-card p-4 rounded-2xl border shadow-xs">
-            <div>
-              <h3 className="font-bold text-base text-foreground">Official Documents & Letters</h3>
-              <p className="text-xs text-muted-foreground">Official appointment orders, offer letters, salary slips, and verified documents</p>
-            </div>
-            <Badge variant="secondary" className="text-xs font-semibold">
-              {documents.length} Document{documents.length === 1 ? "" : "s"}
-            </Badge>
-          </div>
 
           {documents.length === 0 ? (
             <Card className="p-12 text-center border-dashed rounded-2xl">
               <FileText className="h-10 w-10 mx-auto text-muted-foreground mb-3 opacity-50" />
-              <h4 className="font-bold text-foreground">No Official Documents Issued Yet</h4>
-              <p className="text-xs text-muted-foreground mt-1">Official appointment orders, salary slips, and verified documents will appear here.</p>
+              <h4 className="font-bold text-foreground">No Documents Generated For You Yet</h4>
+              <p className="text-xs text-muted-foreground mt-1">
+                Documents generated for your profile (offer letters, experience letters, certificates, etc.) will appear here category-wise.
+              </p>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-              {documents.map((doc: any, idx: number) => {
-                const docId = doc.document_number || doc.id || `DOC-${idx + 1}`;
-                const docType = doc.category_name || doc.template_name || (doc.letter_type ? String(doc.letter_type).replace(/_/g, " ") : "Official Document");
-                const dateStr = doc.created_at ? new Date(doc.created_at).toLocaleDateString("en-IN", { month: "short", year: "numeric", day: "numeric" }) : "Recent";
-                const fileUrl = doc.pdf_url || doc.image_url || doc.file_url;
-
-                return (
-                  <Card key={doc.id || idx} className="p-4 rounded-xl border shadow-xs flex flex-col justify-between space-y-3 hover:shadow-md transition-shadow">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                        <FileText className="h-5 w-5" />
+            <div className="space-y-6">
+              {documentCategoryGroups
+                .filter((g) => selectedDocCategory === "all" || g.key === selectedDocCategory)
+                .map((group) => (
+                  <div key={group.key} className="space-y-3">
+                    <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                      <div className="flex items-center gap-2">
+                        <Layers className="h-4 w-4 text-primary" />
+                        <h4 className="text-sm font-bold text-foreground">{group.label}</h4>
                       </div>
-                      <Badge variant="outline" className="text-[10px] capitalize max-w-[140px] truncate">{docType}</Badge>
+                      <Badge variant="outline" className="text-[11px] font-semibold">
+                        {group.items.length} file{group.items.length === 1 ? "" : "s"}
+                      </Badge>
                     </div>
 
-                    <div>
-                      <h4 className="font-bold text-sm text-foreground line-clamp-2">{doc.title || docType}</h4>
-                      <p className="text-xs text-muted-foreground mt-0.5">Issued: {dateStr} • #{docId}</p>
-                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {group.items.map((doc: any, idx: number) => {
+                        const docId = doc.document_number || doc.id || `DOC-${idx + 1}`;
+                        const docType = doc.category_name || doc.template_name || (doc.letter_type ? String(doc.letter_type).replace(/_/g, " ") : "Official Document");
+                        const dateStr = doc.created_at
+                          ? new Date(doc.created_at).toLocaleDateString("en-IN", { month: "short", year: "numeric", day: "numeric" })
+                          : "Recent";
+                        const fileUrl = doc.pdf_url || doc.image_url || doc.file_url;
 
-                    {fileUrl ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="w-full text-xs gap-1.5"
-                        onClick={() => window.open(fileUrl, "_blank")}
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        View / Download
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="w-full text-xs gap-1.5"
-                        onClick={() => toast.info(`Document #${docId} is available in official institute registry`)}
-                      >
-                        <FileCheck className="h-3.5 w-3.5" />
-                        Official Verified Record
-                      </Button>
-                    )}
-                  </Card>
-                );
-              })}
+                        return (
+                          <Card key={doc.id || idx} className="p-4 rounded-xl border shadow-xs flex flex-col justify-between space-y-3 hover:shadow-md transition-shadow">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                                <FileText className="h-5 w-5" />
+                              </div>
+                              <Badge variant="outline" className="text-[10px] capitalize max-w-[160px] truncate">{docType}</Badge>
+                            </div>
+
+                            <div>
+                              <h4 className="font-bold text-sm text-foreground line-clamp-2">{doc.title || docType}</h4>
+                              <p className="text-xs text-muted-foreground mt-0.5">
+                                Issued: {dateStr} • #{docId}
+                              </p>
+                              {doc.generated_by_name && (
+                                <p className="text-[11px] text-muted-foreground mt-0.5">
+                                  Issued by: {doc.generated_by_name}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-1">
+                              {(doc.rendered_html || fileUrl) ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="flex-1 text-xs gap-1.5"
+                                  onClick={() => setPreviewDoc(doc)}
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  View Document
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="flex-1 text-xs gap-1.5"
+                                  onClick={() => toast.info(`Document #${docId} is verified in official registry`)}
+                                >
+                                  <FileCheck className="h-3.5 w-3.5" />
+                                  Verified Record
+                                </Button>
+                              )}
+                              {fileUrl && (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  className="h-8 px-2.5 text-xs gap-1"
+                                  onClick={() => {
+                                    if (String(fileUrl).startsWith("data:")) {
+                                      const a = document.createElement("a");
+                                      a.href = fileUrl;
+                                      a.download = `${doc.title || `document-${docId}`}.png`;
+                                      a.click();
+                                    } else {
+                                      window.open(fileUrl, "_blank");
+                                    }
+                                  }}
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
             </div>
           )}
+
+          {/* Document Preview Modal */}
+          <Dialog open={Boolean(previewDoc)} onOpenChange={(open) => { if (!open) setPreviewDoc(null); }}>
+            <DialogContent className="!max-w-4xl w-[94vw] max-h-[92vh] flex flex-col p-0 overflow-hidden">
+              <DialogHeader className="px-5 py-3 border-b bg-muted/30 shrink-0">
+                <div className="flex items-center justify-between gap-4 pr-6">
+                  <div>
+                    <DialogTitle className="text-base font-bold">{previewDoc?.title || "Document Preview"}</DialogTitle>
+                    <DialogDescription className="text-xs">
+                      {previewDoc?.category_name || "Official Document"}
+                      {previewDoc?.created_at ? ` • Issued ${new Date(previewDoc.created_at).toLocaleDateString("en-IN")}` : ""}
+                    </DialogDescription>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs gap-1.5"
+                      onClick={() => previewDoc && handlePrintStaffDoc(previewDoc)}
+                    >
+                      <Printer className="h-3.5 w-3.5" /> Print / PDF
+                    </Button>
+                    {(previewDoc?.pdf_url || previewDoc?.image_url || previewDoc?.file_url) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8 text-xs gap-1.5"
+                        onClick={() => {
+                          const url = previewDoc?.pdf_url || previewDoc?.image_url || previewDoc?.file_url;
+                          if (!url) return;
+                          if (String(url).startsWith("data:")) {
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `${previewDoc.title || "document"}.png`;
+                            a.click();
+                          } else {
+                            window.open(url, "_blank");
+                          }
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </DialogHeader>
+              <div className="flex-1 min-h-0 h-[72vh] bg-muted/20 overflow-hidden">
+                {previewDoc?.rendered_html ? (
+                  <ResponsiveHtmlCanvas
+                    html={previewDoc.rendered_html}
+                    title={previewDoc.title || "Document"}
+                  />
+                ) : (previewDoc?.image_url || previewDoc?.pdf_url || previewDoc?.file_url) ? (
+                  <div className="w-full h-full flex items-center justify-center p-4 overflow-auto">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewDoc.image_url || previewDoc.pdf_url || previewDoc.file_url}
+                      alt={previewDoc.title || "Document"}
+                      className="max-w-full max-h-full object-contain rounded shadow-sm bg-white"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </DialogContent>
+          </Dialog>
         </TabsContent>
       </Tabs>
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { publishRealtimeNotification } from "@/lib/notifications/socket-publisher";
 import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
 import {
@@ -53,6 +54,12 @@ async function resolveNotifyRecipients(
 export async function GET(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     const { searchParams } = new URL(req.url);
     const taskIdParam = searchParams.get("taskId");
 
@@ -121,6 +128,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     const body = await req.json();
     const taskId = Number(body?.taskId);
     const rawMessage = typeof body?.message === "string" ? body.message.trim() : "";
@@ -269,6 +282,12 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     const body = await req.json();
     const taskId = Number(body?.taskId);
     const upToId = body?.lastReadMessageId ? Number(body.lastReadMessageId) : undefined;
@@ -303,6 +322,12 @@ export async function PATCH(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     const body = await req.json();
     const taskId = Number(body?.taskId);
     const messageId = Number(body?.messageId);
@@ -357,6 +382,12 @@ export async function PUT(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (!isWorkChatAllowed(user)) {
+      return NextResponse.json(
+        { error: "Work Chat is only available in Business Mode" },
+        { status: 403 },
+      );
+    }
     const { searchParams } = new URL(req.url);
     const taskId = Number(searchParams.get("taskId"));
     const messageId = Number(searchParams.get("messageId"));

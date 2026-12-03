@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 
-import { requireAdmin } from "@/lib/auth/auth";
+import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
     try {
-        await requireAdmin(req);
+        await requireBusinessOrPlatformAdmin(req);
         const { id: rawId } = await params;
         const body = await req.json();
         const status = body?.status ? String(body.status) : null;
@@ -18,13 +18,32 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
         const isVisitorSession = String(rawId).startsWith("vs_");
         const isStudentEnrollment = String(rawId).startsWith("se_");
-        const numericId = Number(String(rawId).replace(/^(vs_|se_)/, ""));
+        const isCustomerInquiry = String(rawId).startsWith("ci_");
+        const numericId = Number(String(rawId).replace(/^(vs_|se_|ci_)/, ""));
 
         if (!Number.isInteger(numericId) || numericId <= 0) {
             return NextResponse.json({ error: "Invalid enquiry ID" }, { status: 400 });
         }
 
-        if (isVisitorSession || !isStudentEnrollment) {
+        if (isCustomerInquiry) {
+            const updatedCi = await db.query(
+                `UPDATE customer_inquiries
+                 SET status = COALESCE($1, status),
+                     reply = COALESCE($2, reply),
+                     updated_at = NOW()
+                 WHERE id = $3
+                 RETURNING *`,
+                [status, notes, numericId]
+            );
+            if (updatedCi.rows[0]) {
+                return NextResponse.json({
+                    data: { ...updatedCi.rows[0], id: `ci_${updatedCi.rows[0].id}` },
+                    message: "Enquiry updated successfully",
+                });
+            }
+        }
+
+        if (isVisitorSession || (!isStudentEnrollment && !isCustomerInquiry)) {
             const updated = await db.query(
                 `
                 UPDATE visitor_sessions

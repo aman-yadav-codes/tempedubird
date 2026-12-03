@@ -33,6 +33,7 @@ export type MasterOrgOption = {
     name: string;
     slug: string;
     type: "company" | "institution";
+    source?: "master_company" | "university" | "institution_profile";
 };
 
 export type ExperienceForm = {

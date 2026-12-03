@@ -2189,7 +2189,7 @@ export default function OperationsTasksPage() {
   );
 
   const normalizeStatus = (s?: string | null): TaskStatus => {
-    const val = (s || "pending").toLowerCase().trim().replace("-", "_").replace(" ", "_");
+    const val = (s || "pending").toLowerCase().trim().replace(/[-\s]+/g, "_");
     if (val === "progress") return "in_progress";
     if (val === "review") return "under_review";
     if (val === "recheck" || val === "rework") return "rework";
@@ -2203,11 +2203,9 @@ export default function OperationsTasksPage() {
 
     if (selectedStatusTab !== "all") {
       pool = pool.filter((t) => {
+        if (normalizeStatus(t.status) === selectedStatusTab) return true;
         const subs: SubTask[] = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
-        if (subs.length > 0) {
-          return subs.some((s) => normalizeStatus(s.status) === selectedStatusTab);
-        }
-        return normalizeStatus(t.status) === selectedStatusTab;
+        return subs.some((s) => normalizeStatus(s.status) === selectedStatusTab);
       });
     }
 
@@ -2219,7 +2217,7 @@ export default function OperationsTasksPage() {
     return tasks.filter((t) => isTaskAssignedToMe(t)).length;
   }, [tasks, isTaskAssignedToMe, isClientRole, pathname]);
 
-  // Get task count for tab across subtasks (Image 3)
+  // Get task count for tab across subtasks and parent works
   const getTabCount = (tabId: string) => {
     const pool = tasks;
     if (tabId === "all") return pool.length;
@@ -2228,11 +2226,14 @@ export default function OperationsTasksPage() {
     for (const t of pool) {
       const subs: SubTask[] = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
       if (subs.length > 0) {
-        count += subs.filter((s) => normalizeStatus(s.status) === tabId).length;
-      } else {
-        if (normalizeStatus(t.status) === tabId) {
+        const matchingSubsCount = subs.filter((s) => normalizeStatus(s.status) === tabId).length;
+        if (matchingSubsCount > 0) {
+          count += matchingSubsCount;
+        } else if (normalizeStatus(t.status) === tabId) {
           count += 1;
         }
+      } else if (normalizeStatus(t.status) === tabId) {
+        count += 1;
       }
     }
     return count;
@@ -2513,9 +2514,14 @@ export default function OperationsTasksPage() {
         <div className="space-y-5">
           {displayedTasks.map((task) => {
             const rawSubTasksList: SubTask[] = Array.isArray(task.sub_tasks) ? task.sub_tasks : [];
-            const subTasksList: SubTask[] = selectedStatusTab === "all"
-              ? rawSubTasksList
-              : rawSubTasksList.filter((s) => normalizeStatus(s.status) === selectedStatusTab);
+            const matchingTabSubTasks =
+              selectedStatusTab === "all"
+                ? rawSubTasksList
+                : rawSubTasksList.filter((s) => normalizeStatus(s.status) === selectedStatusTab);
+            const subTasksList: SubTask[] =
+              selectedStatusTab === "all" || matchingTabSubTasks.length > 0
+                ? matchingTabSubTasks
+                : rawSubTasksList;
             const completedSubs = rawSubTasksList.filter((s) => normalizeStatus(s.status) === "completed").length;
             const workCost = parseFloat(String(task.cost ?? task.price ?? 0)) || 0;
             const allTasksCost = rawSubTasksList.reduce((sum, s) => sum + (parseFloat(String(s.price ?? (s as any).cost ?? 0)) || 0), 0);

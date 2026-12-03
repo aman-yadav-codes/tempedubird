@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import {
   getSeoDefaultsByBusinessId,
@@ -13,24 +14,33 @@ export const dynamic = "force-dynamic";
 
 function resolveTargetBusinessId(
   scope: Awaited<ReturnType<typeof resolveBusinessScopeContext>>,
+  isPlatformAdmin: boolean,
   searchParams?: URLSearchParams,
 ): number | null {
+  const paramBiz = searchParams?.get("businessId") || searchParams?.get("business_id");
+  const explicitBizId =
+    paramBiz && /^\d+$/.test(paramBiz) && Number(paramBiz) > 0 ? Number(paramBiz) : null;
+
+  // Platform admin always defaults to global platform settings unless inspecting a specific business
+  if (isPlatformAdmin) {
+    return explicitBizId;
+  }
+
   if (scope.isBusinessMode) {
     return scope.businessId ?? null;
   }
-  const paramBiz = searchParams?.get("businessId") || searchParams?.get("business_id");
-  if (paramBiz && /^\d+$/.test(paramBiz) && Number(paramBiz) > 0) {
-    return Number(paramBiz);
-  }
-  return null;
+
+  return explicitBizId;
 }
 
 export async function GET(req: NextRequest) {
   try {
-    await requireBusinessOrPlatformAdmin(req);
+    const user = await requireBusinessOrPlatformAdmin(req);
     const scope = await resolveBusinessScopeContext(db);
+    const isPlatformAdmin = isPlatformAdminUser(user);
     const { searchParams } = new URL(req.url);
-    const targetBizId = resolveTargetBusinessId(scope, searchParams);
+    const targetBizId = resolveTargetBusinessId(scope, isPlatformAdmin, searchParams);
+    const effectiveBusinessMode = Boolean(targetBizId);
     const settings = await getSeoDefaultsByBusinessId(targetBizId);
 
     return NextResponse.json({
@@ -42,9 +52,9 @@ export async function GET(req: NextRequest) {
         resolved_bing_token: extractMetaContentToken(settings.bing_webmaster_tag),
       },
       scope: {
-        isBusinessMode: scope.isBusinessMode,
+        isBusinessMode: effectiveBusinessMode,
         businessId: targetBizId,
-        businessName: scope.businessName,
+        businessName: effectiveBusinessMode ? scope.businessName : null,
         scopeKey: settings.scope_key,
       },
     });
@@ -59,11 +69,12 @@ async function handleSave(req: NextRequest) {
   try {
     const user = await requireBusinessOrPlatformAdmin(req);
     const scope = await resolveBusinessScopeContext(db);
+    const isPlatformAdmin = isPlatformAdminUser(user);
     const { searchParams } = new URL(req.url);
     const body = await req.json();
 
-    let targetBizId = resolveTargetBusinessId(scope, searchParams);
-    if (!scope.isBusinessMode && body?.business_id && Number.isInteger(Number(body.business_id)) && Number(body.business_id) > 0) {
+    let targetBizId = resolveTargetBusinessId(scope, isPlatformAdmin, searchParams);
+    if ((isPlatformAdmin || !scope.isBusinessMode) && body?.business_id && Number.isInteger(Number(body.business_id)) && Number(body.business_id) > 0) {
       targetBizId = Number(body.business_id);
     }
 
@@ -86,9 +97,11 @@ async function handleSave(req: NextRequest) {
       user?.id ?? null,
     );
 
+    const effectiveBusinessMode = Boolean(targetBizId);
+
     return NextResponse.json({
       success: true,
-      message: scope.isBusinessMode
+      message: effectiveBusinessMode
         ? "Business SEO default settings saved successfully"
         : "Platform SEO default settings saved successfully",
       data: {
@@ -96,6 +109,12 @@ async function handleSave(req: NextRequest) {
         resolved_ga_id: extractGaMeasurementId(updated.google_analytics_tag),
         resolved_gsc_token: extractMetaContentToken(updated.search_console_tag),
         resolved_bing_token: extractMetaContentToken(updated.bing_webmaster_tag),
+      },
+      scope: {
+        isBusinessMode: effectiveBusinessMode,
+        businessId: targetBizId,
+        businessName: effectiveBusinessMode ? scope.businessName : null,
+        scopeKey: updated.scope_key,
       },
     });
   } catch (err: unknown) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import {
   Globe,
   MapPin,
@@ -47,6 +48,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { cn } from "@/lib/utils";
 import {
   resolveValidListingType,
@@ -128,7 +130,9 @@ const LISTING_TYPE_DISABLED_ROUTE_MARKERS: Record<string, string[]> = {
 };
 
 export function SeoLocationsManager() {
-  const { accessToken, disabledBusinessTypeRoutes } = useAuthStore();
+  const { user, accessToken, disabledBusinessTypeRoutes } = useAuthStore();
+  const pathname = usePathname();
+  const isPlatformAdminPanel = isPlatformAdminUser(user) || Boolean(pathname?.startsWith("/platformadmin"));
   const [activeTab, setActiveTab] = useState<"category" | "location" | "defaults">("category");
 
   // ==========================================
@@ -219,7 +223,10 @@ export function SeoLocationsManager() {
           : "";
       const searchParam = categorySearch ? `&search=${encodeURIComponent(categorySearch)}` : "";
       const res = await fetch(
-        `/api/platformadmin/seo-locations/categories?${ltParam}${bizParam}${searchParam}`
+        `/api/platformadmin/seo-locations/categories?${ltParam}${bizParam}${searchParam}`,
+        {
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+        }
       );
       const json = await res.json();
       if (json.success) {
@@ -248,7 +255,7 @@ export function SeoLocationsManager() {
     } finally {
       setLoadingCategories(false);
     }
-  }, [currentListingType.categoryType, selectedBusinessCategory, categorySearch]);
+  }, [accessToken, currentListingType.categoryType, selectedBusinessCategory, categorySearch]);
 
   useEffect(() => {
     if (activeTab === "category") {
@@ -264,7 +271,9 @@ export function SeoLocationsManager() {
     try {
       const pParam = currentParentId !== null ? `parent_id=${currentParentId}&` : "";
       const sParam = locationSearch ? `search=${encodeURIComponent(locationSearch)}` : "";
-      const res = await fetch(`/api/platformadmin/seo-locations/locations?${pParam}${sParam}`);
+      const res = await fetch(`/api/platformadmin/seo-locations/locations?${pParam}${sParam}`, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
       const json = await res.json();
       if (json.success) {
         setLocations(json.locations || []);
@@ -278,7 +287,7 @@ export function SeoLocationsManager() {
     } finally {
       setLoadingLocations(false);
     }
-  }, [currentParentId, locationSearch]);
+  }, [accessToken, currentParentId, locationSearch]);
 
   useEffect(() => {
     if (activeTab === "location") {
@@ -529,7 +538,7 @@ export function SeoLocationsManager() {
             variant="outline"
             className="bg-primary/10 text-primary border-primary/20 text-xs px-2.5 py-0.5 font-bold uppercase tracking-wider"
           >
-            {isBusinessMode ? "Business Workspace" : "Platform Management"}
+            {isBusinessMode && !isPlatformAdminPanel ? "Business Workspace" : "Platform Management"}
           </Badge>
           <span className="text-xs text-muted-foreground font-medium">
             Directory & Search Engine Optimization

@@ -83,7 +83,7 @@ export function CertificationCard({
     const datalistId = `auth-suggestions-${index}`;
 
     return (
-        <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-[1fr_1fr_1.3fr_auto]">
+        <div className="grid grid-cols-1 gap-3 rounded-md border p-3 sm:grid-cols-[1fr_1fr_1.3fr_auto] min-w-0">
             <div className="space-y-1.5">
                 <Label className="h-5">Name</Label>
                 <Input

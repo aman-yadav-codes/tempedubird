@@ -10,6 +10,7 @@ import {
   type PermissionUser,
 } from "@/lib/auth/permissions";
 import { syncPermissionRegistry } from "@/lib/auth/sync-permission-registry";
+import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
 
 const optionResources = new Set([
   "scopes",
@@ -428,7 +429,11 @@ export async function GET(req: Request) {
     const canUsePlatformAccess = canUsePlatformAccessOptions(currentUser);
     const canUseInstitutionAccess = canUseInstitutionAccessOptions(currentUser);
     const canUseStudentManagement = canUseStudentManagementOptions(currentUser);
-    const institutionIds = getInstitutionIds(currentUser);
+    const rawInstitutionIds = getInstitutionIds(currentUser);
+    const institutionIds =
+      rawInstitutionIds.length > 0
+        ? rawInstitutionIds
+        : await getUserInstitutionIds(db, currentUser.id);
     const context = url.searchParams.get("context");
     assertCanUseAccessOptions(
       currentUser,

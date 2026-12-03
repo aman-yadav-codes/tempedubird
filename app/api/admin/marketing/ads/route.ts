@@ -129,6 +129,7 @@ export async function GET(req: NextRequest) {
     const query = `
       SELECT
         ac.*,
+        COALESCE(ac.is_platform_ad, TRUE) AS is_platform_ad,
         ${businessPrefSelect},
         COALESCE(ip.name, bp.name) AS profile_institution_name,
         COALESCE(ip.logo_url, bp.logo_url) AS institution_logo
@@ -226,12 +227,6 @@ export async function POST(req: NextRequest) {
     if (authError) return authError;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
-    if (isScopedBusiness) {
-      return NextResponse.json(
-        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
-        { status: 403 }
-      );
-    }
     const body = await req.json();
 
     const {
@@ -291,6 +286,7 @@ export async function POST(req: NextRequest) {
         title,
         institution_id,
         institution_name,
+        is_platform_ad,
         ads_type,
         placement_zone,
         target_section,
@@ -328,14 +324,15 @@ export async function POST(req: NextRequest) {
         created_at,
         updated_at
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-        $22, $23, $24, $25, $26, $27, $28, $29::timestamp, $30::timestamp, $31::date, $32::date, $33, $34, 0, 0, $35, NOW(), NOW()
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
+        $23, $24, $25, $26, $27, $28, $29, $30::timestamp, $31::timestamp, $32::date, $33::date, $34, $35, 0, 0, $36, NOW(), NOW()
       ) RETURNING *;
       `,
       [
         title.trim(),
         resolvedInstitutionId,
         resolvedInstitutionName,
+        !isScopedBusiness,
         ads_type || "top",
         ads_type || "top",
         finalSection,
@@ -408,7 +405,8 @@ export async function PATCH(req: NextRequest) {
     }
 
     const existingRes = await db.query(
-      `SELECT id FROM ads_campaigns
+      `SELECT id, COALESCE(is_platform_ad, TRUE) AS is_platform_ad, institution_id
+       FROM ads_campaigns
        WHERE id = $1 AND (COALESCE(is_platform_ad, TRUE) = TRUE OR institution_id = ANY($2::int[]))
        LIMIT 1`,
       [adId, scope.scopeIds]
@@ -424,6 +422,13 @@ export async function PATCH(req: NextRequest) {
       isActive: body.is_active,
       updatedBy: actor?.id ?? null,
     });
+
+    if (existingRes.rows[0].is_platform_ad === false && scope.scopeIds.includes(Number(existingRes.rows[0].institution_id))) {
+      await db.query(
+        `UPDATE ads_campaigns SET status = $1, updated_at = NOW() WHERE id = $2`,
+        [body.is_active ? "active" : "paused", adId]
+      );
+    }
 
     return NextResponse.json({
       success: true,
@@ -449,12 +454,6 @@ export async function PUT(req: NextRequest) {
     if (authError) return authError;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
-    if (isScopedBusiness) {
-      return NextResponse.json(
-        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
-        { status: 403 }
-      );
-    }
     const body = await req.json();
     const { id } = body;
 
@@ -464,7 +463,7 @@ export async function PUT(req: NextRequest) {
 
     const existingRes = await db.query(
       isScopedBusiness
-        ? `SELECT * FROM ads_campaigns WHERE id = $1 AND institution_id = ANY($2::int[]) LIMIT 1`
+        ? `SELECT * FROM ads_campaigns WHERE id = $1 AND (COALESCE(is_platform_ad, TRUE) = TRUE OR institution_id = ANY($2::int[])) LIMIT 1`
         : `SELECT * FROM ads_campaigns WHERE id = $1 LIMIT 1`,
       isScopedBusiness ? [Number(id), scope.scopeIds] : [Number(id)]
     );
@@ -472,6 +471,12 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
     const existing = existingRes.rows[0];
+    if (isScopedBusiness && existing.is_platform_ad !== false) {
+      return NextResponse.json(
+        { error: "Platform advertisements cannot be edited in business mode; you can deactivate them for your business." },
+        { status: 403 }
+      );
+    }
 
     const finalSection =
       body.target_section !== undefined
@@ -642,12 +647,6 @@ export async function DELETE(req: NextRequest) {
     if (authError) return authError;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
-    if (isScopedBusiness) {
-      return NextResponse.json(
-        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
-        { status: 403 }
-      );
-    }
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
 
@@ -655,9 +654,29 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Ad ID is required" }, { status: 400 });
     }
 
+    if (isScopedBusiness) {
+      const checkRes = await db.query(
+        `SELECT id, COALESCE(is_platform_ad, TRUE) AS is_platform_ad, institution_id
+         FROM ads_campaigns
+         WHERE id = $1
+           AND (COALESCE(is_platform_ad, TRUE) = TRUE OR institution_id = ANY($2::int[]))
+         LIMIT 1`,
+        [Number(id), scope.scopeIds]
+      );
+      if (checkRes.rows.length === 0) {
+        return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+      }
+      if (checkRes.rows[0].is_platform_ad !== false) {
+        return NextResponse.json(
+          { error: "Platform advertisements cannot be deleted in business mode; you can deactivate them for your business." },
+          { status: 403 }
+        );
+      }
+    }
+
     const delRes = await db.query(
       isScopedBusiness
-        ? "DELETE FROM ads_campaigns WHERE id = $1 AND institution_id = ANY($2::int[]) RETURNING id"
+        ? "DELETE FROM ads_campaigns WHERE id = $1 AND COALESCE(is_platform_ad, TRUE) = FALSE AND institution_id = ANY($2::int[]) RETURNING id"
         : "DELETE FROM ads_campaigns WHERE id = $1 RETURNING id",
       isScopedBusiness ? [Number(id), scope.scopeIds] : [Number(id)]
     );

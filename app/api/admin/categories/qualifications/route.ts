@@ -22,12 +22,8 @@ export async function GET(req: Request) {
 
         const params: unknown[] = [];
         const where: string[] = [
-            `c.is_active = true`,
-            `NOT EXISTS (
-        SELECT 1
-        FROM categories child
-        WHERE child.parent_id = c.id
-      )`,
+            `mt.code = 'qualifications'`,
+            `mr.status = 'active'`,
         ];
 
         if (search) {
@@ -36,7 +32,7 @@ export async function GET(req: Request) {
             where.push(`
                 LOWER(
                     REGEXP_REPLACE(
-                    c.name,
+                    mr.name,
                     '[^a-zA-Z0-9]',
                     '',
                     'g'
@@ -67,7 +63,8 @@ export async function GET(req: Request) {
         }>(
             `
       SELECT COUNT(*)::int AS total
-      FROM categories c
+      FROM master_records mr
+      INNER JOIN master_types mt ON mt.id = mr.master_type_id
       ${whereSql}
       `,
             params
@@ -80,12 +77,13 @@ export async function GET(req: Request) {
         const result = await db.query(
             `
       SELECT
-        c.id,
-        c.name,
-        c.slug
-      FROM categories c
+        mr.id,
+        mr.name,
+        COALESCE(mr.slug, mr.code) AS slug
+      FROM master_records mr
+      INNER JOIN master_types mt ON mt.id = mr.master_type_id
       ${whereSql}
-      ORDER BY c.name ASC
+      ORDER BY mr.display_order ASC, mr.name ASC
       LIMIT $${params.length + 1}
       OFFSET $${params.length + 2}
       `,
@@ -97,16 +95,15 @@ export async function GET(req: Request) {
             total,
             pageCount: Math.ceil(total / limit),
         });
-    } catch (err: any) {
+        } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Something went wrong";
         return NextResponse.json(
             {
-                error:
-                    err.message ||
-                    "Something went wrong",
+                error: message,
             },
             {
                 status:
-                    err.message ===
+                    message ===
                         "Forbidden: Admin access required"
                         ? 403
                         : 400,

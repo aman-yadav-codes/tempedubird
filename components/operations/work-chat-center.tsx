@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   AtSign,
@@ -47,6 +48,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { formatIndianRelativeTime } from "@/lib/format-time";
 import type {
@@ -219,12 +221,100 @@ function renderMessageWithMentions(
 
 export function WorkChatCenter() {
   const { accessToken, user } = useAuthStore();
-  const isStudentOrParent = Boolean(
-    user?.role_codes?.length &&
-      user.role_codes.every((r) => ["student", "parent", "guardian"].includes(String(r).toLowerCase())),
+  const pathname = usePathname();
+  const router = useRouter();
+  const allowed = isWorkChatAllowed(user, pathname);
+  const [totalUnread, setTotalUnread] = useState(0);
+
+  const workChatHref = useMemo(
+    () => toRoleRoutePath("/admin/operations/work-chat", user),
+    [user],
   );
 
-  const [open, setOpen] = useState(false);
+  const fetchUnreadSummary = useCallback(async () => {
+    if (!accessToken || !allowed) return;
+    try {
+      const res = await fetch("/api/admin/operations/work-chat?limit=50", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        credentials: "include",
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json?.success) {
+        setTotalUnread(Number(json.totalUnread || 0));
+      }
+    } catch {
+      // Non-fatal background unread sync
+    }
+  }, [accessToken, allowed]);
+
+  useEffect(() => {
+    if (!accessToken || !allowed) return;
+    const t = window.setTimeout(() => {
+      void fetchUnreadSummary();
+    }, 0);
+    const intervalId = window.setInterval(() => {
+      void fetchUnreadSummary();
+    }, 15000);
+
+    const handleCustomOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{ taskId?: number }>).detail;
+      const target =
+        detail?.taskId && Number.isInteger(detail.taskId)
+          ? `${workChatHref}?taskId=${detail.taskId}`
+          : workChatHref;
+      router.push(target);
+    };
+    const handleFocus = () => {
+      void fetchUnreadSummary();
+    };
+
+    window.addEventListener("open-work-chat", handleCustomOpen);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(intervalId);
+      window.removeEventListener("open-work-chat", handleCustomOpen);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [accessToken, allowed, fetchUnreadSummary, router, workChatHref]);
+
+  if (!accessToken || !allowed) {
+    return null;
+  }
+
+  return (
+    <Link
+      href={workChatHref}
+      title="Work Chat (Real-Time Messages)"
+      aria-label={`Work Chat${totalUnread > 0 ? `, ${totalUnread} unread` : ""}`}
+      className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+    >
+      <MessageSquare className="size-4" />
+      {totalUnread > 0 && (
+        <span className="absolute -top-1 -right-1 bg-rose-600 text-white text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center animate-in zoom-in-50">
+          {totalUnread > 99 ? "99+" : totalUnread}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: number | null }) {
+  const { accessToken, user } = useAuthStore();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const isAllowed = isWorkChatAllowed(user, pathname);
+  const isStudentOrParent = !isAllowed;
+
+  const queryTaskId = useMemo(() => {
+    const raw = searchParams?.get("taskId");
+    const parsed = raw ? Number(raw) : Number(initialTaskId);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [initialTaskId, searchParams]);
+
+  const open = true;
+  const setOpen = useCallback((_next?: boolean) => {}, []);
   const [threads, setThreads] = useState<WorkThreadSummary[]>([]);
   const [totalUnread, setTotalUnread] = useState(0);
   const [loadingThreads, setLoadingThreads] = useState(false);
@@ -569,7 +659,13 @@ export function WorkChatCenter() {
     return () => window.clearTimeout(timer);
   }, [open, accessToken, isStudentOrParent, fetchThreads]);
 
-  // Auto-select first work thread on desktop/tablet when dialog opens and none is selected yet.
+  // Apply explicit taskId query parameter when opening Work Chat page
+  useEffect(() => {
+    if (!queryTaskId) return;
+    handleSelectWork(queryTaskId);
+  }, [queryTaskId, handleSelectWork]);
+
+  // Auto-select first work thread on desktop/tablet when none is selected yet.
   // On mobile (< 768px), keep the user on the All Works list until they tap a work.
   useEffect(() => {
     if (!open || selectedTaskId || threads.length === 0) return;
@@ -2044,50 +2140,27 @@ export function WorkChatCenter() {
     });
   }, [threads, searchQuery, filterMode]);
 
-  if (!accessToken || isStudentOrParent) {
+  if (!isAllowed) {
+    return (
+      <div className="max-w-xl mx-auto my-12 p-8 rounded-2xl border border-border bg-card text-center space-y-2 shadow-xs">
+        <div className="size-11 rounded-xl bg-muted text-muted-foreground flex items-center justify-center mx-auto">
+          <MessageSquare className="size-5" />
+        </div>
+        <h2 className="text-lg font-bold text-foreground">Work Chat Unavailable</h2>
+        <p className="text-sm text-muted-foreground">
+          Work Chat is only available in Business Mode and is not enabled in the Platform Admin panel.
+        </p>
+      </div>
+    );
+  }
+
+  if (!accessToken) {
     return null;
   }
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => {
-          if (typeof window !== "undefined" && window.innerWidth < 768) {
-            handleBackToWorksList();
-          }
-          setOpen(true);
-        }}
-        title="Work Chat (Real-Time Messages)"
-        aria-label={`Work Chat${totalUnread > 0 ? `, ${totalUnread} unread` : ""}`}
-        className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
-      >
-        <MessageSquare className="size-4" />
-        {totalUnread > 0 && (
-          <span className="absolute -top-1 -right-1 bg-rose-600 text-white text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center animate-in zoom-in-50">
-            {totalUnread > 99 ? "99+" : totalUnread}
-          </span>
-        )}
-      </button>
-
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) {
-            setTranslateMenuMessageId(null);
-            setPreviewImage(null);
-            stopAudioPlayback();
-            if (typeof window !== "undefined" && window.innerWidth < 768) {
-              setSelectedTaskId(null);
-              setShowMobileTasks(false);
-            }
-          }
-        }}
-      >
-        <DialogContent className="max-w-6xl xl:max-w-7xl w-[95vw] h-[84vh] max-h-[780px] p-0 overflow-hidden flex flex-col gap-0">
-          <DialogTitle className="sr-only">Work-Based Real-Time Chat</DialogTitle>
-
+      <div className="flex flex-col h-[calc(100vh-7.5rem)] min-h-[540px] rounded-2xl border border-border bg-background overflow-hidden shadow-xs">
           <div className="flex flex-1 min-h-0 overflow-hidden bg-background relative">
             {/* LEFT PANE: WORK / TASK THREAD LIST */}
             <aside
@@ -2124,7 +2197,7 @@ export function WorkChatCenter() {
                     variant="ghost"
                     onClick={() => void fetchThreads({ showLoader: true })}
                     title="Refresh work threads"
-                    className="mr-6 md:mr-0 cursor-pointer"
+                    className="cursor-pointer"
                   >
                     <RefreshCw className={cn("size-3.5", loadingThreads && "animate-spin")} />
                   </Button>
@@ -3088,7 +3161,7 @@ export function WorkChatCenter() {
                       : "hidden md:flex w-72 lg:w-80 xl:w-88",
                   )}
                 >
-                  <div className="px-3.5 py-3 pr-12 border-b border-border bg-card flex items-center justify-between md:justify-end gap-2 shrink-0">
+                  <div className="px-3.5 py-3 border-b border-border bg-card flex items-center justify-between md:justify-end gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setShowMobileTasks(false)}
@@ -4062,8 +4135,7 @@ export function WorkChatCenter() {
                   </>
                 )}
           </div>
-        </DialogContent>
-      </Dialog>
+      </div>
 
       <Dialog
         open={Boolean(previewImage)}

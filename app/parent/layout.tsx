@@ -210,7 +210,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
                   { label: "Academic Calendar", href: "/student/institution/calendar" },
                   { label: "Noticeboard", href: "/student/institutions/news" },
                   { label: "Reviews & Feedback", href: "/parent/reviews" },
-                  { label: "Complaints & Help", href: "/student/institution/complaints" },
+                  { label: "Queries & Complaints", href: "/student/institution/complaints" },
                 ],
               },
             ]

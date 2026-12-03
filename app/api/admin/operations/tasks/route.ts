@@ -752,7 +752,13 @@ export async function GET(req: Request) {
     // Compute Metrics Summary
     const totalTasks = tasks.length;
     const pendingTasks = tasks.filter(t => t.status === "pending").length;
-    const inProgressTasks = tasks.filter(t => t.status === "in_progress" || t.status === "under_review").length;
+    const inProgressTasks = tasks.filter(
+      (t) =>
+        t.status === "in_progress" ||
+        t.status === "under_review" ||
+        (Array.isArray(t.sub_tasks) &&
+          t.sub_tasks.some((st: any) => st.status === "in_progress"))
+    ).length;
     const completedTasks = tasks.filter(t => t.status === "completed").length;
     const urgentTasks = tasks.filter(t => t.urgency === "urgent" || t.urgency === "high").length;
     const totalRevenue = isUserPlatformAdmin

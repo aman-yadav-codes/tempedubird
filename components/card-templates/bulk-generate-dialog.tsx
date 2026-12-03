@@ -54,6 +54,8 @@ type BulkGenerateDialogProps = {
   templates: DocumentTemplateRow[];
   categories: CardCategoryRow[];
   institutionId?: number | null;
+  defaultAudience?: "student" | "staff";
+  lockedAudience?: boolean;
   onSuccess?: () => void;
   onViewDocuments?: () => void;
 };
@@ -83,10 +85,12 @@ export function BulkGenerateDialog({
   templates,
   categories,
   institutionId,
+  defaultAudience = "student",
+  lockedAudience = false,
   onSuccess,
   onViewDocuments,
 }: BulkGenerateDialogProps) {
-  const [audience, setAudience] = useState<"student" | "staff">("student");
+  const [audience, setAudience] = useState<"student" | "staff">(defaultAudience);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
 
@@ -167,11 +171,13 @@ export function BulkGenerateDialog({
 
   useEffect(() => {
     if (open) {
+      setAudience(defaultAudience);
+      setScopeType("all");
       void fetchOptions();
       setGenerationDone(false);
       setProgress(0);
     }
-  }, [open, fetchOptions]);
+  }, [open, defaultAudience, fetchOptions]);
 
   // Fetch Matching Recipients Preview
   const fetchRecipientsPreview = useCallback(async () => {
@@ -371,10 +377,12 @@ export function BulkGenerateDialog({
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Step 1: Choose Target Audience
                 </Label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className={`grid ${lockedAudience ? "grid-cols-1" : "grid-cols-2"} gap-3`}>
+                  {(!lockedAudience || audience === "student") && (
                   <button
                     type="button"
                     onClick={() => {
+                      if (lockedAudience) return;
                       setAudience("student");
                       setScopeType("all");
                     }}
@@ -392,10 +400,13 @@ export function BulkGenerateDialog({
                       <p className="text-[11px] text-muted-foreground">ID Cards, Certificates, Marksheets, Bonafide</p>
                     </div>
                   </button>
+                  )}
 
+                  {(!lockedAudience || audience === "staff") && (
                   <button
                     type="button"
                     onClick={() => {
+                      if (lockedAudience) return;
                       setAudience("staff");
                       setScopeType("all");
                     }}
@@ -413,6 +424,7 @@ export function BulkGenerateDialog({
                       <p className="text-[11px] text-muted-foreground">Staff ID, Offer Letters, Salary Slips, Experience</p>
                     </div>
                   </button>
+                  )}
                 </div>
               </div>
 

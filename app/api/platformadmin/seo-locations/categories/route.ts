@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
+    await requireBusinessOrPlatformAdmin(req);
     const { searchParams } = new URL(req.url);
     const businessCategoryId = searchParams.get("business_category_id") || searchParams.get("category_id");
     const businessCategorySlug = searchParams.get("business_category_slug") || searchParams.get("category_slug");
@@ -261,6 +262,15 @@ export async function PATCH(req: NextRequest) {
 
     const numId = Number(id);
 
+    const scope = await resolveBusinessScopeContext(db);
+    const scopedCategoryIds = await resolveScopedCategoryIdsForBusiness(db, scope);
+    if (scopedCategoryIds !== null && !scopedCategoryIds.includes(numId)) {
+      return NextResponse.json(
+        { error: "Forbidden: Category is outside your business scope." },
+        { status: 403 }
+      );
+    }
+
     // Update the target category
     const updateRes = await db.query(
       `
@@ -300,8 +310,6 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Refresh summary stats
-    const scope = await resolveBusinessScopeContext(db);
-    const scopedCategoryIds = await resolveScopedCategoryIdsForBusiness(db, scope);
     const summaryRes = await db.query(
       scopedCategoryIds !== null
         ? `SELECT 
@@ -330,7 +338,8 @@ export async function PATCH(req: NextRequest) {
       summary,
     });
   } catch (err: any) {
-    const status = err.message === "Forbidden: Admin access required" ? 403 : 500;
-    return NextResponse.json({ error: err.message }, { status });
+    const msg = err?.message || "Something went wrong";
+    const status = msg === "Unauthorized" || msg === "User not found" ? 401 : msg.includes("Forbidden") ? 403 : 500;
+    return NextResponse.json({ error: msg }, { status });
   }
 }

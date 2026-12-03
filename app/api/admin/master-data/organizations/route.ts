@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthUser, requireAdmin } from "@/lib/auth/auth";
+import { requireAdmin } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 
 async function ensureMasterCompaniesTable() {
@@ -73,20 +73,61 @@ export async function GET(req: Request) {
     const search = url.searchParams.get("search")?.trim() || "";
     const type = url.searchParams.get("type")?.trim() || "";
 
-    // 1. If searching companies
+    // 1. If searching companies (Platform Admin master_companies + platform-created organizations)
     if (type === "company") {
-      const where: string[] = ["is_active = true"];
       const params: unknown[] = [];
+      let searchClause = "";
 
       if (search) {
         params.push(`%${search}%`);
-        where.push(`(name ILIKE $${params.length} OR slug ILIKE $${params.length})`);
+        searchClause = `WHERE (name ILIKE $${params.length} OR COALESCE(slug, '') ILIKE $${params.length})`;
       }
 
-      const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const combinedCte = `
+        WITH combined_companies AS (
+          SELECT DISTINCT ON (LOWER(TRIM(name)))
+            id,
+            TRIM(name) AS name,
+            slug,
+            'company' AS type,
+            source,
+            is_active,
+            created_at
+          FROM (
+            SELECT
+              id,
+              name,
+              slug,
+              'master_company' AS source,
+              is_active,
+              created_at
+            FROM master_companies
+            WHERE COALESCE(is_active, TRUE) = TRUE
+            UNION ALL
+            SELECT
+              ip.id,
+              ip.name,
+              ip.slug,
+              'institution_profile' AS source,
+              ip.is_active,
+              ip.created_at
+            FROM institution_profiles ip
+            WHERE COALESCE(ip.is_deleted, FALSE) = FALSE
+              AND COALESCE(ip.is_active, TRUE) = TRUE
+              AND EXISTS (
+                SELECT 1
+                FROM user_roles ur
+                INNER JOIN roles r ON r.id = ur.role_id
+                WHERE ur.user_id = ip.created_by
+                  AND r.code = 'platform_admin'
+              )
+          ) all_orgs
+          ORDER BY LOWER(TRIM(name)), (source = 'master_company') DESC, id ASC
+        )
+      `;
 
       const countResult = await db.query<{ total: number }>(
-        `SELECT COUNT(*)::int AS total FROM master_companies ${whereSql}`,
+        `${combinedCte} SELECT COUNT(*)::int AS total FROM combined_companies ${searchClause}`,
         params
       );
 
@@ -94,15 +135,10 @@ export async function GET(req: Request) {
 
       const dataResult = await db.query(
         `
-        SELECT
-          id,
-          name,
-          slug,
-          'company' AS type,
-          is_active,
-          created_at
-        FROM master_companies
-        ${whereSql}
+        ${combinedCte}
+        SELECT id, name, slug, type, source, is_active, created_at
+        FROM combined_companies
+        ${searchClause}
         ORDER BY name ASC
         LIMIT $${params.length + 1}
         OFFSET $${params.length + 2}
@@ -117,19 +153,67 @@ export async function GET(req: Request) {
       });
     }
 
-    // 2. Otherwise search active institution profiles
-    const where: string[] = ["is_deleted = false", "is_active = true"];
+    // 2. Otherwise search educational institutes & universities added by Platform Admin
     const params: unknown[] = [];
+    let searchClause = "";
 
     if (search) {
       params.push(`%${search}%`);
-      where.push(`(name ILIKE $${params.length} OR slug ILIKE $${params.length})`);
+      searchClause = `WHERE (name ILIKE $${params.length} OR COALESCE(slug, '') ILIKE $${params.length})`;
     }
 
-    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const institutesCte = `
+      WITH combined_institutes AS (
+        SELECT DISTINCT ON (LOWER(TRIM(name)))
+          id,
+          TRIM(name) AS name,
+          slug,
+          'institution' AS type,
+          source,
+          'approved' AS status,
+          is_active,
+          created_at,
+          created_at AS reviewed_at,
+          NULL AS rejection_reason
+        FROM (
+          SELECT
+            u.id,
+            u.name,
+            u.slug,
+            'university' AS source,
+            COALESCE(u.is_active, TRUE) AS is_active,
+            u.created_at
+          FROM universities u
+          WHERE COALESCE(u.is_active, TRUE) = TRUE
+            AND COALESCE(u.is_deleted, FALSE) = FALSE
+          UNION ALL
+          SELECT
+            ip.id,
+            ip.name,
+            ip.slug,
+            'institution_profile' AS source,
+            ip.is_active,
+            ip.created_at
+          FROM institution_profiles ip
+          WHERE COALESCE(ip.is_deleted, FALSE) = FALSE
+            AND COALESCE(ip.is_active, TRUE) = TRUE
+            AND (
+              ip.institution_type_id IN (4, 5, 7, 8, 9, 27)
+              OR EXISTS (
+                SELECT 1
+                FROM user_roles ur
+                INNER JOIN roles r ON r.id = ur.role_id
+                WHERE ur.user_id = ip.created_by
+                  AND r.code = 'platform_admin'
+              )
+            )
+        ) all_insts
+        ORDER BY LOWER(TRIM(name)), (source = 'university') DESC, id ASC
+      )
+    `;
 
     const countResult = await db.query<{ total: number }>(
-      `SELECT COUNT(*)::int AS total FROM institution_profiles ${whereSql}`,
+      `${institutesCte} SELECT COUNT(*)::int AS total FROM combined_institutes ${searchClause}`,
       params
     );
 
@@ -137,18 +221,20 @@ export async function GET(req: Request) {
 
     const dataResult = await db.query(
       `
+      ${institutesCte}
       SELECT
         id,
         name,
         slug,
-        'institution' AS type,
-        'approved' AS status,
+        type,
+        source,
+        status,
         is_active,
         created_at,
-        created_at AS reviewed_at,
-        null AS rejection_reason
-      FROM institution_profiles
-      ${whereSql}
+        reviewed_at,
+        rejection_reason
+      FROM combined_institutes
+      ${searchClause}
       ORDER BY name ASC
       LIMIT $${params.length + 1}
       OFFSET $${params.length + 2}

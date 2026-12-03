@@ -750,6 +750,12 @@ export async function ensureFinanceIncomeSchema(db: Queryable) {
 
         ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS staff_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
         ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+        ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS subtotal NUMERIC(12,2) DEFAULT 0;
+        ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2) DEFAULT 0;
+        ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(50);
+        ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS customer_email VARCHAR(255);
+        ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS customer_address TEXT;
+        ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS items JSONB DEFAULT '[]'::jsonb;
         ALTER TABLE finance_invoices DROP CONSTRAINT IF EXISTS finance_invoices_status_check;
         ALTER TABLE finance_invoices DROP CONSTRAINT IF EXISTS finance_invoices_payment_method_check;
 

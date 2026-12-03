@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
       params.push(scope.businessId);
       const bizIdIdx = params.length;
       query = `
-        SELECT ac.*, COALESCE(bap.is_active, TRUE) AS business_is_active
+        SELECT ac.*, COALESCE(ac.is_platform_ad, TRUE) AS is_platform_ad, COALESCE(bap.is_active, TRUE) AS business_is_active
         FROM ads_campaigns ac
         LEFT JOIN LATERAL (
           SELECT bap.is_active
@@ -144,12 +144,6 @@ export async function POST(req: NextRequest) {
     if (authErr) return authErr;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
-    if (isScopedBusiness) {
-      return NextResponse.json(
-        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
-        { status: 403 }
-      );
-    }
     const body = await req.json();
     const {
       title,
@@ -170,14 +164,15 @@ export async function POST(req: NextRequest) {
     const res = await db.query(
       `
       INSERT INTO ads_campaigns (
-        title, institution_id, institution_name, placement_slot, banner_image_url, target_url, call_to_action, sponsor_name, start_date, end_date, status, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+        title, institution_id, institution_name, is_platform_ad, placement_slot, banner_image_url, target_url, call_to_action, sponsor_name, start_date, end_date, status, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
       RETURNING *
       `,
       [
         title.trim(),
         isScopedBusiness ? scope.businessId! : null,
         isScopedBusiness ? (scope.businessName || sponsor_name?.trim() || null) : null,
+        !isScopedBusiness,
         placement_slot,
         banner_image_url.trim(),
         target_url.trim(),
@@ -207,12 +202,6 @@ export async function PUT(req: NextRequest) {
     if (authErr) return authErr;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
-    if (isScopedBusiness) {
-      return NextResponse.json(
-        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
-        { status: 403 }
-      );
-    }
     const body = await req.json();
     const {
       id,
@@ -246,7 +235,7 @@ export async function PUT(req: NextRequest) {
     const scopeClause = isScopedBusiness
       ? (() => {
           params.push(scope.scopeIds);
-          return ` AND institution_id = ANY($${params.length}::int[])`;
+          return ` AND COALESCE(is_platform_ad, TRUE) = FALSE AND institution_id = ANY($${params.length}::int[])`;
         })()
       : "";
 
@@ -291,12 +280,6 @@ export async function DELETE(req: NextRequest) {
     if (authErr) return authErr;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
-    if (isScopedBusiness) {
-      return NextResponse.json(
-        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
-        { status: 403 }
-      );
-    }
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
 
@@ -304,9 +287,29 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Ad ID is required" }, { status: 400 });
     }
 
+    if (isScopedBusiness) {
+      const checkRes = await db.query(
+        `SELECT id, COALESCE(is_platform_ad, TRUE) AS is_platform_ad
+         FROM ads_campaigns
+         WHERE id = $1
+           AND (COALESCE(is_platform_ad, TRUE) = TRUE OR institution_id = ANY($2::int[]))
+         LIMIT 1`,
+        [id, scope.scopeIds]
+      );
+      if (checkRes.rows.length === 0) {
+        return NextResponse.json({ error: "Ad not found" }, { status: 404 });
+      }
+      if (checkRes.rows[0].is_platform_ad !== false) {
+        return NextResponse.json(
+          { error: "Platform advertisements cannot be deleted in business mode; you can deactivate them for your business." },
+          { status: 403 }
+        );
+      }
+    }
+
     const delRes = await db.query(
       isScopedBusiness
-        ? `DELETE FROM ads_campaigns WHERE id = $1 AND institution_id = ANY($2::int[]) RETURNING id`
+        ? `DELETE FROM ads_campaigns WHERE id = $1 AND COALESCE(is_platform_ad, TRUE) = FALSE AND institution_id = ANY($2::int[]) RETURNING id`
         : `DELETE FROM ads_campaigns WHERE id = $1 RETURNING id`,
       isScopedBusiness ? [id, scope.scopeIds] : [id]
     );

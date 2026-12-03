@@ -109,21 +109,75 @@ export async function getUserInstitutionIds(db: Queryable, userId: number) {
           ON ip.id = im.institution_id
           AND ip.is_active = TRUE
           AND COALESCE(ip.is_deleted, FALSE) = FALSE
-          AND EXISTS (
-            SELECT 1
-            FROM institution_memberships admin_im
-            INNER JOIN roles admin_role
-              ON admin_role.id = admin_im.role_id
-              AND admin_role.code = 'institution_admin'
-            INNER JOIN users admin_user
-              ON admin_user.id = admin_im.user_id
-              AND admin_user.is_active = TRUE
-              AND COALESCE(admin_user.is_deleted, FALSE) = FALSE
-            WHERE admin_im.institution_id = ip.id
-              AND admin_im.is_active = TRUE
+          AND (
+            ip.created_by IS NOT NULL
+            OR EXISTS (
+              SELECT 1
+              FROM business_profiles bp
+              WHERE bp.institution_profile_id = ip.id
+                AND COALESCE(bp.is_active, TRUE) = TRUE
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM professional_profiles pp
+              WHERE pp.institution_profile_id = ip.id
+                AND COALESCE(pp.is_active, TRUE) = TRUE
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM institution_memberships admin_im
+              INNER JOIN roles admin_role
+                ON admin_role.id = admin_im.role_id
+                AND admin_role.code IN (
+                  'institution_admin',
+                  'business_owner',
+                  'school_owner',
+                  'college_owner',
+                  'university_owner',
+                  'library_owner',
+                  'pg_owner',
+                  'director',
+                  'principal',
+                  'branch_manager'
+                )
+              INNER JOIN users admin_user
+                ON admin_user.id = admin_im.user_id
+                AND admin_user.is_active = TRUE
+                AND COALESCE(admin_user.is_deleted, FALSE) = FALSE
+              WHERE admin_im.institution_id = ip.id
+                AND admin_im.is_active = TRUE
+                AND COALESCE(admin_im.is_deleted, FALSE) = FALSE
+            )
           )
         WHERE im.user_id = $1
           AND im.is_active = TRUE
+          AND COALESCE(im.is_deleted, FALSE) = FALSE
+        UNION
+        SELECT bp.institution_profile_id AS institution_id
+        FROM business_profiles bp
+        INNER JOIN institution_profiles ip
+          ON ip.id = bp.institution_profile_id
+          AND ip.is_active = TRUE
+          AND COALESCE(ip.is_deleted, FALSE) = FALSE
+        WHERE bp.user_id = $1
+          AND bp.institution_profile_id IS NOT NULL
+          AND COALESCE(bp.is_active, TRUE) = TRUE
+        UNION
+        SELECT pp.institution_profile_id AS institution_id
+        FROM professional_profiles pp
+        INNER JOIN institution_profiles ip
+          ON ip.id = pp.institution_profile_id
+          AND ip.is_active = TRUE
+          AND COALESCE(ip.is_deleted, FALSE) = FALSE
+        WHERE pp.user_id = $1
+          AND pp.institution_profile_id IS NOT NULL
+          AND COALESCE(pp.is_active, TRUE) = TRUE
+        UNION
+        SELECT ip.id AS institution_id
+        FROM institution_profiles ip
+        WHERE ip.created_by = $1
+          AND ip.is_active = TRUE
+          AND COALESCE(ip.is_deleted, FALSE) = FALSE
         UNION
         SELECT up.under_institution_id AS institution_id
         FROM user_profiles up
@@ -131,18 +185,45 @@ export async function getUserInstitutionIds(db: Queryable, userId: number) {
           ON ip.id = up.under_institution_id
           AND ip.is_active = TRUE
           AND COALESCE(ip.is_deleted, FALSE) = FALSE
-          AND EXISTS (
-            SELECT 1
-            FROM institution_memberships admin_im
-            INNER JOIN roles admin_role
-              ON admin_role.id = admin_im.role_id
-              AND admin_role.code = 'institution_admin'
-            INNER JOIN users admin_user
-              ON admin_user.id = admin_im.user_id
-              AND admin_user.is_active = TRUE
-              AND COALESCE(admin_user.is_deleted, FALSE) = FALSE
-            WHERE admin_im.institution_id = ip.id
-              AND admin_im.is_active = TRUE
+          AND (
+            ip.created_by IS NOT NULL
+            OR EXISTS (
+              SELECT 1
+              FROM business_profiles bp
+              WHERE bp.institution_profile_id = ip.id
+                AND COALESCE(bp.is_active, TRUE) = TRUE
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM professional_profiles pp
+              WHERE pp.institution_profile_id = ip.id
+                AND COALESCE(pp.is_active, TRUE) = TRUE
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM institution_memberships admin_im
+              INNER JOIN roles admin_role
+                ON admin_role.id = admin_im.role_id
+                AND admin_role.code IN (
+                  'institution_admin',
+                  'business_owner',
+                  'school_owner',
+                  'college_owner',
+                  'university_owner',
+                  'library_owner',
+                  'pg_owner',
+                  'director',
+                  'principal',
+                  'branch_manager'
+                )
+              INNER JOIN users admin_user
+                ON admin_user.id = admin_im.user_id
+                AND admin_user.is_active = TRUE
+                AND COALESCE(admin_user.is_deleted, FALSE) = FALSE
+              WHERE admin_im.institution_id = ip.id
+                AND admin_im.is_active = TRUE
+                AND COALESCE(admin_im.is_deleted, FALSE) = FALSE
+            )
           )
         WHERE up.user_id = $1
           AND up.under_institution_id IS NOT NULL
@@ -191,10 +272,37 @@ export async function assertCanAccessUserWithinInstitutionScope(
   const hasSharedInstitution = targetInstitutionIds.some((institutionId) =>
     allowedInstitutionIds.includes(institutionId),
   );
+  if (hasSharedInstitution) return;
 
-  if (!hasSharedInstitution) {
-    throw new Error("Forbidden: Admin access required");
-  }
+  // Fallback for owners whose business/professional profile or created institution isn't yet reflected in JWT/session memberships.
+  const currentUserInstitutionIds = await getUserInstitutionIds(db, currentUser.id);
+  const hasDbSharedInstitution = targetInstitutionIds.some((institutionId) =>
+    currentUserInstitutionIds.includes(institutionId),
+  );
+  if (hasDbSharedInstitution) return;
+
+  // Also allow owners/admins to view/manage non-platform staff accounts they directly created.
+  const createdByResult = await db.query<{ id: number }>(
+    `
+      SELECT u.id
+      FROM users u
+      WHERE u.id = $1
+        AND u.created_by = $2
+        AND COALESCE(u.is_deleted, FALSE) = FALSE
+        AND NOT EXISTS (
+          SELECT 1
+          FROM user_roles ur
+          INNER JOIN roles r ON r.id = ur.role_id
+          WHERE ur.user_id = u.id
+            AND r.code = 'platform_admin'
+        )
+      LIMIT 1
+    `,
+    [targetUserId, currentUser.id],
+  );
+  if (createdByResult.rows[0]) return;
+
+  throw new Error("Forbidden: Admin access required");
 }
 
 export async function assertRowsWithinInstitutionScope(

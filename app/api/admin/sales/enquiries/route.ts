@@ -2,10 +2,11 @@ import { recordPerformancePoints } from "@/lib/performance/performance-engine";
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 
-import { requireAdmin } from "@/lib/auth/auth";
+import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getPageCount, getPagination } from "@/lib/queries/pagination";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 let schemaEnquiriesReady = false;
 async function ensureEnquiriesColumns() {
@@ -27,8 +28,9 @@ async function ensureEnquiriesColumns() {
 
 export async function GET(req: Request) {
     try {
-        const user = await requireAdmin(req);
+        const user = await requireBusinessOrPlatformAdmin(req);
         await ensureEnquiriesColumns();
+        const businessScope = await resolveBusinessScopeContext(db);
         const url = new URL(req.url);
         const { limit, offset } = getPagination(url.searchParams.get("page"), url.searchParams.get("limit"));
         const search = url.searchParams.get("search")?.trim() || "";
@@ -48,11 +50,18 @@ export async function GET(req: Request) {
         const whereClauses: string[] = [];
         const params: unknown[] = [];
 
-        if (!isPlatformAdmin) {
+        if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+            params.push(businessScope.scopeIds);
+            const scopeIdx = params.length;
+            whereClauses.push(`(
+                (ce.business_id IS NOT NULL AND ce.business_id = ANY($${scopeIdx}::int[]))
+                OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${scopeIdx}::int[]))
+            )`);
+        } else if (!isPlatformAdmin) {
             const [bpRes, ppRes, instRes] = await Promise.all([
                 db.query(`SELECT id FROM business_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
                 db.query(`SELECT id FROM professional_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
-                db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 UNION SELECT id FROM institution_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
+                db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 UNION SELECT id FROM institution_profiles WHERE created_by = $1`, [user.id]).catch(() => ({ rows: [] })),
             ]);
             const businessIds: number[] = bpRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
             const professionalIds: number[] = ppRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
@@ -144,7 +153,11 @@ export async function GET(req: Request) {
                     vs.created_at,
                     vs.institution_id,
                     vs.user_id AS created_by_user_id,
-                    NULL::integer AS business_id,
+                    CASE
+                        WHEN COALESCE(vs.metadata->>'business_id', '') ~ '^[0-9]+$'
+                            THEN (vs.metadata->>'business_id')::integer
+                        ELSE NULL::integer
+                    END AS business_id,
                     NULL::integer AS professional_id,
                     NULL::integer AS seller_user_id
                 FROM visitor_sessions vs
@@ -299,15 +312,17 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
     try {
-        const user = await requireAdmin(req);
+        const user = await requireBusinessOrPlatformAdmin(req);
         await ensureEnquiriesColumns();
+        const businessScope = await resolveBusinessScopeContext(db);
         const body = await req.json();
         const studentName = String(body.student_name || "").trim();
         const phone = String(body.phone || "").trim();
         const email = String(body.email || "").trim();
         const parentName = String(body.parent_name || "").trim();
+        const enquiryFor = String(body.enquiry_for || "").trim();
         const preferredProgram = String(body.preferred_program || "").trim();
-        const source = String(body.source || "Walk-in").trim();
+        const source = String(body.source || "Contact Us Form").trim();
         const notes = String(body.notes || "").trim();
         const pipelineStage = String(body.pipeline_stage || "new").trim();
 
@@ -321,8 +336,8 @@ export async function POST(req: Request) {
         const packageFeatures = Array.isArray(body.package_features) ? body.package_features : [];
 
         const resolvedItemName = enquiryType === "package"
-            ? (packageName || preferredProgram || "Platform Package")
-            : (preferredProgram || packageName || "Course Program");
+            ? (packageName || preferredProgram || enquiryFor || "Platform Package")
+            : (preferredProgram || enquiryFor || packageName || "General Business Enquiry");
 
         let estimatedValue = Number(body.estimated_value || body.value || 25000);
         if (body.package_price_num && !isNaN(Number(body.package_price_num))) {
@@ -332,7 +347,11 @@ export async function POST(req: Request) {
         const url = new URL(req.url);
         const institutionIdParam = url.searchParams.get("institutionId") || req.headers.get("x-institution-id");
         let institutionId: number | null = null;
-        if (institutionIdParam && !isNaN(Number(institutionIdParam)) && institutionIdParam !== "all") {
+        let businessId: number | null = businessScope.isBusinessMode ? businessScope.businessId : null;
+
+        if (businessScope.isBusinessMode) {
+            institutionId = businessScope.institutionId ?? businessScope.businessId;
+        } else if (institutionIdParam && !isNaN(Number(institutionIdParam)) && institutionIdParam !== "all") {
             institutionId = Number(institutionIdParam);
         } else if (body.institution_id && !isNaN(Number(body.institution_id))) {
             institutionId = Number(body.institution_id);
@@ -341,13 +360,34 @@ export async function POST(req: Request) {
             if (instMem) institutionId = Number(instMem.institution_id);
         }
 
+        if (!businessId && body.business_id && !isNaN(Number(body.business_id))) {
+            businessId = Number(body.business_id);
+        }
+
+        // Validate visitor_sessions.institution_id against institution_profiles FK
+        let validInstitutionId: number | null = institutionId;
+        if (validInstitutionId) {
+            try {
+                const ipExists = await db.query<{ id: number }>(
+                    `SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`,
+                    [validInstitutionId]
+                );
+                if (ipExists.rows.length === 0) {
+                    validInstitutionId = null;
+                }
+            } catch {
+                validInstitutionId = null;
+            }
+        }
+
         if (!studentName || !phone) {
-            return NextResponse.json({ error: "Student name and phone number are required" }, { status: 400 });
+            return NextResponse.json({ error: "Full name and contact phone number are required" }, { status: 400 });
         }
 
         const trackingToken = randomUUID();
         const fullNotes = [
             notes,
+            enquiryFor ? `Enquiry For: ${enquiryFor}` : null,
             parentName ? `Parent/Guardian: ${parentName}` : null,
             enquiryType === "package" ? `Selected Package: ${resolvedItemName} (${packagePrice || "Standard"})` : null,
             `Source: ${source}`,
@@ -358,6 +398,7 @@ export async function POST(req: Request) {
             INSERT INTO visitor_sessions (
                 tracking_token,
                 institution_id,
+                user_id,
                 full_name,
                 phone,
                 email,
@@ -371,12 +412,13 @@ export async function POST(req: Request) {
                 created_at,
                 last_seen_at
             )
-            VALUES ($1::uuid, $2, $3, $4, $5, 'new enquiry', $6, $7, $8, $9, $10, $11, NOW(), NOW())
+            VALUES ($1::uuid, $2, $3, $4, $5, $6, 'new enquiry', $7, $8, $9, $10, $11, $12, NOW(), NOW())
             RETURNING id
             `,
             [
                 trackingToken,
-                institutionId,
+                validInstitutionId,
+                user.id || null,
                 studentName,
                 phone,
                 email || null,
@@ -386,6 +428,8 @@ export async function POST(req: Request) {
                 resolvedItemName,
                 source,
                 JSON.stringify({
+                    business_id: businessId,
+                    enquiry_for: enquiryFor || null,
                     source: source,
                     source_type: source,
                     origin_source: source,

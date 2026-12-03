@@ -128,6 +128,7 @@ const ADMIN_CHILD_SEGMENTS = new Set([
   "tracker",
   "users",
   "vendors",
+  "work-chat",
 ]);
 
 const ROLE_PREFIX_MAP: Record<string, string> = {

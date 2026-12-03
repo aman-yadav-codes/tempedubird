@@ -1,5 +1,7 @@
-import SupportPage from "@/app/admin/support/page";
+"use client";
+
+import { UnifiedQueriesComplaintsView } from "@/components/support/unified-queries-complaints-view";
 
 export default function StaffQueriesPage() {
-  return <SupportPage />;
+  return <UnifiedQueriesComplaintsView defaultTab="queries" />;
 }

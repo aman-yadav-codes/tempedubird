@@ -32,6 +32,7 @@ export type StandardLocationProps = {
   apiKey?: string;
   countryRestriction?: string;
   showStructuredInputs?: boolean;
+  showCoordinates?: boolean;
   className?: string;
   layout?: "stacked" | "side-by-side";
 };
@@ -47,6 +48,7 @@ export function GoogleLocationPicker({
   apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY,
   countryRestriction = "in",
   showStructuredInputs = true,
+  showCoordinates = true,
   className = "",
   layout = "side-by-side",
 }: StandardLocationProps) {
@@ -615,31 +617,33 @@ export function GoogleLocationPicker({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-0.5">
-              <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground font-mono">Latitude (auto-filled)</Label>
-                <Input
-                  type="number"
-                  step="0.0001"
-                  value={value?.latitude || ""}
-                  onChange={(e) => handleFieldChange("latitude", e.target.value)}
-                  placeholder="e.g. 25.3176"
-                  className="text-xs font-mono h-8 bg-muted/20"
-                />
-              </div>
+            {showCoordinates && (
+              <div className="grid grid-cols-2 gap-3 pt-0.5">
+                <div className="space-y-1">
+                  <Label className="text-[11px] text-muted-foreground font-mono">Latitude (auto-filled)</Label>
+                  <Input
+                    type="number"
+                    step="0.0001"
+                    value={value?.latitude || ""}
+                    onChange={(e) => handleFieldChange("latitude", e.target.value)}
+                    placeholder="e.g. 25.3176"
+                    className="text-xs font-mono h-8 bg-muted/20"
+                  />
+                </div>
 
-              <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground font-mono">Longitude (auto-filled)</Label>
-                <Input
-                  type="number"
-                  step="0.0001"
-                  value={value?.longitude || ""}
-                  onChange={(e) => handleFieldChange("longitude", e.target.value)}
-                  placeholder="e.g. 82.9739"
-                  className="text-xs font-mono h-8 bg-muted/20"
-                />
+                <div className="space-y-1">
+                  <Label className="text-[11px] text-muted-foreground font-mono">Longitude (auto-filled)</Label>
+                  <Input
+                    type="number"
+                    step="0.0001"
+                    value={value?.longitude || ""}
+                    onChange={(e) => handleFieldChange("longitude", e.target.value)}
+                    placeholder="e.g. 82.9739"
+                    className="text-xs font-mono h-8 bg-muted/20"
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </div>

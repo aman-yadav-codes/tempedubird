@@ -202,13 +202,11 @@ const navItems: SidebarItem[] = [
             { title: "Account & Security", url: "/admin/my-profile?tab=account", permissionPath: "/admin/my-profile", icon: Lock },
             { title: "Saved Favorites", url: "/admin/my-profile?tab=favorites", permissionPath: "/admin/my-profile", icon: Heart },
             { title: "Attendance", url: "/admin/my-profile?tab=attendance", permissionPath: "/admin/my-profile", icon: CalendarDays },
-            { title: "Salary Slip", url: "/admin/my-profile?tab=salary-slip", permissionPath: "/admin/my-profile", icon: Receipt },
             { title: "My Tasks", url: "/admin/my-profile?tab=tasks", permissionPath: "/admin/my-profile", icon: ClipboardList },
             { title: "Performance", url: "/admin/my-profile?tab=performance", permissionPath: "/admin/my-profile", icon: TrendingUp },
             { title: "Leaderboard", url: "/admin/my-profile?tab=leaderboard", permissionPath: "/admin/my-profile", icon: Trophy },
-            { title: "Queries", url: "/admin/my-profile?tab=queries", permissionPath: "/admin/my-profile", icon: HelpCircle },
-            { title: "Complaints", url: "/admin/my-profile?tab=complaints", permissionPath: "/admin/my-profile", icon: MessageSquareWarning },
-            { title: "Documents", url: "/admin/my-profile?tab=documents", permissionPath: "/admin/my-profile", icon: FileCheck2 },
+            { title: "Queries & Complaints", url: "/admin/my-profile?tab=queries", permissionPath: "/admin/my-profile", icon: MessageSquareWarning },
+            { title: "My Documents", url: "/admin/my-profile?tab=documents", permissionPath: "/admin/my-profile", icon: FileCheck2 },
         ],
     },
     {
@@ -257,6 +255,11 @@ const navItems: SidebarItem[] = [
             { title: "Advertisements", url: "/platformadmin/marketing/ads", icon: Megaphone },
             { title: "Search History", url: "/admin/analytics?tab=searches", permissionPath: "/admin/analytics", icon: Search },
             { title: "User Journey", url: "/admin/analytics?tab=journeys", permissionPath: "/admin/analytics", icon: Compass },
+            { title: "Social Media", url: "/admin/marketing/social-media", icon: Share2 },
+            { title: "Form Builder", url: "/admin/marketing/form-builder", icon: FileText },
+            { title: "Email Template Builder", url: "/admin/marketing/email-templates", icon: Mail },
+            { title: "New Offers", url: "/admin/marketing/offers", icon: Sparkles },
+            { title: "Articles & Blog", url: "/admin/content/blog", icon: FileText },
         ],
     },
     {
@@ -338,13 +341,11 @@ const navItems: SidebarItem[] = [
         icon: Users,
         children: [
             { title: "All Staff", url: "/admin/staff", icon: UsersRound },
-            { title: "Documents", url: "/admin/staff/my-data?tab=documents", icon: FileText },
+            { title: "Generate Documents", url: "/admin/staff/generate-documents", icon: Sparkles },
             { title: "Noticeboard", url: "/admin/noticeboard", icon: Bell },
-            { title: "Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
             { title: "Staff Performance", url: "/admin/staff/performance", icon: TrendingUp },
             { title: "Leaderboard", url: "/admin/performance/leaderboard", icon: Trophy },
-            { title: "Attendance", url: "/admin/staff/attendance", icon: ClipboardCheck },
-            { title: "Queries", url: "/admin/staff/queries", icon: HelpCircle },
+            { title: "Queries & Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
             { title: "Our Jobs", url: "/admin/staff/jobs", icon: Briefcase },
         ],
     },
@@ -412,21 +413,6 @@ const navItems: SidebarItem[] = [
             { title: "Payment Methods", url: "/admin/finance/payment-methods", icon: Landmark },
             { title: "Finance Categories", url: "/admin/finance/categories", icon: Tags },
             { title: "Transportation Fee", url: "/admin/finance/transportation-fee", icon: Bus },
-        ],
-    },
-    {
-        title: "Marketing",
-        url: "/admin/marketing/social-media",
-        icon: Megaphone,
-        children: [
-            { title: "Social Media", url: "/admin/marketing/social-media", icon: Share2 },
-            { title: "Form Builder", url: "/admin/marketing/form-builder", icon: FileText },
-            { title: "Email Template Builder", url: "/admin/marketing/email-templates", icon: Mail },
-            { title: "Ads Builder", url: "/admin/marketing/ads-builder", icon: Megaphone },
-            { title: "New Offers", url: "/admin/marketing/offers", icon: Sparkles },
-            { title: "SEO & Meta Tags", url: "/admin/marketing/seo", icon: Globe },
-            { title: "Listing Page SEO", url: "/admin/marketing/listing-seo", icon: MapPin },
-            { title: "Articles & Blog", url: "/admin/content/blog", icon: FileText },
         ],
     },
     {
@@ -534,7 +520,6 @@ const navItems: SidebarItem[] = [
             { title: "Business Calendar", url: "/admin/calendar", icon: CalendarDays },
             { title: "Attendance Setup", url: "/admin/master-data/attendance-setup", icon: ClipboardCheck },
             { title: "Noticeboard", url: "/admin/noticeboard", icon: Bell },
-            { title: "Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
             { title: "Generate Documents", url: "/admin/administration/generate-documents", icon: Sparkles },
         ],
     },
@@ -1153,7 +1138,20 @@ export function AppSidebar() {
                     if (item.url === "/admin/vendors") return [];
                     if (item.url === "/admin/profiles" || item.url.startsWith("/admin/profiles")) return [item];
                     if (item.url === "/admin/business-type-access") return [item];
-                    if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") return [item];
+                    if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") {
+                        return [{
+                            ...item,
+                            children: (item.children || []).filter((child) =>
+                                ![
+                                    "/admin/marketing/social-media",
+                                    "/admin/marketing/form-builder",
+                                    "/admin/marketing/email-templates",
+                                    "/admin/marketing/offers",
+                                    "/admin/content/blog",
+                                ].includes(child.url)
+                            ),
+                        }];
+                    }
                     if (item.url === "/platformadmin/content/blog" || item.url === "/admin/content/blog") return [item];
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [item];
                     if (item.url === "/admin/catalog/products") return [item];
@@ -1214,8 +1212,7 @@ export function AppSidebar() {
                                     { title: "Leaderboard", url: "/admin/performance/leaderboard", icon: Trophy },
                                     { title: "My Salary", url: "/admin/institution/my-salary", icon: IndianRupee },
                                     { title: "Noticeboard", url: "/admin/noticeboard", icon: Bell },
-                                    { title: "Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
-                                    { title: "Queries", url: "/admin/staff/queries", icon: HelpCircle },
+                                    { title: "Queries & Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
                                     { title: "Support", url: "/admin/support", icon: LifeBuoy },
                                 ],
                             }];
@@ -1945,7 +1942,7 @@ export function AppSidebar() {
                                             { title: "My Fee", url: "/admin/classroom/fees", icon: CreditCard },
                                             { title: "Calendar", url: "/admin/institution/calendar", icon: CalendarDays },
                                             { title: "Noticeboard", url: "/admin/noticeboard", icon: Megaphone },
-                                            { title: "Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
+                                            { title: "Queries & Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
                                         ],
                                     },
                                 ] : []),

@@ -134,6 +134,14 @@ export default function SalesLeadsPage() {
     const [selectedStatus, setSelectedStatus] = useState<LeadStatusValue>("contacted");
     const [notes, setNotes] = useState("");
     const [savingStatus, setSavingStatus] = useState(false);
+    const [createOpen, setCreateOpen] = useState(false);
+    const [creatingLead, setCreatingLead] = useState(false);
+    const [newLeadName, setNewLeadName] = useState("");
+    const [newLeadPhone, setNewLeadPhone] = useState("");
+    const [newLeadEmail, setNewLeadEmail] = useState("");
+    const [newLeadStatus, setNewLeadStatus] = useState<LeadStatusValue>("new");
+    const [newLeadPageUrl, setNewLeadPageUrl] = useState("");
+    const [newLeadNotes, setNewLeadNotes] = useState("");
     const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 20 });
     const [totalRows, setTotalRows] = useState(0);
 
@@ -216,6 +224,52 @@ export default function SalesLeadsPage() {
             toast.error(err instanceof Error ? err.message : "Failed to update status");
         } finally {
             setSavingStatus(false);
+        }
+    };
+
+    const handleCreateLead = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!accessToken) return;
+        if (!newLeadName.trim()) {
+            toast.error("Lead name is required");
+            return;
+        }
+        if (!newLeadPhone.trim() && !newLeadEmail.trim()) {
+            toast.error("Please enter a contact phone number or email address");
+            return;
+        }
+        setCreatingLead(true);
+        try {
+            const res = await fetch("/api/admin/tracker/sessions", {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${accessToken}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    full_name: newLeadName.trim(),
+                    phone: newLeadPhone.trim() || null,
+                    email: newLeadEmail.trim() || null,
+                    lead_status: newLeadStatus,
+                    current_page_url: newLeadPageUrl.trim() || null,
+                    follow_up: newLeadNotes.trim() || null,
+                }),
+            });
+            const json = await readJsonResponse<{ error?: string }>(res);
+            if (!res.ok) throw new Error(json.error || "Failed to add lead");
+            toast.success("Lead added successfully");
+            setCreateOpen(false);
+            setNewLeadName("");
+            setNewLeadPhone("");
+            setNewLeadEmail("");
+            setNewLeadStatus("new");
+            setNewLeadPageUrl("");
+            setNewLeadNotes("");
+            fetchLeads();
+        } catch (err: unknown) {
+            toast.error(err instanceof Error ? err.message : "Failed to add lead");
+        } finally {
+            setCreatingLead(false);
         }
     };
 
@@ -309,9 +363,18 @@ export default function SalesLeadsPage() {
     return (
         <TooltipProvider>
             <div className="space-y-6">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight">Sales — Leads</h1>
-                    <p className="text-muted-foreground">Manage captured prospect leads, update contact status, and track visitor engagement.</p>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <h1 className="text-2xl font-bold tracking-tight">Sales — Leads</h1>
+                        <p className="text-muted-foreground">Manage captured prospect leads, update contact status, and track visitor engagement.</p>
+                    </div>
+                    <Button
+                        onClick={() => setCreateOpen(true)}
+                        className="gap-2 bg-rose-600 hover:bg-rose-700 text-white self-start sm:self-auto"
+                    >
+                        <Plus className="size-4" />
+                        Add Lead
+                    </Button>
                 </div>
 
                 {/* Metric Summary Cards */}
@@ -474,6 +537,96 @@ export default function SalesLeadsPage() {
                                 Save Changes
                             </Button>
                         </DialogFooter>
+                    </DialogContent>
+                </Dialog>
+                {/* Add Lead Dialog */}
+                <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+                    <DialogContent className="sm:max-w-lg">
+                        <DialogHeader>
+                            <DialogTitle>Add New Lead</DialogTitle>
+                            <DialogDescription>Create a prospect lead directly in your sales pipeline.</DialogDescription>
+                        </DialogHeader>
+                        <form onSubmit={handleCreateLead} className="space-y-4 py-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                <div className="space-y-1.5 sm:col-span-2">
+                                    <label className="text-xs font-semibold">Full Name *</label>
+                                    <Input
+                                        value={newLeadName}
+                                        onChange={(e) => setNewLeadName(e.target.value)}
+                                        placeholder="e.g. Ankit Verma"
+                                        className="text-xs"
+                                        required
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-semibold">Contact Phone *</label>
+                                    <Input
+                                        type="tel"
+                                        value={newLeadPhone}
+                                        onChange={(e) => setNewLeadPhone(e.target.value)}
+                                        placeholder="10-digit mobile"
+                                        className="text-xs"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-semibold">Email Address</label>
+                                    <Input
+                                        type="email"
+                                        value={newLeadEmail}
+                                        onChange={(e) => setNewLeadEmail(e.target.value)}
+                                        placeholder="lead@example.com"
+                                        className="text-xs"
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-semibold">Lead Status</label>
+                                    <Select value={newLeadStatus} onValueChange={(val) => setNewLeadStatus(val as LeadStatusValue)}>
+                                        <SelectTrigger className="w-full text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {LEAD_STATUSES.map((s) => (
+                                                <SelectItem key={s.value} value={s.value} className="text-xs">
+                                                    {s.label}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-semibold">Source / Page URL</label>
+                                    <Input
+                                        value={newLeadPageUrl}
+                                        onChange={(e) => setNewLeadPageUrl(e.target.value)}
+                                        placeholder="e.g. /contact or Phone Call"
+                                        className="text-xs"
+                                    />
+                                </div>
+                                <div className="space-y-1.5 sm:col-span-2">
+                                    <label className="text-xs font-semibold">Follow-Up / Initial Notes</label>
+                                    <Textarea
+                                        value={newLeadNotes}
+                                        onChange={(e) => setNewLeadNotes(e.target.value)}
+                                        placeholder="Enter prospect requirements or next follow-up steps..."
+                                        rows={3}
+                                        className="text-xs"
+                                    />
+                                </div>
+                            </div>
+                            <DialogFooter>
+                                <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={creatingLead}
+                                    className="bg-rose-600 hover:bg-rose-700 text-white"
+                                >
+                                    {creatingLead && <Loader2 className="size-4 animate-spin mr-2" />}
+                                    Save Lead
+                                </Button>
+                            </DialogFooter>
+                        </form>
                     </DialogContent>
                 </Dialog>
             </div>

@@ -4,6 +4,7 @@ import { getAuthenticatedUser, requireAdmin } from "@/lib/auth/auth";
 import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getPageCount, getPagination } from "@/lib/queries/pagination";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 // Document configuration types
 export type DocumentConfig = {
@@ -515,13 +516,13 @@ export async function ensureDocumentCategoryAndTemplate(docType: string) {
     }
   }
 
-  // 3. Ensure staff_generated_letters table exists
+  // 3. Ensure staff_generated_letters table exists and supports optional template_id
   await db.query(`
     CREATE TABLE IF NOT EXISTS staff_generated_letters (
       id BIGSERIAL PRIMARY KEY,
       institution_id INTEGER NOT NULL REFERENCES institution_profiles(id) ON DELETE CASCADE,
       staff_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      template_id INTEGER NOT NULL REFERENCES document_templates(id) ON DELETE RESTRICT,
+      template_id INTEGER REFERENCES document_templates(id) ON DELETE SET NULL,
       card_category_id INTEGER REFERENCES card_categories(id) ON DELETE RESTRICT,
       title VARCHAR(200) NOT NULL,
       letter_type VARCHAR(80) NOT NULL DEFAULT 'experience_letter',
@@ -539,12 +540,20 @@ export async function ensureDocumentCategoryAndTemplate(docType: string) {
       deleted_by INTEGER REFERENCES users(id) ON DELETE SET NULL
     );
 
+    ALTER TABLE staff_generated_letters
+      ALTER COLUMN template_id DROP NOT NULL;
+
     CREATE INDEX IF NOT EXISTS idx_staff_generated_letters_inst_type
       ON staff_generated_letters(institution_id, letter_type, is_deleted, created_at DESC);
   `);
 }
 
 async function getEffectiveUserInstitutionId(user: { id: number; role_codes?: string[]; is_super_admin?: boolean }, requestedInstitutionId?: number | null): Promise<number | null> {
+  const businessScope = await resolveBusinessScopeContext(db);
+  if (businessScope.isBusinessMode && (businessScope.institutionId || businessScope.businessId)) {
+    return businessScope.institutionId ?? businessScope.businessId;
+  }
+
   const isPlatformAdmin = isPlatformAdminUser(user);
   if (isPlatformAdmin) {
     return requestedInstitutionId || null;
@@ -552,7 +561,7 @@ async function getEffectiveUserInstitutionId(user: { id: number; role_codes?: st
 
   // Check institution memberships
   const memRes = await db.query<{ institution_id: number }>(
-    `SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND is_active = TRUE AND COALESCE(is_deleted, FALSE) = FALSE ORDER BY is_primary DESC, id ASC LIMIT 1`,
+    `SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND is_active = TRUE AND COALESCE(is_deleted, FALSE) = FALSE ORDER BY is_current DESC, id ASC LIMIT 1`,
     [user.id]
   );
   if (memRes.rows[0]?.institution_id) {
@@ -698,36 +707,63 @@ export async function handleDocumentGet(req: Request, defaultDocType: string) {
     );
     const search = url.searchParams.get("search")?.trim() || "";
 
+    const businessScope = await resolveBusinessScopeContext(db);
+    const isSelfScope =
+      url.searchParams.get("scope") === "self" ||
+      url.searchParams.get("mine") === "1" ||
+      url.searchParams.get("mine") === "true" ||
+      url.searchParams.get("mode") === "self";
+
     const conditions: string[] = ["sgl.is_deleted = FALSE", "sgl.letter_type = $1"];
     const params: unknown[] = [docType];
     let paramIndex = 2;
 
-    const staffUserIdParam = Number(url.searchParams.get("staffUserId"));
-    if (Number.isInteger(staffUserIdParam) && staffUserIdParam > 0) {
-      conditions.push(`sgl.staff_user_id = $${paramIndex}`);
-      params.push(staffUserIdParam);
-      paramIndex++;
-    }
-
-    if (isPlatformAdmin) {
-      const institutionIdParam = Number(url.searchParams.get("institutionId"));
-      if (Number.isInteger(institutionIdParam) && institutionIdParam > 0) {
-        conditions.push(`sgl.institution_id = $${paramIndex}`);
-        params.push(institutionIdParam);
-        paramIndex++;
-      }
-    } else if (isInstitutionAdmin) {
-      const targetInstitutionId = userInstId || Number(url.searchParams.get("institutionId"));
-      if (targetInstitutionId) {
-        conditions.push(`sgl.institution_id = $${paramIndex}`);
-        params.push(targetInstitutionId);
-        paramIndex++;
-      }
-    } else {
-      // Regular staff member: only view their own generated documents
+    if (isSelfScope || (!isPlatformAdmin && !isInstitutionAdmin)) {
       conditions.push(`sgl.staff_user_id = $${paramIndex}`);
       params.push(currentUser.id);
       paramIndex++;
+
+      if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+        conditions.push(`sgl.institution_id = ANY($${paramIndex}::int[])`);
+        params.push(businessScope.scopeIds);
+        paramIndex++;
+      } else {
+        const instParam = Number(url.searchParams.get("institutionId") || url.searchParams.get("institution_id"));
+        const targetInstitutionId =
+          Number.isInteger(instParam) && instParam > 0 ? instParam : userInstId;
+        if (targetInstitutionId) {
+          conditions.push(`sgl.institution_id = $${paramIndex}`);
+          params.push(targetInstitutionId);
+          paramIndex++;
+        }
+      }
+    } else {
+      const staffUserIdParam = Number(url.searchParams.get("staffUserId"));
+      if (Number.isInteger(staffUserIdParam) && staffUserIdParam > 0) {
+        conditions.push(`sgl.staff_user_id = $${paramIndex}`);
+        params.push(staffUserIdParam);
+        paramIndex++;
+      }
+
+      if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+        conditions.push(`sgl.institution_id = ANY($${paramIndex}::int[])`);
+        params.push(businessScope.scopeIds);
+        paramIndex++;
+      } else if (isPlatformAdmin) {
+        const institutionIdParam = Number(url.searchParams.get("institutionId"));
+        if (Number.isInteger(institutionIdParam) && institutionIdParam > 0) {
+          conditions.push(`sgl.institution_id = $${paramIndex}`);
+          params.push(institutionIdParam);
+          paramIndex++;
+        }
+      } else if (isInstitutionAdmin) {
+        const targetInstitutionId = userInstId || Number(url.searchParams.get("institutionId"));
+        if (targetInstitutionId) {
+          conditions.push(`sgl.institution_id = $${paramIndex}`);
+          params.push(targetInstitutionId);
+          paramIndex++;
+        }
+      }
     }
 
     if (search) {
@@ -950,6 +986,8 @@ export async function handleDocumentPost(req: Request, defaultDocType: string) {
 
     const userInstId = await getEffectiveUserInstitutionId(currentUser);
     const body = await req.json();
+    const docTypeForSchema = String(body?.letterType || defaultDocType || "salary_slip");
+    await ensureDocumentCategoryAndTemplate(docTypeForSchema);
     const {
       institutionId,
       staffUserId,
