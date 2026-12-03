@@ -3,6 +3,7 @@ import { getAuthenticatedUser, requireBusinessOrPlatformAdmin } from "@/lib/auth
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
+import { ensureBusinessAdPreferencesTable, setBusinessAdActiveState } from "@/lib/db/business-ad-preferences";
 import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 async function authorizeLegacyAds(req: NextRequest, scope: BusinessScopeContext): Promise<NextResponse | null> {
@@ -27,28 +28,49 @@ async function authorizeLegacyAds(req: NextRequest, scope: BusinessScopeContext)
 export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
     const scope = await resolveBusinessScopeContext(db);
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const url = new URL(req.url);
     const placement = url.searchParams.get("placement")?.trim();
 
-    let query = `SELECT * FROM ads_campaigns WHERE 1=1`;
+    let query = `SELECT ac.*, TRUE AS business_is_active FROM ads_campaigns ac WHERE 1=1`;
     const params: unknown[] = [];
 
     if (isScopedBusiness) {
       params.push(scope.scopeIds);
-      query += ` AND institution_id = ANY($${params.length}::int[])`;
+      const scopeIdsIdx = params.length;
+      params.push(scope.businessId);
+      const bizIdIdx = params.length;
+      query = `
+        SELECT ac.*, COALESCE(bap.is_active, TRUE) AS business_is_active
+        FROM ads_campaigns ac
+        LEFT JOIN LATERAL (
+          SELECT bap.is_active
+          FROM business_ad_preferences bap
+          WHERE bap.ad_id = ac.id
+            AND bap.business_id = ANY($${scopeIdsIdx}::int[])
+          ORDER BY (bap.business_id = $${bizIdIdx}) DESC, bap.updated_at DESC
+          LIMIT 1
+        ) bap ON TRUE
+        WHERE (COALESCE(ac.is_platform_ad, TRUE) = TRUE OR ac.institution_id = ANY($${scopeIdsIdx}::int[]))
+      `;
     }
 
     if (placement && placement !== "all") {
       params.push(placement);
-      query += ` AND placement_slot = $${params.length}`;
+      query += ` AND ac.placement_slot = $${params.length}`;
     }
 
-    query += ` ORDER BY id DESC`;
+    query += ` ORDER BY ac.id DESC`;
 
     const res = await db.query(query, params);
-    return NextResponse.json({ ads: res.rows });
+    return NextResponse.json({
+      ads: res.rows,
+      isBusinessMode: isScopedBusiness,
+      businessId: scope.businessId,
+      businessName: scope.businessName,
+    });
   } catch (error: unknown) {
     console.error("[Ads GET] Error:", error);
     return NextResponse.json(
@@ -58,14 +80,76 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+export async function PATCH(req: NextRequest) {
   try {
     await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
     const scope = await resolveBusinessScopeContext(db);
     const authErr = await authorizeLegacyAds(req, scope);
     if (authErr) return authErr;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (!isScopedBusiness || !scope.businessId) {
+      return NextResponse.json(
+        { error: "Per-business advertisement activation is only available in business mode." },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json();
+    const adId = Number(body?.id);
+    if (!Number.isInteger(adId) || adId <= 0 || typeof body?.is_active !== "boolean") {
+      return NextResponse.json({ error: "Valid ad id and boolean is_active are required" }, { status: 400 });
+    }
+
+    const existingRes = await db.query(
+      `SELECT id FROM ads_campaigns
+       WHERE id = $1 AND (COALESCE(is_platform_ad, TRUE) = TRUE OR institution_id = ANY($2::int[]))
+       LIMIT 1`,
+      [adId, scope.scopeIds]
+    );
+    if (existingRes.rows.length === 0) {
+      return NextResponse.json({ error: "Ad not found" }, { status: 404 });
+    }
+
+    const user = await getAuthenticatedUser(req).catch(() => null);
+    const pref = await setBusinessAdActiveState({
+      businessId: scope.businessId,
+      adId,
+      isActive: body.is_active,
+      updatedBy: user?.id ?? null,
+    });
+
+    return NextResponse.json({
+      success: true,
+      ad_id: pref.ad_id,
+      business_id: pref.business_id,
+      business_is_active: pref.is_active,
+    });
+  } catch (error: unknown) {
+    console.error("[Ads PATCH] Error:", error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to update business ad preference" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
+    const scope = await resolveBusinessScopeContext(db);
+    const authErr = await authorizeLegacyAds(req, scope);
+    if (authErr) return authErr;
+
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (isScopedBusiness) {
+      return NextResponse.json(
+        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
     const {
       title,
@@ -123,6 +207,12 @@ export async function PUT(req: NextRequest) {
     if (authErr) return authErr;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (isScopedBusiness) {
+      return NextResponse.json(
+        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
     const {
       id,
@@ -201,6 +291,12 @@ export async function DELETE(req: NextRequest) {
     if (authErr) return authErr;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (isScopedBusiness) {
+      return NextResponse.json(
+        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
+        { status: 403 }
+      );
+    }
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
 

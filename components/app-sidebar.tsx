@@ -860,6 +860,77 @@ export function AppSidebar() {
     const [disabledBusinessTypeRoutes, setDisabledBusinessTypeRoutes] = useState<string[]>(() => {
         return useAuthStore.getState().disabledBusinessTypeRoutes || [];
     });
+    const [activityCountsByRoute, setActivityCountsByRoute] = useState<Record<string, number>>({});
+
+    useEffect(() => {
+        if (!accessToken || isStudent || isParent || isCustomer) return;
+        let cancelled = false;
+
+        const fetchCounts = async () => {
+            try {
+                const res = await fetch("/api/admin/activity-counts", {
+                    headers: { Authorization: `Bearer ${accessToken}` },
+                    credentials: "include",
+                    cache: "no-store",
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!cancelled && data?.success && data.countsByRoute) {
+                    setActivityCountsByRoute(data.countsByRoute);
+                }
+            } catch {
+                // ignore background badge fetch failures
+            }
+        };
+
+        void fetchCounts();
+        const intervalId = window.setInterval(fetchCounts, 15000);
+        const handleRefresh = () => { void fetchCounts(); };
+        const handleVisibility = () => {
+            if (document.visibilityState === "visible") void fetchCounts();
+        };
+
+        window.addEventListener("admin-activity-counts-updated", handleRefresh);
+        window.addEventListener("focus", handleRefresh);
+        document.addEventListener("visibilitychange", handleVisibility);
+
+        return () => {
+            cancelled = true;
+            window.clearInterval(intervalId);
+            window.removeEventListener("admin-activity-counts-updated", handleRefresh);
+            window.removeEventListener("focus", handleRefresh);
+            document.removeEventListener("visibilitychange", handleVisibility);
+        };
+    }, [accessToken, isStudent, isParent, isCustomer]);
+
+    useEffect(() => {
+        if (!accessToken || !canonicalPathname || isStudent || isParent || isCustomer) return;
+        const cleanRoute = canonicalPathname.split("?")[0].split("#")[0];
+        if (!cleanRoute.startsWith("/admin/") && cleanRoute !== "/workspace/subscription") return;
+
+        let cancelled = false;
+        fetch("/api/admin/activity-counts", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${accessToken}`,
+            },
+            credentials: "include",
+            body: JSON.stringify({ route: cleanRoute }),
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (!cancelled && data?.success && data.countsByRoute) {
+                    setActivityCountsByRoute(data.countsByRoute);
+                    window.dispatchEvent(new CustomEvent("admin-activity-counts-updated"));
+                }
+            })
+            .catch(() => {});
+
+        return () => {
+            cancelled = true;
+        };
+    }, [accessToken, canonicalPathname, isStudent, isParent, isCustomer]);
 
     useEffect(() => {
         if ((!isInstitutionAdmin && !isPlatformAdmin) || !accessToken) return;
@@ -1457,6 +1528,29 @@ export function AppSidebar() {
         searchParams.get("tab")
     );
 
+    const getRouteUpdateCount = useCallback(
+        (rawUrl?: string | null): number => {
+            if (!rawUrl) return 0;
+            const clean = rawUrl.split("?")[0].split("#")[0];
+            const canonical = toCanonicalAdminPath(clean);
+            return activityCountsByRoute[clean] || activityCountsByRoute[canonical] || 0;
+        },
+        [activityCountsByRoute]
+    );
+
+    const getParentUpdateCount = useCallback(
+        (item: SidebarItem): number => {
+            if (item.children?.length) {
+                return item.children.reduce(
+                    (sum, child) => sum + getRouteUpdateCount(child.permissionPath ?? child.url),
+                    0
+                );
+            }
+            return getRouteUpdateCount(item.permissionPath ?? item.url);
+        },
+        [getRouteUpdateCount]
+    );
+
     const displayName = user?.full_name ?? "Admin";
     const displayEmail = user?.primary_role ?? "";
     const initials = displayName
@@ -1881,8 +1975,11 @@ export function AppSidebar() {
                         <SidebarGroup key={group.label}>
                             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
                             <SidebarMenu>
-                                {group.items.map((item) =>
-                                    item.children ? (
+                                {group.items.map((item) => {
+                                    const parentUpdateCount = getParentUpdateCount(item);
+                                    const parentBadgeLabel = item.badge || (parentUpdateCount > 0 ? (parentUpdateCount > 99 ? "99+" : String(parentUpdateCount)) : undefined);
+                                    const isNumericParentBadge = !item.badge && parentUpdateCount > 0;
+                                    return item.children ? (
                                         <Collapsible
                                             key={item.title}
                                             asChild
@@ -1898,9 +1995,15 @@ export function AppSidebar() {
                                                     >
                                                         {item.icon && <item.icon className="size-4 text-current" />}
                                                         <span className="flex-1">{item.title}</span>
-                                                        {item.badge && (
-                                                            <span className="mr-1 rounded bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 border border-rose-800/40">
-                                                                {item.badge}
+                                                        {parentBadgeLabel && (
+                                                            <span
+                                                                className={
+                                                                    isNumericParentBadge
+                                                                        ? "mr-1 inline-flex min-w-5 h-4.5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white tabular-nums"
+                                                                        : "mr-1 rounded bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 border border-rose-800/40"
+                                                                }
+                                                            >
+                                                                {parentBadgeLabel}
                                                             </span>
                                                         )}
                                                         <ChevronRight className="ml-auto size-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -1908,20 +2011,28 @@ export function AppSidebar() {
                                                 </CollapsibleTrigger>
                                                 <CollapsibleContent>
                                                     <SidebarMenuSub>
-                                                        {item.children.map((child) => (
-                                                            <SidebarMenuSubItem key={child.title}>
-                                                                <SidebarMenuSubButton
-                                                                    asChild
-                                                                    isActive={isPathActive(child, activeSidebarLeaf)}
-                                                                    className="data-[active=true]:bg-destructive/15 data-[active=true]:text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                                                >
-                                                                    <Link href={roleHref(child.url)}>
-                                                                        {child.icon && <child.icon className="size-3.5 text-current" />}
-                                                                        <span>{child.title}</span>
-                                                                    </Link>
-                                                                </SidebarMenuSubButton>
-                                                            </SidebarMenuSubItem>
-                                                        ))}
+                                                        {item.children.map((child) => {
+                                                            const childUpdateCount = getRouteUpdateCount(child.permissionPath ?? child.url);
+                                                            return (
+                                                                <SidebarMenuSubItem key={child.title}>
+                                                                    <SidebarMenuSubButton
+                                                                        asChild
+                                                                        isActive={isPathActive(child, activeSidebarLeaf)}
+                                                                        className="data-[active=true]:bg-destructive/15 data-[active=true]:text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                                    >
+                                                                        <Link href={roleHref(child.url)} className="flex items-center w-full gap-2">
+                                                                            {child.icon && <child.icon className="size-3.5 text-current shrink-0" />}
+                                                                            <span className="flex-1 truncate">{child.title}</span>
+                                                                            {childUpdateCount > 0 && (
+                                                                                <span className="ml-auto inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-none text-white tabular-nums shrink-0">
+                                                                                    {childUpdateCount > 99 ? "99+" : childUpdateCount}
+                                                                                </span>
+                                                                            )}
+                                                                        </Link>
+                                                                    </SidebarMenuSubButton>
+                                                                </SidebarMenuSubItem>
+                                                            );
+                                                        })}
                                                     </SidebarMenuSub>
                                                 </CollapsibleContent>
                                             </SidebarMenuItem>
@@ -1937,16 +2048,22 @@ export function AppSidebar() {
                                                 <Link href={roleHref(item.url)} className="flex items-center w-full">
                                                     {item.icon && <item.icon className="size-4 text-current" />}
                                                     <span className="flex-1 ml-2">{item.title}</span>
-                                                    {item.badge && (
-                                                        <span className="ml-auto rounded bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 border border-rose-800/40">
-                                                            {item.badge}
+                                                    {parentBadgeLabel && (
+                                                        <span
+                                                            className={
+                                                                isNumericParentBadge
+                                                                    ? "ml-auto inline-flex min-w-5 h-4.5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white tabular-nums"
+                                                                    : "ml-auto rounded bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 border border-rose-800/40"
+                                                            }
+                                                        >
+                                                            {parentBadgeLabel}
                                                         </span>
                                                     )}
                                                 </Link>
                                             </SidebarMenuButton>
                                         </SidebarMenuItem>
-                                    )
-                                )}
+                                    );
+                                })}
                             </SidebarMenu>
                         </SidebarGroup>
                     ))}

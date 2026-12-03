@@ -86,7 +86,7 @@ export function SubTaskWorkUpdateDialog({
   const getFileIcon = (fileName: string) => {
     const lower = fileName.toLowerCase();
     if (lower.endsWith(".pdf")) return <FileText className="w-4 h-4 text-rose-600 shrink-0" />;
-    if (lower.endsWith(".doc") || lower.endsWith(".docx")) return <FileCode className="w-4 h-4 text-blue-600 shrink-0" />;
+    if (lower.endsWith(".doc") || lower.endsWith(".docx") || lower.endsWith(".json")) return <FileCode className="w-4 h-4 text-blue-600 shrink-0" />;
     if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp"))
       return <ImageIcon className="w-4 h-4 text-emerald-600 shrink-0" />;
     return <FileText className="w-4 h-4 text-muted-foreground shrink-0" />;
@@ -96,12 +96,12 @@ export function SubTaskWorkUpdateDialog({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const validExts = [".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png", ".webp"];
+    const validExts = [".pdf", ".doc", ".docx", ".json", ".jpg", ".jpeg", ".png", ".webp"];
     const lower = file.name.toLowerCase();
     const hasValidExt = validExts.some((ext) => lower.endsWith(ext));
 
     if (!hasValidExt) {
-      toast.error("Please select a PDF, Word (.doc/.docx), or Image file (.jpg, .jpeg, .png)");
+      toast.error("Please select a PDF, Word (.doc/.docx), JSON (.json), or Image file (.jpg, .jpeg, .png)");
       return;
     }
 
@@ -289,11 +289,11 @@ export function SubTaskWorkUpdateDialog({
               {/* Optional Attachment */}
               <div className="space-y-1">
                 <Label className="text-[11px] font-semibold flex items-center gap-1 text-muted-foreground">
-                  <Paperclip className="w-3 h-3" /> Attach File (PDF, Word, Image)
+                  <Paperclip className="w-3 h-3" /> Attach File (PDF, Word, JSON, Image)
                 </Label>
                 <input
                   type="file"
-                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
+                  accept=".pdf,.doc,.docx,.json,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/json,image/*"
                   onChange={handleFileChange}
                   className="text-xs file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer w-full"
                 />

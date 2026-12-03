@@ -11,6 +11,7 @@ import { AdminGuard } from "@/components/admin-guard";
 import { Search, ShoppingCart } from "lucide-react";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { AdminSearchDialog } from "@/components/admin-search-dialog";
+import { WorkChatCenter } from "@/components/operations/work-chat-center";
 import { AdminUserProfileMenu } from "@/components/admin-user-profile-menu";
 import { AdminNotificationCenter } from "@/components/admin-notification-center";
 import { AdminAcademicSessionSelector } from "@/components/admin-academic-session-selector";
@@ -119,6 +120,9 @@ export default function AdminLayout({
                 >
                   <Search className="size-4" />
                 </button>
+
+                {/* Real-Time Work Chat */}
+                <WorkChatCenter />
 
                 {/* Cart Option */}
                 <button

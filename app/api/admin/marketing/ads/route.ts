@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { getAuthUser, requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { isPlatformAdminUser, isPlatformFullAccess } from "@/lib/auth/permissions";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
+import { ensureBusinessAdPreferencesTable, setBusinessAdActiveState } from "@/lib/db/business-ad-preferences";
 import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 async function authorizeAdsRequest(req: NextRequest, scope: BusinessScopeContext): Promise<NextResponse | null> {
@@ -52,6 +53,7 @@ function normalizeAdListingType(value?: string | null): string {
 export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
     const scope = await resolveBusinessScopeContext(db);
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
@@ -67,9 +69,25 @@ export async function GET(req: NextRequest) {
     const conditions: string[] = [];
     const params: unknown[] = [];
 
+    let businessPrefJoin = "";
+    let businessPrefSelect = "TRUE AS business_is_active";
+
     if (isScopedBusiness) {
       params.push(scope.scopeIds);
-      conditions.push(`ac.institution_id = ANY($${params.length}::int[])`);
+      const scopeIdsIdx = params.length;
+      params.push(scope.businessId);
+      const bizIdIdx = params.length;
+      businessPrefJoin = `
+      LEFT JOIN LATERAL (
+        SELECT bap.is_active
+        FROM business_ad_preferences bap
+        WHERE bap.ad_id = ac.id
+          AND bap.business_id = ANY($${scopeIdsIdx}::int[])
+        ORDER BY (bap.business_id = $${bizIdIdx}) DESC, bap.updated_at DESC
+        LIMIT 1
+      ) bap ON TRUE`;
+      businessPrefSelect = "COALESCE(bap.is_active, TRUE) AS business_is_active";
+      conditions.push(`(COALESCE(ac.is_platform_ad, TRUE) = TRUE OR ac.institution_id = ANY($${scopeIdsIdx}::int[]))`);
     }
 
     if (search) {
@@ -92,8 +110,14 @@ export async function GET(req: NextRequest) {
     }
 
     if (status && status !== "all") {
-      params.push(status);
-      conditions.push(`ac.status = $${params.length}`);
+      if (isScopedBusiness && status === "active") {
+        conditions.push(`(ac.status = 'active' AND COALESCE(bap.is_active, TRUE) = TRUE)`);
+      } else if (isScopedBusiness && status === "paused") {
+        conditions.push(`(ac.status = 'paused' OR COALESCE(bap.is_active, TRUE) = FALSE)`);
+      } else {
+        params.push(status);
+        conditions.push(`ac.status = $${params.length}`);
+      }
     }
 
     if (!isScopedBusiness && institutionIdParam && !isNaN(Number(institutionIdParam)) && institutionIdParam !== "all") {
@@ -105,9 +129,11 @@ export async function GET(req: NextRequest) {
     const query = `
       SELECT
         ac.*,
+        ${businessPrefSelect},
         COALESCE(ip.name, bp.name) AS profile_institution_name,
         COALESCE(ip.logo_url, bp.logo_url) AS institution_logo
       FROM ads_campaigns ac
+      ${businessPrefJoin}
       LEFT JOIN institution_profiles ip ON ip.id = ac.institution_id
       LEFT JOIN business_profiles bp ON bp.id = ac.institution_id OR bp.institution_profile_id = ac.institution_id
       ${whereClause}
@@ -154,7 +180,9 @@ export async function GET(req: NextRequest) {
     }
 
     const totalCampaigns = ads.length;
-    const activeCampaigns = ads.filter((a: { status?: string }) => a.status === "active").length;
+    const activeCampaigns = isScopedBusiness
+      ? ads.filter((a: { status?: string; business_is_active?: boolean }) => a.status === "active" && a.business_is_active !== false).length
+      : ads.filter((a: { status?: string }) => a.status === "active").length;
     const totalImpressions = ads.reduce(
       (sum: number, a: { impressions?: string | number }) => sum + (Number(a.impressions) || 0),
       0
@@ -167,6 +195,9 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      isBusinessMode: isScopedBusiness,
+      businessId: scope.businessId,
+      businessName: scope.businessName,
       ads,
       institutions,
       stats: {
@@ -189,11 +220,18 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
     const scope = await resolveBusinessScopeContext(db);
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (isScopedBusiness) {
+      return NextResponse.json(
+        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
 
     const {
@@ -347,14 +385,76 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function PUT(req: NextRequest) {
+export async function PATCH(req: NextRequest) {
   try {
     await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
     const scope = await resolveBusinessScopeContext(db);
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (!isScopedBusiness || !scope.businessId) {
+      return NextResponse.json(
+        { error: "Per-business advertisement activation is only available in business mode." },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json();
+    const adId = Number(body?.id);
+    if (!Number.isInteger(adId) || adId <= 0 || typeof body?.is_active !== "boolean") {
+      return NextResponse.json({ error: "Valid ad id and boolean is_active are required" }, { status: 400 });
+    }
+
+    const existingRes = await db.query(
+      `SELECT id FROM ads_campaigns
+       WHERE id = $1 AND (COALESCE(is_platform_ad, TRUE) = TRUE OR institution_id = ANY($2::int[]))
+       LIMIT 1`,
+      [adId, scope.scopeIds]
+    );
+    if (existingRes.rows.length === 0) {
+      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    }
+
+    const actor = await getAuthUser(req).catch(() => null);
+    const pref = await setBusinessAdActiveState({
+      businessId: scope.businessId,
+      adId,
+      isActive: body.is_active,
+      updatedBy: actor?.id ?? null,
+    });
+
+    return NextResponse.json({
+      success: true,
+      ad_id: pref.ad_id,
+      business_id: pref.business_id,
+      business_is_active: pref.is_active,
+    });
+  } catch (error: unknown) {
+    console.error("[Ads API PATCH Error]:", error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Failed to update business ad preference" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PUT(req: NextRequest) {
+  try {
+    await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
+    const scope = await resolveBusinessScopeContext(db);
+    const authError = await authorizeAdsRequest(req, scope);
+    if (authError) return authError;
+
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (isScopedBusiness) {
+      return NextResponse.json(
+        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
     const { id } = body;
 
@@ -542,6 +642,12 @@ export async function DELETE(req: NextRequest) {
     if (authError) return authError;
 
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+    if (isScopedBusiness) {
+      return NextResponse.json(
+        { error: "In business mode, platform advertisements can only be activated or deactivated for your business." },
+        { status: 403 }
+      );
+    }
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
 

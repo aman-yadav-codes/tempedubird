@@ -780,10 +780,10 @@ export function SubtaskCard({
             variant="outline"
             onClick={() => onOpenUploads(task, subtask)}
             className="h-7 px-2.5 text-xs font-bold gap-1.5 text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-800/60 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shadow-2xs rounded-md"
-            title="Upload deliverable files or view updates"
+            title="Add or view deliverables"
           >
             <Upload className="w-3.5 h-3.5 text-rose-600" />
-            <span>Task and updates</span>
+            <span>Deliverable</span>
             {totalUploadsCount > 0 && (
               <Badge
                 variant="secondary"

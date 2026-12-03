@@ -1,0 +1,2055 @@
+import { db } from "@/lib/db/db";
+import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
+import {
+  isInstitutionAdminUser,
+  isPlatformAdminUser,
+  type InstitutionMembership,
+} from "@/lib/auth/permissions";
+
+export interface WorkSubTaskUpdateItem {
+  id: string;
+  notes: string;
+  status?: string;
+  file_url?: string | null;
+  file_name?: string | null;
+  file_type?: string | null;
+  created_at: string;
+  created_by_id: number | string;
+  created_by_name: string;
+  created_by_role?: string;
+}
+
+export interface WorkDeliverableHistoryItem {
+  id?: string;
+  action: string;
+  status?: string;
+  previous_status?: string;
+  changed_at: string;
+  changed_by_id?: number | string | null;
+  changed_by_name: string;
+  notes?: string | null;
+}
+
+export interface WorkDeliverableCommentItem {
+  id: string;
+  user_id: number | string | null;
+  user_name: string;
+  user_role?: string;
+  comment: string;
+  created_at: string;
+}
+
+export interface WorkSubTaskDeliverableItem {
+  id: string;
+  file_name: string;
+  file_url: string;
+  file_type?: string | null;
+  file_size?: number;
+  notes?: string | null;
+  status: string;
+  uploaded_at: string;
+  uploaded_by_id: number | string;
+  uploaded_by_name: string;
+  status_history: WorkDeliverableHistoryItem[];
+  comments: WorkDeliverableCommentItem[];
+}
+
+export interface WorkSubTaskAssigneeItem {
+  id: number;
+  name: string;
+  role?: string | null;
+  email?: string | null;
+}
+
+export interface WorkSubTaskItem {
+  id: string;
+  title: string;
+  price?: number;
+  status: string;
+  urgency: string | null;
+  assigned_employee_id: number | null;
+  assigned_employee_name: string | null;
+  assigned_employees?: WorkSubTaskAssigneeItem[];
+  deadline_date: string | null;
+  deadline_time: string | null;
+  is_daily_recurring: boolean;
+  created_at: string | null;
+  created_by_id?: number | null;
+  deliverable?: string | null;
+  notes?: string | null;
+  work_updates: WorkSubTaskUpdateItem[];
+  deliverables: WorkSubTaskDeliverableItem[];
+  uploads_count: number;
+}
+
+export interface WorkThreadSummary {
+  task_id: number;
+  title: string;
+  status: string;
+  urgency: string;
+  institution_id: number | null;
+  client_name: string | null;
+  assigned_employee_name: string | null;
+  project_leader_name: string | null;
+  created_by: number | null;
+  cost?: number;
+  price?: number;
+  currency?: string;
+  sub_tasks: WorkSubTaskItem[];
+  last_message_id: number | null;
+  last_message: string | null;
+  last_sender_name: string | null;
+  last_message_at: string | null;
+  message_count: number;
+  unread_count: number;
+  participant_count: number;
+}
+
+export interface WorkChatMessageRow {
+  id: number;
+  task_id: number;
+  institution_id: number | null;
+  sender_id: number;
+  sender_name: string;
+  sender_role: string;
+  sender_avatar: string | null;
+  message: string;
+  attachment_url: string | null;
+  attachment_name: string | null;
+  attachment_type: string | null;
+  sub_task_id: string | null;
+  sub_task_title: string | null;
+  reply_to_message_id?: number | null;
+  reply_to_sender_name?: string | null;
+  reply_to_message?: string | null;
+  edited_at?: string | null;
+  created_at: string;
+}
+
+export interface WorkTaskDetail {
+  id: number;
+  title: string;
+  status: string;
+  urgency: string;
+  institution_id: number | null;
+  client_id: number | null;
+  client_name: string | null;
+  created_by: number | null;
+  created_at?: string | null;
+  cost?: number | string | null;
+  price?: number | string | null;
+  currency?: string | null;
+  assigned_employee_id: number | null;
+  assigned_employee_name: string | null;
+  project_leader_id: number | null;
+  project_leader_name: string | null;
+  assigned_employees: unknown;
+  sub_tasks: unknown;
+  assigned_clients: unknown;
+}
+
+type AuthUserLike = {
+  id: number;
+  full_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  primary_role?: string | null;
+  role_codes?: string[];
+  roles?: string[];
+  is_super_admin?: boolean;
+  has_business_profile?: boolean;
+  has_professional_profile?: boolean;
+  memberships?: InstitutionMembership[];
+};
+
+let ensuredWorkChatSchema = false;
+
+export async function ensureWorkChatTables(): Promise<void> {
+  if (ensuredWorkChatSchema) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS work_chat_messages (
+      id SERIAL PRIMARY KEY,
+      task_id INTEGER NOT NULL,
+      institution_id INTEGER,
+      sender_id INTEGER NOT NULL,
+      sender_name VARCHAR(255) NOT NULL,
+      sender_role VARCHAR(100) NOT NULL DEFAULT '',
+      sender_avatar TEXT,
+      message TEXT NOT NULL DEFAULT '',
+      attachment_url TEXT,
+      attachment_name VARCHAR(255),
+      attachment_type VARCHAR(100),
+      sub_task_id VARCHAR(120),
+      sub_task_title VARCHAR(255),
+      reply_to_message_id INTEGER,
+      reply_to_sender_name VARCHAR(255),
+      reply_to_message TEXT,
+      edited_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    ALTER TABLE work_chat_messages ADD COLUMN IF NOT EXISTS sub_task_id VARCHAR(120);
+    ALTER TABLE work_chat_messages ADD COLUMN IF NOT EXISTS sub_task_title VARCHAR(255);
+    ALTER TABLE work_chat_messages ADD COLUMN IF NOT EXISTS reply_to_message_id INTEGER;
+    ALTER TABLE work_chat_messages ADD COLUMN IF NOT EXISTS reply_to_sender_name VARCHAR(255);
+    ALTER TABLE work_chat_messages ADD COLUMN IF NOT EXISTS reply_to_message TEXT;
+    ALTER TABLE work_chat_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
+    CREATE INDEX IF NOT EXISTS idx_work_chat_messages_task_id ON work_chat_messages (task_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS work_chat_reads (
+      task_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      last_read_message_id INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (task_id, user_id)
+    );
+  `);
+  ensuredWorkChatSchema = true;
+}
+
+function resolveUserInstitutionIds(user: AuthUserLike): number[] {
+  const ids = new Set<number>();
+  if (Array.isArray(user.memberships)) {
+    for (const m of user.memberships) {
+      const n = Number(m?.institution_id);
+      if (Number.isInteger(n) && n > 0) ids.add(n);
+    }
+  }
+  const config = getFrontendConfig();
+  if (config.mode === "business" && config.businessId && config.businessId > 0) {
+    ids.add(config.businessId);
+  }
+  if (config.institutionId && config.institutionId > 0) {
+    ids.add(config.institutionId);
+  }
+  return Array.from(ids);
+}
+
+function collectNumericIdsFromJson(value: unknown, out: Set<number>): void {
+  if (!Array.isArray(value)) return;
+  for (const item of value) {
+    if (typeof item === "number" && Number.isInteger(item) && item > 0) {
+      out.add(item);
+      continue;
+    }
+    if (typeof item === "string" && /^\d+$/.test(item.trim())) {
+      out.add(Number(item.trim()));
+      continue;
+    }
+    if (item && typeof item === "object") {
+      const rec = item as Record<string, unknown>;
+      for (const k of ["user_id", "id", "employee_id", "assigned_employee_id"]) {
+        const n = Number(rec[k]);
+        if (Number.isInteger(n) && n > 0) out.add(n);
+      }
+      if (Array.isArray(rec.assigned_employees)) {
+        collectNumericIdsFromJson(rec.assigned_employees, out);
+      }
+      if (Array.isArray(rec.assigned_staff_ids)) {
+        collectNumericIdsFromJson(rec.assigned_staff_ids, out);
+      }
+    }
+  }
+}
+
+function resolveSubTaskCreatedAt(rec: Record<string, unknown>, rawId: string, fallbackCreatedAt?: unknown): string | null {
+  if (typeof rec.created_at === "string" && rec.created_at.trim()) {
+    const parsed = new Date(rec.created_at.trim());
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  const idMatch = rawId.match(/^(?:sub|st)_(\d{13})(?:_|$)/);
+  if (idMatch) {
+    const ms = Number(idMatch[1]);
+    if (Number.isFinite(ms) && ms > 0) {
+      const parsed = new Date(ms);
+      if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+    }
+  }
+  if (fallbackCreatedAt != null) {
+    const parsed = new Date(String(fallbackCreatedAt));
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return null;
+}
+
+export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown): WorkSubTaskItem[] {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+
+  const items: WorkSubTaskItem[] = [];
+  list.forEach((entry, idx) => {
+    if (!entry || typeof entry !== "object") return;
+    const rec = entry as Record<string, unknown>;
+    const rawTitle = typeof rec.title === "string" ? rec.title.trim() : "";
+    if (!rawTitle) return;
+    const rawId = rec.id != null ? String(rec.id).trim() : "";
+    const empId = Number(rec.assigned_employee_id);
+    const rawUpdates = Array.isArray(rec.work_updates) ? rec.work_updates : [];
+    const workUpdates: WorkSubTaskUpdateItem[] = [];
+    for (const u of rawUpdates) {
+      if (!u || typeof u !== "object") continue;
+      const uRec = u as Record<string, unknown>;
+      const uNotes = typeof uRec.notes === "string" ? uRec.notes.trim() : "";
+      const uFileUrl = typeof uRec.file_url === "string" ? uRec.file_url.trim() : "";
+      const uStatus = typeof uRec.status === "string" ? uRec.status.trim() : "";
+      if (!uNotes && !uFileUrl && !uStatus) continue;
+      workUpdates.push({
+        id: uRec.id != null ? String(uRec.id) : `upd-${workUpdates.length + 1}`,
+        notes: uNotes,
+        status: uStatus || undefined,
+        file_url: uFileUrl || null,
+        file_name: typeof uRec.file_name === "string" ? uRec.file_name : null,
+        file_type: typeof uRec.file_type === "string" ? uRec.file_type : null,
+        created_at:
+          typeof uRec.created_at === "string" && uRec.created_at
+            ? uRec.created_at
+            : new Date().toISOString(),
+        created_by_id:
+          typeof uRec.created_by_id === "number" || typeof uRec.created_by_id === "string"
+            ? uRec.created_by_id
+            : "",
+        created_by_name:
+          typeof uRec.created_by_name === "string" && uRec.created_by_name.trim()
+            ? uRec.created_by_name.trim()
+            : "Team Member",
+        created_by_role:
+          typeof uRec.created_by_role === "string" ? uRec.created_by_role : undefined,
+      });
+    }
+    const rawUploads = Array.isArray(rec.uploads) ? rec.uploads : [];
+    const deliverables: WorkSubTaskDeliverableItem[] = [];
+    for (const d of rawUploads) {
+      if (!d || typeof d !== "object") continue;
+      const dRec = d as Record<string, unknown>;
+      const fName = typeof dRec.file_name === "string" ? dRec.file_name.trim() : "";
+      const fUrl = typeof dRec.file_url === "string" ? dRec.file_url.trim() : "";
+      if (!fName && !fUrl) continue;
+      const rawHist = Array.isArray(dRec.status_history) ? dRec.status_history : [];
+      const statusHistory: WorkDeliverableHistoryItem[] = rawHist
+        .filter((h): h is Record<string, unknown> => Boolean(h && typeof h === "object"))
+        .map((h) => ({
+          id: h.id != null ? String(h.id) : undefined,
+          action: typeof h.action === "string" && h.action ? h.action : "uploaded",
+          status: typeof h.status === "string" ? h.status : undefined,
+          previous_status: typeof h.previous_status === "string" ? h.previous_status : undefined,
+          changed_at:
+            typeof h.changed_at === "string" && h.changed_at
+              ? h.changed_at
+              : new Date().toISOString(),
+          changed_by_id:
+            typeof h.changed_by_id === "number" || typeof h.changed_by_id === "string"
+              ? h.changed_by_id
+              : null,
+          changed_by_name:
+            typeof h.changed_by_name === "string" && h.changed_by_name.trim()
+              ? h.changed_by_name.trim()
+              : "Team Member",
+          notes: typeof h.notes === "string" ? h.notes : null,
+        }));
+
+      const rawComments = Array.isArray(dRec.comments) ? dRec.comments : [];
+      const comments: WorkDeliverableCommentItem[] = rawComments
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
+        .map((c, cIdx) => ({
+          id: c.id != null ? String(c.id) : `comm-${cIdx + 1}`,
+          user_id:
+            typeof c.user_id === "number" || typeof c.user_id === "string" ? c.user_id : null,
+          user_name:
+            typeof c.user_name === "string" && c.user_name.trim()
+              ? c.user_name.trim()
+              : "Team Member",
+          user_role: typeof c.user_role === "string" ? c.user_role : undefined,
+          comment: typeof c.comment === "string" ? c.comment : "",
+          created_at:
+            typeof c.created_at === "string" && c.created_at
+              ? c.created_at
+              : new Date().toISOString(),
+        }))
+        .filter((c) => Boolean(c.comment.trim()));
+
+      deliverables.push({
+        id: dRec.id != null ? String(dRec.id) : `deliv-${deliverables.length + 1}`,
+        file_name: fName || "Deliverable",
+        file_url: fUrl,
+        file_type: typeof dRec.file_type === "string" ? dRec.file_type : null,
+        file_size: typeof dRec.file_size === "number" ? dRec.file_size : undefined,
+        notes: typeof dRec.notes === "string" && dRec.notes.trim() ? dRec.notes.trim() : null,
+        status: typeof dRec.status === "string" && dRec.status.trim() ? dRec.status.trim() : "pending",
+        uploaded_at:
+          typeof dRec.uploaded_at === "string" && dRec.uploaded_at
+            ? dRec.uploaded_at
+            : new Date().toISOString(),
+        uploaded_by_id:
+          typeof dRec.uploaded_by_id === "number" || typeof dRec.uploaded_by_id === "string"
+            ? dRec.uploaded_by_id
+            : "",
+        uploaded_by_name:
+          typeof dRec.uploaded_by_name === "string" && dRec.uploaded_by_name.trim()
+            ? dRec.uploaded_by_name.trim()
+            : "Team Member",
+        status_history: statusHistory,
+        comments,
+      });
+    }
+    const rawSubCost = parseFloat(String(rec.price ?? rec.cost ?? 0)) || 0;
+    const rawAssignedEmployees = Array.isArray(rec.assigned_employees) ? rec.assigned_employees : [];
+    const normalizedAssignees: WorkSubTaskAssigneeItem[] = [];
+    const seenAssigneeIds = new Set<number>();
+    for (const a of rawAssignedEmployees) {
+      if (!a || typeof a !== "object") continue;
+      const aRec = a as Record<string, unknown>;
+      const aId = Number(aRec.id ?? aRec.employee_id ?? aRec.user_id);
+      const aName = typeof aRec.name === "string"
+        ? aRec.name.trim()
+        : typeof aRec.full_name === "string"
+          ? aRec.full_name.trim()
+          : "";
+      if (!Number.isInteger(aId) || aId <= 0 || !aName || seenAssigneeIds.has(aId)) continue;
+      seenAssigneeIds.add(aId);
+      normalizedAssignees.push({
+        id: aId,
+        name: aName,
+        role: typeof aRec.role === "string" && aRec.role.trim() ? aRec.role.trim() : null,
+        email: typeof aRec.email === "string" && aRec.email.trim() ? aRec.email.trim() : null,
+      });
+    }
+    const singleEmpName =
+      typeof rec.assigned_employee_name === "string" && rec.assigned_employee_name.trim()
+        ? rec.assigned_employee_name.trim()
+        : null;
+    const resolvedAssignedNames =
+      normalizedAssignees.length > 0
+        ? normalizedAssignees.map((a) => a.name).join(", ")
+        : singleEmpName;
+    const resolvedPrimaryEmpId =
+      Number.isInteger(empId) && empId > 0
+        ? empId
+        : normalizedAssignees[0]?.id ?? null;
+
+    items.push({
+      id: rawId || `subtask-${idx + 1}`,
+      title: rawTitle,
+      price: rawSubCost > 0 ? rawSubCost : 0,
+      status: typeof rec.status === "string" && rec.status.trim() ? rec.status.trim() : "pending",
+      urgency: typeof rec.urgency === "string" && rec.urgency.trim() ? rec.urgency.trim() : null,
+      assigned_employee_id: resolvedPrimaryEmpId,
+      assigned_employee_name: resolvedAssignedNames,
+      assigned_employees: normalizedAssignees.length > 0 ? normalizedAssignees : undefined,
+      deadline_date:
+        typeof rec.deadline_date === "string" && rec.deadline_date.trim()
+          ? rec.deadline_date.trim()
+          : null,
+      deadline_time:
+        typeof rec.deadline_time === "string" && rec.deadline_time.trim()
+          ? rec.deadline_time.trim()
+          : null,
+      is_daily_recurring: Boolean(rec.is_daily_recurring),
+      created_at: resolveSubTaskCreatedAt(rec, rawId, fallbackCreatedAt),
+      created_by_id:
+        Number.isInteger(Number(rec.created_by_id)) && Number(rec.created_by_id) > 0
+          ? Number(rec.created_by_id)
+          : null,
+      deliverable:
+        typeof rec.deliverable === "string" && rec.deliverable.trim()
+          ? rec.deliverable.trim()
+          : null,
+      notes:
+        typeof rec.notes === "string" && rec.notes.trim() ? rec.notes.trim() : null,
+      work_updates: workUpdates,
+      deliverables,
+      uploads_count: deliverables.length,
+    });
+  });
+  return items;
+}
+
+export function extractWorkParticipantIds(task: WorkTaskDetail): number[] {
+  const ids = new Set<number>();
+  if (task.created_by && Number(task.created_by) > 0) ids.add(Number(task.created_by));
+  if (task.assigned_employee_id && Number(task.assigned_employee_id) > 0) ids.add(Number(task.assigned_employee_id));
+  if (task.project_leader_id && Number(task.project_leader_id) > 0) ids.add(Number(task.project_leader_id));
+  collectNumericIdsFromJson(task.assigned_employees, ids);
+  collectNumericIdsFromJson(task.sub_tasks, ids);
+  collectNumericIdsFromJson(task.assigned_clients, ids);
+  return Array.from(ids);
+}
+
+async function resolveVisibilityClause(user: AuthUserLike): Promise<{
+  whereSql: string;
+  params: unknown[];
+}> {
+  const isPlatform = isPlatformAdminUser(user);
+  const config = getFrontendConfig();
+  const isBusinessScoped = config.mode === "business" && Boolean(config.businessId);
+
+  if (isPlatform) {
+    if (isBusinessScoped && config.businessId) {
+      return {
+        whereSql: `(t.institution_id = $1 OR t.institution_id IS NULL)`,
+        params: [config.businessId],
+      };
+    }
+    return { whereSql: `TRUE`, params: [] };
+  }
+
+  const instIds = resolveUserInstitutionIds(user);
+  const isInstAdmin = isInstitutionAdminUser(user) || Boolean(user.role_codes?.includes("business_owner"));
+  const uidStr = String(user.id);
+
+  let clientIds: number[] = [];
+  try {
+    const [bpRes, imRes, cRes] = await Promise.all([
+      db.query<{ id: number; institution_profile_id: number | null }>(
+        `SELECT id, institution_profile_id FROM business_profiles WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE`,
+        [user.id],
+      ),
+      db.query<{ institution_id: number }>(
+        `SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND is_active = TRUE AND COALESCE(is_deleted, FALSE) = FALSE`,
+        [user.id],
+      ),
+      isInstAdmin
+        ? Promise.resolve({ rows: [] as Array<{ id: number }> })
+        : db.query<{ id: number }>(
+            `SELECT id FROM clients WHERE user_id = $1 OR ($2 <> '' AND lower(email) = lower($2))`,
+            [user.id, user.email || ""],
+          ),
+    ]);
+    for (const r of bpRes.rows) {
+      if (r.id > 0) instIds.push(Number(r.id));
+      if (r.institution_profile_id && r.institution_profile_id > 0) instIds.push(Number(r.institution_profile_id));
+    }
+    for (const r of imRes.rows) {
+      if (r.institution_id > 0) instIds.push(Number(r.institution_id));
+    }
+    clientIds = cRes.rows.map((r) => Number(r.id)).filter((n) => Number.isInteger(n) && n > 0);
+  } catch {
+    clientIds = [];
+  }
+
+  const uniqueInstIds = Array.from(new Set(instIds.filter((n) => Number.isInteger(n) && n > 0)));
+
+  const params: unknown[] = [
+    Number(user.id),
+    uidStr,
+    uniqueInstIds.length > 0 ? uniqueInstIds : [-1],
+    clientIds.length > 0 ? clientIds : [-1],
+  ];
+
+  const participantPredicate = `(
+    t.created_by = $1
+    OR t.assigned_employee_id = $1
+    OR t.project_leader_id = $1
+    OR t.client_id = ANY($4::int[])
+    OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(COALESCE(t.assigned_employees, '[]'::jsonb)) elem
+      WHERE elem->>'id' = $2 OR elem->>'employee_id' = $2 OR elem->>'user_id' = $2 OR elem #>> '{}' = $2
+    )
+    OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(COALESCE(t.sub_tasks, '[]'::jsonb)) st
+      WHERE st->>'assigned_employee_id' = $2
+         OR st::text LIKE '%"id":' || $2 || '%'
+         OR st::text LIKE '%"id": ' || $2 || '%'
+         OR st::text LIKE '%"user_id":' || $2 || '%'
+         OR COALESCE(st->>'assigned_staff_ids', '') LIKE '%' || $2 || '%'
+    )
+    OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(COALESCE(t.assigned_clients, '[]'::jsonb)) ac
+      WHERE ac->>'user_id' = $2
+         OR ((ac->>'id') ~ '^[0-9]+$' AND (ac->>'id')::int = ANY($4::int[]))
+    )
+  )`;
+
+  if (isInstAdmin) {
+    return {
+      whereSql: `(t.institution_id = ANY($3::int[]) OR ${participantPredicate})`,
+      params,
+    };
+  }
+
+  if (isBusinessScoped && uniqueInstIds.length > 0) {
+    return {
+      whereSql: `((t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL) AND ${participantPredicate})`,
+      params,
+    };
+  }
+
+  return {
+    whereSql: participantPredicate,
+    params,
+  };
+}
+
+export async function getAccessibleWorkById(
+  user: AuthUserLike,
+  taskId: number,
+): Promise<WorkTaskDetail | null> {
+  await ensureWorkChatTables();
+  const vis = await resolveVisibilityClause(user);
+  const params = [...vis.params, taskId];
+  const res = await db.query<WorkTaskDetail>(
+    `SELECT t.id, t.title, t.status, t.urgency, t.institution_id, t.client_id, t.client_name,
+            t.created_by, t.created_at, t.cost, t.price, t.currency,
+            t.assigned_employee_id, t.assigned_employee_name,
+            t.project_leader_id, t.project_leader_name,
+            t.assigned_employees, t.sub_tasks, t.assigned_clients
+     FROM operations_tasks t
+     WHERE t.id = $${params.length} AND ${vis.whereSql}
+     LIMIT 1`,
+    params,
+  );
+  return res.rows[0] ?? null;
+}
+
+export async function listWorkThreadsForUser(
+  user: AuthUserLike,
+  options?: { search?: string; onlyUnread?: boolean; limit?: number },
+): Promise<{ threads: WorkThreadSummary[]; totalUnread: number }> {
+  await ensureWorkChatTables();
+  const vis = await resolveVisibilityClause(user);
+  const params: unknown[] = [...vis.params, Number(user.id)];
+  const readUserParam = params.length;
+
+  let searchClause = "";
+  const search = options?.search?.trim() || "";
+  if (search) {
+    params.push(`%${search}%`);
+    const sIdx = params.length;
+    searchClause = `AND (
+      t.title ILIKE $${sIdx}
+      OR COALESCE(t.client_name, '') ILIKE $${sIdx}
+      OR COALESCE(t.assigned_employee_name, '') ILIKE $${sIdx}
+      OR COALESCE(lm.message, '') ILIKE $${sIdx}
+    )`;
+  }
+
+  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 100));
+  params.push(limit);
+  const limitParam = params.length;
+
+  const sql = `
+    SELECT
+      t.id AS task_id,
+      t.title,
+      COALESCE(t.status, 'pending') AS status,
+      COALESCE(t.urgency, 'medium') AS urgency,
+      t.institution_id,
+      t.client_name,
+      t.assigned_employee_name,
+      t.project_leader_name,
+      t.created_by,
+      t.created_at,
+      t.cost,
+      t.price,
+      t.currency,
+      t.assigned_employee_id,
+      t.project_leader_id,
+      t.assigned_employees,
+      t.sub_tasks,
+      t.assigned_clients,
+      lm.id AS last_message_id,
+      CASE
+        WHEN lm.message IS NOT NULL AND lm.message <> '' THEN lm.message
+        WHEN lm.attachment_name IS NOT NULL THEN '[Attachment] ' || lm.attachment_name
+        ELSE NULL
+      END AS last_message,
+      lm.sender_name AS last_sender_name,
+      lm.created_at AS last_message_at,
+      COALESCE(stats.msg_count, 0)::int AS message_count,
+      COALESCE(unread.cnt, 0)::int AS unread_count
+    FROM operations_tasks t
+    LEFT JOIN LATERAL (
+      SELECT id, message, attachment_name, sender_name, created_at
+      FROM work_chat_messages m
+      WHERE m.task_id = t.id
+      ORDER BY m.id DESC
+      LIMIT 1
+    ) lm ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS msg_count
+      FROM work_chat_messages m
+      WHERE m.task_id = t.id
+    ) stats ON TRUE
+    LEFT JOIN work_chat_reads wcr
+      ON wcr.task_id = t.id AND wcr.user_id = $${readUserParam}
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS cnt
+      FROM work_chat_messages m
+      WHERE m.task_id = t.id
+        AND m.sender_id <> $${readUserParam}
+        AND m.id > COALESCE(wcr.last_read_message_id, 0)
+    ) unread ON TRUE
+    WHERE ${vis.whereSql}
+      ${searchClause}
+    ORDER BY
+      (COALESCE(unread.cnt, 0) > 0) DESC,
+      COALESCE(lm.created_at, t.updated_at, t.created_at) DESC NULLS LAST,
+      t.id DESC
+    LIMIT $${limitParam}
+  `;
+
+  const res = await db.query(sql, params);
+  let threads: WorkThreadSummary[] = res.rows.map((rawRow) => {
+    const r = rawRow as Record<string, unknown>;
+    const participants = extractWorkParticipantIds(rawRow as WorkTaskDetail);
+    return {
+      task_id: Number(r.task_id),
+      title: String(r.title || `Work #${r.task_id}`),
+      status: String(r.status || "pending"),
+      urgency: String(r.urgency || "medium"),
+      institution_id: r.institution_id != null ? Number(r.institution_id) : null,
+      client_name: r.client_name ? String(r.client_name) : null,
+      assigned_employee_name: r.assigned_employee_name ? String(r.assigned_employee_name) : null,
+      project_leader_name: r.project_leader_name ? String(r.project_leader_name) : null,
+      created_by: r.created_by != null ? Number(r.created_by) : null,
+      cost: parseFloat(String(r.cost ?? r.price ?? 0)) || 0,
+      price: parseFloat(String(r.price ?? r.cost ?? 0)) || 0,
+      currency: r.currency ? String(r.currency) : "INR",
+      sub_tasks: normalizeWorkSubTasks(r.sub_tasks, r.created_at),
+      last_message_id: r.last_message_id != null ? Number(r.last_message_id) : null,
+      last_message: r.last_message ? String(r.last_message) : null,
+      last_sender_name: r.last_sender_name ? String(r.last_sender_name) : null,
+      last_message_at: r.last_message_at ? new Date(String(r.last_message_at)).toISOString() : null,
+      message_count: Number(r.message_count || 0),
+      unread_count: Number(r.unread_count || 0),
+      participant_count: participants.length,
+    };
+  });
+
+  const totalUnread = threads.reduce((acc, item) => acc + item.unread_count, 0);
+  if (options?.onlyUnread) {
+    threads = threads.filter((t) => t.unread_count > 0);
+  }
+  return { threads, totalUnread };
+}
+
+export async function getWorkMessages(
+  taskId: number,
+  options?: { afterId?: number; limit?: number },
+): Promise<WorkChatMessageRow[]> {
+  await ensureWorkChatTables();
+  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 100));
+  const afterId = options?.afterId && Number.isInteger(options.afterId) && options.afterId > 0
+    ? options.afterId
+    : null;
+
+  if (afterId) {
+    const res = await db.query<WorkChatMessageRow>(
+      `SELECT id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
+              message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
+              reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at
+       FROM work_chat_messages
+       WHERE task_id = $1 AND id > $2
+       ORDER BY id ASC
+       LIMIT $3`,
+      [taskId, afterId, limit],
+    );
+    return res.rows;
+  }
+
+  const res = await db.query<WorkChatMessageRow>(
+    `SELECT * FROM (
+       SELECT id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
+              message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
+              reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at
+       FROM work_chat_messages
+       WHERE task_id = $1
+       ORDER BY id DESC
+       LIMIT $2
+     ) sub
+     ORDER BY id ASC`,
+    [taskId, limit],
+  );
+  return res.rows;
+}
+
+export async function markWorkMessagesRead(
+  taskId: number,
+  userId: number,
+  upToMessageId?: number,
+): Promise<number> {
+  await ensureWorkChatTables();
+  let targetId = upToMessageId && Number.isInteger(upToMessageId) ? upToMessageId : 0;
+  if (!targetId) {
+    const maxRes = await db.query<{ max_id: number }>(
+      `SELECT COALESCE(MAX(id), 0)::int AS max_id FROM work_chat_messages WHERE task_id = $1`,
+      [taskId],
+    );
+    targetId = Number(maxRes.rows[0]?.max_id || 0);
+  }
+  if (targetId <= 0) return 0;
+
+  await db.query(
+    `INSERT INTO work_chat_reads (task_id, user_id, last_read_message_id, updated_at)
+     VALUES ($1, $2, $3, NOW())
+     ON CONFLICT (task_id, user_id) DO UPDATE SET
+       last_read_message_id = GREATEST(work_chat_reads.last_read_message_id, EXCLUDED.last_read_message_id),
+       updated_at = NOW()`,
+    [taskId, userId, targetId],
+  );
+  return targetId;
+}
+
+export async function insertWorkChatMessage(input: {
+  taskId: number;
+  institutionId: number | null;
+  senderId: number;
+  senderName: string;
+  senderRole: string;
+  senderAvatar?: string | null;
+  message: string;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  attachmentType?: string | null;
+  subTaskId?: string | null;
+  subTaskTitle?: string | null;
+  replyToMessageId?: number | null;
+  replyToSenderName?: string | null;
+  replyToMessage?: string | null;
+}): Promise<WorkChatMessageRow> {
+  await ensureWorkChatTables();
+  const res = await db.query<WorkChatMessageRow>(
+    `INSERT INTO work_chat_messages (
+       task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
+       message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
+       reply_to_message_id, reply_to_sender_name, reply_to_message
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+     RETURNING id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
+               message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
+               reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at`,
+    [
+      input.taskId,
+      input.institutionId,
+      input.senderId,
+      input.senderName,
+      input.senderRole,
+      input.senderAvatar || null,
+      input.message,
+      input.attachmentUrl || null,
+      input.attachmentName || null,
+      input.attachmentType || null,
+      input.subTaskId || null,
+      input.subTaskTitle || null,
+      input.replyToMessageId || null,
+      input.replyToSenderName || null,
+      input.replyToMessage || null,
+    ],
+  );
+  return res.rows[0];
+}
+
+export async function editWorkChatMessage(input: {
+  taskId: number;
+  messageId: number;
+  userId: number;
+  message: string;
+}): Promise<{ ok: true; message: WorkChatMessageRow } | { ok: false; error: string; status: number }> {
+  await ensureWorkChatTables();
+  const trimmed = input.message.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Message text cannot be empty", status: 400 };
+  }
+
+  const existingRes = await db.query<{
+    id: number;
+    sender_id: number;
+    attachment_url: string | null;
+    within_window: boolean;
+  }>(
+    `SELECT id, sender_id, attachment_url,
+            (NOW() - created_at) <= INTERVAL '60 seconds' AS within_window
+     FROM work_chat_messages
+     WHERE id = $1 AND task_id = $2
+     LIMIT 1`,
+    [input.messageId, input.taskId],
+  );
+  const existing = existingRes.rows[0];
+  if (!existing) {
+    return { ok: false, error: "Message not found", status: 404 };
+  }
+  if (Number(existing.sender_id) !== Number(input.userId)) {
+    return { ok: false, error: "You can only edit your own messages", status: 403 };
+  }
+  if (!existing.within_window) {
+    return { ok: false, error: "Messages can only be edited within 1 minute of sending", status: 403 };
+  }
+
+  const updRes = await db.query<WorkChatMessageRow>(
+    `UPDATE work_chat_messages
+     SET message = $1,
+         edited_at = NOW()
+     WHERE id = $2 AND task_id = $3 AND sender_id = $4
+     RETURNING id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
+               message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
+               reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at`,
+    [trimmed, input.messageId, input.taskId, input.userId],
+  );
+  const updated = updRes.rows[0];
+  if (!updated) {
+    return { ok: false, error: "Message could not be updated", status: 404 };
+  }
+
+  const replyPreview = trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
+  await db
+    .query(
+      `UPDATE work_chat_messages
+       SET reply_to_message = $1
+       WHERE task_id = $2 AND reply_to_message_id = $3`,
+      [replyPreview, input.taskId, input.messageId],
+    )
+    .catch(() => {});
+
+  return { ok: true, message: updated };
+}
+
+export async function deleteWorkChatMessage(input: {
+  taskId: number;
+  messageId: number;
+  userId: number;
+}): Promise<
+  | { ok: true; deletedMessageId: number; latestMessage: WorkChatMessageRow | null }
+  | { ok: false; error: string; status: number }
+> {
+  await ensureWorkChatTables();
+  const existingRes = await db.query<{
+    id: number;
+    sender_id: number;
+    within_window: boolean;
+  }>(
+    `SELECT id, sender_id,
+            (NOW() - created_at) <= INTERVAL '60 seconds' AS within_window
+     FROM work_chat_messages
+     WHERE id = $1 AND task_id = $2
+     LIMIT 1`,
+    [input.messageId, input.taskId],
+  );
+  const existing = existingRes.rows[0];
+  if (!existing) {
+    return { ok: false, error: "Message not found", status: 404 };
+  }
+  if (Number(existing.sender_id) !== Number(input.userId)) {
+    return { ok: false, error: "You can only delete your own messages", status: 403 };
+  }
+  if (!existing.within_window) {
+    return { ok: false, error: "Messages can only be deleted within 1 minute of sending", status: 403 };
+  }
+
+  await db.query(
+    `DELETE FROM work_chat_messages WHERE id = $1 AND task_id = $2 AND sender_id = $3`,
+    [input.messageId, input.taskId, input.userId],
+  );
+
+  await db
+    .query(
+      `UPDATE work_chat_messages
+       SET reply_to_message = '[Message deleted]'
+       WHERE task_id = $1 AND reply_to_message_id = $2`,
+      [input.taskId, input.messageId],
+    )
+    .catch(() => {});
+
+  const latestRes = await db.query<WorkChatMessageRow>(
+    `SELECT id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
+            message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
+            reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at
+     FROM work_chat_messages
+     WHERE task_id = $1
+     ORDER BY id DESC
+     LIMIT 1`,
+    [input.taskId],
+  );
+
+  return {
+    ok: true,
+    deletedMessageId: input.messageId,
+    latestMessage: latestRes.rows[0] || null,
+  };
+}
+
+export interface WorkTeamMember {
+  id: number;
+  name: string;
+  role: string | null;
+  email: string | null;
+}
+
+export function canUserAddSubTask(user: AuthUserLike): boolean {
+  if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return true;
+  const codes = (user.role_codes || user.roles || [])
+    .map((c) => String(c || "").toLowerCase().trim())
+    .filter(Boolean);
+  if (codes.length === 0) return true;
+  const externalOnly = codes.every((c) =>
+    ["client", "customer", "student", "parent", "guardian", "user"].includes(c),
+  );
+  return !externalOnly;
+}
+
+export async function getWorkTeamMembers(task: WorkTaskDetail): Promise<WorkTeamMember[]> {
+  const byId = new Map<number, WorkTeamMember>();
+
+  const addMember = (idVal: unknown, nameVal: unknown, roleVal?: unknown, emailVal?: unknown) => {
+    const id = Number(idVal);
+    const name = typeof nameVal === "string" ? nameVal.trim() : "";
+    if (!Number.isInteger(id) || id <= 0 || !name) return;
+    if (!byId.has(id)) {
+      byId.set(id, {
+        id,
+        name,
+        role: typeof roleVal === "string" && roleVal.trim() ? roleVal.trim() : null,
+        email: typeof emailVal === "string" && emailVal.trim() ? emailVal.trim() : null,
+      });
+    }
+  };
+
+  addMember(task.project_leader_id, task.project_leader_name, "Project Leader");
+  if (!Array.isArray(task.assigned_employees) || task.assigned_employees.length === 0) {
+    if (task.assigned_employee_name && !task.assigned_employee_name.includes(",")) {
+      addMember(task.assigned_employee_id, task.assigned_employee_name);
+    }
+  }
+
+  if (Array.isArray(task.assigned_employees)) {
+    for (const emp of task.assigned_employees) {
+      if (emp && typeof emp === "object") {
+        const rec = emp as Record<string, unknown>;
+        addMember(rec.id ?? rec.employee_id ?? rec.user_id, rec.name ?? rec.full_name, rec.role, rec.email);
+      }
+    }
+  }
+
+  for (const st of normalizeWorkSubTasks(task.sub_tasks, task.created_at)) {
+    if (Array.isArray(st.assigned_employees) && st.assigned_employees.length > 0) {
+      for (const emp of st.assigned_employees) {
+        addMember(emp.id, emp.name, emp.role || "Assignee", emp.email);
+      }
+    } else if (st.assigned_employee_name && !st.assigned_employee_name.includes(",")) {
+      addMember(st.assigned_employee_id, st.assigned_employee_name, "Assignee");
+    }
+  }
+
+  if (task.institution_id && task.institution_id > 0) {
+    try {
+      const memRes = await db.query<{
+        id: number;
+        name: string | null;
+        role: string | null;
+        email: string | null;
+      }>(
+        `SELECT DISTINCT u.id,
+                COALESCE(NULLIF(TRIM(u.full_name), ''), u.email) AS name,
+                COALESCE(NULLIF(TRIM(r.name), ''), r.code) AS role,
+                u.email
+         FROM institution_memberships im
+         JOIN users u ON u.id = im.user_id
+         LEFT JOIN roles r ON r.id = im.role_id
+         WHERE im.institution_id = $1
+           AND im.is_active = TRUE
+           AND COALESCE(im.is_deleted, FALSE) = FALSE
+           AND COALESCE(r.code, '') NOT IN ('client', 'customer', 'student', 'parent', 'guardian')
+         ORDER BY name ASC
+         LIMIT 60`,
+        [task.institution_id],
+      );
+      for (const row of memRes.rows) {
+        addMember(row.id, row.name, row.role, row.email);
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  return Array.from(byId.values());
+}
+
+export async function appendWorkSubTask(input: {
+  taskId: number;
+  title: string;
+  cost?: number;
+  urgency?: string | null;
+  deadlineDate?: string | null;
+  assignee?: WorkTeamMember | null;
+  assignees?: WorkTeamMember[];
+  notes?: string | null;
+  createdById?: number | null;
+}): Promise<{ newSubTask: WorkSubTaskItem; subTasks: WorkSubTaskItem[] }> {
+  const validUrgency = ["low", "medium", "high", "urgent"].includes(
+    String(input.urgency || "").toLowerCase(),
+  )
+    ? String(input.urgency).toLowerCase()
+    : "medium";
+
+  const rawCost = Number(input.cost);
+  const parsedCost = Number.isFinite(rawCost) && rawCost > 0 ? Math.round(rawCost * 100) / 100 : 0;
+
+  const dedupedAssignees: WorkTeamMember[] = [];
+  const seenIds = new Set<number>();
+  const sourceList = [
+    ...(Array.isArray(input.assignees) ? input.assignees : []),
+    ...(input.assignee ? [input.assignee] : []),
+  ];
+  for (const m of sourceList) {
+    if (!m || !Number.isInteger(m.id) || m.id <= 0 || seenIds.has(m.id)) continue;
+    seenIds.add(m.id);
+    dedupedAssignees.push(m);
+  }
+  const primaryAssignee = dedupedAssignees[0] || null;
+  const combinedAssigneeNames = dedupedAssignees.map((a) => a.name).join(", ") || null;
+
+  const nowIso = new Date().toISOString();
+  const subTaskPayload = {
+    id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: input.title.trim(),
+    price: parsedCost,
+    cost: parsedCost,
+    assigned_employee_id: primaryAssignee?.id ?? null,
+    assigned_employee_name: combinedAssigneeNames,
+    assigned_employee_role: primaryAssignee?.role ?? null,
+    assigned_employee_email: primaryAssignee?.email ?? null,
+    assigned_employees: dedupedAssignees.map((a) => ({
+      id: a.id,
+      name: a.name,
+      role: a.role ?? null,
+      email: a.email ?? null,
+    })),
+    urgency: validUrgency,
+    status: "pending",
+    deadline_date: input.deadlineDate?.trim() || null,
+    notes: input.notes?.trim() || null,
+    cadence: "once",
+    is_daily_recurring: false,
+    created_at: nowIso,
+    created_by_id: input.createdById ?? null,
+    work_updates: [] as WorkSubTaskUpdateItem[],
+    uploads: [] as unknown[],
+  };
+
+  const res = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
+    `UPDATE operations_tasks
+     SET sub_tasks = COALESCE(
+           CASE WHEN jsonb_typeof(sub_tasks) = 'array' THEN sub_tasks ELSE '[]'::jsonb END,
+           '[]'::jsonb
+         ) || $1::jsonb,
+         updated_at = NOW()
+     WHERE id = $2
+     RETURNING sub_tasks, created_at`,
+    [JSON.stringify([subTaskPayload]), input.taskId],
+  );
+
+  const subTasks = normalizeWorkSubTasks(res.rows[0]?.sub_tasks, res.rows[0]?.created_at);
+  const created = subTasks.find((s) => s.id === subTaskPayload.id) || {
+    id: subTaskPayload.id,
+    title: subTaskPayload.title,
+    price: parsedCost,
+    status: "pending",
+    urgency: validUrgency,
+    assigned_employee_id: subTaskPayload.assigned_employee_id,
+    assigned_employee_name: subTaskPayload.assigned_employee_name,
+    assigned_employees: subTaskPayload.assigned_employees,
+    deadline_date: subTaskPayload.deadline_date,
+    deadline_time: null,
+    is_daily_recurring: false,
+    created_at: nowIso,
+    deliverable: null,
+    notes: subTaskPayload.notes,
+    work_updates: [],
+    deliverables: [],
+    uploads_count: 0,
+  };
+  return { newSubTask: created, subTasks };
+}
+
+export async function addWorkSubTaskUpdate(input: {
+  taskId: number;
+  subTaskId: string;
+  notes: string;
+  status?: string | null;
+  authorId: number;
+  authorName: string;
+  authorRole?: string | null;
+  isOwnerOrAdmin: boolean;
+}): Promise<{
+  updatedSubTask: WorkSubTaskItem;
+  subTasks: WorkSubTaskItem[];
+  previousStatus: string;
+}> {
+  const ALLOWED_ALL_STATUSES = [
+    "pending",
+    "in_progress",
+    "under_review",
+    "rework",
+    "recheck",
+    "completed",
+    "on_hold",
+    "cancelled",
+  ];
+  const STAFF_ALLOWED = ["pending", "in_progress", "under_review", "completed"];
+
+  const requestedStatus =
+    input.status && input.status !== "keep" ? input.status.trim().toLowerCase() : null;
+
+  if (requestedStatus) {
+    if (!ALLOWED_ALL_STATUSES.includes(requestedStatus)) {
+      throw new Error("Invalid sub-task status");
+    }
+    if (!input.isOwnerOrAdmin && !STAFF_ALLOWED.includes(requestedStatus)) {
+      throw new Error(
+        "Only admins or project leaders can set Recheck, Rework, On Hold, or Cancelled.",
+      );
+    }
+  }
+
+  const rowRes = await db.query<{ sub_tasks: unknown; history: unknown }>(
+    `SELECT sub_tasks, history FROM operations_tasks WHERE id = $1 LIMIT 1`,
+    [input.taskId],
+  );
+  const row = rowRes.rows[0];
+  if (!row) {
+    throw new Error("Work task not found");
+  }
+
+  const rawSubs = Array.isArray(row.sub_tasks) ? [...row.sub_tasks] : [];
+  const subIdx = rawSubs.findIndex((s) => s && typeof s === "object" && String((s as Record<string, unknown>).id) === input.subTaskId);
+  if (subIdx === -1) {
+    throw new Error("Sub-task not found in this work");
+  }
+
+  const targetSub = rawSubs[subIdx] as Record<string, unknown>;
+  const existingUpdates = Array.isArray(targetSub.work_updates) ? targetSub.work_updates : [];
+  const prevStatus = typeof targetSub.status === "string" && targetSub.status ? targetSub.status : "pending";
+  const nowIso = new Date().toISOString();
+  const noteInput = input.notes.trim();
+
+  const nextUpdates = noteInput
+    ? [
+        {
+          id: `upd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          notes: noteInput,
+          status: requestedStatus || undefined,
+          file_url: null,
+          file_name: null,
+          file_type: null,
+          created_at: nowIso,
+          created_by_id: input.authorId,
+          created_by_name: input.authorName,
+          created_by_role: input.authorRole || "Team Member",
+        } as WorkSubTaskUpdateItem,
+        ...existingUpdates,
+      ]
+    : existingUpdates;
+
+  rawSubs[subIdx] = {
+    ...targetSub,
+    status: requestedStatus || prevStatus,
+    work_updates: nextUpdates,
+  };
+
+  const detailText = noteInput || (requestedStatus ? `Status changed to ${requestedStatus.replace(/_/g, " ")}` : "");
+  const currentHistory = Array.isArray(row.history) ? [...row.history] : [];
+  currentHistory.push({
+    id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    action: "work_updated",
+    timestamp: nowIso,
+    user_id: input.authorId,
+    user_name: input.authorName,
+    user_role: input.authorRole || "Team Member",
+    subtask_id: input.subTaskId,
+    subtask_title: typeof targetSub.title === "string" ? targetSub.title : input.subTaskId,
+    new_status: requestedStatus || undefined,
+    details: `Work update on "${typeof targetSub.title === "string" ? targetSub.title : input.subTaskId}": ${detailText}${requestedStatus ? ` [Status: ${requestedStatus}]` : ""}`,
+  });
+
+  const updRes = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
+    `UPDATE operations_tasks
+     SET sub_tasks = $1::jsonb,
+         history = $2::jsonb,
+         updated_at = NOW()
+     WHERE id = $3
+     RETURNING sub_tasks, created_at`,
+    [JSON.stringify(rawSubs), JSON.stringify(currentHistory.slice(-100)), input.taskId],
+  );
+
+  const subTasks = normalizeWorkSubTasks(updRes.rows[0]?.sub_tasks, updRes.rows[0]?.created_at);
+  const updatedSubTask = subTasks.find((s) => s.id === input.subTaskId) || subTasks[subIdx];
+  return { updatedSubTask, subTasks, previousStatus: prevStatus };
+}
+
+export async function deleteWorkSubTask(input: {
+  taskId: number;
+  subTaskId: string;
+  actorId: number;
+  actorName: string;
+  actorRole?: string | null;
+  isOwnerOrAdmin: boolean;
+}): Promise<{ deletedTitle: string; subTasks: WorkSubTaskItem[] }> {
+  const rowRes = await db.query<{
+    sub_tasks: unknown;
+    history: unknown;
+    created_by: number | null;
+  }>(
+    `SELECT sub_tasks, history, created_by FROM operations_tasks WHERE id = $1 LIMIT 1`,
+    [input.taskId],
+  );
+  const row = rowRes.rows[0];
+  if (!row) {
+    throw new Error("Work task not found");
+  }
+
+  const rawSubs = Array.isArray(row.sub_tasks) ? [...row.sub_tasks] : [];
+  const subIdx = rawSubs.findIndex(
+    (s) => s && typeof s === "object" && String((s as Record<string, unknown>).id) === input.subTaskId,
+  );
+  if (subIdx === -1) {
+    throw new Error("Sub-task not found in this work");
+  }
+
+  const targetSub = rawSubs[subIdx] as Record<string, unknown>;
+  const canDelete =
+    input.isOwnerOrAdmin ||
+    Number(row.created_by) === input.actorId ||
+    Number(targetSub.created_by_id) === input.actorId;
+  if (!canDelete) {
+    throw new Error("Only admins, project leaders, or task creators can delete this task.");
+  }
+
+  const deletedTitle =
+    typeof targetSub.title === "string" && targetSub.title.trim()
+      ? targetSub.title.trim()
+      : input.subTaskId;
+  const nextSubs = rawSubs.filter((_, i) => i !== subIdx);
+  const nowIso = new Date().toISOString();
+
+  const currentHistory = Array.isArray(row.history) ? [...row.history] : [];
+  currentHistory.push({
+    id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    action: "subtask_deleted",
+    timestamp: nowIso,
+    user_id: input.actorId,
+    user_name: input.actorName,
+    user_role: input.actorRole || "Team Member",
+    subtask_id: input.subTaskId,
+    subtask_title: deletedTitle,
+    details: `Deleted sub-task "${deletedTitle}"`,
+  });
+
+  const updRes = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
+    `UPDATE operations_tasks
+     SET sub_tasks = $1::jsonb,
+         history = $2::jsonb,
+         updated_at = NOW()
+     WHERE id = $3
+     RETURNING sub_tasks, created_at`,
+    [JSON.stringify(nextSubs), JSON.stringify(currentHistory.slice(-100)), input.taskId],
+  );
+
+  const subTasks = normalizeWorkSubTasks(updRes.rows[0]?.sub_tasks, updRes.rows[0]?.created_at);
+  return { deletedTitle, subTasks };
+}
+
+export async function addWorkSubTaskDeliverable(input: {
+  taskId: number;
+  subTaskId: string;
+  deliverableName: string;
+  fileUrl?: string | null;
+  fileType?: string | null;
+  fileSize?: number;
+  notes?: string | null;
+  authorId: number;
+  authorName: string;
+  authorRole?: string | null;
+}): Promise<{
+  deliverableItem: WorkSubTaskDeliverableItem;
+  updatedSubTask: WorkSubTaskItem;
+  subTasks: WorkSubTaskItem[];
+}> {
+  const rowRes = await db.query<{ sub_tasks: unknown; history: unknown }>(
+    `SELECT sub_tasks, history FROM operations_tasks WHERE id = $1 LIMIT 1`,
+    [input.taskId],
+  );
+  const row = rowRes.rows[0];
+  if (!row) {
+    throw new Error("Work task not found");
+  }
+
+  const rawSubs = Array.isArray(row.sub_tasks) ? [...row.sub_tasks] : [];
+  const subIdx = rawSubs.findIndex(
+    (s) => s && typeof s === "object" && String((s as Record<string, unknown>).id) === input.subTaskId,
+  );
+  if (subIdx === -1) {
+    throw new Error("Sub-task not found in this work");
+  }
+
+  const targetSub = rawSubs[subIdx] as Record<string, unknown>;
+  const existingUploads = Array.isArray(targetSub.uploads) ? targetSub.uploads : [];
+  const nowIso = new Date().toISOString();
+  const cleanUrl = input.fileUrl?.trim() || "";
+  const cleanName = input.deliverableName.trim() || "Deliverable";
+  const cleanNotes = input.notes?.trim() || null;
+
+  const newDeliverablePayload = {
+    id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    file_name: cleanName,
+    file_url: cleanUrl,
+    file_type: cleanUrl ? input.fileType || "file" : "task_item",
+    file_size: typeof input.fileSize === "number" ? input.fileSize : 0,
+    notes: cleanNotes,
+    uploaded_at: nowIso,
+    uploaded_by_id: input.authorId,
+    uploaded_by_name: input.authorName,
+    uploaded_by_role: input.authorRole || "Team Member",
+    status: "pending",
+    status_history: [
+      {
+        id: `uph_${Date.now()}`,
+        action: cleanUrl ? "uploaded" : "task_created",
+        status: "pending",
+        changed_at: nowIso,
+        changed_by_id: input.authorId,
+        changed_by_name: input.authorName,
+        notes: cleanNotes || `Deliverable added: ${cleanName}`,
+      },
+    ],
+    comments: [],
+  };
+
+  rawSubs[subIdx] = {
+    ...targetSub,
+    uploads: [newDeliverablePayload, ...existingUploads],
+  };
+
+  const currentHistory = Array.isArray(row.history) ? [...row.history] : [];
+  currentHistory.push({
+    id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    action: "deliverable_added",
+    timestamp: nowIso,
+    user_id: input.authorId,
+    user_name: input.authorName,
+    user_role: input.authorRole || "Team Member",
+    subtask_id: input.subTaskId,
+    subtask_title: typeof targetSub.title === "string" ? targetSub.title : input.subTaskId,
+    details: `Deliverable added to "${typeof targetSub.title === "string" ? targetSub.title : input.subTaskId}": ${cleanName}`,
+  });
+
+  const updRes = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
+    `UPDATE operations_tasks
+     SET sub_tasks = $1::jsonb,
+         history = $2::jsonb,
+         updated_at = NOW()
+     WHERE id = $3
+     RETURNING sub_tasks, created_at`,
+    [JSON.stringify(rawSubs), JSON.stringify(currentHistory), input.taskId],
+  );
+
+  const subTasks = normalizeWorkSubTasks(updRes.rows[0]?.sub_tasks, updRes.rows[0]?.created_at);
+  const updatedSubTask = subTasks.find((s) => s.id === input.subTaskId) || subTasks[subIdx];
+  const deliverableItem =
+    updatedSubTask?.deliverables?.find((d) => d.id === newDeliverablePayload.id) || {
+      id: newDeliverablePayload.id,
+      file_name: cleanName,
+      file_url: cleanUrl,
+      file_type: newDeliverablePayload.file_type,
+      file_size: newDeliverablePayload.file_size,
+      notes: cleanNotes,
+      status: "pending",
+      uploaded_at: nowIso,
+      uploaded_by_id: input.authorId,
+      uploaded_by_name: input.authorName,
+      status_history: newDeliverablePayload.status_history,
+      comments: [],
+    };
+
+  return { deliverableItem, updatedSubTask, subTasks };
+}
+
+export function formatHumanWorkStatus(status: string): string {
+  return String(status || "pending")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export async function postActivityToWorkChat(input: {
+  task: WorkTaskDetail;
+  message: string;
+  subTaskId?: string | null;
+  subTaskTitle?: string | null;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  attachmentType?: string | null;
+  senderId: number;
+  senderName: string;
+  senderRole?: string | null;
+  senderAvatar?: string | null;
+  participantIds?: number[];
+}): Promise<WorkChatMessageRow> {
+  const cleanUrl = input.attachmentUrl?.trim() || "";
+  const created = await insertWorkChatMessage({
+    taskId: input.task.id,
+    institutionId: input.task.institution_id ?? null,
+    senderId: input.senderId,
+    senderName: input.senderName,
+    senderRole: input.senderRole || "Team Member",
+    senderAvatar: input.senderAvatar || null,
+    message: input.message.trim(),
+    attachmentUrl: cleanUrl || null,
+    attachmentName: cleanUrl ? input.attachmentName || null : null,
+    attachmentType: cleanUrl ? input.attachmentType || null : null,
+    subTaskId: input.subTaskId || null,
+    subTaskTitle: input.subTaskTitle || null,
+  });
+
+  await markWorkMessagesRead(input.task.id, input.senderId, created.id);
+
+  const audience = Array.from(
+    new Set([
+      ...(input.participantIds || extractWorkParticipantIds(input.task)),
+      input.senderId,
+    ]),
+  );
+
+  emitWorkChatEvent({
+    type: "message",
+    taskId: input.task.id,
+    institutionId: input.task.institution_id ?? null,
+    participantIds: audience,
+    payload: {
+      message: created,
+      taskTitle: input.task.title,
+      taskStatus: input.task.status,
+    },
+    emittedAt: new Date().toISOString(),
+  });
+
+  return created;
+}
+
+export async function postDeliverableToWorkChat(input: {
+  task: WorkTaskDetail;
+  subTaskId: string;
+  subTaskTitle: string;
+  deliverableName: string;
+  fileUrl?: string | null;
+  fileType?: string | null;
+  notes?: string | null;
+  senderId: number;
+  senderName: string;
+  senderRole?: string | null;
+  senderAvatar?: string | null;
+  participantIds?: number[];
+}): Promise<WorkChatMessageRow> {
+  const cleanName = input.deliverableName.trim() || "Deliverable";
+  const cleanNotes = input.notes?.trim() || "";
+  const messageText = cleanNotes
+    ? `Added deliverable: ${cleanName}\n${cleanNotes}`
+    : `Added deliverable: ${cleanName}`;
+
+  return postActivityToWorkChat({
+    task: input.task,
+    message: messageText,
+    subTaskId: input.subTaskId,
+    subTaskTitle: input.subTaskTitle,
+    attachmentUrl: input.fileUrl || null,
+    attachmentName: cleanName,
+    attachmentType: input.fileType || null,
+    senderId: input.senderId,
+    senderName: input.senderName,
+    senderRole: input.senderRole,
+    senderAvatar: input.senderAvatar,
+    participantIds: input.participantIds,
+  });
+}
+
+async function postBulkOrSingleDeliverables(args: {
+  task: WorkTaskDetail;
+  subTask: WorkSubTaskItem;
+  deliverables: WorkSubTaskDeliverableItem[];
+  senderId: number;
+  senderName: string;
+  senderRole?: string | null;
+  senderAvatar?: string | null;
+}): Promise<WorkChatMessageRow[]> {
+  const out: WorkChatMessageRow[] = [];
+  if (args.deliverables.length <= 3) {
+    for (const deliv of args.deliverables) {
+      out.push(
+        await postDeliverableToWorkChat({
+          task: args.task,
+          subTaskId: args.subTask.id,
+          subTaskTitle: args.subTask.title,
+          deliverableName: deliv.file_name,
+          fileUrl: deliv.file_url || null,
+          fileType: deliv.file_type || null,
+          notes: deliv.notes || null,
+          senderId: args.senderId,
+          senderName: args.senderName,
+          senderRole: args.senderRole,
+          senderAvatar: args.senderAvatar,
+        }),
+      );
+    }
+    return out;
+  }
+
+  const namesPreview = args.deliverables
+    .slice(0, 5)
+    .map((d) => `• ${d.file_name}`)
+    .join("\n");
+  const extraCount = args.deliverables.length - 5;
+  out.push(
+    await postDeliverableToWorkChat({
+      task: args.task,
+      subTaskId: args.subTask.id,
+      subTaskTitle: args.subTask.title,
+      deliverableName: `${args.deliverables.length} deliverables`,
+      notes: extraCount > 0 ? `${namesPreview}\n+${extraCount} more` : namesPreview,
+      senderId: args.senderId,
+      senderName: args.senderName,
+      senderRole: args.senderRole,
+      senderAvatar: args.senderAvatar,
+    }),
+  );
+  return out;
+}
+
+export async function syncTaskActivityToWorkChat(input: {
+  existingTask: WorkTaskDetail;
+  updatedTask: WorkTaskDetail;
+  senderId: number;
+  senderName: string;
+  senderRole?: string | null;
+  senderAvatar?: string | null;
+}): Promise<WorkChatMessageRow[]> {
+  const createdMessages: WorkChatMessageRow[] = [];
+  const commonSender = {
+    senderId: input.senderId,
+    senderName: input.senderName,
+    senderRole: input.senderRole,
+    senderAvatar: input.senderAvatar,
+  };
+
+  // 1. Parent work status changed
+  const prevWorkStatus = String(input.existingTask.status || "").trim();
+  const nextWorkStatus = String(input.updatedTask.status || "").trim();
+  if (prevWorkStatus && nextWorkStatus && prevWorkStatus !== nextWorkStatus) {
+    createdMessages.push(
+      await postActivityToWorkChat({
+        task: input.updatedTask,
+        message: `Work status changed: ${formatHumanWorkStatus(prevWorkStatus)} -> ${formatHumanWorkStatus(nextWorkStatus)}`,
+        ...commonSender,
+      }),
+    );
+  }
+
+  const prevList = normalizeWorkSubTasks(input.existingTask.sub_tasks, input.existingTask.created_at);
+  const nextList = normalizeWorkSubTasks(input.updatedTask.sub_tasks, input.updatedTask.created_at);
+  const prevById = new Map(prevList.map((st) => [st.id, st]));
+  const nextById = new Map(nextList.map((st) => [st.id, st]));
+
+  // 2. Deleted sub-tasks
+  for (const prevSub of prevList) {
+    if (!nextById.has(prevSub.id)) {
+      createdMessages.push(
+        await postActivityToWorkChat({
+          task: input.updatedTask,
+          subTaskId: prevSub.id,
+          subTaskTitle: prevSub.title,
+          message: `Deleted task: ${prevSub.title}`,
+          ...commonSender,
+        }),
+      );
+    }
+  }
+
+  // 3. Created sub-tasks, status changes, and deliverable changes
+  for (const nextSub of nextList) {
+    const prevSub = prevById.get(nextSub.id);
+    if (!prevSub) {
+      const assignedNote = nextSub.assigned_employee_name
+        ? ` (Assigned: ${nextSub.assigned_employee_name})`
+        : "";
+      createdMessages.push(
+        await postActivityToWorkChat({
+          task: input.updatedTask,
+          subTaskId: nextSub.id,
+          subTaskTitle: nextSub.title,
+          message: `Created task: ${nextSub.title}${assignedNote}`,
+          ...commonSender,
+        }),
+      );
+      if (nextSub.deliverables.length > 0) {
+        const addedMsgs = await postBulkOrSingleDeliverables({
+          task: input.updatedTask,
+          subTask: nextSub,
+          deliverables: nextSub.deliverables,
+          ...commonSender,
+        });
+        createdMessages.push(...addedMsgs);
+      }
+      continue;
+    }
+
+    if (prevSub.status !== nextSub.status) {
+      createdMessages.push(
+        await postActivityToWorkChat({
+          task: input.updatedTask,
+          subTaskId: nextSub.id,
+          subTaskTitle: nextSub.title,
+          message: `Task "${nextSub.title}" status changed: ${formatHumanWorkStatus(prevSub.status)} -> ${formatHumanWorkStatus(nextSub.status)}`,
+          ...commonSender,
+        }),
+      );
+    }
+
+    const prevDelivMap = new Map(prevSub.deliverables.map((d) => [d.id, d]));
+    const nextDelivMap = new Map(nextSub.deliverables.map((d) => [d.id, d]));
+
+    // Deleted deliverables
+    for (const prevDeliv of prevSub.deliverables) {
+      if (!nextDelivMap.has(prevDeliv.id)) {
+        createdMessages.push(
+          await postActivityToWorkChat({
+            task: input.updatedTask,
+            subTaskId: nextSub.id,
+            subTaskTitle: nextSub.title,
+            message: `Deleted deliverable: ${prevDeliv.file_name}`,
+            ...commonSender,
+          }),
+        );
+      }
+    }
+
+    // Added deliverables
+    const addedDeliverables = nextSub.deliverables.filter((d) => !prevDelivMap.has(d.id));
+    if (addedDeliverables.length > 0) {
+      const addedMsgs = await postBulkOrSingleDeliverables({
+        task: input.updatedTask,
+        subTask: nextSub,
+        deliverables: addedDeliverables,
+        ...commonSender,
+      });
+      createdMessages.push(...addedMsgs);
+    }
+
+    // Deliverable status changed
+    for (const nextDeliv of nextSub.deliverables) {
+      const prevDeliv = prevDelivMap.get(nextDeliv.id);
+      if (!prevDeliv) continue;
+      const oldSt = prevDeliv.status || "pending";
+      const newSt = nextDeliv.status || "pending";
+      if (oldSt !== newSt) {
+        createdMessages.push(
+          await postActivityToWorkChat({
+            task: input.updatedTask,
+            subTaskId: nextSub.id,
+            subTaskTitle: nextSub.title,
+            message: `Deliverable "${nextDeliv.file_name}" status changed: ${formatHumanWorkStatus(oldSt)} -> ${formatHumanWorkStatus(newSt)}`,
+            ...commonSender,
+          }),
+        );
+      }
+    }
+  }
+
+  return createdMessages;
+}
+
+export function isWorkOwnerOrAdmin(user: AuthUserLike, task?: WorkTaskDetail | null): boolean {
+  if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return true;
+  const codes = (user.role_codes || user.roles || []).map((r) => String(r).toLowerCase());
+  if (
+    codes.some((r) =>
+      [
+        "business_owner",
+        "institution_admin",
+        "project_leader",
+        "head_of_operations",
+        "school_owner",
+        "college_owner",
+        "university_owner",
+        "director",
+        "principal",
+      ].includes(r),
+    )
+  ) {
+    return true;
+  }
+  if (task && task.project_leader_id && Number(task.project_leader_id) === Number(user.id)) {
+    return true;
+  }
+  return false;
+}
+
+async function mutateDeliverableUploads(input: {
+  taskId: number;
+  subTaskId: string;
+  deliverableId: string;
+  mutate: (args: {
+    uploads: Array<Record<string, unknown>>;
+    targetIndex: number;
+    targetSubTitle: string;
+    nowIso: string;
+  }) => {
+    nextUploads: Array<Record<string, unknown>>;
+    historyEntry: Record<string, unknown>;
+  };
+}): Promise<{ updatedSubTask: WorkSubTaskItem; subTasks: WorkSubTaskItem[] }> {
+  const rowRes = await db.query<{ sub_tasks: unknown; history: unknown }>(
+    `SELECT sub_tasks, history FROM operations_tasks WHERE id = $1 LIMIT 1`,
+    [input.taskId],
+  );
+  const row = rowRes.rows[0];
+  if (!row) throw new Error("Work task not found");
+
+  const rawSubs = Array.isArray(row.sub_tasks) ? [...row.sub_tasks] : [];
+  const subIdx = rawSubs.findIndex(
+    (s) => s && typeof s === "object" && String((s as Record<string, unknown>).id) === input.subTaskId,
+  );
+  if (subIdx === -1) throw new Error("Sub-task not found in this work");
+
+  const targetSub = rawSubs[subIdx] as Record<string, unknown>;
+  const existingUploads = Array.isArray(targetSub.uploads)
+    ? targetSub.uploads.filter((u): u is Record<string, unknown> => Boolean(u && typeof u === "object"))
+    : [];
+  const delivIdx = existingUploads.findIndex(
+    (u) => String(u.id) === input.deliverableId,
+  );
+  if (delivIdx === -1) throw new Error("Deliverable not found");
+
+  const targetSubTitle =
+    typeof targetSub.title === "string" ? targetSub.title : input.subTaskId;
+  const nowIso = new Date().toISOString();
+  const { nextUploads, historyEntry } = input.mutate({
+    uploads: existingUploads,
+    targetIndex: delivIdx,
+    targetSubTitle,
+    nowIso,
+  });
+
+  rawSubs[subIdx] = {
+    ...targetSub,
+    uploads: nextUploads,
+  };
+
+  const currentHistory = Array.isArray(row.history) ? [...row.history] : [];
+  currentHistory.push(historyEntry);
+
+  const updRes = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
+    `UPDATE operations_tasks
+     SET sub_tasks = $1::jsonb,
+         history = $2::jsonb,
+         updated_at = NOW()
+     WHERE id = $3
+     RETURNING sub_tasks, created_at`,
+    [JSON.stringify(rawSubs), JSON.stringify(currentHistory.slice(-100)), input.taskId],
+  );
+
+  const subTasks = normalizeWorkSubTasks(updRes.rows[0]?.sub_tasks, updRes.rows[0]?.created_at);
+  const updatedSubTask = subTasks.find((s) => s.id === input.subTaskId) || subTasks[subIdx];
+  return { updatedSubTask, subTasks };
+}
+
+const VALID_DELIVERABLE_STATUSES = new Set([
+  "pending",
+  "in_progress",
+  "ready_for_testing",
+  "passed",
+  "failed",
+  "stuck",
+  "awaiting_confirmation",
+  "completed",
+]);
+
+export async function updateWorkSubTaskDeliverableStatus(input: {
+  taskId: number;
+  subTaskId: string;
+  deliverableId: string;
+  status: string;
+  actorId: number;
+  actorName: string;
+  actorRole?: string | null;
+}): Promise<{
+  updatedSubTask: WorkSubTaskItem;
+  subTasks: WorkSubTaskItem[];
+  fileName: string;
+  previousStatus: string;
+}> {
+  const normalizedStatus = input.status.trim().toLowerCase();
+  if (!VALID_DELIVERABLE_STATUSES.has(normalizedStatus)) {
+    throw new Error("Invalid deliverable status");
+  }
+  let fileName = input.deliverableId;
+  let previousStatus = "pending";
+  const res = await mutateDeliverableUploads({
+    taskId: input.taskId,
+    subTaskId: input.subTaskId,
+    deliverableId: input.deliverableId,
+    mutate: ({ uploads, targetIndex, targetSubTitle, nowIso }) => {
+      const target = uploads[targetIndex];
+      fileName = typeof target.file_name === "string" && target.file_name ? target.file_name : fileName;
+      const prevStatus = typeof target.status === "string" && target.status ? target.status : "pending";
+      previousStatus = prevStatus;
+      const existingHist = Array.isArray(target.status_history) ? [...target.status_history] : [];
+      if (existingHist.length === 0) {
+        existingHist.push({
+          id: `uph_init_${String(target.id)}`,
+          action: "uploaded",
+          status: prevStatus,
+          changed_at: typeof target.uploaded_at === "string" ? target.uploaded_at : nowIso,
+          changed_by_id: target.uploaded_by_id ?? null,
+          changed_by_name:
+            typeof target.uploaded_by_name === "string" ? target.uploaded_by_name : "Team Member",
+          notes: target.notes ?? null,
+        });
+      }
+      existingHist.push({
+        id: `uph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        action: "status_changed",
+        status: normalizedStatus,
+        previous_status: prevStatus,
+        changed_at: nowIso,
+        changed_by_id: input.actorId,
+        changed_by_name: input.actorName,
+      });
+
+      const nextUploads = [...uploads];
+      nextUploads[targetIndex] = {
+        ...target,
+        status: normalizedStatus,
+        status_modified_at: nowIso,
+        status_modified_by_id: input.actorId,
+        status_modified_by_name: input.actorName,
+        status_history: existingHist,
+      };
+
+      return {
+        nextUploads,
+        historyEntry: {
+          id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          action: "deliverable_status_changed",
+          timestamp: nowIso,
+          user_id: input.actorId,
+          user_name: input.actorName,
+          user_role: input.actorRole || "Team Member",
+          subtask_id: input.subTaskId,
+          subtask_title: targetSubTitle,
+          details: `Deliverable "${fileName}" status changed from ${prevStatus} to ${normalizedStatus}`,
+        },
+      };
+    },
+  });
+
+  return { ...res, fileName, previousStatus };
+}
+
+export async function deleteWorkSubTaskDeliverable(input: {
+  taskId: number;
+  subTaskId: string;
+  deliverableId: string;
+  actorId: number;
+  actorName: string;
+  actorRole?: string | null;
+  isOwnerOrAdmin: boolean;
+}): Promise<{ updatedSubTask: WorkSubTaskItem; subTasks: WorkSubTaskItem[]; fileName: string }> {
+  let fileName = input.deliverableId;
+  const res = await mutateDeliverableUploads({
+    taskId: input.taskId,
+    subTaskId: input.subTaskId,
+    deliverableId: input.deliverableId,
+    mutate: ({ uploads, targetIndex, targetSubTitle, nowIso }) => {
+      const target = uploads[targetIndex];
+      if (!input.isOwnerOrAdmin && String(target.uploaded_by_id) !== String(input.actorId)) {
+        throw new Error("Only the person who uploaded a file can delete it.");
+      }
+      fileName = typeof target.file_name === "string" && target.file_name ? target.file_name : fileName;
+      const nextUploads = uploads.filter((_, i) => i !== targetIndex);
+      return {
+        nextUploads,
+        historyEntry: {
+          id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          action: "task_file_deleted",
+          timestamp: nowIso,
+          user_id: input.actorId,
+          user_name: input.actorName,
+          user_role: input.actorRole || "Team Member",
+          subtask_id: input.subTaskId,
+          subtask_title: targetSubTitle,
+          details: `Deleted deliverable "${fileName}" from "${targetSubTitle}"`,
+        },
+      };
+    },
+  });
+
+  return { ...res, fileName };
+}
+
+export async function commentWorkSubTaskDeliverable(input: {
+  taskId: number;
+  subTaskId: string;
+  deliverableId: string;
+  comment: string;
+  actorId: number;
+  actorName: string;
+  actorRole?: string | null;
+}): Promise<{ updatedSubTask: WorkSubTaskItem; subTasks: WorkSubTaskItem[]; fileName: string }> {
+  const cleanComment = input.comment.trim();
+  if (!cleanComment) throw new Error("Comment cannot be empty");
+  let fileName = input.deliverableId;
+  const res = await mutateDeliverableUploads({
+    taskId: input.taskId,
+    subTaskId: input.subTaskId,
+    deliverableId: input.deliverableId,
+    mutate: ({ uploads, targetIndex, targetSubTitle, nowIso }) => {
+      const target = uploads[targetIndex];
+      fileName = typeof target.file_name === "string" && target.file_name ? target.file_name : fileName;
+      const existingComments = Array.isArray(target.comments) ? [...target.comments] : [];
+      const newComment = {
+        id: `comm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        user_id: input.actorId,
+        user_name: input.actorName,
+        user_role: input.actorRole || "Team Member",
+        comment: cleanComment,
+        created_at: nowIso,
+        attachments: [],
+      };
+      const existingHist = Array.isArray(target.status_history) ? [...target.status_history] : [];
+      existingHist.push({
+        id: `uph_${Date.now()}_comm`,
+        action: "comment_added",
+        status: typeof target.status === "string" ? target.status : "pending",
+        changed_at: nowIso,
+        changed_by_id: input.actorId,
+        changed_by_name: input.actorName,
+        notes: `Commented: "${cleanComment.slice(0, 80)}"`,
+      });
+
+      const nextUploads = [...uploads];
+      nextUploads[targetIndex] = {
+        ...target,
+        comments: [...existingComments, newComment],
+        status_history: existingHist,
+      };
+
+      return {
+        nextUploads,
+        historyEntry: {
+          id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          action: "deliverable_comment",
+          timestamp: nowIso,
+          user_id: input.actorId,
+          user_name: input.actorName,
+          user_role: input.actorRole || "Team Member",
+          subtask_id: input.subTaskId,
+          subtask_title: targetSubTitle,
+          details: `Comment on deliverable "${fileName}": ${cleanComment}`,
+        },
+      };
+    },
+  });
+
+  return { ...res, fileName };
+}

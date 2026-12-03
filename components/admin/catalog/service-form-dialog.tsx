@@ -138,6 +138,33 @@ export function ServiceFormDialog({
   const [loadingTypeCategories, setLoadingTypeCategories] = useState(false);
   const [loadingTypeSubcategories, setLoadingTypeSubcategories] = useState(false);
 
+  // Form States
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [description, setDescription] = useState("");
+  const [businessCategoryId, setBusinessCategoryId] = useState<string>("");
+  const [mainCategoryId, setMainCategoryId] = useState<string>("");
+  const [subcategoryId, setSubcategoryId] = useState<string>("");
+  const [businessProfileId, setBusinessProfileId] = useState<string>("none");
+  const [professionalProfileId, setProfessionalProfileId] = useState<string>("none");
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [branchName, setBranchName] = useState<string | null>(null);
+  const [synonymsText, setSynonymsText] = useState("");
+  const [defaultImageUrl, setDefaultImageUrl] = useState("");
+  const [additionalImagesText, setAdditionalImagesText] = useState("");
+  const [pricingModel, setPricingModel] = useState("fixed_price");
+  const [durationMinutes, setDurationMinutes] = useState("60");
+  const [durationUnit, setDurationUnit] = useState("minutes");
+  const [deliveryMode, setDeliveryMode] = useState("online");
+  const [serviceLocation, setServiceLocation] = useState("");
+  const [attributeRows, setAttributeRows] = useState<{ key: string; value: string }[]>([
+    { key: "", value: "" },
+  ]);
+  const [variants, setVariants] = useState<ServiceVariantItem[]>([]);
+  const [price, setPrice] = useState("");
+  const [salePrice, setSalePrice] = useState("");
+  const [isActive, setIsActive] = useState(true);
+
   // When listingType changes, fetch only its relevant categories
   useEffect(() => {
     if (!open) return;
@@ -178,33 +205,6 @@ export function ServiceFormDialog({
       .catch((err) => console.warn("Failed loading subcategories for category:", mainCategoryId, err))
       .finally(() => setLoadingTypeSubcategories(false));
   }, [mainCategoryId]);
-
-  // Form States
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [description, setDescription] = useState("");
-  const [businessCategoryId, setBusinessCategoryId] = useState<string>("");
-  const [mainCategoryId, setMainCategoryId] = useState<string>("");
-  const [subcategoryId, setSubcategoryId] = useState<string>("");
-  const [businessProfileId, setBusinessProfileId] = useState<string>("none");
-  const [professionalProfileId, setProfessionalProfileId] = useState<string>("none");
-  const [branchId, setBranchId] = useState<string | null>(null);
-  const [branchName, setBranchName] = useState<string | null>(null);
-  const [synonymsText, setSynonymsText] = useState("");
-  const [defaultImageUrl, setDefaultImageUrl] = useState("");
-  const [additionalImagesText, setAdditionalImagesText] = useState("");
-  const [pricingModel, setPricingModel] = useState("fixed_price");
-  const [durationMinutes, setDurationMinutes] = useState("60");
-  const [durationUnit, setDurationUnit] = useState("minutes");
-  const [deliveryMode, setDeliveryMode] = useState("online");
-  const [serviceLocation, setServiceLocation] = useState("");
-  const [attributeRows, setAttributeRows] = useState<{ key: string; value: string }[]>([
-    { key: "", value: "" },
-  ]);
-  const [variants, setVariants] = useState<ServiceVariantItem[]>([]);
-  const [price, setPrice] = useState("");
-  const [salePrice, setSalePrice] = useState("");
-  const [isActive, setIsActive] = useState(true);
 
   // Upload States
   const [uploadingDefaultImage, setUploadingDefaultImage] = useState(false);

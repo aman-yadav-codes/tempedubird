@@ -1542,7 +1542,9 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/notification-templates")) return permissionForAction("settings.notifications", verb);
   if (pathname.includes("/api/admin/notification-preferences")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/notifications")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/admin/activity-counts")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/support")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/admin/operations/work-chat")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/tracker/settings")) return permissionForAction("settings.tracker", verb);
   if (pathname.includes("/api/admin/settings/cron-jobs")) return permissionForAction("settings.general", verb);
   if (pathname.includes("/api/admin/settings/general")) return permissionForAction("institution.general_settings", verb);

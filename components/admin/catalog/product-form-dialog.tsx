@@ -143,6 +143,33 @@ export function ProductFormDialog({
   const [loadingTypeCategories, setLoadingTypeCategories] = useState(false);
   const [loadingTypeSubcategories, setLoadingTypeSubcategories] = useState(false);
 
+  // Form States
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [brand, setBrand] = useState("");
+  const [model, setModel] = useState("");
+  const [description, setDescription] = useState("");
+  const [businessCategoryId, setBusinessCategoryId] = useState<string>("");
+  const [mainCategoryId, setMainCategoryId] = useState<string>("");
+  const [subcategoryId, setSubcategoryId] = useState<string>("");
+  const [businessProfileId, setBusinessProfileId] = useState<string>("none");
+  const [professionalProfileId, setProfessionalProfileId] = useState<string>("none");
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [branchName, setBranchName] = useState<string | null>(null);
+  const [synonymsText, setSynonymsText] = useState("");
+  const [defaultImageUrl, setDefaultImageUrl] = useState("");
+  const [additionalImagesText, setAdditionalImagesText] = useState("");
+  const [attributeRows, setAttributeRows] = useState<{ key: string; value: string }[]>([
+    { key: "", value: "" },
+  ]);
+  const [variants, setVariants] = useState<ProductVariantItem[]>([]);
+  const [sku, setSku] = useState("");
+  const [unitOfMeasurement, setUnitOfMeasurement] = useState("Piece");
+  const [price, setPrice] = useState("");
+  const [salePrice, setSalePrice] = useState("");
+  const [stockQuantity, setStockQuantity] = useState("100");
+  const [isActive, setIsActive] = useState(true);
+
   // When listingType changes, fetch only its relevant categories
   useEffect(() => {
     if (!open) return;
@@ -183,33 +210,6 @@ export function ProductFormDialog({
       .catch((err) => console.warn("Failed loading subcategories for category:", mainCategoryId, err))
       .finally(() => setLoadingTypeSubcategories(false));
   }, [mainCategoryId]);
-
-  // Form States
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [brand, setBrand] = useState("");
-  const [model, setModel] = useState("");
-  const [description, setDescription] = useState("");
-  const [businessCategoryId, setBusinessCategoryId] = useState<string>("");
-  const [mainCategoryId, setMainCategoryId] = useState<string>("");
-  const [subcategoryId, setSubcategoryId] = useState<string>("");
-  const [businessProfileId, setBusinessProfileId] = useState<string>("none");
-  const [professionalProfileId, setProfessionalProfileId] = useState<string>("none");
-  const [branchId, setBranchId] = useState<string | null>(null);
-  const [branchName, setBranchName] = useState<string | null>(null);
-  const [synonymsText, setSynonymsText] = useState("");
-  const [defaultImageUrl, setDefaultImageUrl] = useState("");
-  const [additionalImagesText, setAdditionalImagesText] = useState("");
-  const [attributeRows, setAttributeRows] = useState<{ key: string; value: string }[]>([
-    { key: "", value: "" },
-  ]);
-  const [variants, setVariants] = useState<ProductVariantItem[]>([]);
-  const [sku, setSku] = useState("");
-  const [unitOfMeasurement, setUnitOfMeasurement] = useState("Piece");
-  const [price, setPrice] = useState("");
-  const [salePrice, setSalePrice] = useState("");
-  const [stockQuantity, setStockQuantity] = useState("100");
-  const [isActive, setIsActive] = useState(true);
 
   // Upload States
   const [uploadingDefaultImage, setUploadingDefaultImage] = useState(false);

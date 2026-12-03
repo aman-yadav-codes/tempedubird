@@ -147,7 +147,7 @@ export function BulkAddTasksDialog({
   const getFileIcon = (fileName: string) => {
     const lower = fileName.toLowerCase();
     if (lower.endsWith(".pdf")) return <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />;
-    if (lower.endsWith(".doc") || lower.endsWith(".docx")) return <FileCode className="w-3.5 h-3.5 text-blue-600 shrink-0" />;
+    if (lower.endsWith(".doc") || lower.endsWith(".docx") || lower.endsWith(".json")) return <FileCode className="w-3.5 h-3.5 text-blue-600 shrink-0" />;
     if (lower.endsWith(".xls") || lower.endsWith(".xlsx") || lower.endsWith(".csv")) return <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />;
     if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm") || lower.endsWith(".avi")) return <Video className="w-3.5 h-3.5 text-purple-600 shrink-0" />;
     if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".gif")) return <ImageIcon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />;
@@ -1099,7 +1099,7 @@ export function BulkAddTasksDialog({
                             className="rounded border-input text-primary w-3.5 h-3.5 cursor-pointer"
                           />
                           <Paperclip className="w-3.5 h-3.5 text-primary" />
-                          <span>Attach Files to Selected Tasks (Images, Video, PDF, Word, Excel)</span>
+                          <span>Attach Files to Selected Tasks (Images, Video, PDF, Word, Excel, JSON)</span>
                         </label>
                         <span className="text-[10px] text-muted-foreground">Appends to existing files</span>
                       </div>
@@ -1110,7 +1110,7 @@ export function BulkAddTasksDialog({
                           <input
                             type="file"
                             disabled={uploadingBulkAtt}
-                            accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                            accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.json,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json"
                             onChange={handleUploadBulkFile}
                             className="hidden"
                           />
@@ -1382,7 +1382,7 @@ export function BulkAddTasksDialog({
                                 <input
                                   type="file"
                                   disabled={uploadingTaskId === task.id}
-                                  accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                  accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.json,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json"
                                   onChange={(e) => handleUploadTaskFile(task.id, e)}
                                   className="hidden"
                                 />
@@ -1391,7 +1391,7 @@ export function BulkAddTasksDialog({
 
                             {(!task.attachments || task.attachments.length === 0) ? (
                               <p className="text-[11px] text-muted-foreground italic">
-                                No files attached to this task. Click &quot;+ Attach File&quot; to upload an image, video, PDF, Word or Excel file.
+                                No files attached to this task. Click &quot;+ Attach File&quot; to upload an image, video, PDF, Word, Excel, or JSON file.
                               </p>
                             ) : (
                               <div className="flex flex-wrap items-center gap-1.5">

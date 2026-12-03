@@ -4,6 +4,10 @@ import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { ensureAnalyticsSchema } from "@/lib/db/ensure-analytics-schema";
 import { ensureSeoLinkStatesTable, ensureSeoTextContentTable, normalizeSeoPageUrl } from "@/lib/db/ensure-seo-text-content";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+import {
+  normalizeCategoryType,
+  resolveBusinessDisabledListingTypes,
+} from "@/lib/tenancy/business-listing-types";
 import { slugify } from "@/lib/utils/seo-slug";
 
 export const dynamic = "force-dynamic";
@@ -355,13 +359,19 @@ export async function GET(req: NextRequest) {
       allLinks.push(entry);
     };
 
-    // Determine allowed verticals in business mode based on this business's categories
+    // Determine allowed verticals in business mode based on this business's categories & enabled modules
+    const disabledBusinessTypes = isScopedBusiness
+      ? await resolveBusinessDisabledListingTypes(db, scope)
+      : new Set<string>();
     const allowedBusinessVerticals = isScopedBusiness ? new Set<string>(["business"]) : null;
     if (allowedBusinessVerticals) {
       for (const cat of catRes.rows) {
         const rawType = String(cat.category_type || "business").toLowerCase().trim();
         const vMeta = VERTICAL_MAP[rawType] || (cat.parent_id === 9652 ? VERTICAL_MAP.places : VERTICAL_MAP.business);
-        allowedBusinessVerticals.add(vMeta.key);
+        const normalizedType = normalizeCategoryType(rawType || vMeta.key);
+        if (!disabledBusinessTypes.has(normalizedType)) {
+          allowedBusinessVerticals.add(vMeta.key);
+        }
       }
     }
 
@@ -382,6 +392,7 @@ export async function GET(req: NextRequest) {
     for (const cat of catRes.rows) {
       const rawType = String(cat.category_type || "business").toLowerCase().trim();
       const vMeta = VERTICAL_MAP[rawType] || (cat.parent_id === 9652 ? VERTICAL_MAP.places : VERTICAL_MAP.business);
+      if (allowedBusinessVerticals && !allowedBusinessVerticals.has(vMeta.key)) continue;
       const catSlug = String(cat.slug || "").trim().toLowerCase();
       if (!catSlug) continue;
 
@@ -498,6 +509,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      isBusinessMode: isScopedBusiness,
+      allowedVerticals: allowedBusinessVerticals ? Array.from(allowedBusinessVerticals) : null,
       summary: {
         totalLinks: allLinks.length,
         filteredLinks: total,

@@ -7,6 +7,70 @@ import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 import { publishRealtimeNotification } from "@/lib/notifications/socket-publisher";
 import { isPlatformAdminUser, isInstitutionAdminUser, hasPermission } from "@/lib/auth/permissions";
 import { syncTaskAttendanceToDatabase } from "@/app/lib/task-attendance-sync-server";
+import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
+import {
+  extractWorkParticipantIds,
+  normalizeWorkSubTasks,
+  postActivityToWorkChat,
+  syncTaskActivityToWorkChat,
+  type WorkTaskDetail,
+} from "@/lib/db/work-chat";
+
+function resolveChatActor(user: {
+  id: number;
+  full_name?: string | null;
+  email?: string | null;
+  role_codes?: string[];
+  primary_role?: string | null;
+  avatar_url?: string | null;
+  name?: string | null;
+}) {
+  return {
+    senderId: Number(user.id),
+    senderName:
+      user.full_name?.trim() ||
+      user.name?.trim() ||
+      user.email?.split("@")[0] ||
+      `User #${user.id}`,
+    senderRole:
+      user.primary_role?.replace(/_/g, " ") ||
+      user.role_codes?.[0]?.replace(/_/g, " ") ||
+      "Team Member",
+    senderAvatar: user.avatar_url || null,
+  };
+}
+
+function notifyWorkChatOnTaskUpdate(
+  user: Parameters<typeof resolveChatActor>[0] | null | undefined,
+  existingTask: WorkTaskDetail,
+  updatedTask: WorkTaskDetail,
+  emitSubtasksSync: boolean,
+) {
+  if (!user?.id) return;
+  const actor = resolveChatActor(user);
+  void syncTaskActivityToWorkChat({
+    existingTask,
+    updatedTask,
+    ...actor,
+  }).catch(() => {});
+
+  if (emitSubtasksSync) {
+    const participants = Array.from(
+      new Set([...extractWorkParticipantIds(updatedTask), actor.senderId]),
+    );
+    emitWorkChatEvent({
+      type: "subtask_updated",
+      taskId: updatedTask.id,
+      institutionId: updatedTask.institution_id ?? null,
+      participantIds: participants,
+      payload: {
+        subTasks: normalizeWorkSubTasks(updatedTask.sub_tasks, updatedTask.created_at),
+        updatedByName: actor.senderName,
+      },
+      emittedAt: new Date().toISOString(),
+    });
+  }
+}
 async function processDailyRecurringTasksAndPenalties(dbInstance: any) {
   try {
     const now = new Date();
@@ -1145,6 +1209,25 @@ export async function POST(req: Request) {
       ]
     );
     const createdTask = res.rows[0];
+    if (user?.id && createdTask?.id) {
+      const actor = resolveChatActor(user);
+      const teamLabel = createdTask.assigned_employee_name
+        ? ` (Team: ${createdTask.assigned_employee_name})`
+        : "";
+      void postActivityToWorkChat({
+        task: createdTask,
+        message: `Created work: ${createdTask.title}${teamLabel}`,
+        ...actor,
+      })
+        .then(() =>
+          syncTaskActivityToWorkChat({
+            existingTask: { ...createdTask, sub_tasks: [] },
+            updatedTask: createdTask,
+            ...actor,
+          }),
+        )
+        .catch(() => {});
+    }
     const syncStaffId = createdTask.assigned_employee_id || (user as any)?.id;
     const syncInstId = createdTask.institution_id || (user as any)?.institution_id;
     // Award project creation performance points (10% of project amount)
@@ -1856,6 +1939,7 @@ export async function PUT(req: Request) {
         params
       );
       const updatedTask = res.rows[0];
+      notifyWorkChatOnTaskUpdate(user, existingTask, updatedTask, sub_tasks !== undefined);
       // Auto-sync staff attendance working hours, check-in count, checkout, and task hours
       const syncStaffId = updatedTask.assigned_employee_id || (user as any)?.id;
       const syncInstId = updatedTask.institution_id || (user as any)?.institution_id || (user as any)?.memberships?.[0]?.institution_id || 1;
@@ -2057,6 +2141,7 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
     const updatedTask = res.rows[0];
+    notifyWorkChatOnTaskUpdate(user, existingTask, updatedTask, sub_tasks !== undefined);
     // Auto-sync staff attendance working hours, check-in count, checkout, and task hours
     const syncStaffId = updatedTask.assigned_employee_id || (user as any)?.id;
     const syncInstId = updatedTask.institution_id || (user as any)?.institution_id;

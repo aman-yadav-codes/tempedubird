@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   BarChart3,
@@ -153,6 +153,10 @@ export function SeoLinksManager() {
   });
 
   // Filters & pagination
+  const [isBusinessMode, setIsBusinessMode] = useState<boolean>(
+    process.env.NEXT_PUBLIC_APP_MODE === "business"
+  );
+  const [allowedVerticals, setAllowedVerticals] = useState<string[] | null>(null);
   const [search, setSearch] = useState("");
   const [vertical, setVertical] = useState("all");
   const [kind, setKind] = useState("all");
@@ -160,6 +164,22 @@ export function SeoLinksManager() {
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(1);
   const [togglingUrl, setTogglingUrl] = useState<string | null>(null);
+
+  const visibleVerticalOptions = useMemo(() => {
+    if (!isBusinessMode) return VERTICAL_OPTIONS;
+    if (allowedVerticals === null) {
+      return VERTICAL_OPTIONS.filter((opt) => opt.value === "all" || opt.value === "business");
+    }
+    const allowedSet = new Set(allowedVerticals.map((v) => v.toLowerCase()));
+    return VERTICAL_OPTIONS.filter(
+      (opt) => opt.value === "all" || opt.value === "custom" || allowedSet.has(opt.value)
+    );
+  }, [isBusinessMode, allowedVerticals]);
+
+  const effectiveVertical = useMemo(
+    () => (visibleVerticalOptions.some((opt) => opt.value === vertical) ? vertical : "all"),
+    [visibleVerticalOptions, vertical]
+  );
 
   // Analytics Dialog State
   const [analyticsTargetUrl, setAnalyticsTargetUrl] = useState<string | null>(null);
@@ -220,6 +240,14 @@ export function SeoLinksManager() {
         });
         const data = await res.json();
         if (data?.success) {
+          if (typeof data.isBusinessMode === "boolean") {
+            setIsBusinessMode(data.isBusinessMode);
+          }
+          if (Array.isArray(data.allowedVerticals)) {
+            setAllowedVerticals(data.allowedVerticals);
+          } else if (data.isBusinessMode === false) {
+            setAllowedVerticals(null);
+          }
           setItems(Array.isArray(data.items) ? data.items : []);
           if (data.summary) setSummary(data.summary);
           setPage(data.page || targetPage);
@@ -570,7 +598,7 @@ export function SeoLinksManager() {
           </div>
 
           <Select
-            value={vertical}
+            value={effectiveVertical}
             onValueChange={(v) => {
               setVertical(v);
               setPage(1);
@@ -580,7 +608,7 @@ export function SeoLinksManager() {
               <SelectValue placeholder="Listing Type" />
             </SelectTrigger>
             <SelectContent>
-              {VERTICAL_OPTIONS.map((opt) => (
+              {visibleVerticalOptions.map((opt) => (
                 <SelectItem key={opt.value} value={opt.value} className="text-xs">
                   {opt.label}
                 </SelectItem>
