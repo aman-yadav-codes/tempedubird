@@ -1,1 +1,1 @@
-export { default } from "@/app/admin/marketing/ads/page";
+export { default } from "@/app/admin/marketing/ads-builder/page";

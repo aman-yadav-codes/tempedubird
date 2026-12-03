@@ -1,42 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
-import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+import {
+  normalizeCategoryType,
+  resolveBusinessAllowedListingTypes,
+  resolveScopedCategoryIdsForBusiness,
+} from "@/lib/tenancy/business-listing-types";
 
 export const dynamic = "force-dynamic";
-
-async function resolveScopedCategoryIds(scope: BusinessScopeContext): Promise<number[] | null> {
-  if (!scope.isBusinessMode || !scope.businessId) return null;
-  if (scope.categoryIds.length === 0 && scope.businessCategoryIds.length === 0) {
-    return [];
-  }
-
-  const res = await db.query<{ id: number }>(
-    `WITH RECURSIVE direct_match AS (
-      SELECT id, parent_id
-      FROM categories
-      WHERE is_deleted = FALSE
-        AND (
-          id = ANY($1::int[])
-          OR parent_id = ANY($1::int[])
-          OR business_subcategory_id = ANY($1::int[])
-          OR business_category_id = ANY($2::int[])
-        )
-    ),
-    ancestors AS (
-      SELECT id, parent_id FROM direct_match
-      UNION
-      SELECT p.id, p.parent_id
-      FROM categories p
-      JOIN ancestors a ON a.parent_id = p.id
-      WHERE p.is_deleted = FALSE
-    )
-    SELECT DISTINCT id FROM ancestors`,
-    [scope.categoryIds, scope.businessCategoryIds]
-  );
-
-  return res.rows.map((r) => Number(r.id));
-}
 
 export async function GET(req: NextRequest) {
   try {
@@ -47,23 +19,12 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get("search")?.trim() || "";
 
     const scope = await resolveBusinessScopeContext(db);
-    const scopedCategoryIds = await resolveScopedCategoryIds(scope);
+    const isBusinessMode = Boolean(scope.isBusinessMode && scope.businessId);
+    const scopedCategoryIds = await resolveScopedCategoryIdsForBusiness(db, scope);
+    const allowedListingTypes = await resolveBusinessAllowedListingTypes(db, scope, scopedCategoryIds);
 
     // Normalize listing type / vertical
-    let lt = listingTypeParam.toLowerCase().trim();
-    if (lt === "courses") lt = "course";
-    if (lt === "products") lt = "product";
-    if (lt === "services") lt = "service";
-    if (lt === "vehicles") lt = "vehicle";
-    if (lt === "properties") lt = "property";
-    if (lt === "events") lt = "event";
-    if (lt === "dishes") lt = "dish";
-    if (lt === "rooms") lt = "room";
-    if (lt === "jobs") lt = "job";
-    if (lt === "businesses") lt = "business";
-    if (lt === "professionals") lt = "professional";
-    if (lt === "financial") lt = "finance";
-    if (lt === "place" || lt === "places-to-visit") lt = "places";
+    const lt = normalizeCategoryType(listingTypeParam);
 
     // 1. Overall Summary Stats for Categories
     const summaryRes = await db.query(
@@ -86,6 +47,19 @@ export async function GET(req: NextRequest) {
       inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
       total: Number(summaryRes.rows[0]?.total_count || 0),
     };
+
+    if (allowedListingTypes !== null && !allowedListingTypes.includes(lt)) {
+      return NextResponse.json({
+        success: true,
+        isBusinessMode,
+        allowedListingTypes,
+        summary,
+        businessCategories: [],
+        typeCategories: [],
+        categories: [],
+        totalRootCategories: 0,
+      });
+    }
 
     // 2. Fetch Root Categories for the chosen listing type (for Step 2 Category dropdown)
     let typeCategoriesSql = "";
@@ -258,6 +232,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      isBusinessMode,
+      allowedListingTypes,
       summary,
       businessCategories: bizCategoriesRes.rows,
       typeCategories: bizCategoriesRes.rows,
@@ -325,7 +301,7 @@ export async function PATCH(req: NextRequest) {
 
     // Refresh summary stats
     const scope = await resolveBusinessScopeContext(db);
-    const scopedCategoryIds = await resolveScopedCategoryIds(scope);
+    const scopedCategoryIds = await resolveScopedCategoryIdsForBusiness(db, scope);
     const summaryRes = await db.query(
       scopedCategoryIds !== null
         ? `SELECT 

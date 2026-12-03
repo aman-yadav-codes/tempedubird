@@ -36,6 +36,8 @@ const ACCEPTED_DOCUMENT_TYPES = new Set([
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "text/csv",
   "text/plain",
+  "application/json",
+  "text/json",
 ]);
 
 function canUploadAdminFile(
@@ -57,9 +59,10 @@ function getErrorMessage(err: unknown) {
 }
 
 function getMediaKind(file: File) {
-  if (ACCEPTED_IMAGE_TYPES.has(file.type) || file.name.toLowerCase().endsWith(".ico")) return "image";
+  const lowerName = file.name.toLowerCase();
+  if (ACCEPTED_IMAGE_TYPES.has(file.type) || lowerName.endsWith(".ico")) return "image";
   if (ACCEPTED_VIDEO_TYPES.has(file.type)) return "video";
-  if (ACCEPTED_DOCUMENT_TYPES.has(file.type)) return "file";
+  if (ACCEPTED_DOCUMENT_TYPES.has(file.type) || lowerName.endsWith(".json")) return "file";
   return null;
 }
 
@@ -87,7 +90,7 @@ export async function POST(req: Request) {
 
     if (!mediaKind) {
       return NextResponse.json(
-        { error: "Only image, video, PDF, Office, CSV, and text files are allowed" },
+        { error: "Only image, video, PDF, Office, CSV, JSON, and text files are allowed" },
         { status: 422 },
       );
     }

@@ -155,6 +155,7 @@ export type AdCampaignRecord = {
   impressions: number;
   clicks: number;
   status: "active" | "paused" | "scheduled" | "draft";
+  business_is_active?: boolean;
   created_at: string;
   profile_institution_name?: string | null;
   institution_logo?: string | null;
@@ -267,6 +268,11 @@ const ADS_PLACEMENT_TYPES = [
 ] as const;
 
 export default function AdsBuilderPage() {
+  const [isBusinessMode, setIsBusinessMode] = useState(
+    process.env.NEXT_PUBLIC_APP_MODE === "business",
+  );
+  const [businessName, setBusinessName] = useState<string | null>(null);
+  const [togglingBusinessAdId, setTogglingBusinessAdId] = useState<number | null>(null);
   const [ads, setAds] = useState<AdCampaignRecord[]>([]);
   const [institutions, setInstitutions] = useState<InstitutionOption[]>(DEFAULT_INSTITUTES);
   const [loading, setLoading] = useState(true);
@@ -348,6 +354,12 @@ export default function AdsBuilderPage() {
 
       const res = await fetch(`/api/admin/marketing/ads?${params.toString()}`);
       const data = await res.json();
+      if (typeof data.isBusinessMode === "boolean") {
+        setIsBusinessMode(data.isBusinessMode);
+      }
+      if (typeof data.businessName === "string" || data.businessName === null) {
+        setBusinessName(data.businessName);
+      }
       if (data.ads) {
         setAds(data.ads);
       }
@@ -643,8 +655,38 @@ export default function AdsBuilderPage() {
     }
   };
 
-  // Toggle Campaign Status
+  // Toggle Campaign Status (Platform Admin edits global status; Business Mode toggles for this business only)
   const handleToggleStatus = async (ad: AdCampaignRecord) => {
+    if (isBusinessMode) {
+      const nextActive = ad.business_is_active === false;
+      setTogglingBusinessAdId(ad.id);
+      try {
+        const res = await fetch("/api/admin/marketing/ads", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: ad.id, is_active: nextActive }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to update status");
+        setAds((prev) =>
+          prev.map((item) =>
+            item.id === ad.id ? { ...item, business_is_active: data.business_is_active } : item,
+          ),
+        );
+        toast.success(
+          nextActive
+            ? "Advertisement activated for your business pages"
+            : "Advertisement deactivated for your business pages",
+        );
+        fetchCampaigns();
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Failed to update business status");
+      } finally {
+        setTogglingBusinessAdId(null);
+      }
+      return;
+    }
+
     const newStatus = ad.status === "active" ? "paused" : "active";
     try {
       const res = await fetch("/api/admin/marketing/ads", {
@@ -711,17 +753,21 @@ export default function AdsBuilderPage() {
             <div className="p-2 rounded-xl bg-primary/10 text-primary">
               <Megaphone className="h-6 w-6" />
             </div>
-            Portal & Banner Ads Builder
+            {isBusinessMode ? "Advertisements" : "Portal & Banner Ads Builder"}
           </h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-            Create sponsored advertisements, select the target Listing Type (Property, Vehicle, Event, Room, Dish, Product, Service, Course, Job, etc.) and placement spot on listing detail pages.
+            {isBusinessMode
+              ? `View all advertisements added by Platform Admin. Deactivate any advertisement to hide it from ${businessName || "your business"} pages.`
+              : "Create sponsored advertisements, select the target Listing Type (Property, Vehicle, Event, Room, Dish, Product, Service, Course, Job, etc.) and placement spot on listing detail pages."}
           </p>
         </div>
 
-        <Button onClick={handleOpenCreate} className="gap-2 font-bold shadow-md cursor-pointer h-10 px-4">
-          <Plus className="h-4 w-4" />
-          <span>Create Banner Ad Campaign</span>
-        </Button>
+        {!isBusinessMode && (
+          <Button onClick={handleOpenCreate} className="gap-2 font-bold shadow-md cursor-pointer h-10 px-4">
+            <Plus className="h-4 w-4" />
+            <span>Create Banner Ad Campaign</span>
+          </Button>
+        )}
       </div>
 
       {/* STATS OVERVIEW CARDS */}
@@ -815,13 +861,13 @@ export default function AdsBuilderPage() {
 
           {/* Status Filter */}
           <Select value={selectedStatus} onValueChange={setSelectedStatus}>
-            <SelectTrigger className="w-[120px] h-9 text-xs font-bold bg-background">
+            <SelectTrigger className={`${isBusinessMode ? "w-[165px]" : "w-[120px]"} h-9 text-xs font-bold bg-background`}>
               <SelectValue placeholder="All Status" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="paused">Paused</SelectItem>
+              <SelectItem value="active">{isBusinessMode ? "Active on Business" : "Active"}</SelectItem>
+              <SelectItem value="paused">{isBusinessMode ? "Paused / Deactivated" : "Paused"}</SelectItem>
               <SelectItem value="scheduled">Scheduled</SelectItem>
               <SelectItem value="draft">Draft</SelectItem>
             </SelectContent>
@@ -853,12 +899,16 @@ export default function AdsBuilderPage() {
           <div className="space-y-1">
             <h3 className="font-bold text-base text-foreground">No Banner Campaigns Found</h3>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-              Launch your first high-converting portal advertisement with custom target sections, appearance caps, and placement positions.
+              {isBusinessMode
+                ? "No advertisements from Platform Admin matched your current filters."
+                : "Launch your first high-converting portal advertisement with custom target sections, appearance caps, and placement positions."}
             </p>
           </div>
-          <Button onClick={handleOpenCreate} className="gap-2 font-bold text-xs h-9">
-            <Plus className="h-3.5 w-3.5" /> Create Banner Ad
-          </Button>
+          {!isBusinessMode && (
+            <Button onClick={handleOpenCreate} className="gap-2 font-bold text-xs h-9">
+              <Plus className="h-3.5 w-3.5" /> Create Banner Ad
+            </Button>
+          )}
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -901,17 +951,36 @@ export default function AdsBuilderPage() {
                         <span>{secInfo.label}</span>
                       </Badge>
 
-                      <Badge
-                        variant="outline"
-                        className={`text-[10px] font-black uppercase shadow-2xs ${ad.status === "active"
-                            ? "bg-emerald-500 text-white border-transparent"
-                            : ad.status === "paused"
-                              ? "bg-amber-500 text-white border-transparent"
-                              : "bg-muted text-muted-foreground"
+                      {isBusinessMode ? (
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] font-black uppercase shadow-2xs ${
+                            ad.status !== "active"
+                              ? "bg-muted text-muted-foreground"
+                              : ad.business_is_active === false
+                                ? "bg-rose-600 text-white border-transparent"
+                                : "bg-emerald-500 text-white border-transparent"
                           }`}
-                      >
-                        {ad.status}
-                      </Badge>
+                        >
+                          {ad.status !== "active"
+                            ? `Global: ${ad.status}`
+                            : ad.business_is_active === false
+                              ? "Deactivated for Business"
+                              : "Active on Business"}
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] font-black uppercase shadow-2xs ${ad.status === "active"
+                              ? "bg-emerald-500 text-white border-transparent"
+                              : ad.status === "paused"
+                                ? "bg-amber-500 text-white border-transparent"
+                                : "bg-muted text-muted-foreground"
+                            }`}
+                        >
+                          {ad.status}
+                        </Badge>
+                      )}
                     </div>
 
                     {ad.open_in_new_tab && (
@@ -1041,22 +1110,44 @@ export default function AdsBuilderPage() {
 
                 {/* Card Footer Actions */}
                 <div className="p-3 px-4 border-t border-border bg-muted/10 flex items-center justify-between gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleToggleStatus(ad)}
-                    className="h-8 px-2.5 text-xs font-bold gap-1"
-                  >
-                    {ad.status === "active" ? (
-                      <>
-                        <Pause className="h-3 w-3 text-amber-500" /> Pause
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3 w-3 text-emerald-500" /> Activate
-                      </>
-                    )}
-                  </Button>
+                  {isBusinessMode ? (
+                    <Button
+                      variant={ad.business_is_active === false ? "default" : "outline"}
+                      size="sm"
+                      disabled={togglingBusinessAdId === ad.id}
+                      onClick={() => handleToggleStatus(ad)}
+                      className="h-8 px-2.5 text-xs font-bold gap-1 cursor-pointer"
+                    >
+                      {togglingBusinessAdId === ad.id ? (
+                        <RefreshCw className="h-3 w-3 animate-spin" />
+                      ) : ad.business_is_active === false ? (
+                        <>
+                          <Play className="h-3 w-3 text-emerald-500" /> Activate for Business
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-3 w-3 text-rose-500" /> Deactivate for Business
+                        </>
+                      )}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleToggleStatus(ad)}
+                      className="h-8 px-2.5 text-xs font-bold gap-1"
+                    >
+                      {ad.status === "active" ? (
+                        <>
+                          <Pause className="h-3 w-3 text-amber-500" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3 w-3 text-emerald-500" /> Activate
+                        </>
+                      )}
+                    </Button>
+                  )}
 
                   <div className="flex items-center gap-1.5">
                     {ad.target_url && (
@@ -1070,24 +1161,28 @@ export default function AdsBuilderPage() {
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleOpenEdit(ad)}
-                      className="h-8 w-8 p-0"
-                      title="Edit Campaign"
-                    >
-                      <Edit2 className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleDeleteAd(ad.id)}
-                      className="h-8 w-8 p-0 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"
-                      title="Delete Campaign"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    {!isBusinessMode && (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleOpenEdit(ad)}
+                          className="h-8 w-8 p-0"
+                          title="Edit Campaign"
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleDeleteAd(ad.id)}
+                          className="h-8 w-8 p-0 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"
+                          title="Delete Campaign"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
               </Card>

@@ -35,7 +35,7 @@ import { readJsonResponse } from "@/lib/api/read-json-response";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
-import { hasPermission } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 
 type NotificationItem = {
   recipient_id: string;
@@ -62,6 +62,15 @@ type RealtimeNotificationPayload = {
   };
   unreadCount?: number;
   publishedAt?: string;
+};
+
+type SectionUpdateItem = {
+  key: string;
+  group: string;
+  groupLabel: string;
+  label: string;
+  route: string;
+  count: number;
 };
 
 const criticalTypes = new Set<string>();
@@ -123,6 +132,7 @@ NotificationBellButton.displayName = "NotificationBellButton";
 
 function NotificationList({
   notifications,
+  sectionUpdates,
   loading,
   actionType,
   onMarkAllRead,
@@ -130,9 +140,11 @@ function NotificationList({
   onMute,
   onViewAll,
   onOpenNotification,
+  onOpenSectionUpdate,
   toRoleHref,
 }: {
   notifications: NotificationItem[];
+  sectionUpdates: SectionUpdateItem[];
   loading: boolean;
   actionType: string | null;
   onMarkAllRead: () => void;
@@ -140,16 +152,18 @@ function NotificationList({
   onMute: (type: string) => void;
   onViewAll: () => void;
   onOpenNotification: (item: NotificationItem) => void;
+  onOpenSectionUpdate: (item: SectionUpdateItem) => void;
   toRoleHref: (url: string) => string;
 }) {
+  const hasAnyItems = notifications.length > 0 || sectionUpdates.length > 0;
   return (
     <div className="flex max-h-[70vh] flex-col">
       <div className="flex items-start justify-between gap-3 border-b p-4">
         <div>
           <p className="text-sm font-semibold text-foreground">Notifications</p>
-          <p className="text-xs text-muted-foreground">New support messages and updates</p>
+          <p className="text-xs text-muted-foreground">New section updates, chats, and alerts</p>
         </div>
-        {notifications.length > 0 && (
+        {hasAnyItems && (
           <Button
             variant="ghost"
             size="sm"
@@ -166,18 +180,47 @@ function NotificationList({
         )}
       </div>
 
-      <div className="min-h-36 overflow-y-auto p-2">
-        {loading ? (
+      <div className="min-h-36 overflow-y-auto p-2 space-y-2">
+        {sectionUpdates.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="px-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Section Updates
+            </p>
+            {sectionUpdates.map((item) => (
+              <Link
+                key={item.key}
+                href={toRoleHref(item.route)}
+                onClick={() => onOpenSectionUpdate(item)}
+                className="flex items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-sm hover:border-primary/40 hover:bg-muted/50 transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-muted-foreground truncate">{item.groupLabel}</p>
+                  <p className="font-semibold text-foreground truncate">{item.label}</p>
+                </div>
+                <Badge className="rounded-full bg-rose-600 text-white px-2 py-0.5 text-[11px] font-bold tabular-nums shrink-0">
+                  {item.count > 99 ? "99+" : item.count}
+                </Badge>
+              </Link>
+            ))}
+          </div>
+        )}
+
+        {loading && !hasAnyItems ? (
           <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
             <Loader2 className="mr-2 size-4 animate-spin" />
             Loading notifications
           </div>
-        ) : notifications.length === 0 ? (
+        ) : !hasAnyItems ? (
           <div className="flex h-32 items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
             No new notifications.
           </div>
-        ) : (
+        ) : notifications.length > 0 ? (
           <div className="space-y-2">
+            {sectionUpdates.length > 0 && (
+              <p className="px-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Inbox Alerts
+              </p>
+            )}
             {notifications.map((item) => {
               const isCritical = criticalTypes.has(item.type);
               const actionKey = `mute:${item.type}`;
@@ -266,7 +309,7 @@ function NotificationList({
               );
             })}
           </div>
-        )}
+        ) : null}
       </div>
 
       <div className="border-t p-3">
@@ -285,10 +328,21 @@ export function AdminNotificationCenter() {
   const isMobile = useIsMobile();
   const { accessToken, user } = useAuthStore();
   const isStudent = user?.role_codes?.includes("student") ?? false;
+  const isParentOrCustomer = Boolean(
+    user?.role_codes?.includes("parent") || user?.role_codes?.includes("customer")
+  );
   const canViewNotifications = isStudent
     ? hasPermission(user, "student.notification.all.view")
-    : hasPermission(user, "notifications.inbox.view");
+    : Boolean(
+        hasPermission(user, "notifications.inbox.view") ||
+          isInstitutionAdminUser(user) ||
+          isPlatformAdminUser(user) ||
+          user?.role_codes?.includes("business_owner") ||
+          user?.has_business_profile
+      );
+  const canTrackSections = Boolean(user && !isStudent && !isParentOrCustomer);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [sectionUpdates, setSectionUpdates] = useState<SectionUpdateItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -301,27 +355,44 @@ export function AdminNotificationCenter() {
   );
 
   const fetchNotifications = useCallback(async () => {
-    if (!authHeaders || !canViewNotifications) return;
+    if (!authHeaders || (!canViewNotifications && !canTrackSections)) return;
     setLoading(true);
 
     try {
-      const res = await fetch("/api/admin/notifications?limit=8&unread_only=true", {
-        headers: authHeaders,
-      });
-      const json = await readJsonResponse<{ data?: NotificationItem[]; unreadCount?: number; error?: string }>(res);
+      const [notifRes, activityRes] = await Promise.all([
+        canViewNotifications
+          ? fetch("/api/admin/notifications?limit=8&unread_only=true", {
+              headers: authHeaders,
+            }).catch(() => null)
+          : Promise.resolve(null),
+        canTrackSections
+          ? fetch("/api/admin/activity-counts", {
+              headers: authHeaders,
+              credentials: "include",
+              cache: "no-store",
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
 
-      if (!res.ok) {
-        throw new Error(json.error ?? "Failed to load notifications");
+      if (notifRes && notifRes.ok) {
+        const json = await readJsonResponse<{ data?: NotificationItem[]; unreadCount?: number }>(notifRes);
+        setNotifications(json.data ?? []);
+        setUnreadCount(json.unreadCount ?? 0);
       }
 
-      setNotifications(json.data ?? []);
-      setUnreadCount(json.unreadCount ?? 0);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load notifications");
+      if (activityRes && activityRes.ok) {
+        const activityJson = await readJsonResponse<{ updates?: SectionUpdateItem[] }>(activityRes);
+        const filteredUpdates = (activityJson.updates ?? []).filter(
+          (item) => item.key !== "settings.notifications" && item.count > 0
+        );
+        setSectionUpdates(filteredUpdates);
+      }
+    } catch {
+      // ignore silent background refresh errors
     } finally {
       setLoading(false);
     }
-  }, [authHeaders, canViewNotifications]);
+  }, [authHeaders, canViewNotifications, canTrackSections]);
 
   useEffect(() => {
     const pointerQuery = window.matchMedia("(pointer: coarse)");
@@ -335,8 +406,29 @@ export function AdminNotificationCenter() {
     const timer = window.setTimeout(() => {
       void fetchNotifications();
     }, 0);
+    const intervalId = window.setInterval(() => {
+      void fetchNotifications();
+    }, 15000);
+    const handleRefresh = () => {
+      void fetchNotifications();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void fetchNotifications();
+      }
+    };
 
-    return () => window.clearTimeout(timer);
+    window.addEventListener("admin-activity-counts-updated", handleRefresh);
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(intervalId);
+      window.removeEventListener("admin-activity-counts-updated", handleRefresh);
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [fetchNotifications]);
 
   useEffect(() => {
@@ -405,23 +497,39 @@ export function AdminNotificationCenter() {
     setActionType("mark_all_read");
 
     try {
-      const res = await fetch("/api/admin/notifications", {
-        method: "PATCH",
-        headers: {
-          ...authHeaders,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ action: "mark_all_read" }),
-      });
-      const json = await readJsonResponse<{ error?: string }>(res);
-
-      if (!res.ok) {
-        throw new Error(json.error ?? "Failed to mark notifications read");
+      const requests: Array<Promise<Response>> = [];
+      if (canViewNotifications && unreadCount > 0) {
+        requests.push(
+          fetch("/api/admin/notifications", {
+            method: "PATCH",
+            headers: {
+              ...authHeaders,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ action: "mark_all_read" }),
+          })
+        );
+      }
+      if (canTrackSections) {
+        requests.push(
+          fetch("/api/admin/activity-counts", {
+            method: "POST",
+            headers: {
+              ...authHeaders,
+              "Content-Type": "application/json",
+            },
+            credentials: "include",
+            body: JSON.stringify({ markAll: true }),
+          })
+        );
       }
 
+      await Promise.all(requests);
       setUnreadCount(0);
       setNotifications([]);
-      toast.success("Notifications marked as read.");
+      setSectionUpdates([]);
+      window.dispatchEvent(new CustomEvent("admin-activity-counts-updated"));
+      toast.success("All notifications marked as read.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to mark notifications read");
     } finally {
@@ -505,11 +613,35 @@ export function AdminNotificationCenter() {
     }
   }
 
-  if (!canViewNotifications) return null;
+  function openSectionUpdate(item: SectionUpdateItem) {
+    setOpen(false);
+    setSectionUpdates((prev) => prev.filter((entry) => entry.key !== item.key));
+    if (authHeaders) {
+      void fetch("/api/admin/activity-counts", {
+        method: "POST",
+        headers: {
+          ...authHeaders,
+          "Content-Type": "application/json",
+        },
+        credentials: "include",
+        body: JSON.stringify({ sectionKeys: [item.key] }),
+      })
+        .then(() => {
+          window.dispatchEvent(new CustomEvent("admin-activity-counts-updated"));
+        })
+        .catch(() => {});
+    }
+  }
+
+  if (!canViewNotifications && !canTrackSections) return null;
+
+  const sectionUpdatesTotal = sectionUpdates.reduce((sum, item) => sum + item.count, 0);
+  const totalBellUnreadCount = unreadCount + sectionUpdatesTotal;
 
   const content = (
     <NotificationList
       notifications={notifications}
+      sectionUpdates={sectionUpdates}
       loading={loading}
       actionType={actionType}
       onMarkAllRead={markAllRead}
@@ -517,6 +649,7 @@ export function AdminNotificationCenter() {
       onMute={muteType}
       onViewAll={() => setOpen(false)}
       onOpenNotification={openNotification}
+      onOpenSectionUpdate={openSectionUpdate}
       toRoleHref={(url) => toRoleRoutePath(url, user)}
     />
   );
@@ -525,7 +658,7 @@ export function AdminNotificationCenter() {
     return (
       <Drawer open={open} onOpenChange={setOpen}>
         <DrawerTrigger asChild>
-          <NotificationBellButton unreadCount={unreadCount} />
+          <NotificationBellButton unreadCount={totalBellUnreadCount} />
         </DrawerTrigger>
         <DrawerContent>
           <DrawerHeader className="sr-only">
@@ -542,7 +675,7 @@ export function AdminNotificationCenter() {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger asChild>
-        <NotificationBellButton unreadCount={unreadCount} />
+        <NotificationBellButton unreadCount={totalBellUnreadCount} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} className="w-[380px] p-0">
         {content}

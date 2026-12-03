@@ -374,6 +374,7 @@ export function SubtaskModalDialog({
           images: [],
           uploads: [],
           work_updates: [],
+          created_at: new Date(now).toISOString(),
         }));
 
         const updated = [...newSubs, ...currentSubs];
@@ -458,6 +459,7 @@ export function SubtaskModalDialog({
           images,
           uploads: [],
           work_updates: [],
+          created_at: new Date().toISOString(),
         };
         updated = [newSub, ...currentSubs];
       }

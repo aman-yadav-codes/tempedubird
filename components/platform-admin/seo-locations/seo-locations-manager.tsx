@@ -114,13 +114,30 @@ interface BreadcrumbItem {
   slug?: string;
 }
 
+const LISTING_TYPE_DISABLED_ROUTE_MARKERS: Record<string, string[]> = {
+  service: ["/marketing/services", "/catalog/services", "/admin/services"],
+  product: ["/marketing/products", "/catalog/products"],
+  course: ["/marketing/courses", "/catalog/courses"],
+  job: ["/staff/jobs", "/catalog/jobs"],
+  property: ["/marketing/properties", "/catalog/properties"],
+  vehicle: ["/marketing/vehicles", "/catalog/vehicles"],
+  event: ["/marketing/events", "/catalog/events"],
+  dish: ["/marketing/dishes", "/catalog/dishes"],
+  room: ["/marketing/rooms", "/catalog/rooms"],
+  places: ["/marketing/places", "/catalog/places"],
+};
+
 export function SeoLocationsManager() {
-  const { accessToken } = useAuthStore();
+  const { accessToken, disabledBusinessTypeRoutes } = useAuthStore();
   const [activeTab, setActiveTab] = useState<"category" | "location" | "defaults">("category");
 
   // ==========================================
   // Category Tab States (1. Listing Type -> 2. Business Category -> 3. Subcategories)
   // ==========================================
+  const [isBusinessMode, setIsBusinessMode] = useState<boolean>(
+    process.env.NEXT_PUBLIC_APP_MODE === "business"
+  );
+  const [allowedListingTypes, setAllowedListingTypes] = useState<string[] | null>(null);
   const [selectedListingType, setSelectedListingType] = useState<string>("businesses");
   const [selectedBusinessCategory, setSelectedBusinessCategory] = useState<string>("all");
   const [businessCategories, setBusinessCategories] = useState<Array<{ id: number; name: string; slug: string }>>([]);
@@ -134,13 +151,34 @@ export function SeoLocationsManager() {
     total: 0,
   });
 
+  const visibleListingTypes = useMemo(() => {
+    if (!isBusinessMode) return SEO_LISTING_TYPES;
+
+    const disabledRoutes = (disabledBusinessTypeRoutes || []).map((r) => r.toLowerCase());
+    const isDisabledByRoute = (categoryType: string) => {
+      const markers = LISTING_TYPE_DISABLED_ROUTE_MARKERS[categoryType];
+      if (!markers || disabledRoutes.length === 0) return false;
+      return markers.some((m) => disabledRoutes.some((dr) => dr.includes(m)));
+    };
+
+    if (allowedListingTypes === null) {
+      return [SEO_LISTING_TYPES[0]];
+    }
+
+    const allowedSet = new Set(allowedListingTypes.map((t) => t.toLowerCase().trim()));
+    const filtered = SEO_LISTING_TYPES.filter(
+      (lt) => allowedSet.has(lt.categoryType) && !isDisabledByRoute(lt.categoryType)
+    );
+    return filtered.length > 0 ? filtered : [SEO_LISTING_TYPES[0]];
+  }, [isBusinessMode, allowedListingTypes, disabledBusinessTypeRoutes]);
+
   const currentListingType = useMemo(() => {
     return (
-      SEO_LISTING_TYPES.find(
+      visibleListingTypes.find(
         (t) => t.key === selectedListingType || t.categoryType === selectedListingType
-      ) || SEO_LISTING_TYPES[0]
+      ) || visibleListingTypes[0] || SEO_LISTING_TYPES[0]
     );
-  }, [selectedListingType]);
+  }, [selectedListingType, visibleListingTypes]);
 
   const availableBusinessCategories = useMemo(() => {
     return filterBusinessCategoriesForListingType(selectedListingType, businessCategories);
@@ -185,6 +223,14 @@ export function SeoLocationsManager() {
       );
       const json = await res.json();
       if (json.success) {
+        if (typeof json.isBusinessMode === "boolean") {
+          setIsBusinessMode(json.isBusinessMode);
+        }
+        if (Array.isArray(json.allowedListingTypes)) {
+          setAllowedListingTypes(json.allowedListingTypes);
+        } else if (json.isBusinessMode === false) {
+          setAllowedListingTypes(null);
+        }
         setCategories(json.categories || []);
         if (json.summary) setCategorySummary(json.summary);
         if (json.businessCategories) {
@@ -483,7 +529,7 @@ export function SeoLocationsManager() {
             variant="outline"
             className="bg-primary/10 text-primary border-primary/20 text-xs px-2.5 py-0.5 font-bold uppercase tracking-wider"
           >
-            Platform Management
+            {isBusinessMode ? "Business Workspace" : "Platform Management"}
           </Badge>
           <span className="text-xs text-muted-foreground font-medium">
             Directory & Search Engine Optimization
@@ -592,11 +638,11 @@ export function SeoLocationsManager() {
                     <span>1. Select Listing Type *</span>
                   </label>
                   <select
-                    value={selectedListingType}
+                    value={currentListingType.key}
                     onChange={(e) => handleSelectListingType(e.target.value)}
                     className="flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
                   >
-                    {SEO_LISTING_TYPES.map((lt) => (
+                    {visibleListingTypes.map((lt) => (
                       <option key={lt.key} value={lt.key}>
                         {lt.label}
                       </option>
@@ -635,16 +681,20 @@ export function SeoLocationsManager() {
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
                     <Sparkles className="size-3 text-amber-500" />
-                    <span>13 Listing Types</span>
+                    <span>
+                      {isBusinessMode
+                        ? `${visibleListingTypes.length} Activated Listing Type${visibleListingTypes.length === 1 ? "" : "s"}`
+                        : `${visibleListingTypes.length} Listing Types`}
+                    </span>
                   </span>
                   <span className="text-[10px] text-muted-foreground">
                     Active: <strong className="text-foreground">{currentListingType.label}</strong> ({businessCategories.length} categories)
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {SEO_LISTING_TYPES.map((lt) => {
+                  {visibleListingTypes.map((lt) => {
                     const Icon = lt.icon;
-                    const isSelected = selectedListingType === lt.key || currentListingType.categoryType === lt.categoryType;
+                    const isSelected = currentListingType.key === lt.key || currentListingType.categoryType === lt.categoryType;
                     return (
                       <button
                         key={lt.key}

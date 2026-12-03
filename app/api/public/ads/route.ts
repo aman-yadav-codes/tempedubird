@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
+import { ensureBusinessAdPreferencesTable } from "@/lib/db/business-ad-preferences";
 import { handleDatabaseApiError } from "@/lib/db/api-error";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +47,8 @@ function normalizeNullableFloat(raw?: string | null): number | null {
 export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
+    await ensureBusinessAdPreferencesTable();
+    const scope = await resolveBusinessScopeContext(db);
     const { searchParams } = new URL(req.url);
 
     const section = normalizeSection(searchParams.get("section"));
@@ -92,6 +96,19 @@ export async function GET(req: NextRequest) {
       `(max_clicks = 0 OR clicks < max_clicks)`,
     ];
     const params: unknown[] = [section];
+
+    if (scope.isBusinessMode && scope.scopeIds.length > 0) {
+      params.push(scope.scopeIds);
+      const scopeIdx = params.length;
+      conditions.push(`(COALESCE(is_platform_ad, TRUE) = TRUE OR institution_id = ANY($${scopeIdx}::int[]))`);
+      conditions.push(`NOT EXISTS (
+        SELECT 1
+        FROM business_ad_preferences bap
+        WHERE bap.ad_id = ads_campaigns.id
+          AND bap.business_id = ANY($${scopeIdx}::int[])
+          AND bap.is_active = FALSE
+      )`);
+    }
 
     // Listing type match or Universal
     conditions.push(

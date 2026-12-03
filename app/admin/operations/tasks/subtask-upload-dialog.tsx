@@ -702,7 +702,7 @@ export function SubTaskUploadDialog({
   const getFileIcon = (fileName: string) => {
     const lower = (fileName || "").toLowerCase();
     if (lower.endsWith(".pdf")) return <FileText className="w-4 h-4 text-rose-600 shrink-0" />;
-    if (lower.endsWith(".doc") || lower.endsWith(".docx")) return <FileCode className="w-4 h-4 text-blue-600 shrink-0" />;
+    if (lower.endsWith(".doc") || lower.endsWith(".docx") || lower.endsWith(".json")) return <FileCode className="w-4 h-4 text-blue-600 shrink-0" />;
     if (lower.endsWith(".xls") || lower.endsWith(".xlsx") || lower.endsWith(".csv"))
       return <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />;
     if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm") || lower.endsWith(".avi") || lower.endsWith(".mkv"))
@@ -719,6 +719,7 @@ export function SubTaskUploadDialog({
     const validExts = [
       ".pdf", ".doc", ".docx",
       ".xls", ".xlsx", ".csv",
+      ".json",
       ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg",
       ".mp4", ".mov", ".webm", ".avi", ".mkv"
     ];
@@ -726,7 +727,7 @@ export function SubTaskUploadDialog({
     const hasValidExt = validExts.some((ext) => lower.endsWith(ext));
 
     if (!hasValidExt) {
-      toast.error("Please upload an Image, Video (.mp4, .mov, etc.), PDF, Word (.doc/.docx), or Excel (.xls/.xlsx/.csv) file");
+      toast.error("Please upload an Image, Video (.mp4, .mov, etc.), PDF, Word (.doc/.docx), Excel (.xls/.xlsx/.csv), or JSON (.json) file");
       return;
     }
 
@@ -1884,12 +1885,12 @@ export function SubTaskUploadDialog({
                               className={`h-7 px-2.5 rounded-md border border-dashed flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors shrink-0 ${
                                 uploadingCommentAttFor === upl.id ? "opacity-60 pointer-events-none" : ""
                               }`}
-                              title="Upload multiple images, PDF, Word, Excel files"
+                              title="Upload multiple images, PDF, Word, Excel, JSON files"
                             >
                               <input
                                 type="file"
                                 multiple
-                                accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.json,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json"
                                 className="hidden"
                                 onChange={(e) => {
                                   if (e.target.files && e.target.files.length > 0) {

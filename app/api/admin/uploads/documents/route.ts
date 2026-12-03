@@ -23,6 +23,9 @@ const ACCEPTED_DOCUMENT_TYPES = new Set([
   "application/vnd.ms-excel",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "text/csv",
+  // Structured data
+  "application/json",
+  "text/json",
   // Videos
   "video/mp4",
   "video/quicktime",
@@ -39,6 +42,7 @@ const ALLOWED_EXTENSIONS = new Set([
   ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".bmp",
   ".pdf", ".doc", ".docx",
   ".xls", ".xlsx", ".csv",
+  ".json",
   ".mp4", ".mov", ".webm", ".avi", ".mkv", ".mpeg"
 ]);
 
@@ -77,7 +81,7 @@ export async function POST(req: Request) {
 
     if (!isAcceptedType) {
       return NextResponse.json(
-        { error: "Only images, video, PDF, Word (.doc, .docx), and Excel (.xls, .xlsx, .csv) files are allowed" },
+        { error: "Only images, video, PDF, Word (.doc, .docx), Excel (.xls, .xlsx, .csv), and JSON (.json) files are allowed" },
         { status: 422 },
       );
     }
@@ -123,7 +127,15 @@ export async function POST(req: Request) {
     // or when Openinary is not configured or unreachable.
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
-    const fileExt = ext || (file.type.startsWith("video/") ? ".mp4" : file.type === "application/pdf" ? ".pdf" : ".png");
+    const fileExt = ext || (
+      file.type.startsWith("video/")
+        ? ".mp4"
+        : file.type === "application/pdf"
+          ? ".pdf"
+          : file.type === "application/json" || file.type === "text/json"
+            ? ".json"
+            : ".png"
+    );
     const safeBaseName = path.basename(file.name, fileExt).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
     const uniqueFileName = `${Date.now()}_${safeBaseName}_${randomBytes(4).toString("hex")}${fileExt}`;
     const uploadDir = path.join(process.cwd(), "public", "uploads", "documents");

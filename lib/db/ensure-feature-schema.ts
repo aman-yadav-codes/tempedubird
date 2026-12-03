@@ -250,6 +250,20 @@ export async function ensureFeatureSchema() {
       ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_category_name VARCHAR(255);
       ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_subcategory_id INTEGER;
       ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS target_subcategory_name VARCHAR(255);
+      ALTER TABLE ads_campaigns ADD COLUMN IF NOT EXISTS is_platform_ad BOOLEAN NOT NULL DEFAULT TRUE;
+
+      CREATE TABLE IF NOT EXISTS business_ad_preferences (
+        id SERIAL PRIMARY KEY,
+        business_id INTEGER NOT NULL,
+        ad_id INTEGER NOT NULL REFERENCES ads_campaigns(id) ON DELETE CASCADE,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        updated_by INTEGER,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (business_id, ad_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_business_ad_prefs_business_ad
+        ON business_ad_preferences (business_id, ad_id);
 
       CREATE TABLE IF NOT EXISTS email_templates (
         id SERIAL PRIMARY KEY,

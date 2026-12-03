@@ -1040,6 +1040,7 @@ export async function GET(req: NextRequest) {
           0::numeric AS suggested_price_usd,
           ms.is_active,
           c.name AS category_name,
+          subc.name AS subcategory_name,
           (
             SELECT json_build_object(
               'provider_name', pp.name,
@@ -1058,6 +1059,7 @@ export async function GET(req: NextRequest) {
           ) AS provider_info
         FROM master_services ms
         LEFT JOIN categories c ON c.id = ms.category_id
+        LEFT JOIN categories subc ON subc.id = ms.subcategory_id
         WHERE ${sConditions.join(" AND ")}
         ORDER BY ms.id DESC
         LIMIT $${sParams.length + 1} OFFSET $${sParams.length + 2}
