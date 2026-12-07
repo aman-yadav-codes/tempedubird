@@ -1620,6 +1620,8 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
             dishes={data.dishes || []}
             rooms={data.rooms || []}
             branches={(data as any).branches || []}
+            paymentMethods={(data as any).paymentMethods || []}
+            faqs={(data as any).faqs || []}
           />
         </Suspense>
       </>

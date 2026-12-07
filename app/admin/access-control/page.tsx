@@ -37,7 +37,6 @@ import {
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 type ResourceKey =
-  | "scope-types"
   | "permissions"
   | "roles"
   | "role-permissions"
@@ -89,25 +88,6 @@ const defaultOptions: AccessOptions = {
 };
 
 const resources: Record<ResourceKey, ResourceConfig> = {
-  "scope-types": {
-    title: "Scope Types",
-    description: "Manage dynamic role scopes like platform and institution.",
-    addLabel: "Add Scope",
-    searchKey: "name",
-    canEdit: true,
-    canToggle: true,
-    fields: [
-      { name: "code", label: "Code", type: "text", required: true },
-      { name: "name", label: "Name", type: "text", required: true },
-      { name: "is_active", label: "Active", type: "checkbox" },
-    ],
-    columns: [
-      { key: "code", label: "Code", kind: "badge" },
-      { key: "name", label: "Name" },
-      { key: "is_active", label: "Status", kind: "boolean" },
-      { key: "created_at", label: "Created" },
-    ],
-  },
   permissions: {
     title: "Permissions",
     description: "Manage permission codes used by APIs, menus, pages, and widgets.",
@@ -228,7 +208,6 @@ const institutionContextResources = new Set<ResourceKey>([
 
 const resourceOrder = Object.keys(resources) as ResourceKey[];
 const resourcePages: Record<ResourceKey, string> = {
-  "scope-types": "/admin/access-control/scope-types",
   permissions: "/admin/access-control/permissions",
   roles: "/admin/access-control/roles",
   "role-permissions": "/admin/access-control/role-permissions",
@@ -238,7 +217,6 @@ const resourcePages: Record<ResourceKey, string> = {
 };
 
 const resourcePermissionModules: Record<ResourceKey, string> = {
-  "scope-types": "rolespermissions.scopetypes",
   permissions: "rolespermissions.permissions",
   roles: "rolespermissions.roles",
   "role-permissions": "rolespermissions.rolepermissions",
@@ -260,7 +238,7 @@ function getResourceOptionKeys(config: ResourceConfig) {
 function getResource(value: string | null): ResourceKey {
   return resourceOrder.includes(value as ResourceKey)
     ? (value as ResourceKey)
-    : "scope-types";
+    : "permissions";
 }
 
 function getRowId(row: AccessRow) {

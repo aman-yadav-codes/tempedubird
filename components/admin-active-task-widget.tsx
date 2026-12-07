@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { captureBrowserLocation, BrowserLocation } from "@/app/lib/geolocation";
 
 interface SubTask {
@@ -336,70 +337,79 @@ export function AdminActiveTaskWidget() {
     }
   };
 
-  const tasksUrl = pathname?.startsWith("/client")
-    ? "/client/operations/tasks"
-    : pathname?.startsWith("/platformadmin")
-    ? "/platformadmin/operations/tasks"
-    : "/admin/operations/tasks";
+  const tasksUrl = useMemo(
+    () =>
+      pathname?.startsWith("/client")
+        ? "/client/operations/tasks"
+        : pathname?.startsWith("/platformadmin")
+          ? "/platformadmin/operations/tasks"
+          : toRoleRoutePath("/admin/operations/tasks", user),
+    [pathname, user]
+  );
 
   if (!user) return null;
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 w-full md:w-auto min-w-0">
       {activeTask ? (
         // ================= ACTIVE RUNNING STATE (SHOWS TASK NAME) =================
-        <div className="flex items-center gap-2 bg-emerald-500/10 dark:bg-emerald-950/40 border border-emerald-500/30 rounded-xl px-2.5 sm:px-3 py-1 shadow-2xs">
-          {/* Pulsing live status indicator */}
-          <span className="relative flex h-2.5 w-2.5 shrink-0" title="Task in progress">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-          </span>
-
-          {/* Task Name (Prominently displayed) */}
-          <div className="flex items-center gap-1.5 min-w-0 pr-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 shrink-0">
-              Task:
+        <div className="flex items-center justify-between md:justify-start gap-2 w-full md:w-auto min-w-0 bg-emerald-500/10 dark:bg-emerald-950/40 border border-emerald-500/30 rounded-xl px-2.5 sm:px-3 py-1 shadow-2xs">
+          <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial">
+            {/* Pulsing live status indicator */}
+            <span className="relative flex h-2.5 w-2.5 shrink-0" title="Task in progress">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
             </span>
-            <span
-              className="font-bold text-xs sm:text-sm text-foreground truncate max-w-[130px] sm:max-w-[200px] md:max-w-[300px]"
+
+            {/* Task Name (Prominently displayed & linked to Task Board) */}
+            <Link
+              href={tasksUrl}
+              className="flex items-center gap-1.5 min-w-0 pr-1 hover:underline"
               title={activeSubtask ? activeSubtask.title : activeTask.title}
             >
-              {activeSubtask ? activeSubtask.title : activeTask.title}
-            </span>
-            {activeTask && activeSubtask && (
-              <span
-                className="hidden md:inline-flex text-[11px] text-muted-foreground truncate max-w-[130px]"
-                title={activeTask.title}
-              >
-                ({activeTask.title})
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 shrink-0">
+                Task:
               </span>
-            )}
+              <span className="font-bold text-xs sm:text-sm text-foreground truncate max-w-none md:max-w-[200px] lg:max-w-[280px]">
+                {activeSubtask ? activeSubtask.title : activeTask.title}
+              </span>
+              {activeTask && activeSubtask && (
+                <span
+                  className="hidden lg:inline-flex text-[11px] text-muted-foreground truncate max-w-[140px]"
+                  title={activeTask.title}
+                >
+                  ({activeTask.title})
+                </span>
+              )}
+            </Link>
           </div>
 
-          {/* Live stopwatch timer */}
-          <div className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-background/90 px-2 py-0.5 rounded-md border border-emerald-500/30 shadow-2xs flex items-center gap-1 shrink-0">
-            <Clock className="w-3 h-3 text-emerald-500 shrink-0" />
-            <span>{formatDuration(elapsedSeconds)}</span>
-          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Live stopwatch timer */}
+            <div className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-background/90 px-2 py-0.5 rounded-md border border-emerald-500/30 shadow-2xs flex items-center gap-1 shrink-0">
+              <Clock className="w-3 h-3 text-emerald-500 shrink-0" />
+              <span>{formatDuration(elapsedSeconds)}</span>
+            </div>
 
-          {/* Stop Button */}
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={isOperating}
-            onClick={handleStopTask}
-            title="Stop task timer and record duration"
-            className="h-7 sm:h-8 px-2.5 text-xs font-bold gap-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-2xs shrink-0 cursor-pointer transition-all ml-1"
-          >
-            <Square className="w-3 h-3 fill-current" />
-            <span>Stop</span>
-          </Button>
+            {/* Stop Button */}
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={isOperating}
+              onClick={handleStopTask}
+              title="Stop task timer and record duration"
+              className="h-7 sm:h-8 px-2.5 text-xs font-bold gap-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-2xs shrink-0 cursor-pointer transition-all"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>Stop</span>
+            </Button>
+          </div>
         </div>
       ) : (
         // ================= IDLE STATE =================
         <Link
           href={tasksUrl}
-          className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-muted-foreground hover:text-foreground bg-muted/40 hover:bg-muted/70 rounded-xl border border-dashed transition-all cursor-pointer"
+          className="inline-flex items-center justify-center md:justify-start gap-1.5 w-full md:w-auto h-8 px-3 text-xs font-semibold text-muted-foreground hover:text-foreground bg-muted/40 hover:bg-muted/70 rounded-xl border border-dashed transition-all cursor-pointer"
           title="No task currently in progress. Click to open Task Management"
         >
           <span className="w-2 h-2 rounded-full bg-zinc-400 shrink-0" />

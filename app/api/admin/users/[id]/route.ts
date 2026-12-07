@@ -255,9 +255,8 @@ async function getRoleMeta(roleId: number | null | undefined) {
   if (!roleId) return null;
   const result = await db.query<{ code: string; scope_code: string | null }>(
     `
-      SELECT r.code, st.code AS scope_code
+      SELECT r.code, CASE WHEN r.scope_id = 1 THEN 'platform' ELSE 'institution' END AS scope_code
       FROM roles r
-      LEFT JOIN scope_types st ON st.id = r.scope_id
       WHERE r.id = $1
       LIMIT 1
     `,

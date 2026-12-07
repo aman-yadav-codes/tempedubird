@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
@@ -104,6 +105,11 @@ export interface WorkThreadSummary {
   message_count: number;
   unread_count: number;
   participant_count: number;
+  access_mode?: "assigned_only" | "approval_required" | "anyone_with_link";
+  can_participate?: boolean;
+  approval_status?: "assigned" | "approved" | "pending" | "rejected" | "none";
+  share_token?: string | null;
+  pending_requests_count?: number;
 }
 
 export interface WorkChatMessageRow {
@@ -147,6 +153,28 @@ export interface WorkTaskDetail {
   assigned_employees: unknown;
   sub_tasks: unknown;
   assigned_clients: unknown;
+  access_mode?: "assigned_only" | "approval_required" | "anyone_with_link";
+  share_token?: string | null;
+  can_participate?: boolean;
+  approval_status?: "assigned" | "approved" | "pending" | "rejected" | "none";
+  pending_requests_count?: number;
+}
+
+export type WorkChatAccessMode = "assigned_only" | "approval_required" | "anyone_with_link";
+
+export interface WorkChatAccessRequestRow {
+  id: number;
+  task_id: number;
+  user_id: number;
+  user_name: string;
+  user_email: string;
+  user_role: string;
+  status: "pending" | "approved" | "rejected";
+  access_via: string;
+  request_note: string | null;
+  reviewed_by: number | null;
+  reviewed_at: string | null;
+  created_at: string;
 }
 
 type AuthUserLike = {
@@ -203,6 +231,32 @@ export async function ensureWorkChatTables(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (task_id, user_id)
     );
+
+    CREATE TABLE IF NOT EXISTS work_chat_access_settings (
+      task_id INTEGER PRIMARY KEY,
+      access_mode VARCHAR(30) NOT NULL DEFAULT 'assigned_only',
+      share_token VARCHAR(120) UNIQUE NOT NULL,
+      updated_by INTEGER,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS work_chat_access_requests (
+      id SERIAL PRIMARY KEY,
+      task_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      user_name VARCHAR(255) NOT NULL DEFAULT '',
+      user_email VARCHAR(255) NOT NULL DEFAULT '',
+      user_role VARCHAR(100) NOT NULL DEFAULT '',
+      status VARCHAR(30) NOT NULL DEFAULT 'pending',
+      access_via VARCHAR(30) NOT NULL DEFAULT 'request',
+      request_note TEXT,
+      reviewed_by INTEGER,
+      reviewed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (task_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_work_chat_access_req_task ON work_chat_access_requests (task_id, status);
   `);
   ensuredWorkChatSchema = true;
 }
@@ -483,6 +537,7 @@ export function extractWorkParticipantIds(task: WorkTaskDetail): number[] {
 
 async function resolveVisibilityClause(user: AuthUserLike): Promise<{
   whereSql: string;
+  participateSql: string;
   params: unknown[];
 }> {
   const isPlatform = isPlatformAdminUser(user);
@@ -493,10 +548,11 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     if (isBusinessScoped && config.businessId) {
       return {
         whereSql: `(t.institution_id = $1 OR t.institution_id IS NULL)`,
+        participateSql: `TRUE`,
         params: [config.businessId],
       };
     }
-    return { whereSql: `TRUE`, params: [] };
+    return { whereSql: `TRUE`, participateSql: `TRUE`, params: [] };
   }
 
   const instIds = resolveUserInstitutionIds(user);
@@ -566,22 +622,40 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     )
   )`;
 
+  const approvedPredicate = `EXISTS (
+    SELECT 1 FROM work_chat_access_requests wcar
+    WHERE wcar.task_id = t.id AND wcar.user_id = $1 AND wcar.status = 'approved'
+  )`;
+
+  const discoverablePredicate = `(
+    COALESCE(wcas.access_mode, 'assigned_only') IN ('approval_required', 'anyone_with_link')
+    OR EXISTS (
+      SELECT 1 FROM work_chat_access_requests wcar_any
+      WHERE wcar_any.task_id = t.id AND wcar_any.user_id = $1
+    )
+  )`;
+
   if (isInstAdmin) {
     return {
-      whereSql: `(t.institution_id = ANY($3::int[]) OR ${participantPredicate})`,
+      whereSql: `(t.institution_id = ANY($3::int[]) OR ${participantPredicate} OR ${approvedPredicate} OR ${discoverablePredicate})`,
+      participateSql: `(t.institution_id = ANY($3::int[]) OR ${participantPredicate} OR ${approvedPredicate})`,
       params,
     };
   }
 
+  const participateSql = `(${participantPredicate} OR ${approvedPredicate})`;
+
   if (isBusinessScoped && uniqueInstIds.length > 0) {
     return {
-      whereSql: `((t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL) AND ${participantPredicate})`,
+      whereSql: `((t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL) AND (${participateSql} OR ${discoverablePredicate}))`,
+      participateSql: `((t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL) AND ${participateSql})`,
       params,
     };
   }
 
   return {
-    whereSql: participantPredicate,
+    whereSql: `(${participateSql} OR ${discoverablePredicate})`,
+    participateSql,
     params,
   };
 }
@@ -592,20 +666,37 @@ export async function getAccessibleWorkById(
 ): Promise<WorkTaskDetail | null> {
   await ensureWorkChatTables();
   const vis = await resolveVisibilityClause(user);
+  const uid = Number(user.id);
   const params = [...vis.params, taskId];
+  const taskIdParam = params.length;
   const res = await db.query<WorkTaskDetail>(
     `SELECT t.id, t.title, t.status, t.urgency, t.institution_id, t.client_id, t.client_name,
             t.created_by, t.created_at, t.cost, t.price, t.currency,
             t.assigned_employee_id, t.assigned_employee_name,
             t.project_leader_id, t.project_leader_name,
-            t.assigned_employees, t.sub_tasks, t.assigned_clients
+            t.assigned_employees, t.sub_tasks, t.assigned_clients,
+            COALESCE(wcas.access_mode, 'assigned_only') AS access_mode,
+            wcas.share_token,
+            (${vis.participateSql}) AS can_participate,
+            CASE
+              WHEN (${vis.participateSql}) AND COALESCE(req.status, '') = 'approved' THEN 'approved'
+              WHEN (${vis.participateSql}) THEN 'assigned'
+              ELSE COALESCE(req.status, 'none')
+            END AS approval_status,
+            COALESCE(pend.cnt, 0)::int AS pending_requests_count
      FROM operations_tasks t
-     WHERE t.id = $${params.length} AND ${vis.whereSql}
+     LEFT JOIN work_chat_access_settings wcas ON wcas.task_id = t.id
+     LEFT JOIN work_chat_access_requests req ON req.task_id = t.id AND req.user_id = ${uid}
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*)::int AS cnt FROM work_chat_access_requests r2 WHERE r2.task_id = t.id AND r2.status = 'pending'
+     ) pend ON TRUE
+     WHERE t.id = $${taskIdParam} AND (${vis.whereSql})
      LIMIT 1`,
     params,
   );
   return res.rows[0] ?? null;
 }
+
 
 export async function listWorkThreadsForUser(
   user: AuthUserLike,
@@ -653,17 +744,32 @@ export async function listWorkThreadsForUser(
       t.assigned_employees,
       t.sub_tasks,
       t.assigned_clients,
+      COALESCE(wcas.access_mode, 'assigned_only') AS access_mode,
+      wcas.share_token,
+      (${vis.participateSql}) AS can_participate,
+      CASE
+        WHEN (${vis.participateSql}) AND COALESCE(myreq.status, '') = 'approved' THEN 'approved'
+        WHEN (${vis.participateSql}) THEN 'assigned'
+        ELSE COALESCE(myreq.status, 'none')
+      END AS approval_status,
+      COALESCE(pend.cnt, 0)::int AS pending_requests_count,
       lm.id AS last_message_id,
       CASE
+        WHEN NOT (${vis.participateSql}) THEN 'Approval or assignment required to view messages'
         WHEN lm.message IS NOT NULL AND lm.message <> '' THEN lm.message
         WHEN lm.attachment_name IS NOT NULL THEN '[Attachment] ' || lm.attachment_name
         ELSE NULL
       END AS last_message,
-      lm.sender_name AS last_sender_name,
+      CASE WHEN (${vis.participateSql}) THEN lm.sender_name ELSE NULL END AS last_sender_name,
       lm.created_at AS last_message_at,
-      COALESCE(stats.msg_count, 0)::int AS message_count,
-      COALESCE(unread.cnt, 0)::int AS unread_count
+      CASE WHEN (${vis.participateSql}) THEN COALESCE(stats.msg_count, 0)::int ELSE 0 END AS message_count,
+      CASE WHEN (${vis.participateSql}) THEN COALESCE(unread.cnt, 0)::int ELSE 0 END AS unread_count
     FROM operations_tasks t
+    LEFT JOIN work_chat_access_settings wcas ON wcas.task_id = t.id
+    LEFT JOIN work_chat_access_requests myreq ON myreq.task_id = t.id AND myreq.user_id = $${readUserParam}
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS cnt FROM work_chat_access_requests r2 WHERE r2.task_id = t.id AND r2.status = 'pending'
+    ) pend ON TRUE
     LEFT JOIN LATERAL (
       SELECT id, message, attachment_name, sender_name, created_at
       FROM work_chat_messages m
@@ -685,10 +791,11 @@ export async function listWorkThreadsForUser(
         AND m.sender_id <> $${readUserParam}
         AND m.id > COALESCE(wcr.last_read_message_id, 0)
     ) unread ON TRUE
-    WHERE ${vis.whereSql}
+    WHERE (${vis.whereSql})
       ${searchClause}
     ORDER BY
-      (COALESCE(unread.cnt, 0) > 0) DESC,
+      (${vis.participateSql}) DESC,
+      (CASE WHEN (${vis.participateSql}) THEN COALESCE(unread.cnt, 0) ELSE 0 END > 0) DESC,
       COALESCE(lm.created_at, t.updated_at, t.created_at) DESC NULLS LAST,
       t.id DESC
     LIMIT $${limitParam}
@@ -719,6 +826,11 @@ export async function listWorkThreadsForUser(
       message_count: Number(r.message_count || 0),
       unread_count: Number(r.unread_count || 0),
       participant_count: participants.length,
+      access_mode: (r.access_mode as WorkChatAccessMode) || "assigned_only",
+      can_participate: Boolean(r.can_participate),
+      approval_status: (r.approval_status as WorkThreadSummary["approval_status"]) || "none",
+      share_token: r.share_token ? String(r.share_token) : null,
+      pending_requests_count: Number(r.pending_requests_count || 0),
     };
   });
 
@@ -2053,3 +2165,153 @@ export async function commentWorkSubTaskDeliverable(input: {
 
   return { ...res, fileName };
 }
+
+export async function ensureChatAccessSetting(taskId: number, updatedBy?: number | null) {
+  await ensureWorkChatTables();
+  const existing = await db.query<{
+    task_id: number;
+    access_mode: WorkChatAccessMode;
+    share_token: string;
+  }>(`SELECT task_id, access_mode, share_token FROM work_chat_access_settings WHERE task_id = $1 LIMIT 1`, [
+    taskId,
+  ]);
+  if (existing.rows[0]) return existing.rows[0];
+
+  const token = randomBytes(12).toString("hex");
+  const ins = await db.query<{
+    task_id: number;
+    access_mode: WorkChatAccessMode;
+    share_token: string;
+  }>(
+    `INSERT INTO work_chat_access_settings (task_id, access_mode, share_token, updated_by)
+     VALUES ($1, 'assigned_only', $2, $3)
+     ON CONFLICT (task_id) DO UPDATE SET updated_at = work_chat_access_settings.updated_at
+     RETURNING task_id, access_mode, share_token`,
+    [taskId, token, updatedBy || null],
+  );
+  return ins.rows[0];
+}
+
+export async function updateChatAccessSetting(input: {
+  taskId: number;
+  accessMode?: WorkChatAccessMode;
+  regenerateToken?: boolean;
+  updatedBy: number;
+}) {
+  await ensureChatAccessSetting(input.taskId, input.updatedBy);
+  const newToken = input.regenerateToken ? randomBytes(12).toString("hex") : null;
+  const res = await db.query<{
+    task_id: number;
+    access_mode: WorkChatAccessMode;
+    share_token: string;
+  }>(
+    `UPDATE work_chat_access_settings
+     SET access_mode = COALESCE($1, access_mode),
+         share_token = COALESCE($2, share_token),
+         updated_by = $3,
+         updated_at = NOW()
+     WHERE task_id = $4
+     RETURNING task_id, access_mode, share_token`,
+    [input.accessMode || null, newToken, input.updatedBy, input.taskId],
+  );
+  return res.rows[0];
+}
+
+export async function listChatAccessRequests(taskId: number): Promise<WorkChatAccessRequestRow[]> {
+  await ensureWorkChatTables();
+  const res = await db.query<WorkChatAccessRequestRow>(
+    `SELECT * FROM work_chat_access_requests WHERE task_id = $1 ORDER BY (status = 'pending') DESC, created_at DESC`,
+    [taskId],
+  );
+  return res.rows;
+}
+
+export async function requestOrJoinChatByTaskId(input: {
+  taskId: number;
+  user: AuthUserLike;
+  via?: "link" | "request";
+  note?: string | null;
+}) {
+  await ensureWorkChatTables();
+  const setting = await ensureChatAccessSetting(input.taskId);
+  const autoApprove = setting.access_mode === "anyone_with_link";
+  const status = autoApprove ? "approved" : "pending";
+  const userName = input.user.full_name || input.user.email || `User #${input.user.id}`;
+  const userRole = input.user.primary_role || (input.user.role_codes?.[0] ?? "customer");
+
+  const res = await db.query<WorkChatAccessRequestRow>(
+    `INSERT INTO work_chat_access_requests (
+       task_id, user_id, user_name, user_email, user_role, status, access_via, request_note, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+     ON CONFLICT (task_id, user_id) DO UPDATE SET
+       user_name = EXCLUDED.user_name,
+       user_email = EXCLUDED.user_email,
+       user_role = EXCLUDED.user_role,
+       access_via = EXCLUDED.access_via,
+       request_note = COALESCE(EXCLUDED.request_note, work_chat_access_requests.request_note),
+       status = CASE
+         WHEN EXCLUDED.status = 'approved' THEN 'approved'
+         WHEN work_chat_access_requests.status = 'approved' THEN 'approved'
+         ELSE 'pending'
+       END,
+       updated_at = NOW()
+     RETURNING *`,
+    [
+      input.taskId,
+      input.user.id,
+      userName,
+      input.user.email || "",
+      userRole,
+      status,
+      input.via || "request",
+      input.note || null,
+    ],
+  );
+  return { setting, request: res.rows[0] };
+}
+
+export async function reviewChatAccessRequest(input: {
+  taskId: number;
+  targetUserId: number;
+  status: "approved" | "rejected";
+  reviewedBy: number;
+}) {
+  await ensureWorkChatTables();
+  const res = await db.query<WorkChatAccessRequestRow>(
+    `UPDATE work_chat_access_requests
+     SET status = $1,
+         reviewed_by = $2,
+         reviewed_at = NOW(),
+         updated_at = NOW()
+     WHERE task_id = $3 AND user_id = $4
+     RETURNING *`,
+    [input.status, input.reviewedBy, input.taskId, input.targetUserId],
+  );
+  return res.rows[0] ?? null;
+}
+
+
+export async function getWorkByShareToken(token: string) {
+  await ensureWorkChatTables();
+  const res = await db.query<{
+    task_id: number;
+    access_mode: WorkChatAccessMode;
+    share_token: string;
+    title: string;
+    status: string;
+    urgency: string;
+    institution_id: number | null;
+    client_name: string | null;
+    project_leader_name: string | null;
+  }>(
+    `SELECT wcas.task_id, wcas.access_mode, wcas.share_token,
+            t.title, t.status, t.urgency, t.institution_id, t.client_name, t.project_leader_name
+     FROM work_chat_access_settings wcas
+     JOIN operations_tasks t ON t.id = wcas.task_id
+     WHERE wcas.share_token = $1
+     LIMIT 1`,
+    [token],
+  );
+  return res.rows[0] ?? null;
+}
+

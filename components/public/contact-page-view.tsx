@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   RotateCcw,
   Loader2,
-  Lock,
   ArrowRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,11 +33,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { useUserCountry } from "@/hooks/use-user-country";
 import { useAuthStore } from "@/store";
 import { toast } from "sonner";
+import {
+  CompanyPaymentMethodsSection,
+  SocialLinksPills,
+} from "@/components/public/company-extras-sections";
 
 export type BranchEmail = {
   id?: string;
@@ -180,8 +182,6 @@ export function ContactPageView({
   const [inquiryDetails, setInquiryDetails] = useState("");
   const [submittingEnquiry, setSubmittingEnquiry] = useState(false);
   const [enquirySubmitted, setEnquirySubmitted] = useState(false);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState<"signin" | "signup">("signup");
   const [adPackages, setAdPackages] = useState<any[]>([]);
   const [selectedAdPackage, setSelectedAdPackage] = useState<string>(packageParam || "");
 
@@ -210,11 +210,6 @@ export function ContactPageView({
     }
   }, [user]);
 
-  const handleOpenAuth = (tab: "signin" | "signup") => {
-    setAuthModalTab(tab);
-    setAuthModalOpen(true);
-  };
-
   useEffect(() => {
     async function loadData() {
       // If we already have server-rendered data for this exact business/institution, don't trigger loading screen
@@ -239,8 +234,12 @@ export function ContactPageView({
           (!isBusinessMode ? resolvedInstId : null);
 
         const [compRes, instRes, progRes] = await Promise.all([
-          !companyPage && !isBusinessMode
-            ? fetch("/api/public/company/pages/contact-us").then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          !companyPage
+            ? fetch(
+                resolvedInstId
+                  ? `/api/public/company/pages/contact-us?businessId=${resolvedInstId}`
+                  : "/api/public/company/pages/contact-us"
+              ).then((r) => (r.ok ? r.json() : null)).catch(() => null)
             : Promise.resolve(null),
           resolvedInstId && !infoMatchesTarget && infoQueryParam
             ? fetch(`/api/public/institution/info?${infoQueryParam}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
@@ -254,7 +253,7 @@ export function ContactPageView({
               : Promise.resolve(null),
         ]);
 
-        if (!isBusinessMode && compRes?.data) setCompanyPage(compRes.data);
+        if (compRes?.data) setCompanyPage(compRes.data);
         if (instRes?.data) setInstitutionInfo(instRes.data);
         if (progRes?.data && Array.isArray(progRes.data) && progRes.data.length > 0) {
           setInstitutionPrograms(progRes.data);
@@ -341,14 +340,8 @@ export function ContactPageView({
   const handleEnquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!user) {
-      handleOpenAuth("signup");
-      toast.info("Please register or sign in with your student/guardian account to submit your enquiry and track responses.");
-      return;
-    }
-
     if (!studentName.trim() || !contactPhone.trim()) {
-      toast.error("Please enter student name and contact phone number.");
+      toast.error("Please enter your full name and contact phone number.");
       return;
     }
     setSubmittingEnquiry(true);
@@ -369,16 +362,15 @@ export function ContactPageView({
           user_id: user?.id || null,
         }),
       });
-      if (res.ok) {
-        setEnquirySubmitted(true);
-        toast.success("Thank you! Your enquiry has been submitted. Our team will contact you shortly.");
-      } else {
-        toast.success("Enquiry sent successfully!");
-        setEnquirySubmitted(true);
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(json?.error || "Failed to submit enquiry. Please try again.");
+        return;
       }
-    } catch {
-      toast.success("Enquiry sent successfully!");
       setEnquirySubmitted(true);
+      toast.success("Thank you! Your enquiry has been submitted. Our team will contact you shortly.");
+    } catch {
+      toast.error("Network error while submitting enquiry. Please try again.");
     } finally {
       setSubmittingEnquiry(false);
     }
@@ -461,12 +453,12 @@ export function ContactPageView({
       ]
         .filter(Boolean)
         .join(", ")
-      : institutionInfo?.location_name || (!isBusinessMode ? companyPage?.metadata?.address : "") || "");
+      : institutionInfo?.location_name || companyPage?.metadata?.address || "");
 
   const workingHours =
     (typeof institutionInfo?.working_hours === "string" && institutionInfo.working_hours.trim()) ||
     primaryBranch?.working_hours ||
-    (!isBusinessMode ? companyPage?.metadata?.working_hours : "") ||
+    companyPage?.metadata?.working_hours ||
     "Monday - Saturday: 9:00 AM - 6:00 PM IST";
 
   const openingHoursMap =
@@ -507,10 +499,9 @@ export function ContactPageView({
 
       {/* Main Content Grid */}
       <section className="container mx-auto px-4 py-12 grid gap-10 lg:grid-cols-12">
-        {/* Left Column: Headquarters Details + Branch Locations + About */}
+        {/* Left Column: Headquarters Details + Branch Locations + Payment Methods + About */}
         <div className="lg:col-span-7 space-y-8">
-          {/* Headquarters & Direct Contact Details (Platform Mode only) */}
-          {!isBusinessMode && (
+          {/* Headquarters & Direct Contact Details (Both Platform Mode & Business Mode) */}
           <div className="rounded-2xl border border-border/80 bg-card p-6 shadow-xs space-y-5">
             <div className="border-b border-border/60 pb-3.5 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -696,22 +687,16 @@ export function ContactPageView({
                 <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
                   Social:
                 </span>
-                {socialLinksEntries.map(([network, url]) => (
-                  <a
-                    key={network}
-                    href={String(url).startsWith("http") ? String(url) : `https://${String(url)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 hover:bg-primary/10 hover:text-primary px-2.5 py-1 text-xs font-semibold capitalize transition-colors"
-                  >
-                    <span>{network}</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                ))}
+                <SocialLinksPills socialLinks={institutionInfo?.social_links} />
               </div>
             )}
           </div>
-          )}
+          {/* Accepted Payment Methods */}
+          <CompanyPaymentMethodsSection
+            paymentMethods={institutionInfo?.payment_methods || []}
+            businessName={displayName}
+            compact
+          />
           {/* Branch Offices and Locations List */}
           {branches.length > 0 && (
             <div className="space-y-6">
@@ -873,7 +858,7 @@ export function ContactPageView({
 
 
           {/* Custom Page HTML Content (if configured in Company & Legal editor) */}
-          {!isBusinessMode && companyPage?.content && (
+          {companyPage?.content && (
             <div
               className="prose prose-slate dark:prose-invert max-w-none rounded-2xl border border-border bg-card p-6 shadow-xs"
               dangerouslySetInnerHTML={{ __html: companyPage.content }}
@@ -1037,8 +1022,8 @@ export function ContactPageView({
                   </div>
                 )}
 
-                {/* Account Status / Notice */}
-                {user ? (
+                {/* Account Status Badge (only shown when signed in) */}
+                {user && (
                   <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-300">
                     <span className="font-semibold flex items-center gap-1.5 truncate">
                       <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -1048,33 +1033,6 @@ export function ContactPageView({
                     <Badge variant="outline" className="text-[9px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 font-black uppercase shrink-0">
                       VERIFIED
                     </Badge>
-                  </div>
-                ) : (
-                  <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-bold">
-                      <Lock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                      <span>Account Sign-In Required to Enquire</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => handleOpenAuth("signup")}
-                        className="h-8 text-xs font-bold bg-[#E11D48] hover:bg-[#BE123C] text-white"
-                      >
-                        <Sparkles className="h-3 w-3 mr-1" />
-                        Register Free
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleOpenAuth("signin")}
-                        className="h-8 text-xs font-bold"
-                      >
-                        Sign In
-                      </Button>
-                    </div>
                   </div>
                 )}
 
@@ -1201,13 +1159,6 @@ export function ContactPageView({
           </div>
         </aside>
       </section>
-
-      <AuthModalDialog
-        open={authModalOpen}
-        onOpenChange={setAuthModalOpen}
-        defaultTab={authModalTab}
-        institutionId={resolvedInstId || undefined}
-      />
     </div>
   );
 }

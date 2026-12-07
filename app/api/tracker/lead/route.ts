@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db/db";
 import { createVisitorSession } from "@/lib/queries/tracker";
+import { resolveEnquiryTargetScope } from "@/lib/tenancy/resolve-enquiry-scope";
 
 export async function POST(req: Request) {
     try {
@@ -18,6 +19,12 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Enter email or phone" }, { status: 400 });
         }
 
+        const scope = await resolveEnquiryTargetScope(db, {
+            businessId: body.businessId ?? body.business_id,
+            institutionId: body.institutionId ?? body.institution_id,
+            refererUrl: body.currentPageUrl || body.firstPageUrl || req.headers.get("referer"),
+        });
+
         const created = await createVisitorSession(db, {
             fullName,
             email: email || null,
@@ -29,6 +36,16 @@ export async function POST(req: Request) {
             utmCampaign: body.utmCampaign || null,
             utmTerm: body.utmTerm || null,
             utmContent: body.utmContent || null,
+            businessId: scope.businessId,
+            institutionId: scope.validInstitutionId,
+            metadata: {
+                business_id: scope.businessId,
+                institution_id: scope.institutionId ?? scope.validInstitutionId,
+                store_name: scope.storeName,
+                source_url: body.currentPageUrl || body.firstPageUrl || null,
+                source: scope.businessId || scope.validInstitutionId ? "Own Website" : "EduBird",
+                source_type: scope.businessId || scope.validInstitutionId ? "own_website" : "edubird",
+            },
         });
 
         if (!created) {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { db } from "@/lib/db/db";
+import { resolveEnquiryTargetScope } from "@/lib/tenancy/resolve-enquiry-scope";
 
 export async function POST(req: Request) {
   try {
@@ -19,14 +20,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Phone Number is required" }, { status: 400 });
     }
 
+    const scope = await resolveEnquiryTargetScope(db, {
+      businessId: body.businessId ?? body.business_id,
+      institutionId: body.institutionId ?? body.institution_id,
+      teacherId,
+      refererUrl: req.headers.get("referer"),
+    });
+
     // 1. Record inquiry into visitor_sessions pipeline
     try {
+      await db.query(`ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS business_id INTEGER NULL`).catch(() => {});
       const trackingToken = randomUUID();
       const notesText = `Faculty Mentorship Inquiry for ${preferredSubject || "General"}: ${message || "Interested in learning"} (Faculty ID: ${teacherId || "N/A"})`;
       await db.query(
         `
         INSERT INTO visitor_sessions (
           tracking_token,
+          institution_id,
+          business_id,
           full_name,
           email,
           phone,
@@ -41,20 +52,26 @@ export async function POST(req: Request) {
           created_at,
           last_seen_at
         ) VALUES (
-          $1::uuid, $2, $3, $4, 'new enquiry', 'new enquiry', 15000,
-          $5, $5, 'teacher_inquiry', '/teachers', $6, NOW(), NOW()
+          $1::uuid, $2, $3, $4, $5, $6, 'new enquiry', 'new enquiry', 15000,
+          $7, $7, 'teacher_inquiry', '/teachers', $8, NOW(), NOW()
         )
         `,
         [
           trackingToken,
+          scope.validInstitutionId,
+          scope.businessId,
           fullName.trim(),
           email.trim(),
           phoneNumber.trim(),
           notesText,
           JSON.stringify({
+            business_id: scope.businessId,
+            institution_id: scope.institutionId ?? scope.validInstitutionId,
+            store_name: scope.storeName,
             source_type: "teacher_inquiry",
             teacher_id: teacherId || null,
             preferred_subject: preferredSubject || null,
+            source_url: req.headers.get("referer") || "/teachers",
           }),
         ]
       );

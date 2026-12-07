@@ -43,7 +43,7 @@ export async function GET(req: Request) {
     const resolvedInstId = paramInstId ?? (!isBusinessMode ? (envBizId ?? envInstId) : envInstId);
 
     if (!resolvedBizId && !resolvedInstId && !slug) {
-      if (config.mode === "platform_admin") {
+      if (config.mode === "platform_admin" || config.mode === "all") {
         const platformData = await getPlatformCompanyPublicProfile();
         if (platformData) {
           return NextResponse.json({ success: true, data: platformData });

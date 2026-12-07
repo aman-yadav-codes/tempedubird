@@ -31,6 +31,9 @@ export default function AdminLayout({
 }) {
   const pathname = usePathname();
   const canonicalPathname = toCanonicalAdminPath(pathname);
+  const isWorkChatRoute =
+    canonicalPathname === "/admin/operations/work-chat" ||
+    canonicalPathname === "/admin/work-chat";
   const { user } = useAuthStore();
   const isCustomer = Boolean(
     pathname?.startsWith('/customer') ||
@@ -50,6 +53,7 @@ export default function AdminLayout({
     user?.role_codes?.includes('business_owner') ||
     user?.role_codes?.includes('professional')
   );
+  const showActiveTaskWidget = !isCustomer && !pathname?.startsWith("/platformadmin");
   const { sidebarOpen, setSidebarOpen } = useUIStore();
   const { getTotalCount, toggleCart } = useCartStore();
   const [mounted, setMounted] = useState(false);
@@ -110,6 +114,12 @@ export default function AdminLayout({
               )}
               <AddBusinessProfileButton />
 
+              {showActiveTaskWidget && (
+                <div className="hidden md:flex items-center min-w-0 flex-1">
+                  <AdminActiveTaskWidget />
+                </div>
+              )}
+
               <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {/* Search Option */}
                 <button
@@ -148,7 +158,20 @@ export default function AdminLayout({
                 <AdminUserProfileMenu />
               </div>
             </header>
-            <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">{children}</main>
+            {showActiveTaskWidget && (
+              <div className="md:hidden border-b border-border/70 bg-background/95 backdrop-blur-md px-3 py-2 shrink-0">
+                <AdminActiveTaskWidget />
+              </div>
+            )}
+            <main
+              className={
+                isWorkChatRoute
+                  ? "flex-1 overflow-hidden p-0 min-w-0"
+                  : "flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8"
+              }
+            >
+              {children}
+            </main>
             <AdminSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
             <CartDrawer />
           </div>

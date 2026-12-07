@@ -535,7 +535,6 @@ export async function GET(req: Request) {
           LEFT JOIN roles r ON r.id = COALESCE(im.role_id, ur.role_id)
           LEFT JOIN user_profiles up ON up.user_id = u.id
           LEFT JOIN designations d ON d.id = up.designation_id
-          LEFT JOIN scope_types st ON st.id = r.scope_id
           WHERE COALESCE(u.is_deleted, FALSE) = FALSE
             AND (
               -- If targetInstId is provided (from query param or env), include staff or business owners belonging to that institution
@@ -554,7 +553,7 @@ export async function GET(req: Request) {
               -- If no targetInstId (platform scope), include platform staff and all registered business owners
               OR ($1::int IS NULL AND (
                 r.code IN ('platform_admin', 'super_admin', 'admin', 'platform_staff', 'accountant', 'head_of_operations')
-                OR st.code = 'platform'
+                OR r.scope_id = 1
                 OR EXISTS (SELECT 1 FROM business_profiles bp WHERE bp.user_id = u.id AND bp.is_active = TRUE)
               ))
             )
@@ -879,8 +878,8 @@ export async function POST(req: Request) {
           });
         }
       }
-      const projectLeaderId = shared.project_leader_id ? parseInt(String(shared.project_leader_id)) : assignedEmpId;
-      const projectLeaderName = shared.project_leader_name?.trim() || assignedEmpName;
+      const projectLeaderId = shared.project_leader_id ? parseInt(String(shared.project_leader_id)) : Number(user.id);
+      const projectLeaderName = shared.project_leader_name?.trim() || (user as any).full_name || (user as any).email || "Creator";
       const points = isAdmin ? (parseFloat(String(shared.points)) || 20) : 20;
       const penaltyPoints = isAdmin ? (parseFloat(String(shared.penalty_points)) || 10) : 10;
       for (let i = 0; i < tasksInput.length; i++) {
@@ -1105,8 +1104,8 @@ export async function POST(req: Request) {
     }
     const finalClientName = (project_for === "client" || isClientCreator) ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (client_name?.trim() || "Client")) : "EduBird";
     const finalClientId = (project_for === "client" || isClientCreator) ? (client_id ? parseInt(String(client_id).replace("vendor_", "")) : (assignedClients.length > 0 && assignedClients[0]?.id ? parseInt(String(assignedClients[0].id)) : null)) : null;
-    const projectLeaderId = body.project_leader_id ? parseInt(String(body.project_leader_id)) : assignedEmpId;
-    const projectLeaderName = body.project_leader_name?.trim() || assignedEmpName;
+    const projectLeaderId = body.project_leader_id ? parseInt(String(body.project_leader_id)) : Number(user.id);
+    const projectLeaderName = body.project_leader_name?.trim() || (user as any).full_name || (user as any).email || "Creator";
     const currency = body.currency?.trim() || "INR";
     const costVal = body.cost !== undefined ? (parseFloat(String(body.cost)) || 0) : calcPrice;
     const finalPrice = costVal || calcPrice;

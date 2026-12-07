@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getInstitutionTenantByHost, getRequestHost } from "@/lib/tenancy/institution-domain";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { getAllCompanyFaqs, getCompanyPaymentMethods } from "@/lib/queries/company";
 
 export type PublicInstitutionProfile = {
   id: number;
@@ -56,6 +57,8 @@ export type PublicInstitutionProfile = {
   gallery_images?: string[] | null;
   is_platform_company?: boolean;
   branches?: any[];
+  payment_methods?: any[];
+  faqs?: any[];
 };
 
 function getPositiveInt(value: string | null, fallback: number) {
@@ -268,6 +271,11 @@ export async function getPlatformCompanyPublicProfile(): Promise<PublicInstituti
         .filter(Boolean)
         .join(", ") || null;
 
+    const [paymentMethods, faqs] = await Promise.all([
+      getCompanyPaymentMethods(db, { businessId: null, institutionId: null, activeOnly: true }).catch(() => []),
+      getAllCompanyFaqs(db, true, null).catch(() => []),
+    ]);
+
     return {
       id: 0,
       is_platform_company: true,
@@ -315,6 +323,8 @@ export async function getPlatformCompanyPublicProfile(): Promise<PublicInstituti
       banner_url: pci.banner_url || null,
       image_url: pci.banner_url || pci.logo_url || null,
       branches: mappedBranches,
+      payment_methods: paymentMethods,
+      faqs,
     };
   } catch (err) {
     console.warn("[getPlatformCompanyPublicProfile] fallback:", err);
@@ -809,6 +819,17 @@ export async function resolvePublicBusinessOrInstitutionProfile(
     }
   }
 
+  const [paymentMethods, faqs] = await Promise.all([
+    getCompanyPaymentMethods(db, {
+      businessId: resolvedBizId,
+      institutionId: instLookupId,
+      activeOnly: true,
+    }).catch(() => []),
+    getAllCompanyFaqs(db, true, resolvedBizId ?? instLookupId).catch(() => []),
+  ]);
+  profile.payment_methods = paymentMethods;
+  profile.faqs = faqs;
+
   return profile;
 }
 
@@ -845,8 +866,8 @@ export async function getCurrentPublicInstitutionProfile(host: string | null | u
       };
     }
 
-    // In Platform Admin mode (when no tenant or env business ID is bound), serve platform_company_info directly
-    if (!tenant && frontendConfig.mode === "platform_admin") {
+    // In Platform Admin / Platform Storefront mode (when no tenant or env business ID is bound), serve platform_company_info directly
+    if (!tenant && (frontendConfig.mode === "platform_admin" || frontendConfig.mode === "all")) {
       const platformProfile = await getPlatformCompanyPublicProfile();
       if (platformProfile) return platformProfile;
     }
@@ -881,4 +902,32 @@ export async function getCurrentPublicInstitutionProfile(host: string | null | u
     console.warn("getCurrentPublicInstitutionProfile fallback:", error);
     return null;
   }
+}
+
+export async function getCurrentPublicCompanyScope(host: string | null | undefined) {
+  const frontendConfig = getFrontendConfig();
+  const profile = await getCurrentPublicInstitutionProfile(host);
+  const isBusinessMode = frontendConfig.mode === "business";
+  const isPlatformCompany = Boolean(
+    profile?.is_platform_company || frontendConfig.mode === "platform_admin"
+  );
+  const businessId = isPlatformCompany
+    ? null
+    : profile?.business_id ??
+      (isBusinessMode ? frontendConfig.businessId : null) ??
+      (profile?.id && profile.id > 0 ? profile.id : null);
+  const institutionId = isPlatformCompany
+    ? null
+    : profile?.institution_profile_id ??
+      (profile?.id && profile.id > 0 ? profile.id : null) ??
+      frontendConfig.institutionId;
+
+  return {
+    profile,
+    businessId,
+    institutionId,
+    isBusinessMode,
+    isPlatformCompany,
+    brandName: profile?.brand_name || profile?.company_name || profile?.name || "143Panda",
+  };
 }

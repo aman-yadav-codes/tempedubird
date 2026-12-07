@@ -58,16 +58,20 @@ export async function resolveBusinessScopeContext(
   }
 
   let bp: Record<string, unknown> | null = null;
+  let allScopeRows: Array<{ id: number; institution_profile_id: number | null }> = [];
   try {
     const bpRes = await db.query(
       `SELECT id, institution_profile_id, name, category_id, subcategory_id,
               category_ids, subcategory_ids, country_code, state, city, locality, branches
        FROM business_profiles
        WHERE id = $1 OR institution_profile_id = $1
-       ORDER BY (id = $1) DESC
-       LIMIT 1`,
+       ORDER BY (id = $1) DESC`,
       [configuredId],
     );
+    allScopeRows = bpRes.rows.map((r: Record<string, unknown>) => ({
+      id: Number(r.id),
+      institution_profile_id: r.institution_profile_id ? Number(r.institution_profile_id) : null,
+    }));
     bp = bpRes.rows[0] ?? null;
   } catch {
     bp = null;
@@ -76,7 +80,14 @@ export async function resolveBusinessScopeContext(
   const businessId = Number(bp?.id ?? configuredId);
   const institutionId = bp?.institution_profile_id ? Number(bp.institution_profile_id) : null;
   const scopeIds = Array.from(
-    new Set([businessId, institutionId, configuredId].filter((v): v is number => Number.isInteger(v) && v > 0)),
+    new Set(
+      [
+        businessId,
+        institutionId,
+        configuredId,
+        ...allScopeRows.flatMap((r) => [r.id, r.institution_profile_id]),
+      ].filter((v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0)
+    ),
   );
 
   const businessCategoryIds = toPositiveInts([bp?.category_id, bp?.category_ids]);

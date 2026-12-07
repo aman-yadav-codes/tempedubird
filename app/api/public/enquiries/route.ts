@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
+import { resolveEnquiryTargetScope } from "@/lib/tenancy/resolve-enquiry-scope";
 
 let schemaEnquiryColumnsReady = false;
 async function ensureEnquiriesSchema() {
@@ -16,6 +17,7 @@ async function ensureEnquiriesSchema() {
       ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
       ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS program_id INTEGER REFERENCES institution_programs(id) ON DELETE SET NULL;
       ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS institution_id INTEGER REFERENCES institution_profiles(id) ON DELETE SET NULL;
+      ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS business_id INTEGER NULL;
       ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS pipeline_stage VARCHAR(50) DEFAULT 'new enquiry';
       ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS estimated_value NUMERIC(12,2) DEFAULT 25000;
       ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
@@ -36,22 +38,31 @@ export async function POST(req: NextRequest) {
     let userId = body.user_id ? Number(body.user_id) : (authUser ? authUser.id : null);
 
     const studentName = String(body.student_name || body.full_name || authUser?.full_name || "Student").trim();
-    let phone = String(body.phone || body.contact_phone || authUser?.phone || "").trim();
-    let email = String(body.email || body.email_address || authUser?.email || "").trim();
+    const phoneVal = String(body.phone || body.contact_phone || authUser?.phone || "").trim();
+    const email = String(body.email || body.email_address || authUser?.email || "").trim();
     let preferredProgram = String(body.preferred_program || body.course || "").trim();
-    let programId = body.program_id && !isNaN(Number(body.program_id)) ? Number(body.program_id) : null;
-    const rawBusinessId =
-      body.business_id && !isNaN(Number(body.business_id)) && Number(body.business_id) > 0
-        ? Number(body.business_id)
-        : null;
-    let institutionId =
-      body.institution_id && !isNaN(Number(body.institution_id)) && Number(body.institution_id) > 0
-        ? Number(body.institution_id)
-        : null;
+    const programId = body.program_id && !isNaN(Number(body.program_id)) ? Number(body.program_id) : null;
+    const scope = await resolveEnquiryTargetScope(db, {
+      businessId: body.business_id ?? body.businessId,
+      institutionId: body.institution_id ?? body.institutionId,
+      professionalId: body.professional_id ?? body.professionalId,
+      productId: body.product_id ?? body.productId,
+      serviceId: body.service_id ?? body.serviceId,
+      courseId: body.course_id ?? body.courseId,
+      programId,
+      jobId: body.job_id ?? body.jobId,
+      recordId: body.record_id ?? body.recordId,
+      refererUrl: body.source_url || req.headers.get("referer"),
+    });
+    const rawBusinessId = scope.businessId;
+    const institutionId = scope.institutionId;
+    if (!preferredProgram && scope.preferredProgram) {
+      preferredProgram = scope.preferredProgram;
+    }
     const source = String(body.source || "").trim();
     const notes = String(body.notes || body.message || "").trim();
 
-    if (!userId && (email || phone)) {
+    if (!userId && (email || phoneVal)) {
       try {
         const userMatch = await db.query<{ id: number }>(
           `
@@ -60,7 +71,7 @@ export async function POST(req: NextRequest) {
              OR ($2 <> '' AND phone IS NOT NULL AND REGEXP_REPLACE(phone, '[^0-9]', '', 'g') = REGEXP_REPLACE($2, '[^0-9]', '', 'g'))
           LIMIT 1
           `,
-          [email, phone]
+          [email, phoneVal]
         );
         if (userMatch.rows.length > 0) {
           userId = userMatch.rows[0].id;
@@ -68,23 +79,7 @@ export async function POST(req: NextRequest) {
       } catch {}
     }
 
-    // Auto-resolve accurate institution_id and program title if programId is provided
-    if (programId && !institutionId) {
-      const progRes = await db.query<{ institution_id: number; title: string }>(
-        `SELECT institution_id, title FROM institution_programs WHERE id = $1 LIMIT 1`,
-        [programId]
-      );
-      if (progRes.rows.length > 0 && progRes.rows[0].institution_id) {
-        institutionId = progRes.rows[0].institution_id;
-        if (!preferredProgram) {
-          preferredProgram = progRes.rows[0].title;
-        }
-      }
-    }
-
-    if (!phone) {
-      phone = "Not provided";
-    }
+    const resolvedPhone = phoneVal || "Not provided";
 
     const parentName = String(body.parent_name || "").trim();
     const parentPhone = String(body.parent_phone || "").trim();
@@ -121,7 +116,7 @@ export async function POST(req: NextRequest) {
     ) {
       displaySource = body.source_type;
       storedSourceType = body.source_type;
-    } else if (institutionId) {
+    } else if (institutionId || rawBusinessId) {
       displaySource = "Own Website";
       storedSourceType = "own_website";
     } else {
@@ -139,38 +134,14 @@ export async function POST(req: NextRequest) {
       `Source: ${displaySource}`,
     ].filter(Boolean).join(" | ");
 
-    // Ensure institution_id satisfies visitor_sessions.institution_id FK if business_id differs from institution_profiles.id
-    let validInstitutionId: number | null = institutionId;
-    if (rawBusinessId && !validInstitutionId) {
-      try {
-        const bpLink = await db.query<{ institution_profile_id: number | null }>(
-          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
-          [rawBusinessId],
-        );
-        if (bpLink.rows[0]?.institution_profile_id) {
-          validInstitutionId = bpLink.rows[0].institution_profile_id;
-        }
-      } catch {}
-    }
-    if (validInstitutionId) {
-      try {
-        const ipExists = await db.query<{ id: number }>(
-          `SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`,
-          [validInstitutionId],
-        );
-        if (ipExists.rows.length === 0) {
-          validInstitutionId = null;
-        }
-      } catch {
-        validInstitutionId = null;
-      }
-    }
+    const validInstitutionId = scope.validInstitutionId;
 
     const res = await db.query(
       `
       INSERT INTO visitor_sessions (
         tracking_token,
         institution_id,
+        business_id,
         program_id,
         user_id,
         full_name,
@@ -186,7 +157,7 @@ export async function POST(req: NextRequest) {
         created_at,
         last_seen_at
       )
-      VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, 'new enquiry', 'new enquiry', 25000, $8, $9, $10, $11, NOW(), NOW())
+      VALUES ($1::uuid, $2, $12, $3, $4, $5, $6, $7, 'new enquiry', 'new enquiry', 25000, $8, $9, $10, $11, NOW(), NOW())
       RETURNING id
       `,
       [
@@ -195,13 +166,16 @@ export async function POST(req: NextRequest) {
         programId,
         userId,
         studentName,
-        phone,
+        resolvedPhone,
         email || null,
         fullNotes,
         preferredProgram || "/courses",
         storedSourceType,
         JSON.stringify({
           business_id: rawBusinessId || null,
+          institution_id: institutionId || validInstitutionId || null,
+          store_name: scope.storeName || null,
+          source_url: body.source_url || req.headers.get("referer") || null,
           source: displaySource,
           source_type: storedSourceType,
           origin_source: displaySource,
@@ -210,6 +184,7 @@ export async function POST(req: NextRequest) {
           parent_email: parentEmail || null,
           child_name: childName || null,
         }),
+        rawBusinessId || null,
       ]
     );
 
@@ -223,8 +198,9 @@ export async function POST(req: NextRequest) {
       origin_source: displaySource,
       message: "Enquiry submitted successfully",
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to record enquiry";
     console.error("POST /api/public/enquiries error:", err);
-    return NextResponse.json({ error: err.message || "Failed to record enquiry" }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

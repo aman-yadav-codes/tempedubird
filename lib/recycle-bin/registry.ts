@@ -52,13 +52,6 @@ export const RECYCLE_BIN_RESOURCES: RecycleBinResource[] = [
     restoreSql: ["is_active = TRUE"],
   }),
   platform({
-    key: "scope_types",
-    table: "scope_types",
-    alias: "record",
-    typeLabel: "Scope Type",
-    labelSql: "COALESCE(record.name, record.code, 'Scope ' || record.id::text)",
-  }),
-  platform({
     key: "roles",
     table: "roles",
     alias: "record",

@@ -82,7 +82,7 @@ export async function GET(req: Request) {
         ) as count
       `),
       db.query(`SELECT COUNT(*)::int as count FROM platform_reviews`),
-      db.query(`SELECT COUNT(*)::int as count FROM customer_inquiries`),
+      db.query(`SELECT COUNT(*)::int as count FROM platform_activities WHERE record_type = 'enquiry'`),
       db.query(`SELECT COUNT(*)::int as count FROM subscriptions WHERE status = 'active'`),
       db.query(`SELECT COALESCE(SUM(amount), 0)::numeric as count FROM finance_income_entries WHERE COALESCE(transaction_status, '') != 'cancelled'`),
     ]);
@@ -130,8 +130,8 @@ export async function GET(req: Request) {
       `),
       db.query(`
         SELECT TO_CHAR(created_at, 'Mon YYYY') as period, DATE_TRUNC('month', created_at) as m, COUNT(*)::int as count
-        FROM customer_inquiries
-        WHERE created_at >= NOW() - INTERVAL '6 months'
+        FROM platform_activities
+        WHERE record_type = 'enquiry' AND created_at >= NOW() - INTERVAL '6 months'
         GROUP BY period, m
         ORDER BY m ASC
       `),
@@ -181,7 +181,7 @@ export async function GET(req: Request) {
         SELECT id, name, 'professional' as type, verification_status, created_at FROM professional_profiles WHERE verification_status = 'pending'
         ORDER BY created_at DESC LIMIT 5
       `),
-      db.query(`SELECT id, customer_name, customer_email, customer_phone, message, status, created_at FROM customer_inquiries ORDER BY created_at DESC LIMIT 5`),
+      db.query(`SELECT id, customer_name, customer_email, customer_phone, message, status, created_at FROM platform_activities WHERE record_type = 'enquiry' ORDER BY created_at DESC LIMIT 5`),
       db.query(`SELECT id, reporter_name, target_type, report_reason, status, created_at FROM listing_reports ORDER BY created_at DESC LIMIT 5`),
       db.query(`SELECT id, transaction_id, amount, payment_method, payment_status, income_date as created_at FROM finance_income_entries ORDER BY income_date DESC LIMIT 5`),
     ]);

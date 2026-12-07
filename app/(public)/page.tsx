@@ -11,6 +11,8 @@ import { resolvePageMetadata } from "@/lib/seo/metadata";
 import { fetchBusinessFullData } from "@/app/(public)/business/[id]/page";
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
 
+export const dynamic = "force-dynamic";
+
 async function getHost() {
   const headerList = await headers();
   return headerList.get("x-forwarded-host") ?? headerList.get("host");
@@ -88,6 +90,9 @@ export default async function HomePage() {
         courses={data?.courses || []}
         jobs={data?.jobs || []}
         packages={data?.packages || []}
+        branches={data?.branches || []}
+        paymentMethods={data?.paymentMethods || []}
+        faqs={data?.faqs || []}
         isHomePage={true}
       />
     );

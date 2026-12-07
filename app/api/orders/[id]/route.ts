@@ -43,7 +43,7 @@ async function verifyIsOrderSeller(user: any, order: any): Promise<boolean> {
   if (order.business_id && currentUserId) {
     const bizRes = await db.query(
       `SELECT id FROM business_profiles 
-       WHERE id = $1 AND (user_id = $2 OR owner_id = $2 OR ($3::int IS NOT NULL AND institution_profile_id = $3::int))
+       WHERE id = $1 AND (user_id = $2 OR ($3::int IS NOT NULL AND institution_profile_id = $3::int))
        LIMIT 1`,
       [Number(order.business_id), currentUserId, userInstId]
     );
@@ -229,9 +229,9 @@ export async function PATCH(
       const updatedNotes = order.notes ? `${order.notes} | ${cancellationNote}` : cancellationNote;
 
       await db.query(
-        `UPDATE sales_orders 
-         SET fulfillment_status = 'Cancelled', notes = $1, updated_at = CURRENT_TIMESTAMP 
-         WHERE id = $2`,
+        `UPDATE platform_activities 
+         SET fulfillment_status = 'Cancelled', message = $1, updated_at = CURRENT_TIMESTAMP 
+         WHERE id = $2 AND record_type = 'order'`,
         [updatedNotes, orderId]
       );
 
@@ -272,7 +272,7 @@ export async function PATCH(
 
       if (notes !== undefined) {
         values.push(notes);
-        fields.push(`notes = $${values.length}`);
+        fields.push(`message = $${values.length}`);
       }
 
       if (fields.length === 0) {
@@ -283,7 +283,7 @@ export async function PATCH(
       values.push(orderId);
 
       await db.query(
-        `UPDATE sales_orders SET ${fields.join(", ")} WHERE id = $${values.length}`,
+        `UPDATE platform_activities SET ${fields.join(", ")} WHERE id = $${values.length} AND record_type = 'order'`,
         values
       );
 

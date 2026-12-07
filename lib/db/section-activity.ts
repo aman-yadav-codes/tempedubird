@@ -389,13 +389,13 @@ export async function getUserActivityCounts(
       db,
       g
         ? `SELECT (
-             (SELECT COUNT(*)::int FROM customer_inquiries WHERE COALESCE(updated_at, created_at) > $1::timestamptz) +
+             (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'enquiry' AND COALESCE(updated_at, created_at) > $1::timestamptz) +
              (SELECT COUNT(*)::int FROM visitor_sessions WHERE COALESCE(last_seen_at, created_at) > $1::timestamptz)
            )::int AS cnt`
         : `SELECT (
-             (SELECT COUNT(*)::int FROM customer_inquiries
-              WHERE COALESCE(updated_at, created_at) > $1::timestamptz
-                AND (customer_user_id = $2 OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))) +
+             (SELECT COUNT(*)::int FROM platform_activities
+              WHERE record_type = 'enquiry' AND COALESCE(updated_at, created_at) > $1::timestamptz
+                AND (user_id = $2 OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))) +
              (SELECT COUNT(*)::int FROM visitor_sessions
               WHERE COALESCE(last_seen_at, created_at) > $1::timestamptz
                 AND institution_id = ANY($5::int[]))
@@ -405,19 +405,19 @@ export async function getUserActivityCounts(
     safeCount(
       db,
       g
-        ? `SELECT COUNT(*)::int AS cnt FROM service_bookings WHERE COALESCE(updated_at, created_at) > $1::timestamptz`
-        : `SELECT COUNT(*)::int AS cnt FROM service_bookings
-           WHERE COALESCE(updated_at, created_at) > $1::timestamptz
-             AND (customer_user_id = $2 OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))`,
+        ? `SELECT COUNT(*)::int AS cnt FROM platform_activities WHERE record_type = 'booking' AND COALESCE(updated_at, created_at) > $1::timestamptz`
+        : `SELECT COUNT(*)::int AS cnt FROM platform_activities
+           WHERE record_type = 'booking' AND COALESCE(updated_at, created_at) > $1::timestamptz
+             AND (user_id = $2 OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))`,
       g ? [since("sales.bookings")] : [since("sales.bookings"), uid, bizIds, profIds]
     ),
     safeCount(
       db,
       g
-        ? `SELECT COUNT(*)::int AS cnt FROM sales_orders WHERE COALESCE(updated_at, created_at) > $1::timestamptz`
-        : `SELECT COUNT(*)::int AS cnt FROM sales_orders
-           WHERE COALESCE(updated_at, created_at) > $1::timestamptz
-             AND (seller_user_id = $2 OR created_by = $2 OR institution_id = ANY($3::int[]) OR business_id = ANY($4::int[]) OR professional_id = ANY($5::int[]))`,
+        ? `SELECT COUNT(*)::int AS cnt FROM platform_activities WHERE record_type = 'order' AND COALESCE(updated_at, created_at) > $1::timestamptz`
+        : `SELECT COUNT(*)::int AS cnt FROM platform_activities
+           WHERE record_type = 'order' AND COALESCE(updated_at, created_at) > $1::timestamptz
+             AND (seller_user_id = $2 OR user_id = $2 OR institution_id = ANY($3::int[]) OR business_id = ANY($4::int[]) OR professional_id = ANY($5::int[]))`,
       g ? [since("sales.orders")] : [since("sales.orders"), uid, instIds, bizIds, profIds]
     ),
     safeCount(

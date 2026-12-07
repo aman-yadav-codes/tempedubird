@@ -983,8 +983,7 @@ export async function POST(req: Request) {
       // Re-link related tables from duplicate to primary
       await db.query(`UPDATE business_products SET business_profile_id = $1 WHERE business_profile_id = $2`, [pId, dId]).catch(() => {});
       await db.query(`UPDATE business_services SET business_id = $1 WHERE business_id = $2`, [pId, dId]).catch(() => {});
-      await db.query(`UPDATE customer_favorites SET business_id = $1 WHERE business_id = $2`, [pId, dId]).catch(() => {});
-      await db.query(`UPDATE customer_inquiries SET business_id = $1 WHERE business_id = $2`, [pId, dId]).catch(() => {});
+      await db.query(`UPDATE platform_activities SET business_id = $1 WHERE business_id = $2`, [pId, dId]).catch(() => {});
       await db.query(`UPDATE platform_reviews SET business_id = $1 WHERE business_id = $2`, [pId, dId]).catch(() => {});
       await db.query(`UPDATE listing_reports SET business_id = $1 WHERE business_id = $2`, [pId, dId]).catch(() => {});
 
@@ -1031,8 +1030,7 @@ export async function DELETE(req: Request) {
     if (type === "business") {
       await db.query(`DELETE FROM business_products WHERE business_profile_id = $1`, [targetId]).catch(() => {});
       await db.query(`DELETE FROM business_services WHERE business_id = $1`, [targetId]).catch(() => {});
-      await db.query(`DELETE FROM customer_favorites WHERE business_id = $1`, [targetId]).catch(() => {});
-      await db.query(`DELETE FROM customer_inquiries WHERE business_id = $1`, [targetId]).catch(() => {});
+      await db.query(`DELETE FROM platform_activities WHERE business_id = $1`, [targetId]).catch(() => {});
       await db.query(`DELETE FROM platform_reviews WHERE business_id = $1`, [targetId]).catch(() => {});
       await db.query(`DELETE FROM business_profiles WHERE id = $1`, [targetId]);
     } else if (type === "professional") {

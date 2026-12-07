@@ -1,17 +1,33 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { HelpCircle, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { db } from "@/lib/db/db";
 import { getAllCompanyFaqs, getCompanyPageBySlug } from "@/lib/queries/company";
+import { getCurrentPublicCompanyScope } from "@/lib/api/public-institutions";
+import { resolvePageMetadata } from "@/lib/seo/metadata";
 
-export const metadata = {
-  title: "Frequently Asked Questions (FAQs) | EduBird",
-  description: "Find answers to commonly asked questions about courses, admissions, fees, and account access.",
-};
+export const dynamic = "force-dynamic";
+
+async function getHost() {
+  const headerList = await headers();
+  return headerList.get("x-forwarded-host") ?? headerList.get("host");
+}
+
+export async function generateMetadata() {
+  const { institutionId, brandName } = await getCurrentPublicCompanyScope(await getHost());
+  return resolvePageMetadata("/faqs", institutionId ?? undefined, {
+    title: `Frequently Asked Questions (FAQs) | ${brandName}`,
+    description: `Find answers to commonly asked questions about ${brandName}, services, payments, and support.`,
+  });
+}
 
 export default async function FaqsPage() {
-  const page = await getCompanyPageBySlug(db, "faqs");
-  const faqs = await getAllCompanyFaqs(db, true);
+  const { businessId } = await getCurrentPublicCompanyScope(await getHost());
+  const [page, faqs] = await Promise.all([
+    getCompanyPageBySlug(db, "faqs", businessId),
+    getAllCompanyFaqs(db, true, businessId),
+  ]);
 
   // Group FAQs by category
   const categoriesMap: Record<string, typeof faqs> = {};

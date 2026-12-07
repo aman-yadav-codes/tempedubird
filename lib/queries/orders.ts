@@ -1,4 +1,5 @@
 import { db } from "@/lib/db/db";
+import { ensurePlatformActivitiesTable } from "@/lib/queries/platform-activities";
 
 export type SalesOrderItem = {
   id?: number;
@@ -47,6 +48,10 @@ let ordersTableEnsured = false;
 
 export async function ensureSalesOrdersTable() {
   if (ordersTableEnsured) return;
+  await ensurePlatformActivitiesTable();
+  ordersTableEnsured = true;
+  return;
+
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS sales_orders (
@@ -369,15 +374,15 @@ export async function getSalesOrdersList(params: {
     conditions.push(`(o.order_number ILIKE $${idx} OR o.customer_name ILIKE $${idx} OR o.customer_email ILIKE $${idx} OR o.customer_phone ILIKE $${idx} OR i.name ILIKE $${idx})`);
   }
 
-  const whereClause = conditions.join(" AND ");
+  const whereClause = `o.record_type = 'order' AND ${conditions.join(" AND ")}`.replace(/o\.created_by/g, "o.user_id").replace(/o\.order_number/g, "o.reference_code").replace(/o\.total_amount/g, "o.amount");
 
   const countQuery = `
     SELECT 
       COUNT(*)::int AS total,
-      COALESCE(SUM(o.total_amount), 0)::numeric AS total_revenue,
+      COALESCE(SUM(o.amount), 0)::numeric AS total_revenue,
       COUNT(*) FILTER (WHERE o.payment_status = 'Paid')::int AS paid_count,
       COUNT(*) FILTER (WHERE o.payment_status = 'Pending')::int AS pending_count
-    FROM sales_orders o
+    FROM platform_activities o
     LEFT JOIN institution_profiles i ON i.id = o.institution_id
     WHERE ${whereClause}
   `;
@@ -391,6 +396,11 @@ export async function getSalesOrdersList(params: {
   const listQuery = `
     SELECT 
       o.*,
+      o.reference_code AS order_number,
+      o.target_type AS order_type,
+      o.amount AS total_amount,
+      o.message AS notes,
+      o.user_id AS created_by,
       i.name AS institution_name,
       bp.name AS business_name,
       pp.name AS professional_name,
@@ -398,18 +408,18 @@ export async function getSalesOrdersList(params: {
       COALESCE(bp.name, pp.name, i.name, '143Panda Store') AS store_name,
       COALESCE(o.source_url, CASE WHEN o.business_id IS NOT NULL THEN '/business/' || o.business_id::text WHEN o.professional_id IS NOT NULL THEN '/professional/' || o.professional_id::text ELSE '/explore' END) AS source_url,
       COALESCE(
-        string_agg(it.product_name || ' (x' || it.quantity || ')', ', ' ORDER BY it.id),
+        (SELECT string_agg((it->>'product_name') || ' (x' || COALESCE(it->>'quantity', '1') || ')', ', ')
+         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(o.items) = 'array' THEN o.items ELSE '[]'::jsonb END) AS it),
+        o.title,
         ''
       ) AS items_summary
-    FROM sales_orders o
+    FROM platform_activities o
     LEFT JOIN institution_profiles i ON i.id = o.institution_id
     LEFT JOIN business_profiles bp ON bp.id = o.business_id
     LEFT JOIN users u_bp ON u_bp.id = bp.user_id
     LEFT JOIN professional_profiles pp ON pp.id = o.professional_id
     LEFT JOIN users u_pp ON u_pp.id = pp.user_id
-    LEFT JOIN sales_order_items it ON it.order_id = o.id
     WHERE ${whereClause}
-    GROUP BY o.id, i.name, bp.name, pp.name, u_bp.full_name, u_pp.full_name, bp.id, pp.id
     ORDER BY o.created_at DESC
     LIMIT $${values.length + 1} OFFSET $${values.length + 2}
   `;
@@ -436,25 +446,28 @@ export async function getSalesOrderById(id: number) {
   const query = `
     SELECT 
       o.*,
+      o.reference_code AS order_number,
+      o.target_type AS order_type,
+      o.amount AS total_amount,
+      o.message AS notes,
+      o.user_id AS created_by,
       i.name AS institution_name,
       bp.name AS business_name,
       pp.name AS professional_name
-    FROM sales_orders o
+    FROM platform_activities o
     LEFT JOIN institution_profiles i ON i.id = o.institution_id
     LEFT JOIN business_profiles bp ON bp.id = o.business_id
     LEFT JOIN professional_profiles pp ON pp.id = o.professional_id
-    WHERE o.id = $1
+    WHERE o.id = $1 AND o.record_type = 'order'
   `;
 
   const res = await db.query(query, [id]);
   const order = res.rows[0] as SalesOrder | undefined;
   if (!order) return null;
 
-  const itemsRes = await db.query(
-    "SELECT * FROM sales_order_items WHERE order_id = $1 ORDER BY id ASC",
-    [id]
-  );
-  order.items = itemsRes.rows as SalesOrderItem[];
+  if (!Array.isArray(order.items)) {
+    order.items = [];
+  }
 
   return order;
 }
@@ -488,18 +501,18 @@ export async function createSalesOrder(data: {
   const orderNumber = `ORD-${new Date().getFullYear()}-${randNum}`;
 
   const query = `
-    INSERT INTO sales_orders (
-      order_number, institution_id, customer_name, customer_email, customer_phone,
-      subtotal_amount, discount_amount, tax_amount, total_amount,
-      payment_status, payment_method, fulfillment_status, shipping_address, notes,
-      created_by, created_at, updated_at
+    INSERT INTO platform_activities (
+      record_type, reference_code, institution_id, customer_name, customer_email, customer_phone,
+      subtotal_amount, discount_amount, tax_amount, amount,
+      payment_status, payment_method, fulfillment_status, status, shipping_address, message,
+      user_id, items, created_at, updated_at
     ) VALUES (
-      $1, $2, $3, $4, $5,
+      'order', $1, $2, $3, $4, $5,
       $6, $7, $8, $9,
-      $10, $11, $12, $13, $14,
-      $15, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      $10, $11, $12, $12, $13, $14,
+      $15, $16::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
     )
-    RETURNING *;
+    RETURNING id;
   `;
 
   const values = [
@@ -518,22 +531,11 @@ export async function createSalesOrder(data: {
     data.shipping_address?.trim() || null,
     data.notes?.trim() || null,
     data.created_by || null,
+    JSON.stringify(data.items || []),
   ];
 
   const res = await db.query(query, values);
-  const newOrder = res.rows[0] as SalesOrder;
-
-  if (data.items && data.items.length > 0) {
-    for (const item of data.items) {
-      await db.query(
-        `INSERT INTO sales_order_items (order_id, product_name, product_code, quantity, unit_price, total_price)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [newOrder.id, item.product_name, item.product_code || null, item.quantity, item.unit_price, item.total_price]
-      );
-    }
-  }
-
-  return getSalesOrderById(newOrder.id);
+  return getSalesOrderById(res.rows[0].id);
 }
 
 export async function updateSalesOrderStatus(id: number, data: {
@@ -556,7 +558,7 @@ export async function updateSalesOrderStatus(id: number, data: {
   }
   if (data.notes !== undefined) {
     values.push(data.notes);
-    fields.push(`notes = $${values.length}`);
+    fields.push(`message = $${values.length}`);
   }
 
   if (fields.length === 0) return getSalesOrderById(id);
@@ -565,9 +567,9 @@ export async function updateSalesOrderStatus(id: number, data: {
   values.push(id);
 
   const query = `
-    UPDATE sales_orders
+    UPDATE platform_activities
     SET ${fields.join(", ")}
-    WHERE id = $${values.length}
+    WHERE id = $${values.length} AND record_type = 'order'
     RETURNING id;
   `;
 
@@ -577,6 +579,6 @@ export async function updateSalesOrderStatus(id: number, data: {
 
 export async function deleteSalesOrder(id: number) {
   await ensureSalesOrdersTable();
-  await db.query("DELETE FROM sales_orders WHERE id = $1", [id]);
+  await db.query("DELETE FROM platform_activities WHERE id = $1 AND record_type = 'order'", [id]);
   return true;
 }

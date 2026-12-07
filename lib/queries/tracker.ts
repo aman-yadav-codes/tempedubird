@@ -51,6 +51,11 @@ async function ensureTrackerSchema(db: Pool) {
         ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) DEFAULT 'edubird'
     `);
 
+    await db.query(`
+        ALTER TABLE visitor_sessions
+        ADD COLUMN IF NOT EXISTS business_id INTEGER NULL
+    `);
+
     schemaReady = true;
 }
 
@@ -107,8 +112,9 @@ export async function createVisitorSession(db: Pool, data: CreateVisitorSessionD
     const res = await db.query(
         `INSERT INTO visitor_sessions (
             tracking_token, full_name, email, phone, first_page_url, current_page_url,
-            utm_source, utm_medium, utm_campaign, utm_term, utm_content
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            utm_source, utm_medium, utm_campaign, utm_term, utm_content,
+            business_id, institution_id, metadata
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
         RETURNING tracking_token`,
         [
             token,
@@ -122,6 +128,9 @@ export async function createVisitorSession(db: Pool, data: CreateVisitorSessionD
             data.utmCampaign ?? null,
             data.utmTerm ?? null,
             data.utmContent ?? null,
+            data.businessId ?? null,
+            data.institutionId ?? null,
+            JSON.stringify(data.metadata ?? (data.businessId ? { business_id: data.businessId } : {})),
         ]
     );
 

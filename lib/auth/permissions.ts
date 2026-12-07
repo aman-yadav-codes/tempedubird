@@ -1,5 +1,5 @@
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
-import { isBusinessDeployment } from "@/lib/deployment/app-mode";
+import { isBusinessDeployment, isPlatformDeployment } from "@/lib/deployment/app-mode";
 
 export const FULL_ACCESS_PERMISSION = "*";
 export const AUTHENTICATED_LOOKUP_PERMISSION = "__authenticated_lookup";
@@ -95,7 +95,6 @@ export const ADMIN_PERMISSION_MODULES: AdminPermissionModule[] = [
   { key: "managestaff.performance", label: "Staff Performance", description: "staff performance, deliverables, and ROI", scope: "institution", page: "/admin/staff/performance" },
   { key: "managestaff.tasks", label: "Task Management", description: "staff task and deliverable operations", scope: "institution", page: "/admin/operations/tasks" },
   { key: "managestaff.letters", label: "Staff Letters", description: "staff joining and experience letters", scope: "institution", page: "/admin/staff/letters" },
-  { key: "rolespermissions.scopetypes", label: "Scope Types", description: "scope types", scope: "institution", page: "/admin/access-control/scope-types" },
   { key: "rolespermissions.permissions", label: "Permissions", description: "permission codes", scope: "institution", page: "/admin/access-control/permissions" },
   { key: "rolespermissions.roles", label: "Roles", description: "roles", scope: "institution", page: "/admin/access-control/roles" },
   { key: "rolespermissions.rolepermissions", label: "Role Permissions", description: "default role permissions", scope: "institution", page: "/admin/access-control/role-permissions" },
@@ -241,6 +240,7 @@ export const ADMIN_PERMISSION_MODULES: AdminPermissionModule[] = [
   { key: "settings.help_center_updates", label: "Help Center Updates", description: "help center recent updates", scope: "institution", page: "/admin/settings/help-center/updates" },
   { key: "settings.help_center_analytics", label: "Help Center Analytics", description: "help center analytics", scope: "institution", page: "/admin/settings/help-center/analytics" },
   { key: "admin.inventory", label: "Inventory Management", description: "manage inventory, products, stock levels and assets", scope: "institution", page: "/admin/inventory" },
+  { key: "admin.medical_staff", label: "Medical Staff & Pharmacy", description: "manage batch medicine inventory, billing POS, prescriptions, and returns", scope: "institution", page: "/admin/medical-staff" },
   { key: "admin.vendors", label: "Vendors & Suppliers", description: "manage vendors and suppliers", scope: "institution", page: "/admin/vendors" },
   { key: "admin.team", label: "Internal Admin Team", description: "manage internal admin team members", scope: "institution", page: "/admin/team" },
   { key: "admin.generate", label: "Document & Card Generator", description: "generate student and staff ID cards and documents", scope: "institution", page: "/admin/generate" },
@@ -293,14 +293,12 @@ export const LEGACY_PERMISSION_MODULE_MAP: Record<string, string> = {
   "teacher": "managestaff.allstaff",
   "driver": "managestaff.allstaff",
   "parent": "managestaff.allstaff",
-  "access.scope_types": "rolespermissions.scopetypes",
   "access.permissions": "rolespermissions.permissions",
   "access.roles": "rolespermissions.roles",
   "access.role_permissions": "rolespermissions.rolepermissions",
   "access.institution_memberships": "rolespermissions.institutionmemberships",
   "access.institution_role_permissions": "rolespermissions.institutionrolepermissions",
   "access.personal_permissions": "rolespermissions.personalpermissions",
-  "roles_permissions.scope_types": "rolespermissions.scopetypes",
   "roles_permissions.permissions": "rolespermissions.permissions",
   "roles_permissions.roles": "rolespermissions.roles",
   "roles_permissions.role_permissions": "rolespermissions.rolepermissions",
@@ -786,7 +784,11 @@ export function isAdminPathVisibleForRole(
       normalized === "/admin/my-profile" ||
       normalized.startsWith("/admin/my-profile/") ||
       normalized === "/admin/account" ||
-      normalized.startsWith("/admin/account/")
+      normalized.startsWith("/admin/account/") ||
+      normalized === "/admin/work-chat" ||
+      normalized.startsWith("/admin/work-chat/") ||
+      normalized === "/admin/operations/work-chat" ||
+      normalized.startsWith("/admin/operations/work-chat/")
     );
   }
   if (isClientUser(user)) {
@@ -818,7 +820,11 @@ export function isAdminPathVisibleForRole(
       normalized === "/admin/my-profile" ||
       normalized.startsWith("/admin/my-profile/") ||
       normalized === "/admin/account" ||
-      normalized.startsWith("/admin/account/")
+      normalized.startsWith("/admin/account/") ||
+      normalized === "/admin/work-chat" ||
+      normalized.startsWith("/admin/work-chat/") ||
+      normalized === "/admin/operations/work-chat" ||
+      normalized.startsWith("/admin/operations/work-chat/")
     );
   }
   if (normalized === "/admin/my-profile" || normalized.startsWith("/admin/my-profile/")) {
@@ -828,6 +834,14 @@ export function isAdminPathVisibleForRole(
     return !isStudentUser(user) && !isParentUser(user);
   }
   if (normalized === "/admin/affiliate" || normalized.startsWith("/admin/affiliate")) return true;
+  if (
+    normalized === "/admin/work-chat" ||
+    normalized.startsWith("/admin/work-chat/") ||
+    normalized === "/admin/operations/work-chat" ||
+    normalized.startsWith("/admin/operations/work-chat/")
+  ) {
+    return true;
+  }
   if (
     normalized === "/admin/profiles" || normalized.startsWith("/admin/profiles/") ||
     normalized === "/admin/locations" || normalized.startsWith("/admin/locations/") ||
@@ -873,7 +887,7 @@ export function isAdminPathVisibleForRole(
   }
 
   if (normalized === "/admin/operations/work-chat" || normalized === "/admin/work-chat") {
-    return isBusinessDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user);
+    return !isPlatformDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user);
   }
 
   if (normalized === "/admin/operations" || normalized.startsWith("/admin/operations/")) {
@@ -1421,14 +1435,12 @@ export function getRequestPermission(method: string, url: string) {
 
   if (isSharedLookupRequest(pathname, verb)) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/access-control/options") || pathname.includes("/api/admin/access/options")) return "rolespermissions.institutionmemberships.view";
-  if (pathname.includes("/api/admin/access-control/scope-types")) return permissionForAction("rolespermissions.scopetypes", verb);
   if (pathname.includes("/api/admin/access-control/permissions")) return permissionForAction("rolespermissions.permissions", verb);
   if (pathname.includes("/api/admin/access-control/roles")) return permissionForAction("rolespermissions.roles", verb);
   if (pathname.includes("/api/admin/access-control/role-permissions")) return permissionForAction("rolespermissions.rolepermissions", verb);
   if (pathname.includes("/api/admin/access-control/institution-memberships")) return permissionForAction("rolespermissions.institutionmemberships", verb);
   if (pathname.includes("/api/admin/access-control/institution-role-permissions")) return permissionForAction("rolespermissions.institutionrolepermissions", verb);
   if (pathname.includes("/api/admin/access-control/personal-permissions")) return permissionForAction("rolespermissions.personalpermissions", verb);
-  if (pathname.includes("/api/admin/access/scope-types")) return permissionForAction("rolespermissions.scopetypes", verb);
   if (pathname.includes("/api/admin/access/permissions")) return permissionForAction("rolespermissions.permissions", verb);
   if (pathname.includes("/api/admin/access/roles")) return permissionForAction("rolespermissions.roles", verb);
   if (pathname.includes("/api/admin/access/role-permissions")) return permissionForAction("rolespermissions.rolepermissions", verb);
@@ -1504,6 +1516,7 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/institution/calendar")) return "student.myinstitution.calendar.view";
   if (pathname.includes("/api/admin/institution/complaints")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/sales")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/admin/medical-staff")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/analytics/sales")) return permissionForAction("analytics.sales", verb);
   if (pathname.includes("/api/admin/analytics/reports")) return permissionForAction("analytics.reports", verb);
   if (pathname.includes("/api/admin/analytics")) return permissionForAction("analytics.overview", verb);
@@ -1661,6 +1674,14 @@ export function hasAdminPagePermission(
   if (isClientUser(user)) return true;
 
   if (normalized === "/admin/affiliate" || normalized.startsWith("/admin/affiliate")) return true;
+  if (
+    normalized === "/admin/work-chat" ||
+    normalized.startsWith("/admin/work-chat/") ||
+    normalized === "/admin/operations/work-chat" ||
+    normalized.startsWith("/admin/operations/work-chat/")
+  ) {
+    return true;
+  }
 
   if (normalized === "/admin/access-control") {
     return ADMIN_PERMISSION_MODULES
@@ -1745,7 +1766,7 @@ export function hasAdminPagePermission(
   }
 
   if (normalized === "/admin/operations/work-chat" || normalized === "/admin/work-chat") {
-    return isBusinessDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user);
+    return !isPlatformDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user);
   }
 
   if (normalized === "/admin/operations" || normalized.startsWith("/admin/operations")) {

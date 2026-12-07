@@ -2650,7 +2650,6 @@ function allowanceRowsSql(options: Pick<FinanceAllowanceListOptions, "scope_type
       LEFT JOIN LATERAL (
         SELECT r.name AS role_label
         FROM roles r
-        JOIN scope_types st ON st.id = r.scope_id
         LEFT JOIN user_roles ur ON ur.role_id = r.id AND ur.user_id = fae.user_id
         LEFT JOIN institution_memberships im ON im.role_id = r.id
           AND im.user_id = fae.user_id
@@ -2658,7 +2657,7 @@ function allowanceRowsSql(options: Pick<FinanceAllowanceListOptions, "scope_type
           AND im.is_active = TRUE
           AND COALESCE(im.is_deleted, FALSE) = FALSE
         WHERE (
-          (fae.scope_type = 'platform' AND st.code = 'platform' AND ur.user_id IS NOT NULL)
+          (fae.scope_type = 'platform' AND r.scope_id = 1 AND ur.user_id IS NOT NULL)
           OR
           (fae.scope_type = 'institution' AND r.code IN ('institution_admin', 'teacher') AND im.user_id IS NOT NULL)
         )

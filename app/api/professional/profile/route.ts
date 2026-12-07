@@ -15,7 +15,7 @@ export async function GET(req: Request) {
          c.name AS category_name,
          sc.name AS subcategory_name,
          (SELECT COUNT(*)::INT FROM professional_services WHERE professional_id = pp.id) AS services_count,
-         (SELECT COUNT(*)::INT FROM customer_inquiries WHERE professional_id = pp.id) AS enquiries_count,
+         (SELECT COUNT(*)::INT FROM platform_activities WHERE professional_id = pp.id AND record_type = 'enquiry') AS enquiries_count,
          (SELECT COUNT(*)::INT FROM platform_reviews WHERE professional_id = pp.id) AS reviews_count,
          (SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 0) FROM platform_reviews WHERE professional_id = pp.id) AS avg_rating
        FROM professional_profiles pp

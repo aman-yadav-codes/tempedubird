@@ -72,7 +72,7 @@ export async function GET(req: Request) {
     const assignableRoles = canAssignPlatformAdmin
       ? roles
       : canAssignInstitutionRoles
-        ? roles.filter((role) => role.scope_code === "institution")
+        ? roles.filter((role) => role.code !== "platform_admin")
         : [];
 
     return NextResponse.json({ data: assignableRoles });
