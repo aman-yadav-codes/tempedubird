@@ -38,6 +38,7 @@ import {
   Trash2,
   Upload,
   User,
+  UserCheck,
   Users,
   Volume2,
   X,
@@ -59,6 +60,7 @@ import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { formatIndianRelativeTime } from "@/lib/format-time";
 import type {
+  WorkChatAccessRequestRow,
   WorkChatMessageRow,
   WorkSubTaskItem,
   WorkTeamMember,
@@ -344,6 +346,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [showTasksPane, setShowTasksPane] = useState(true);
   const [accessDialogOpen, setAccessDialogOpen] = useState(false);
   const [requestingChatAccess, setRequestingChatAccess] = useState(false);
+  const [panelAccessRequests, setPanelAccessRequests] = useState<WorkChatAccessRequestRow[]>([]);
+  const [reviewingRequestUserId, setReviewingRequestUserId] = useState<number | null>(null);
+  const prevParticipationByTaskRef = useRef<Map<number, boolean>>(new Map());
 
   const [showAddSubTask, setShowAddSubTask] = useState(false);
   const [subTaskTitle, setSubTaskTitle] = useState("");
@@ -391,7 +396,17 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [translateMenuMessageId, setTranslateMenuMessageId] = useState<number | null>(null);
   const [translatingKey, setTranslatingKey] = useState<string | null>(null);
   const [messageTranslations, setMessageTranslations] = useState<
-    Record<number, { hi?: string; en?: string; activeLang: "original" | "hi" | "en" }>
+    Record<
+      number,
+      {
+        hi?: string;
+        en?: string;
+        de?: string;
+        fr?: string;
+        it?: string;
+        activeLang: "original" | "hi" | "en" | "de" | "fr" | "it";
+      }
+    >
   >({});
   const [nowMs, setNowMs] = useState<number>(0);
   const [editingMessageId, setEditingMessageId] = useState<number | null>(null);
@@ -502,7 +517,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
           throw new Error(json?.error || "Failed to load work conversation");
         }
         if (latestRequestTaskIdRef.current !== taskId) return;
-        setSelectedTaskMeta(json.task || null);
+        const nextTaskMeta = (json.task || null) as SelectedTaskMeta | null;
+        if (nextTaskMeta) {
+          const prevCan = prevParticipationByTaskRef.current.get(taskId);
+          const nextCan = nextTaskMeta.can_participate !== false;
+          if (prevCan === false && nextCan) {
+            toast.success(`Your request for "${nextTaskMeta.title}" was approved! You can start chatting now.`);
+          }
+          prevParticipationByTaskRef.current.set(taskId, nextCan);
+        }
+        setSelectedTaskMeta(nextTaskMeta);
         setMessages(Array.isArray(json.messages) ? json.messages : []);
         setThreads((prev) => {
           const cleared = prev.find((t) => t.task_id === taskId)?.unread_count || 0;
@@ -550,6 +574,72 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     },
     [accessToken, authHeaders, fetchMessagesForTask, fetchThreads],
   );
+
+  const fetchPanelAccessRequests = useCallback(
+    async (taskId: number) => {
+      if (!accessToken || !taskId) return;
+      try {
+        const res = await fetch(`/api/admin/operations/work-chat/access?taskId=${taskId}`, {
+          headers: authHeaders,
+          cache: "no-store",
+        });
+        const json = await res.json();
+        if (res.ok && json?.can_manage) {
+          setPanelAccessRequests(Array.isArray(json.requests) ? json.requests : []);
+        } else {
+          setPanelAccessRequests([]);
+        }
+      } catch {
+        // Non-fatal
+      }
+    },
+    [accessToken, authHeaders],
+  );
+
+  const handleReviewPanelRequest = useCallback(
+    async (taskId: number, targetUserId: number, status: "approved" | "rejected") => {
+      if (!accessToken) return;
+      setReviewingRequestUserId(targetUserId);
+      try {
+        const res = await fetch("/api/admin/operations/work-chat/access", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({ taskId, action: "review_request", userId: targetUserId, status }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json?.error || "Failed to update request");
+        setPanelAccessRequests(Array.isArray(json.requests) ? json.requests : []);
+        toast.success(status === "approved" ? "Participant approved and notified!" : "Request declined");
+        await Promise.all([fetchMessagesForTask(taskId), fetchThreads()]);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to update request");
+      } finally {
+        setReviewingRequestUserId(null);
+      }
+    },
+    [accessToken, authHeaders, fetchMessagesForTask, fetchThreads],
+  );
+
+  useEffect(() => {
+    if (selectedTaskId && selectedTaskMeta?.can_manage_chat_access) {
+      void fetchPanelAccessRequests(selectedTaskId);
+    } else {
+      setPanelAccessRequests([]);
+    }
+  }, [fetchPanelAccessRequests, selectedTaskId, selectedTaskMeta?.can_manage_chat_access]);
+
+  // Live poll fallback while waiting for approval so user unlocks immediately without refresh
+  useEffect(() => {
+    if (!accessToken || !selectedTaskId || selectedTaskMeta?.can_participate !== false) return;
+    const id = window.setInterval(() => {
+      void fetchMessagesForTask(selectedTaskId);
+      void fetchThreads();
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [accessToken, fetchMessagesForTask, fetchThreads, selectedTaskId, selectedTaskMeta?.can_participate]);
 
   const stopAudioPlayback = useCallback(() => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -824,6 +914,30 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         return;
       }
 
+      if (ev.type === "access_updated") {
+        const payload = ev.payload as {
+          action?: string;
+          targetUserId?: number;
+          status?: string;
+          taskTitle?: string;
+        };
+        if (payload?.action === "reviewed" && Number(payload.targetUserId) === Number(user?.id)) {
+          if (payload.status === "approved") {
+            toast.success(`Access Approved for "${payload.taskTitle || `Work #${ev.taskId}`}"!`, {
+              description: "You can start chatting now.",
+            });
+          } else if (payload.status === "rejected") {
+            toast.error(`Access request for "${payload.taskTitle || `Work #${ev.taskId}`}" was declined.`);
+          }
+        }
+        void fetchThreads();
+        if (selectedTaskIdRef.current === ev.taskId) {
+          void fetchMessagesForTask(ev.taskId);
+          void fetchPanelAccessRequests(ev.taskId);
+        }
+        return;
+      }
+
       if (ev.type !== "message") return;
       const incoming = ev.payload?.message as WorkChatMessageRow | undefined;
       if (!incoming || !incoming.id) return;
@@ -953,7 +1067,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
             if (
               (eventType === "message" ||
                 eventType === "message_edited" ||
-                eventType === "message_deleted") &&
+                eventType === "message_deleted" ||
+                eventType === "access_updated") &&
               dataLines.length > 0
             ) {
               try {
@@ -998,11 +1113,22 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       transports: ["websocket", "polling"],
     });
 
-    socket.on("notification:new", (payload: { notification?: { type?: string } }) => {
-      if (payload?.notification?.type === "work_chat.message") {
+    socket.on("notification:new", (payload: { notification?: { type?: string; title?: string; message?: string } }) => {
+      const nType = payload?.notification?.type;
+      if (nType === "work_chat.message" || nType === "work_chat.access_request" || nType === "work_chat.access_reviewed") {
+        if (nType === "work_chat.access_reviewed" && payload.notification?.title) {
+          toast.success(payload.notification.title, {
+            description: payload.notification.message,
+          });
+        } else if (nType === "work_chat.access_request" && payload.notification?.title) {
+          toast.info(payload.notification.title, {
+            description: payload.notification.message,
+          });
+        }
         void fetchThreads();
         if (openRef.current && selectedTaskIdRef.current) {
           void fetchMessagesForTask(selectedTaskIdRef.current);
+          void fetchPanelAccessRequests(selectedTaskIdRef.current);
         }
       }
     });
@@ -1271,6 +1397,27 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       const replyTargetId = replyingToRef.current?.id || null;
       const mentionedUserIds = extractMentionedUserIds(trimmed, groupMentionMembers);
 
+      // Clear active voice recognition & composer immediately so spoken/typed text never lingers
+      if (speechRecognitionRef.current) {
+        voiceCancelledRef.current = true;
+        voiceAutoSendRef.current = false;
+        try {
+          speechRecognitionRef.current.abort();
+        } catch {
+          // Ignore abort errors
+        }
+        speechRecognitionRef.current = null;
+        setListeningVoice(false);
+        setHoldingVoice(false);
+      }
+      voiceBaseTextRef.current = "";
+      voiceTranscriptRef.current = "";
+
+      const previousText = composerTextRef.current;
+      composerTextRef.current = "";
+      setComposerText("");
+      setMentionState(null);
+
       setSending(true);
       try {
         const res = await fetch("/api/admin/operations/work-chat", {
@@ -1305,6 +1452,10 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         setMentionState(null);
         syncChatThreadAndSubTasks({ taskId: selectedTaskId, chatMessage: created });
       } catch (err: unknown) {
+        if (!composerTextRef.current && !textOverride && previousText) {
+          composerTextRef.current = previousText;
+          setComposerText(previousText);
+        }
         toast.error(err instanceof Error ? err.message : "Failed to send message");
       } finally {
         setSending(false);
@@ -1538,7 +1689,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   }, []);
 
   const handleSpeakMessage = useCallback(
-    (msgId: number, textToSpeak: string, activeLang: "original" | "hi" | "en") => {
+    (msgId: number, textToSpeak: string, activeLang: "original" | "hi" | "en" | "de" | "fr" | "it") => {
       const cleaned = textToSpeak.trim();
       if (!cleaned) return;
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -1553,8 +1704,19 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
 
       window.speechSynthesis.cancel();
       const hasDevanagari = /[\u0900-\u097F]/.test(cleaned);
+      const speechLangMap: Record<string, string> = {
+        hi: "hi-IN",
+        en: "en-IN",
+        de: "de-DE",
+        fr: "fr-FR",
+        it: "it-IT",
+      };
       const targetLangCode =
-        activeLang === "hi" || (activeLang === "original" && hasDevanagari) ? "hi-IN" : "en-IN";
+        activeLang === "original"
+          ? hasDevanagari
+            ? "hi-IN"
+            : "en-IN"
+          : speechLangMap[activeLang] || "en-IN";
 
       const utterance = new SpeechSynthesisUtterance(cleaned);
       utterance.lang = targetLangCode;
@@ -1589,7 +1751,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   );
 
   const handleTranslateMessage = useCallback(
-    async (msg: WorkChatMessageRow, targetLang: "hi" | "en") => {
+    async (msg: WorkChatMessageRow, targetLang: "hi" | "en" | "de" | "fr" | "it") => {
       const sourceText = msg.message?.trim();
       if (!sourceText) return;
       setTranslateMenuMessageId(null);
@@ -2637,14 +2799,13 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                           const translationEntry = messageTranslations[m.id];
                           const activeLang = translationEntry?.activeLang || "original";
                           const displayedText =
-                            activeLang === "hi"
-                              ? translationEntry?.hi || m.message
-                              : activeLang === "en"
-                                ? translationEntry?.en || m.message
-                                : m.message;
+                            activeLang === "original"
+                              ? m.message
+                              : translationEntry?.[activeLang] || m.message;
                           const isSpeaking = speakingMessageId === m.id;
-                          const isTranslatingThis =
-                            translatingKey === `${m.id}:hi` || translatingKey === `${m.id}:en`;
+                          const isTranslatingThis = Boolean(
+                            translatingKey && translatingKey.startsWith(`${m.id}:`),
+                          );
                           const isMenuOpen = translateMenuMessageId === m.id;
                           const createdMs = new Date(m.created_at).getTime();
                           const elapsedMs = nowMs > 0 && Number.isFinite(createdMs) ? nowMs - createdMs : Number.POSITIVE_INFINITY;
@@ -2844,7 +3005,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                           {activeLang !== "original" && (
                                             <div className="flex items-center gap-2 text-[10px] text-muted-foreground pt-0.5">
                                               <span>
-                                                Translated to {activeLang === "hi" ? "Hindi" : "English"}
+                                                Translated to{" "}
+                                                {activeLang === "hi"
+                                                  ? "Hindi"
+                                                  : activeLang === "de"
+                                                    ? "German"
+                                                    : activeLang === "fr"
+                                                      ? "French"
+                                                      : activeLang === "it"
+                                                        ? "Italian"
+                                                        : "English"}
                                               </span>
                                               <button
                                                 type="button"
@@ -2942,8 +3112,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                         onClick={() =>
                                           setTranslateMenuMessageId((curr) => (curr === m.id ? null : m.id))
                                         }
-                                        title="Translate to Hindi or English"
-                                        aria-label="Translate to Hindi or English"
+                                        title="Translate message"
+                                        aria-label="Translate message"
                                         className={cn(
                                           "size-7 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-60",
                                           activeLang !== "original" || isMenuOpen
@@ -2965,32 +3135,28 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                             isMine ? "left-0" : "right-0",
                                           )}
                                         >
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleTranslateMessage(m, "hi")}
-                                            className={cn(
-                                              "w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors",
-                                              activeLang === "hi"
-                                                ? "bg-primary/10 text-primary"
-                                                : "hover:bg-muted text-foreground",
-                                            )}
-                                          >
-                                            <span>हिंदी (Hindi)</span>
-                                            {activeLang === "hi" && <span className="text-[10px]">✓</span>}
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleTranslateMessage(m, "en")}
-                                            className={cn(
-                                              "w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors",
-                                              activeLang === "en"
-                                                ? "bg-primary/10 text-primary"
-                                                : "hover:bg-muted text-foreground",
-                                            )}
-                                          >
-                                            <span>English</span>
-                                            {activeLang === "en" && <span className="text-[10px]">✓</span>}
-                                          </button>
+                                            {[
+                                              { code: "hi" as const, label: "हिंदी (Hindi)" },
+                                              { code: "en" as const, label: "English" },
+                                              { code: "de" as const, label: "Deutsch (German)" },
+                                              { code: "fr" as const, label: "Français (French)" },
+                                              { code: "it" as const, label: "Italiano (Italian)" },
+                                            ].map((lang) => (
+                                              <button
+                                                key={lang.code}
+                                                type="button"
+                                                onClick={() => void handleTranslateMessage(m, lang.code)}
+                                                className={cn(
+                                                  "w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors",
+                                                  activeLang === lang.code
+                                                    ? "bg-primary/10 text-primary"
+                                                    : "hover:bg-muted text-foreground",
+                                                )}
+                                              >
+                                                <span>{lang.label}</span>
+                                                {activeLang === lang.code && <span className="text-[10px]">✓</span>}
+                                              </button>
+                                            ))}
                                           {activeLang !== "original" && (
                                             <button
                                               type="button"
@@ -3324,7 +3490,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                   )}
                 </section>
 
-                {/* RIGHT COLUMN (Full Height): Task Board + Tasks & Deliverables */}
+                {/* RIGHT COLUMN (Full Height): Access Requests, Task Board + Tasks & Deliverables */}
+                {selectedTaskMeta?.can_participate !== false && (
                 <aside
                   className={cn(
                     "border-l border-border bg-card/60 flex flex-col min-h-0 min-w-0 shrink-0 overflow-hidden",
@@ -3365,6 +3532,69 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       <ExternalLink className="size-3.5" />
                     </Link>
                   </div>
+
+                  {selectedTaskMeta?.can_manage_chat_access && panelAccessRequests.length > 0 && (
+                    <div className="px-3 py-2.5 border-b border-border bg-amber-50/40 dark:bg-amber-950/20 space-y-2 shrink-0 max-h-56 overflow-y-auto">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold text-foreground flex items-center gap-1.5">
+                          <UserCheck className="size-3.5 text-rose-600 shrink-0" />
+                          <span>Access Requests &amp; Users ({panelAccessRequests.length})</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setAccessDialogOpen(true)}
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Manage
+                        </button>
+                      </div>
+                      <div className="space-y-1.5">
+                        {panelAccessRequests.map((req) => (
+                          <div
+                            key={req.id}
+                            className="flex items-center justify-between gap-1.5 p-2 rounded-lg border bg-card text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold truncate">{req.user_name || req.user_email}</div>
+                              <div className="text-[10px] text-muted-foreground truncate capitalize">
+                                {req.user_role || "user"} · {req.status}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {req.status === "pending" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={reviewingRequestUserId === req.user_id}
+                                    onClick={() => selectedTaskId && void handleReviewPanelRequest(selectedTaskId, req.user_id, "approved")}
+                                    className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={reviewingRequestUserId === req.user_id}
+                                    onClick={() => selectedTaskId && void handleReviewPanelRequest(selectedTaskId, req.user_id, "rejected")}
+                                    className="p-1 rounded border text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+                                    title="Reject"
+                                  >
+                                    <X className="size-3" />
+                                  </button>
+                                </>
+                              ) : (
+                                <Badge
+                                  variant={req.status === "approved" ? "default" : "destructive"}
+                                  className="text-[9px] px-1.5 py-0 uppercase"
+                                >
+                                  {req.status}
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between gap-2 bg-card shrink-0">
                     <div className="min-w-0">
@@ -4316,6 +4546,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                         )}
                       </div>
                     </aside>
+                )}
                   </>
                 )}
           </div>
@@ -4376,7 +4607,10 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
           taskId={selectedTaskId}
           taskTitle={selectedTaskMeta?.title || `Work #${selectedTaskId}`}
           onAccessUpdated={() => {
-            if (selectedTaskId) void fetchMessagesForTask(selectedTaskId);
+            if (selectedTaskId) {
+              void fetchMessagesForTask(selectedTaskId);
+              void fetchPanelAccessRequests(selectedTaskId);
+            }
             void fetchThreads();
           }}
         />

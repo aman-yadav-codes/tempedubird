@@ -317,7 +317,7 @@ export async function GET(req: Request) {
 
     const currentUser = await requireAdmin(req);
     const isPlatformAdmin = isPlatformAdminUser(currentUser);
-    let scopedInstitutionIds = getScopedInstitutionIds(currentUser, institutionId);
+    let scopedInstitutionIds: number[] | null = null;
 
     if (institutionId && !canAccessInstitution(currentUser, institutionId)) {
       const dbInstitutionIds = await getUserInstitutionIds(db, currentUser.id);
@@ -325,10 +325,13 @@ export async function GET(req: Request) {
         return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
       }
       scopedInstitutionIds = [institutionId];
-    } else if (!isPlatformAdmin && scopedInstitutionIds && scopedInstitutionIds.length === 0) {
-      const dbInstitutionIds = await getUserInstitutionIds(db, currentUser.id);
-      if (dbInstitutionIds.length > 0) {
-        scopedInstitutionIds = dbInstitutionIds;
+    } else {
+      scopedInstitutionIds = getScopedInstitutionIds(currentUser, institutionId);
+      if (!isPlatformAdmin && scopedInstitutionIds && scopedInstitutionIds.length === 0) {
+        const dbInstitutionIds = await getUserInstitutionIds(db, currentUser.id);
+        if (dbInstitutionIds.length > 0) {
+          scopedInstitutionIds = dbInstitutionIds;
+        }
       }
     }
 

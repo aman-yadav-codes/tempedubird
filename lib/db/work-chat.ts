@@ -2,6 +2,7 @@ import { randomBytes } from "crypto";
 import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
+import { publishRealtimeNotification } from "@/lib/notifications/socket-publisher";
 import {
   isInstitutionAdminUser,
   isPlatformAdminUser,
@@ -697,7 +698,6 @@ export async function getAccessibleWorkById(
   return res.rows[0] ?? null;
 }
 
-
 export async function listWorkThreadsForUser(
   user: AuthUserLike,
   options?: { search?: string; onlyUnread?: boolean; limit?: number },
@@ -818,7 +818,7 @@ export async function listWorkThreadsForUser(
       cost: parseFloat(String(r.cost ?? r.price ?? 0)) || 0,
       price: parseFloat(String(r.price ?? r.cost ?? 0)) || 0,
       currency: r.currency ? String(r.currency) : "INR",
-      sub_tasks: normalizeWorkSubTasks(r.sub_tasks, r.created_at),
+      sub_tasks: Boolean(r.can_participate) ? normalizeWorkSubTasks(r.sub_tasks, r.created_at) : [],
       last_message_id: r.last_message_id != null ? Number(r.last_message_id) : null,
       last_message: r.last_message ? String(r.last_message) : null,
       last_sender_name: r.last_sender_name ? String(r.last_sender_name) : null,
@@ -2290,7 +2290,6 @@ export async function reviewChatAccessRequest(input: {
   return res.rows[0] ?? null;
 }
 
-
 export async function getWorkByShareToken(token: string) {
   await ensureWorkChatTables();
   const res = await db.query<{
@@ -2313,5 +2312,117 @@ export async function getWorkByShareToken(token: string) {
     [token],
   );
   return res.rows[0] ?? null;
+}
+
+export async function getWorkAccessManagerIds(taskId: number): Promise<{
+  taskTitle: string;
+  institutionId: number | null;
+  managerIds: number[];
+}> {
+  const taskRes = await db.query<{
+    title: string | null;
+    institution_id: number | null;
+    created_by: number | null;
+    project_leader_id: number | null;
+  }>(
+    `SELECT title, institution_id, created_by, project_leader_id FROM operations_tasks WHERE id = $1 LIMIT 1`,
+    [taskId],
+  );
+  const t = taskRes.rows[0];
+  const ids = new Set<number>();
+  if (t?.created_by) ids.add(Number(t.created_by));
+  if (t?.project_leader_id) ids.add(Number(t.project_leader_id));
+
+  if (t?.institution_id) {
+    try {
+      const admRes = await db.query<{ user_id: number }>(
+        `SELECT DISTINCT im.user_id
+         FROM institution_memberships im
+         JOIN roles r ON r.id = im.role_id
+         WHERE im.institution_id = $1
+           AND im.is_active = TRUE
+           AND COALESCE(im.is_deleted, FALSE) = FALSE
+           AND r.code IN ('institution_admin', 'business_owner', 'head_of_operations')`,
+        [t.institution_id],
+      );
+      for (const r of admRes.rows) {
+        if (Number(r.user_id) > 0) ids.add(Number(r.user_id));
+      }
+    } catch {
+      // Optional lookup
+    }
+  }
+
+  return {
+    taskTitle: String(t?.title || `Work #${taskId}`),
+    institutionId: t?.institution_id != null ? Number(t.institution_id) : null,
+    managerIds: Array.from(ids),
+  };
+}
+
+export async function dispatchWorkChatAccessNotification(input: {
+  recipientIds: number[];
+  type: string;
+  title: string;
+  message: string;
+  taskId: number;
+  createdBy: number;
+  payload?: Record<string, unknown>;
+}) {
+  const uniqueIds = Array.from(new Set(input.recipientIds.filter((n) => Number.isInteger(n) && n > 0)));
+  if (uniqueIds.length === 0) return;
+
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const notifRes = await client.query<{
+      id: string;
+      type: string;
+      title: string;
+      message: string;
+      priority: string;
+    }>(
+      `INSERT INTO notifications (
+         type, title, message, priority, entity_type, entity_id, payload, created_by, created_at
+       ) VALUES ($1, $2, $3, 'high', 'work_chat', $4, $5::jsonb, $6, timezone('Asia/Kolkata', NOW()))
+       RETURNING id::text, type, title, message, priority`,
+      [
+        input.type,
+        input.title,
+        input.message,
+        input.taskId,
+        JSON.stringify(input.payload || { taskId: input.taskId }),
+        input.createdBy,
+      ],
+    );
+    const notif = notifRes.rows[0];
+    if (notif) {
+      await client.query(
+        `INSERT INTO notification_recipients (notification_id, user_id, delivered_at)
+         SELECT $1::bigint, unnest($2::int[]), timezone('Asia/Kolkata', NOW())
+         ON CONFLICT (notification_id, user_id) DO NOTHING`,
+        [notif.id, uniqueIds],
+      );
+    }
+    await client.query("COMMIT");
+
+    if (notif) {
+      void publishRealtimeNotification({
+        recipientIds: uniqueIds,
+        notification: {
+          id: notif.id,
+          type: notif.type,
+          title: notif.title,
+          message: notif.message,
+          priority: notif.priority,
+        },
+      });
+    }
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.warn("[dispatchWorkChatAccessNotification] non-fatal error:", err);
+  } finally {
+    client.release();
+  }
 }
 
