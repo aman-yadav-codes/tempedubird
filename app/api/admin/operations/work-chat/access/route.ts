@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import {
+  dispatchWorkChatAccessNotification,
   ensureChatAccessSetting,
   getAccessibleWorkById,
+  getWorkAccessManagerIds,
   getWorkByShareToken,
   isWorkOwnerOrAdmin,
   listChatAccessRequests,
@@ -11,6 +13,7 @@ import {
   updateChatAccessSetting,
   type WorkChatAccessMode,
 } from "@/lib/db/work-chat";
+import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
 
 export const dynamic = "force-dynamic";
 
@@ -85,6 +88,36 @@ export async function POST(req: NextRequest) {
       note: typeof body?.note === "string" ? body.note.trim() : null,
     });
 
+    const mgr = await getWorkAccessManagerIds(taskId);
+    const audience = Array.from(new Set([...mgr.managerIds, user.id]));
+    emitWorkChatEvent({
+      type: "access_updated",
+      taskId,
+      institutionId: mgr.institutionId,
+      participantIds: audience,
+      payload: {
+        action: "requested",
+        userId: user.id,
+        status: request.status,
+        taskTitle: mgr.taskTitle,
+      },
+      emittedAt: new Date().toISOString(),
+    });
+
+    if (request.status === "pending" && mgr.managerIds.length > 0) {
+      const recipients = mgr.managerIds.filter((id) => id !== user.id);
+      const requesterName = user.full_name || user.email || `User #${user.id}`;
+      await dispatchWorkChatAccessNotification({
+        recipientIds: recipients,
+        type: "work_chat.access_request",
+        title: "New Chat Access Request",
+        message: `${requesterName} requested approval to join "${mgr.taskTitle}" chat.`,
+        taskId,
+        createdBy: user.id,
+        payload: { taskId, requesterId: user.id, requesterName },
+      });
+    }
+
     return NextResponse.json({
       success: true,
       taskId,
@@ -135,6 +168,34 @@ export async function PATCH(req: NextRequest) {
         reviewedBy: user.id,
       });
       const requests = await listChatAccessRequests(taskId);
+
+      emitWorkChatEvent({
+        type: "access_updated",
+        taskId,
+        institutionId: task.institution_id ?? null,
+        participantIds: [targetUserId, user.id],
+        payload: {
+          action: "reviewed",
+          targetUserId,
+          status,
+          taskTitle: task.title,
+        },
+        emittedAt: new Date().toISOString(),
+      });
+
+      await dispatchWorkChatAccessNotification({
+        recipientIds: [targetUserId],
+        type: "work_chat.access_reviewed",
+        title: status === "approved" ? "Chat Access Approved" : "Chat Access Declined",
+        message:
+          status === "approved"
+            ? `Your request to join "${task.title}" chat was approved. You can start chatting now!`
+            : `Your request to join "${task.title}" chat was declined.`,
+        taskId,
+        createdBy: user.id,
+        payload: { taskId, status, taskTitle: task.title },
+      });
+
       return NextResponse.json({ success: true, request: updatedReq, requests });
     }
 

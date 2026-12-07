@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import {
+  dispatchWorkChatAccessNotification,
   getAccessibleWorkById,
+  getWorkAccessManagerIds,
   getWorkByShareToken,
   getWorkMessages,
   insertWorkChatMessage,
   requestOrJoinChatByTaskId,
 } from "@/lib/db/work-chat";
+import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
 
 export const dynamic = "force-dynamic";
 
@@ -111,6 +114,32 @@ export async function POST(
         via: "link",
         note: typeof body?.note === "string" ? body.note.trim() : null,
       });
+      const mgr = await getWorkAccessManagerIds(chatInfo.task_id);
+      emitWorkChatEvent({
+        type: "access_updated",
+        taskId: chatInfo.task_id,
+        institutionId: mgr.institutionId,
+        participantIds: Array.from(new Set([...mgr.managerIds, user.id])),
+        payload: {
+          action: "requested",
+          userId: user.id,
+          status: request.status,
+          taskTitle: mgr.taskTitle,
+        },
+        emittedAt: new Date().toISOString(),
+      });
+      if (request.status === "pending" && mgr.managerIds.length > 0) {
+        const requesterName = user.full_name || user.email || `User #${user.id}`;
+        await dispatchWorkChatAccessNotification({
+          recipientIds: mgr.managerIds.filter((id) => id !== user.id),
+          type: "work_chat.access_request",
+          title: "New Chat Access Request",
+          message: `${requesterName} requested approval via share link to join "${mgr.taskTitle}".`,
+          taskId: chatInfo.task_id,
+          createdBy: user.id,
+          payload: { taskId: chatInfo.task_id, requesterId: user.id, requesterName },
+        });
+      }
       return NextResponse.json({
         success: true,
         status: request.status,

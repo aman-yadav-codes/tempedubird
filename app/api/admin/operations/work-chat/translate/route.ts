@@ -4,7 +4,8 @@ import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 
 export const dynamic = "force-dynamic";
 
-type TargetLang = "hi" | "en";
+type TargetLang = "hi" | "en" | "de" | "fr" | "it";
+const ALLOWED_TARGET_LANGS = new Set<TargetLang>(["hi", "en", "de", "fr", "it"]);
 
 async function googleTranslateText(
   text: string,
@@ -52,13 +53,17 @@ export async function POST(req: NextRequest) {
     }
     const body = await req.json();
     const rawText = typeof body?.text === "string" ? body.text.trim() : "";
-    const targetLang: TargetLang = body?.targetLang === "hi" ? "hi" : body?.targetLang === "en" ? "en" : "en";
+    const rawLang = typeof body?.targetLang === "string" ? body.targetLang.trim().toLowerCase() : "";
+    const targetLang = ALLOWED_TARGET_LANGS.has(rawLang as TargetLang) ? (rawLang as TargetLang) : null;
 
     if (!rawText) {
       return NextResponse.json({ error: "Text is required for translation" }, { status: 400 });
     }
-    if (body?.targetLang !== "hi" && body?.targetLang !== "en") {
-      return NextResponse.json({ error: "targetLang must be 'hi' or 'en'" }, { status: 400 });
+    if (!targetLang) {
+      return NextResponse.json(
+        { error: "targetLang must be one of 'hi', 'en', 'de', 'fr', or 'it'" },
+        { status: 400 },
+      );
     }
 
     const clipped = rawText.slice(0, 5000);

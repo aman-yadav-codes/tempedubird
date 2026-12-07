@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useAuthStore } from "@/store";
+import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -57,6 +58,8 @@ export default function SharedWorkChatPage() {
   const [requesting, setRequesting] = useState(false);
   const [msgText, setMsgText] = useState("");
   const [sending, setSending] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const prevCanParticipateRef = useRef<boolean | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const loadChat = useCallback(async () => {
@@ -70,8 +73,13 @@ export default function SharedWorkChatPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Chat link unavailable");
+      const nextCanParticipate = Boolean(json.can_participate);
+      if (prevCanParticipateRef.current === false && nextCanParticipate) {
+        toast.success("Your chat access was approved! You can start chatting now.");
+      }
+      prevCanParticipateRef.current = nextCanParticipate;
       setChat(json.chat);
-      setCanParticipate(Boolean(json.can_participate));
+      setCanParticipate(nextCanParticipate);
       setApprovalStatus(json.approval_status || "none");
       setRequiresLogin(Boolean(json.requires_login));
       setCurrentUser(json.user || null);
@@ -85,9 +93,10 @@ export default function SharedWorkChatPage() {
 
   useEffect(() => {
     void loadChat();
-    const id = window.setInterval(() => void loadChat(), 8000);
+    const intervalMs = canParticipate ? 6000 : 3000;
+    const id = window.setInterval(() => void loadChat(), intervalMs);
     return () => window.clearInterval(id);
-  }, [loadChat]);
+  }, [canParticipate, loadChat]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -220,8 +229,12 @@ export default function SharedWorkChatPage() {
                   <p className="text-xs text-muted-foreground">
                     This conversation requires participant approval or assignment. Please sign in to view your access or request approval.
                   </p>
-                  <Button asChild className="bg-rose-600 hover:bg-rose-700 text-white">
-                    <Link href={`/login?redirect=/chat/${token}`}>Sign In to Continue</Link>
+                  <Button
+                    type="button"
+                    onClick={() => setSignInOpen(true)}
+                    className="bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                  >
+                    Sign In to Continue
                   </Button>
                 </>
               ) : chat.access_mode === "assigned_only" ? (
@@ -346,6 +359,17 @@ export default function SharedWorkChatPage() {
           )}
         </Card>
       </div>
+
+      <AuthModalDialog
+        open={signInOpen}
+        onOpenChange={setSignInOpen}
+        defaultTab="signin"
+        institutionId={null}
+        preventRedirect
+        onSuccess={() => {
+          void loadChat();
+        }}
+      />
     </div>
   );
 }

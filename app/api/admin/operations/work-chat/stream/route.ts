@@ -61,6 +61,11 @@ export async function GET(req: NextRequest) {
           }
         } else if (ev.type === "read" && ev.participantIds.includes(user.id)) {
           sendEvent("read", ev);
+        } else if (ev.type === "access_updated") {
+          const inAudience = ev.participantIds.includes(user.id);
+          if (inAudience || (await getAccessibleWorkById(user, ev.taskId))) {
+            sendEvent("access_updated", ev);
+          }
         }
       });
 

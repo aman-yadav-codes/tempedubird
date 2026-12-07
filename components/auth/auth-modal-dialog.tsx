@@ -49,6 +49,8 @@ type AuthModalDialogProps = {
   onOpenChange: (open: boolean) => void;
   defaultTab?: "signin" | "signup";
   institutionId?: number | null;
+  preventRedirect?: boolean;
+  onSuccess?: () => void;
 };
 
 const REGISTER_ROLES = [
@@ -74,6 +76,8 @@ export function AuthModalDialog({
   onOpenChange,
   defaultTab = "signup",
   institutionId,
+  preventRedirect = false,
+  onSuccess,
 }: AuthModalDialogProps) {
   const router = useRouter();
   const { setAuth } = useAuthStore();
@@ -263,9 +267,12 @@ export function AuthModalDialog({
       }
       toast.success(`Welcome back, ${json.user.full_name}!`);
       onOpenChange(false);
+      onSuccess?.();
 
-      const redirectPath = json.redirectTo || toRoleRoutePath("/admin", json.user);
-      router.push(redirectPath);
+      if (!preventRedirect) {
+        const redirectPath = json.redirectTo || toRoleRoutePath("/admin", json.user);
+        router.push(redirectPath);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Sign in failed");
     } finally {
@@ -298,9 +305,12 @@ export function AuthModalDialog({
               : "Platform Admin";
       toast.success(`Signed in with Demo ${roleLabel} Account!`);
       onOpenChange(false);
+      onSuccess?.();
 
-      const redirectPath = json.redirectTo || toRoleRoutePath("/admin", json.user);
-      router.push(redirectPath);
+      if (!preventRedirect) {
+        const redirectPath = json.redirectTo || toRoleRoutePath("/admin", json.user);
+        router.push(redirectPath);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Demo sign in failed");
     } finally {
@@ -387,8 +397,11 @@ export function AuthModalDialog({
         }
         toast.success(`Welcome to EduBird, ${signUpFullName.trim() || loginJson.user.full_name}!`);
         onOpenChange(false);
-        const redirectPath = loginJson.redirectTo || toRoleRoutePath("/admin", loginJson.user);
-        router.push(redirectPath);
+        onSuccess?.();
+        if (!preventRedirect) {
+          const redirectPath = loginJson.redirectTo || toRoleRoutePath("/admin", loginJson.user);
+          router.push(redirectPath);
+        }
       } else {
         toast.success("Account created successfully! Please sign in.");
         setActiveTab("signin");
