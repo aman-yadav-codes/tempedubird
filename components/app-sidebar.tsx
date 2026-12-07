@@ -188,8 +188,6 @@ const navItems: SidebarItem[] = [
             { title: "Task Management", url: "/admin/operations/tasks", icon: ClipboardList },
             { title: "Daily Work Logs", url: "/admin/operations/work-logs", icon: Activity },
             { title: "Work Types", url: "/admin/operations/project-types", icon: FolderKanban },
-            { title: "Work Pipelines", url: "/admin/operations/project-pipelines", icon: GitFork },
-            { title: "Generate Documents", url: "/admin/operations/generate-documents", icon: Sparkles },
             { title: "Penalty Rules", url: "/admin/operations/penalty-rules", icon: AlertTriangle },
         ],
     },
@@ -848,7 +846,10 @@ export function AppSidebar() {
         if (!accessToken || isStudent || isParent || isCustomer) return;
         let cancelled = false;
 
-        const fetchCounts = async () => {
+        let lastFetchAt = 0;
+        const fetchCounts = async (force = false) => {
+            if (!force && Date.now() - lastFetchAt < 3000) return;
+            lastFetchAt = Date.now();
             try {
                 const res = await fetch("/api/admin/activity-counts", {
                     headers: { Authorization: `Bearer ${accessToken}` },
@@ -865,9 +866,11 @@ export function AppSidebar() {
             }
         };
 
-        void fetchCounts();
-        const intervalId = window.setInterval(fetchCounts, 15000);
-        const handleRefresh = () => { void fetchCounts(); };
+        void fetchCounts(true);
+        const intervalId = window.setInterval(() => {
+            if (document.visibilityState === "visible") void fetchCounts(true);
+        }, 45000);
+        const handleRefresh = () => { void fetchCounts(true); };
         const handleVisibility = () => {
             if (document.visibilityState === "visible") void fetchCounts();
         };

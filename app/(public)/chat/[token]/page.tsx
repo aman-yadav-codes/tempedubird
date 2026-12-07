@@ -78,6 +78,7 @@ export default function SharedWorkChatPage() {
   const [signInOpen, setSignInOpen] = useState(false);
 
   const prevCanParticipateRef = useRef<boolean | null>(null);
+  const chatLoadedRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const msgCountRef = useRef(0);
 
@@ -106,6 +107,20 @@ export default function SharedWorkChatPage() {
           cache: "no-store",
         });
         const json = await res.json();
+        if (res.status === 404) {
+          const hadChat = chatLoadedRef.current;
+          chatLoadedRef.current = false;
+          prevCanParticipateRef.current = null;
+          setChat(null);
+          setCanParticipate(false);
+          setApprovalStatus("none");
+          setRequiresLogin(false);
+          setMessages([]);
+          if (hadChat || manual) {
+            toast.error(json.error || "This work chat was deleted or is no longer available");
+          }
+          return;
+        }
         if (!res.ok) throw new Error(json.error || "Chat link unavailable");
 
         const nextCanParticipate = Boolean(json.can_participate);
@@ -113,6 +128,7 @@ export default function SharedWorkChatPage() {
           toast.success("Your chat access was approved! You can start chatting now.");
         }
         prevCanParticipateRef.current = nextCanParticipate;
+        chatLoadedRef.current = Boolean(json.chat);
         setChat(json.chat);
         setCanParticipate(nextCanParticipate);
         setApprovalStatus(json.approval_status || "none");

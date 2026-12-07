@@ -215,31 +215,66 @@ export function CreateBusinessProfileDialog({
   const [isFeatured, setIsFeatured] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
 
-  // Load types & categories when opened
+  // Load types & business/professional categories when opened
   useEffect(() => {
     if (!open) return;
+    let isCancelled = false;
     setLoadingMetadata(true);
 
-    fetch("/api/admin/institutions/create-business", {
-      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.institutionTypes) setInstitutionTypes(data.institutionTypes);
-        if (data.categories) setCategories(data.categories);
-        if (data.professionalCategories) setProfessionalCategories(data.professionalCategories);
-        if (data.subcategories) setSubcategories(data.subcategories);
-        if (data.businesses) setBusinesses(data.businesses);
+    const headers: Record<string, string> = accessToken
+      ? { Authorization: `Bearer ${accessToken}` }
+      : {};
 
-        if (data.institutionTypes?.length > 0 && !institutionTypeId) {
-          const inst = data.institutionTypes.find((t: any) =>
+    Promise.all([
+      fetch("/api/admin/institutions/create-business", { headers, cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+      fetch("/api/public/categories?type=business&onlyRoot=true&limit=100", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+      fetch("/api/public/categories?type=professional&onlyRoot=true&limit=100", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ])
+      .then(([metaData, pubBizData, pubProfData]) => {
+        if (isCancelled) return;
+        if (metaData?.institutionTypes) setInstitutionTypes(metaData.institutionTypes);
+        if (metaData?.businesses) setBusinesses(metaData.businesses);
+        if (metaData?.subcategories) setSubcategories(metaData.subcategories);
+
+        const bizCats =
+          (Array.isArray(metaData?.businessCategories) && metaData.businessCategories.length > 0
+            ? metaData.businessCategories
+            : Array.isArray(metaData?.categories) && metaData.categories.length > 0
+              ? metaData.categories
+              : Array.isArray(pubBizData?.data)
+                ? pubBizData.data
+                : []) as any[];
+        setCategories(bizCats);
+
+        const profCats =
+          (Array.isArray(metaData?.professionalCategories) && metaData.professionalCategories.length > 0
+            ? metaData.professionalCategories
+            : Array.isArray(pubProfData?.data)
+              ? pubProfData.data
+              : []) as any[];
+        setProfessionalCategories(profCats);
+
+        if (metaData?.institutionTypes?.length > 0 && !institutionTypeId) {
+          const inst = metaData.institutionTypes.find((t: any) =>
             t.slug?.toLowerCase().includes("institute")
           );
-          setInstitutionTypeId(String(inst?.id || data.institutionTypes[0].id));
+          setInstitutionTypeId(String(inst?.id || metaData.institutionTypes[0].id));
         }
       })
       .catch((err) => console.error("Failed to load metadata:", err))
-      .finally(() => setLoadingMetadata(false));
+      .finally(() => {
+        if (!isCancelled) setLoadingMetadata(false);
+      });
+
+    return () => {
+      isCancelled = true;
+    };
   }, [open, accessToken]);
 
   // Load initialData if provided (for edit mode)
@@ -400,23 +435,39 @@ export function CreateBusinessProfileDialog({
     }
     let isCancelled = false;
     setLoadingSubcategories(true);
-    fetch(`/api/admin/institutions/create-business?parent_id=${categoryId}`, {
+    const activeType = isProfessional ? "professional" : "business";
+    fetch(`/api/admin/institutions/create-business?parent_id=${categoryId}&type=${activeType}`, {
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!isCancelled && data?.subcategories) {
-          setDynamicSubcategories(data.subcategories);
+      .then(async (data) => {
+        if (isCancelled) return;
+        const rows = Array.isArray(data?.subcategories) ? data.subcategories : [];
+        if (rows.length > 0) {
+          setDynamicSubcategories(rows);
+          return;
+        }
+        // Fallback to public categories endpoint
+        const pubRes = await fetch(
+          `/api/public/categories?parentId=${categoryId}&type=${activeType}&limit=300`,
+          { cache: "no-store" },
+        ).catch(() => null);
+        const pubData = pubRes?.ok ? await pubRes.json().catch(() => null) : null;
+        if (!isCancelled) {
+          setDynamicSubcategories(Array.isArray(pubData?.data) ? pubData.data : []);
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!isCancelled) setDynamicSubcategories([]);
+      })
       .finally(() => {
         if (!isCancelled) setLoadingSubcategories(false);
       });
     return () => {
       isCancelled = true;
     };
-  }, [categoryId, accessToken]);
+  }, [categoryId, isProfessional, accessToken]);
 
   // Second dropdown: Subcategories under the chosen category
   const filteredSubcategories = useMemo(() => {

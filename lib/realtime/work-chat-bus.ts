@@ -1,7 +1,15 @@
 import { EventEmitter } from "events";
 
 export type WorkChatRealtimeEvent = {
-  type: "message" | "message_edited" | "message_deleted" | "read" | "subtask_added" | "subtask_updated" | "access_updated";
+  type:
+    | "message"
+    | "message_edited"
+    | "message_deleted"
+    | "read"
+    | "subtask_added"
+    | "subtask_updated"
+    | "access_updated"
+    | "work_deleted";
   taskId: number;
   institutionId: number | null;
   participantIds: number[];

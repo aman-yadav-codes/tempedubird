@@ -27,7 +27,7 @@ export function AddBusinessProfileButton() {
   useEffect(() => {
     if (!user || isPlatformAdmin) return;
     let isCancelled = false;
-    fetch("/api/admin/institutions/create-business", {
+    fetch("/api/admin/institutions/create-business?summary=1", {
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
     })
       .then((res) => (res.ok ? res.json() : null))

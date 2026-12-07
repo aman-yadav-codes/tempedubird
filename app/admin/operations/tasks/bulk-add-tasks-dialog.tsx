@@ -560,7 +560,7 @@ export function BulkAddTasksDialog({
           project_for: sharedProjectFor,
           company_name: sharedProjectFor === "own_company" ? "EduBird" : (clientName.trim() || null),
           client_id: sharedProjectFor === "client" && sharedClientId !== "none" ? sharedClientId : null,
-          client_name: sharedProjectFor === "client" ? (clientName.trim() || "Client") : "EduBird",
+          client_name: sharedProjectFor === "client" ? (clientName.trim() || null) : null,
           status: "pending",
           start_date: sharedStartDate ? new Date(sharedStartDate).toISOString() : null,
           currency: sharedCurrency,

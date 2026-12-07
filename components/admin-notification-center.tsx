@@ -403,30 +403,38 @@ export function AdminNotificationCenter() {
   }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    let lastFetchedAt = 0;
+    const triggerFetch = (force = false) => {
+      if (!force && Date.now() - lastFetchedAt < 3000) return;
+      lastFetchedAt = Date.now();
       void fetchNotifications();
+    };
+    const timer = window.setTimeout(() => {
+      triggerFetch(true);
     }, 0);
     const intervalId = window.setInterval(() => {
-      void fetchNotifications();
-    }, 15000);
+      if (document.visibilityState === "visible") {
+        triggerFetch(true);
+      }
+    }, 45000);
     const handleRefresh = () => {
-      void fetchNotifications();
+      triggerFetch(true);
     };
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        void fetchNotifications();
+        triggerFetch();
       }
     };
 
     window.addEventListener("admin-activity-counts-updated", handleRefresh);
-    window.addEventListener("focus", handleRefresh);
+    window.addEventListener("focus", handleVisibility);
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       window.clearTimeout(timer);
       window.clearInterval(intervalId);
       window.removeEventListener("admin-activity-counts-updated", handleRefresh);
-      window.removeEventListener("focus", handleRefresh);
+      window.removeEventListener("focus", handleVisibility);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [fetchNotifications]);

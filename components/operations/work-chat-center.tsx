@@ -156,11 +156,38 @@ function getInitials(name: string): string {
 }
 
 function isImageAttachment(url: string | null | undefined, type: string | null | undefined): boolean {
-  if (type && (type.startsWith("image/") || /^(png|jpe?g|webp|gif|svg|avif)$/i.test(type.trim()))) {
+  if (type && (type.startsWith("image/") || /^(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(type.trim()))) {
     return true;
   }
   if (!url) return false;
-  return /\.(png|jpe?g|webp|gif|svg|avif)(\?|$)/i.test(url);
+  return /\.(png|jpe?g|webp|gif|svg|avif|bmp)(\?|$)/i.test(url);
+}
+
+function extractClipboardImageFile(clipboardData: DataTransfer | null): File | null {
+  if (!clipboardData) return null;
+  let rawFile: File | null = null;
+  const items = Array.from(clipboardData.items || []);
+  for (const item of items) {
+    if (item.kind === "file" && item.type.startsWith("image/")) {
+      rawFile = item.getAsFile();
+      if (rawFile) break;
+    }
+  }
+  if (!rawFile) {
+    const files = Array.from(clipboardData.files || []);
+    rawFile =
+      files.find((f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(f.name)) ||
+      null;
+  }
+  if (!rawFile) return null;
+
+  const isGenericName = !rawFile.name || /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(rawFile.name);
+  if (!isGenericName) return rawFile;
+
+  const mimeExt = rawFile.type.split("/")[1]?.replace("jpeg", "jpg").replace("+xml", "") || "png";
+  return new File([rawFile], `pasted-image-${Date.now()}.${mimeExt}`, {
+    type: rawFile.type || `image/${mimeExt}`,
+  });
 }
 
 function escapeRegExp(value: string): string {
@@ -249,7 +276,7 @@ export function WorkChatCenter() {
   const fetchUnreadSummary = useCallback(async () => {
     if (!accessToken || !allowed) return;
     try {
-      const res = await fetch("/api/admin/operations/work-chat?limit=50", {
+      const res = await fetch("/api/admin/operations/work-chat?summary=unread", {
         headers: { Authorization: `Bearer ${accessToken}` },
         credentials: "include",
       });
@@ -269,8 +296,10 @@ export function WorkChatCenter() {
       void fetchUnreadSummary();
     }, 0);
     const intervalId = window.setInterval(() => {
-      void fetchUnreadSummary();
-    }, 15000);
+      if (document.visibilityState === "visible") {
+        void fetchUnreadSummary();
+      }
+    }, 45000);
 
     const handleCustomOpen = (e: Event) => {
       const detail = (e as CustomEvent<{ taskId?: number }>).detail;
@@ -281,16 +310,23 @@ export function WorkChatCenter() {
       router.push(target);
     };
     const handleFocus = () => {
+      if (document.visibilityState === "visible") {
+        void fetchUnreadSummary();
+      }
+    };
+    const handleWorkChatRefresh = () => {
       void fetchUnreadSummary();
     };
 
     window.addEventListener("open-work-chat", handleCustomOpen);
     window.addEventListener("focus", handleFocus);
+    window.addEventListener("work-chat-refresh", handleWorkChatRefresh);
     return () => {
       window.clearTimeout(t);
       window.clearInterval(intervalId);
       window.removeEventListener("open-work-chat", handleCustomOpen);
       window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("work-chat-refresh", handleWorkChatRefresh);
     };
   }, [accessToken, allowed, fetchUnreadSummary, router, workChatHref]);
 
@@ -318,6 +354,7 @@ export function WorkChatCenter() {
 export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: number | null }) {
   const { accessToken, user } = useAuthStore();
   const pathname = usePathname();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const isAllowed = isWorkChatAllowed(user, pathname);
   const isStudentOrParent = !isAllowed;
@@ -363,7 +400,27 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [deliverableTitleInput, setDeliverableTitleInput] = useState("");
   const [deliverableNotesInput, setDeliverableNotesInput] = useState("");
   const [deliverableFile, setDeliverableFile] = useState<File | null>(null);
+  const [deliverablePreviewUrl, setDeliverablePreviewUrl] = useState<string | null>(null);
   const [savingDeliverable, setSavingDeliverable] = useState(false);
+
+  useEffect(() => {
+    if (!deliverableFile) {
+      setDeliverablePreviewUrl(null);
+      return;
+    }
+    const looksLikeImage =
+      deliverableFile.type.startsWith("image/") ||
+      /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(deliverableFile.name);
+    if (!looksLikeImage) {
+      setDeliverablePreviewUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(deliverableFile);
+    setDeliverablePreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [deliverableFile]);
 
   const [activeDeliverablePanel, setActiveDeliverablePanel] = useState<{
     deliverableId: string;
@@ -475,6 +532,49 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     });
   }, []);
 
+  const removeDeletedWorkFromView = useCallback(
+    (taskId: number) => {
+      prevParticipationByTaskRef.current.delete(taskId);
+      setThreads((prev) => {
+        const next = prev.filter((t) => t.task_id !== taskId);
+        if (next.length !== prev.length) {
+          setTotalUnread(next.reduce((acc, item) => acc + item.unread_count, 0));
+        }
+        return next;
+      });
+      if (selectedTaskIdRef.current === taskId) {
+        latestRequestTaskIdRef.current = null;
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        speechUtteranceRef.current = null;
+        setSpeakingMessageId(null);
+        setSelectedTaskId(null);
+        setSelectedTaskMeta(null);
+        setMessages([]);
+        setSelectedSubTaskId(null);
+        setFilterBySubTask(false);
+        setShowMobileTasks(false);
+        setShowAddSubTask(false);
+        setShowDeliverableFormForId(null);
+        setActiveDeliverablePanel(null);
+        setOpenCommentsSubTaskId(null);
+        setReplyingTo(null);
+        setMentionState(null);
+        setPreviewImage(null);
+        setTranslateMenuMessageId(null);
+        setEditingMessageId(null);
+        setEditingMessageText("");
+        setPanelAccessRequests([]);
+        setAccessDialogOpen(false);
+        if (searchParams?.get("taskId") === String(taskId) && pathname) {
+          router.replace(pathname);
+        }
+      }
+    },
+    [pathname, router, searchParams],
+  );
+
   const fetchThreads = useCallback(
     async (opts?: { showLoader?: boolean }) => {
       if (!accessToken || isStudentOrParent) return;
@@ -487,8 +587,13 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         if (!res.ok) return;
         const json = await res.json();
         if (json?.success) {
-          setThreads(Array.isArray(json.threads) ? json.threads : []);
+          const nextThreads = Array.isArray(json.threads) ? (json.threads as WorkThreadSummary[]) : [];
+          setThreads(nextThreads);
           setTotalUnread(Number(json.totalUnread || 0));
+          const currentId = selectedTaskIdRef.current;
+          if (currentId && nextThreads.length < 150 && !nextThreads.some((t) => t.task_id === currentId)) {
+            removeDeletedWorkFromView(currentId);
+          }
         }
       } catch {
         // Non-fatal background fetch failure
@@ -496,7 +601,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         setLoadingThreads(false);
       }
     },
-    [accessToken, authHeaders, isStudentOrParent],
+    [accessToken, authHeaders, isStudentOrParent, removeDeletedWorkFromView],
   );
 
   const fetchMessagesForTask = useCallback(
@@ -513,6 +618,13 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
           },
         );
         const json = await res.json();
+        if (res.status === 404) {
+          if (latestRequestTaskIdRef.current === taskId) {
+            removeDeletedWorkFromView(taskId);
+            toast.error("This work has been deleted or is no longer available.");
+          }
+          return;
+        }
         if (!res.ok) {
           throw new Error(json?.error || "Failed to load work conversation");
         }
@@ -546,7 +658,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         }
       }
     },
-    [accessToken, authHeaders, scrollToBottom],
+    [accessToken, authHeaders, removeDeletedWorkFromView, scrollToBottom],
   );
 
   const handleRequestChatParticipation = useCallback(
@@ -820,6 +932,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
 
   const handleIncomingRealtimeEvent = useCallback(
     (ev: WorkChatRealtimeEvent) => {
+      if (ev.type === "work_deleted") {
+        const wasViewing = selectedTaskIdRef.current === ev.taskId;
+        const deletedTitle = typeof ev.payload?.title === "string" ? ev.payload.title : "";
+        removeDeletedWorkFromView(ev.taskId);
+        if (wasViewing) {
+          toast.info(deletedTitle ? `Work "${deletedTitle}" was deleted.` : "This work was deleted.");
+        }
+        return;
+      }
+
       if (ev.type === "subtask_added" || ev.type === "subtask_updated") {
         const subTasks = Array.isArray(ev.payload?.subTasks)
           ? (ev.payload.subTasks as WorkSubTaskItem[])
@@ -1015,7 +1137,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         });
       }
     },
-    [authHeaders, fetchThreads, handleSelectWork, scrollToBottom, user?.id],
+    [authHeaders, fetchThreads, handleSelectWork, removeDeletedWorkFromView, scrollToBottom, user?.id],
   );
 
   // Real-time SSE connection via fetch ReadableStream (supports Bearer auth cleanly)
@@ -1070,7 +1192,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                 eventType === "message_deleted" ||
                 eventType === "subtask_added" ||
                 eventType === "subtask_updated" ||
-                eventType === "access_updated") &&
+                eventType === "access_updated" ||
+                eventType === "work_deleted") &&
               dataLines.length > 0
             ) {
               try {
@@ -2530,7 +2653,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                               • {t.sub_tasks.length} {t.sub_tasks.length === 1 ? "task" : "tasks"}
                             </span>
                           )}
-                          {t.client_name && (
+                          {t.client_name && t.client_name !== "EduBird" && (
                             <span className="text-[10px] text-muted-foreground truncate max-w-[130px]">
                               • {t.client_name}
                             </span>
@@ -2659,7 +2782,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                           <Users className="size-3 shrink-0" />
                           <span className="truncate">
                             {[
-                              selectedTaskMeta?.client_name ? `Client: ${selectedTaskMeta.client_name}` : null,
+                              selectedTaskMeta?.client_name && selectedTaskMeta.client_name !== "EduBird"
+                                ? `Client: ${selectedTaskMeta.client_name}`
+                                : "Client: Client not assigned",
                               selectedTaskMeta?.assigned_employee_name
                                 ? `Team: ${selectedTaskMeta.assigned_employee_name}`
                                 : null,
@@ -3325,7 +3450,27 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
 
                         {pendingAttachment && (
                           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-muted border border-border text-xs">
-                            <FileText className="size-3.5 text-primary shrink-0" />
+                            {isImageAttachment(pendingAttachment.url, pendingAttachment.type) ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewImage({
+                                    url: pendingAttachment.url,
+                                    name: pendingAttachment.name,
+                                  })
+                                }
+                                className="shrink-0 cursor-zoom-in"
+                                title="Preview image"
+                              >
+                                <img
+                                  src={pendingAttachment.url}
+                                  alt={pendingAttachment.name}
+                                  className="size-8 rounded object-cover border border-border/70"
+                                />
+                              </button>
+                            ) : (
+                              <FileText className="size-3.5 text-primary shrink-0" />
+                            )}
                             <span className="truncate max-w-[240px] font-medium">
                               {pendingAttachment.name}
                             </span>
@@ -3373,6 +3518,13 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                             composerTextRef.current = e.target.value;
                             setComposerText(e.target.value);
                             updateMentionStateFromInput(e.target.value, e.target.selectionStart);
+                          }}
+                          onPaste={(e) => {
+                            const pastedImg = extractClipboardImageFile(e.clipboardData);
+                            if (pastedImg) {
+                              e.preventDefault();
+                              void handleAttachmentUpload(pastedImg);
+                            }
                           }}
                           onClick={(e) => {
                             const target = e.currentTarget;
@@ -4180,6 +4332,14 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                     {isAddingDeliverable && (
                                       <form
                                         onSubmit={(e) => void handleCreateDeliverable(st.id, e)}
+                                        onPaste={(e) => {
+                                          const pastedImg = extractClipboardImageFile(e.clipboardData);
+                                          if (pastedImg) {
+                                            e.preventDefault();
+                                            setDeliverableFile(pastedImg);
+                                            toast.success("Image pasted for deliverable");
+                                          }
+                                        }}
                                         className="space-y-1.5 p-2 rounded-lg bg-muted/40 border border-border"
                                       >
                                         <span className="text-[10px] font-bold text-foreground block">
@@ -4193,29 +4353,66 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                           className="h-7 text-[11px] rounded-md bg-background"
                                         />
 
-                                        <div className="flex items-center gap-1.5">
-                                          <label className="flex-1 inline-flex items-center gap-1.5 px-2 h-7 rounded-md border border-dashed border-input bg-background text-[10px] text-muted-foreground hover:text-foreground cursor-pointer truncate">
-                                            <Paperclip className="size-3 shrink-0 text-primary" />
-                                            <span className="truncate">
-                                              {deliverableFile ? deliverableFile.name : "Attach file (optional)"}
-                                            </span>
-                                            <input
-                                              type="file"
-                                              className="hidden"
-                                              onChange={(e) =>
-                                                setDeliverableFile(e.target.files?.[0] || null)
-                                              }
-                                            />
-                                          </label>
-                                          {deliverableFile && (
-                                            <button
-                                              type="button"
-                                              onClick={() => setDeliverableFile(null)}
-                                              aria-label="Remove deliverable file"
-                                              className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer"
-                                            >
-                                              <X className="size-3" />
-                                            </button>
+                                        <div
+                                          className="space-y-1.5"
+                                          onDragOver={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                          }}
+                                          onDrop={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            const droppedFile = e.dataTransfer?.files?.[0];
+                                            if (droppedFile) {
+                                              setDeliverableFile(droppedFile);
+                                            }
+                                          }}
+                                        >
+                                          <div className="flex items-center gap-1.5">
+                                            <label className="flex-1 inline-flex items-center gap-1.5 px-2 h-7 rounded-md border border-dashed border-input bg-background text-[10px] text-muted-foreground hover:text-foreground hover:border-primary/50 cursor-pointer truncate">
+                                              <Paperclip className="size-3 shrink-0 text-primary" />
+                                              <span className="truncate">
+                                                {deliverableFile
+                                                  ? deliverableFile.name
+                                                  : "Upload, drop, or paste image/file (Ctrl+V)"}
+                                              </span>
+                                              <input
+                                                type="file"
+                                                accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.json,.mp4,.mov,.webm"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                  const picked = e.target.files?.[0] || null;
+                                                  setDeliverableFile(picked);
+                                                  e.currentTarget.value = "";
+                                                }}
+                                              />
+                                            </label>
+                                            {deliverableFile && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setDeliverableFile(null)}
+                                                aria-label="Remove deliverable file"
+                                                className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer"
+                                              >
+                                                <X className="size-3" />
+                                              </button>
+                                            )}
+                                          </div>
+
+                                          {deliverablePreviewUrl && (
+                                            <div className="relative rounded-md overflow-hidden border border-border bg-background/80 p-1">
+                                              <img
+                                                src={deliverablePreviewUrl}
+                                                alt={deliverableFile?.name || "Pasted image preview"}
+                                                onClick={() =>
+                                                  setPreviewImage({
+                                                    url: deliverablePreviewUrl,
+                                                    name: deliverableFile?.name || "Deliverable Preview",
+                                                  })
+                                                }
+                                                className="max-h-32 w-full object-contain rounded cursor-zoom-in"
+                                              />
+                                            </div>
                                           )}
                                         </div>
 
@@ -4223,7 +4420,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                           rows={2}
                                           value={deliverableNotesInput}
                                           onChange={(e) => setDeliverableNotesInput(e.target.value)}
-                                          placeholder="Deliverable notes (optional)..."
+                                          placeholder="Deliverable notes (optional)... You can also paste an image here (Ctrl+V)"
                                           className="min-h-11 text-[11px] rounded-md bg-background resize-none py-1.5"
                                         />
 
@@ -4299,19 +4496,37 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                   {deliv.file_url ? (
                                                     isImageAttachment(deliv.file_url, deliv.file_type) ||
                                                     isImageAttachment(deliv.file_name, deliv.file_type) ? (
-                                                      <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                          setPreviewImage({
-                                                            url: deliv.file_url!,
-                                                            name: deliv.file_name || "Deliverable Image",
-                                                          })
-                                                        }
-                                                        className="text-[10px] font-bold text-primary hover:underline leading-snug inline-flex items-center gap-1 break-words text-left cursor-zoom-in"
-                                                      >
-                                                        <ImageIcon className="size-2.5 shrink-0" />
-                                                        <span>{deliv.file_name}</span>
-                                                      </button>
+                                                      <div className="space-y-1">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            setPreviewImage({
+                                                              url: deliv.file_url!,
+                                                              name: deliv.file_name || "Deliverable Image",
+                                                            })
+                                                          }
+                                                          className="block w-full rounded-md overflow-hidden border border-border/70 bg-background/60 cursor-zoom-in"
+                                                        >
+                                                          <img
+                                                            src={deliv.file_url}
+                                                            alt={deliv.file_name || "Deliverable image"}
+                                                            className="max-h-36 w-full object-contain"
+                                                          />
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            setPreviewImage({
+                                                              url: deliv.file_url!,
+                                                              name: deliv.file_name || "Deliverable Image",
+                                                            })
+                                                          }
+                                                          className="text-[10px] font-bold text-primary hover:underline leading-snug inline-flex items-center gap-1 break-words text-left cursor-zoom-in"
+                                                        >
+                                                          <ImageIcon className="size-2.5 shrink-0" />
+                                                          <span>{deliv.file_name}</span>
+                                                        </button>
+                                                      </div>
                                                     ) : (
                                                       <a
                                                         href={deliv.file_url}

@@ -29,6 +29,11 @@ import {
   ChevronRight,
   ShieldCheck,
   AlertCircle,
+  ArrowUp,
+  ArrowDown,
+  Check,
+  Clock,
+  Star,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +65,45 @@ export const ICON_MAP: Record<string, React.ElementType> = {
   Box,
   GitFork,
 };
+
+const PIPELINE_ROLES = [
+  "Project Leader",
+  "Business Analyst",
+  "UI/UX Designer",
+  "Frontend Developer",
+  "Backend Developer",
+  "Full Stack Developer",
+  "QA / Tester",
+  "DevOps Engineer",
+  "Digital Marketer",
+  "Content Writer",
+  "Video Editor",
+  "Account Manager",
+  "Client Approval",
+];
+
+interface PipelinePhase {
+  id: string;
+  name: string;
+  description?: string;
+  order: number;
+  estimated_duration_hours?: number;
+  assigned_role?: string;
+  is_mandatory?: boolean;
+  requires_approval?: boolean;
+}
+
+interface ProjectPipelineItem {
+  id: number;
+  project_type_id: number;
+  project_type_name?: string;
+  name: string;
+  description?: string | null;
+  status: "active" | "inactive";
+  is_default: boolean;
+  phases: PipelinePhase[];
+  phases_count?: number;
+}
 
 export interface ProjectTypeItem {
   id: number;
@@ -94,6 +138,22 @@ export default function ProjectTypesPage() {
   const [formIcon, setFormIcon] = useState("FolderKanban");
   const [formStatus, setFormStatus] = useState<"active" | "inactive">("active");
   const [saving, setSaving] = useState(false);
+
+  // Create / Edit Pipeline Modal State
+  const [pipelineModalOpen, setPipelineModalOpen] = useState(false);
+  const [editingPipeline, setEditingPipeline] = useState<ProjectPipelineItem | null>(null);
+  const [pipeName, setPipeName] = useState("");
+  const [pipeProjectTypeId, setPipeProjectTypeId] = useState<number | "">("");
+  const [pipeDescription, setPipeDescription] = useState("");
+  const [pipeStatus, setPipeStatus] = useState<"active" | "inactive">("active");
+  const [pipeIsDefault, setPipeIsDefault] = useState(false);
+  const [pipePhases, setPipePhases] = useState<PipelinePhase[]>([]);
+  const [savingPipeline, setSavingPipeline] = useState(false);
+
+  // View Pipelines Drawer/Modal for a Work Type
+  const [viewingType, setViewingType] = useState<ProjectTypeItem | null>(null);
+  const [typePipelines, setTypePipelines] = useState<ProjectPipelineItem[]>([]);
+  const [loadingTypePipelines, setLoadingTypePipelines] = useState(false);
 
   // Fetch Project Types
   const fetchProjectTypes = useCallback(async () => {
@@ -138,6 +198,277 @@ export default function ProjectTypesPage() {
     setFormStatus("active");
     setModalOpen(true);
   };
+
+  const fetchPipelinesForType = useCallback(
+    async (projectTypeId?: number) => {
+      if (!accessToken) return;
+      setLoadingTypePipelines(true);
+      try {
+        const qs = projectTypeId ? `?project_type_id=${projectTypeId}` : "";
+        const res = await fetch(`/api/admin/operations/project-pipelines${qs}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        const json = await res.json();
+        if (res.ok && Array.isArray(json.pipelines)) {
+          setTypePipelines(json.pipelines);
+        } else {
+          toast.error(json.error || "Failed to load pipelines");
+        }
+      } catch {
+        toast.error("Network error loading pipelines");
+      } finally {
+        setLoadingTypePipelines(false);
+      }
+    },
+    [accessToken]
+  );
+
+  const handleOpenViewPipelines = (pt: ProjectTypeItem) => {
+    setViewingType(pt);
+    void fetchPipelinesForType(pt.id);
+  };
+
+  const handleOpenCreatePipeline = (preselectedTypeId?: number) => {
+    setEditingPipeline(null);
+    setPipeName("");
+    const fallbackTypeId =
+      preselectedTypeId ||
+      viewingType?.id ||
+      projectTypes.find((p) => p.status === "active")?.id ||
+      projectTypes[0]?.id ||
+      "";
+    setPipeProjectTypeId(fallbackTypeId);
+    setPipeDescription("");
+    setPipeStatus("active");
+    setPipeIsDefault(false);
+    setPipePhases([
+      {
+        id: "phase_1",
+        name: "Requirement Gathering",
+        description: "Analyze initial scope, client goals, and technical deliverables",
+        order: 1,
+        estimated_duration_hours: 8,
+        assigned_role: "Business Analyst",
+        is_mandatory: true,
+        requires_approval: false,
+      },
+      {
+        id: "phase_2",
+        name: "Design & Planning",
+        description: "Architecture blueprint, wireframes, and approval",
+        order: 2,
+        estimated_duration_hours: 16,
+        assigned_role: "UI/UX Designer",
+        is_mandatory: true,
+        requires_approval: true,
+      },
+      {
+        id: "phase_3",
+        name: "Implementation",
+        description: "Active development and sprint deliveries",
+        order: 3,
+        estimated_duration_hours: 40,
+        assigned_role: "Full Stack Developer",
+        is_mandatory: true,
+        requires_approval: false,
+      },
+      {
+        id: "phase_4",
+        name: "Quality Assurance & Testing",
+        description: "Functional testing, bug fixes, and performance check",
+        order: 4,
+        estimated_duration_hours: 12,
+        assigned_role: "QA / Tester",
+        is_mandatory: true,
+        requires_approval: true,
+      },
+      {
+        id: "phase_5",
+        name: "Deployment & Completion",
+        description: "Final client review, sign-off, and live launch",
+        order: 5,
+        estimated_duration_hours: 4,
+        assigned_role: "Project Leader",
+        is_mandatory: true,
+        requires_approval: true,
+      },
+    ]);
+    setPipelineModalOpen(true);
+  };
+
+  const handleOpenEditPipeline = (p: ProjectPipelineItem) => {
+    setEditingPipeline(p);
+    setPipeName(p.name);
+    setPipeProjectTypeId(p.project_type_id);
+    setPipeDescription(p.description || "");
+    setPipeStatus(p.status);
+    setPipeIsDefault(p.is_default);
+    setPipePhases(
+      Array.isArray(p.phases)
+        ? p.phases.map((ph, idx) => ({ ...ph, order: idx + 1 }))
+        : []
+    );
+    setPipelineModalOpen(true);
+  };
+
+  const handleAddPipePhase = () => {
+    const nextOrder = pipePhases.length + 1;
+    setPipePhases((prev) => [
+      ...prev,
+      {
+        id: `phase_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        name: `Phase ${nextOrder}`,
+        description: "",
+        order: nextOrder,
+        estimated_duration_hours: 8,
+        assigned_role: "Project Leader",
+        is_mandatory: true,
+        requires_approval: false,
+      },
+    ]);
+  };
+
+  const handleUpdatePipePhase = (index: number, field: keyof PipelinePhase, value: any) => {
+    setPipePhases((prev) => {
+      const copy = [...prev];
+      copy[index] = { ...copy[index], [field]: value };
+      return copy;
+    });
+  };
+
+  const handleRemovePipePhase = (index: number) => {
+    setPipePhases((prev) =>
+      prev.filter((_, i) => i !== index).map((p, i) => ({ ...p, order: i + 1 }))
+    );
+  };
+
+  const handleMovePipePhase = (index: number, direction: "up" | "down") => {
+    if (direction === "up" && index === 0) return;
+    if (direction === "down" && index === pipePhases.length - 1) return;
+    setPipePhases((prev) => {
+      const copy = [...prev];
+      const targetIndex = direction === "up" ? index - 1 : index + 1;
+      const temp = copy[index];
+      copy[index] = copy[targetIndex];
+      copy[targetIndex] = temp;
+      return copy.map((p, i) => ({ ...p, order: i + 1 }));
+    });
+  };
+
+  const handleSavePipeline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pipeName.trim()) {
+      toast.error("Pipeline Name is required");
+      return;
+    }
+    if (!pipeProjectTypeId) {
+      toast.error("Please select a Work Type");
+      return;
+    }
+    if (pipePhases.length === 0) {
+      toast.error("A pipeline must have at least one phase");
+      return;
+    }
+
+    setSavingPipeline(true);
+    try {
+      const normalizedPhases = pipePhases.map((p, idx) => ({
+        ...p,
+        order: idx + 1,
+        name: p.name.trim() || `Phase ${idx + 1}`,
+        estimated_duration_hours: Number(p.estimated_duration_hours || 0),
+        is_mandatory: Boolean(p.is_mandatory),
+        requires_approval: Boolean(p.requires_approval),
+      }));
+
+      const payload: any = {
+        name: pipeName.trim(),
+        project_type_id: Number(pipeProjectTypeId),
+        description: pipeDescription.trim() || null,
+        status: pipeStatus,
+        is_default: pipeIsDefault,
+        phases: normalizedPhases,
+      };
+      if (editingPipeline) payload.id = editingPipeline.id;
+
+      const res = await fetch("/api/admin/operations/project-pipelines", {
+        method: editingPipeline ? "PUT" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to save pipeline");
+      }
+
+      toast.success(
+        editingPipeline
+          ? `Pipeline "${payload.name}" updated`
+          : `Pipeline "${payload.name}" created`
+      );
+      setPipelineModalOpen(false);
+      await fetchProjectTypes();
+      if (viewingType) {
+        void fetchPipelinesForType(viewingType.id);
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save pipeline");
+    } finally {
+      setSavingPipeline(false);
+    }
+  };
+
+  const handleSetDefaultPipeline = async (p: ProjectPipelineItem) => {
+    if (p.is_default) return;
+    try {
+      const res = await fetch("/api/admin/operations/project-pipelines", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          id: p.id,
+          name: p.name,
+          project_type_id: p.project_type_id,
+          is_default: true,
+          status: "active",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to set default");
+      toast.success(`"${p.name}" set as default pipeline`);
+      await fetchProjectTypes();
+      if (viewingType) void fetchPipelinesForType(viewingType.id);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update pipeline");
+    }
+  };
+
+  const handleDeletePipeline = async (p: ProjectPipelineItem) => {
+    if (!confirm(`Delete pipeline "${p.name}"? Existing works will keep their snapshot phases.`)) return;
+    try {
+      const res = await fetch(`/api/admin/operations/project-pipelines?id=${p.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to delete pipeline");
+      toast.success(`Pipeline "${p.name}" deleted`);
+      await fetchProjectTypes();
+      if (viewingType) void fetchPipelinesForType(viewingType.id);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to delete pipeline");
+    }
+  };
+
+  const totalBuilderHours = useMemo(
+    () => pipePhases.reduce((sum, p) => sum + (Number(p.estimated_duration_hours) || 0), 0),
+    [pipePhases]
+  );
 
   const handleOpenEdit = (pt: ProjectTypeItem) => {
     setEditingType(pt);
@@ -267,12 +598,15 @@ export default function ProjectTypesPage() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-            <Link href="/admin/operations/project-pipelines">
-              <Button variant="outline" size="sm" className="text-xs font-bold gap-1.5 cursor-pointer">
-                <GitFork className="w-3.5 h-3.5 text-primary" />
-                <span>Manage Pipelines</span>
-              </Button>
-            </Link>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleOpenCreatePipeline()}
+              className="text-xs font-bold gap-1.5 cursor-pointer border-primary/30 text-primary hover:bg-primary/5"
+            >
+              <GitFork className="w-3.5 h-3.5" />
+              <span>Create Pipeline</span>
+            </Button>
             <Button
               onClick={handleOpenCreate}
               size="sm"
@@ -429,13 +763,25 @@ export default function ProjectTypesPage() {
 
                 {/* Card Actions */}
                 <div className="pt-4 mt-3 border-t border-border/40 flex items-center justify-between gap-2">
-                  <Link
-                    href={`/admin/operations/project-pipelines?project_type_id=${pt.id}`}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
-                  >
-                    <span>View Pipelines</span>
-                    <ChevronRight className="w-3 h-3" />
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenViewPipelines(pt)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                    >
+                      <span>View Pipelines</span>
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCreatePipeline(pt.id)}
+                      title={`Create pipeline for ${pt.name}`}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      <span>Pipeline</span>
+                    </button>
+                  </div>
 
                   <div className="flex items-center gap-1 shrink-0">
                     <Button
@@ -563,6 +909,382 @@ export default function ProjectTypesPage() {
               </Button>
               <Button type="submit" size="sm" disabled={saving} className="text-xs font-bold bg-primary text-primary-foreground">
                 {saving ? "Saving..." : editingType ? "Update Project Type" : "Create Project Type"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: View Pipelines for Selected Work Type */}
+      <Dialog open={Boolean(viewingType)} onOpenChange={(open) => !open && setViewingType(null)}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between gap-2 text-base font-bold pr-6">
+              <span className="flex items-center gap-2">
+                <GitFork className="w-4 h-4 text-primary" />
+                <span>Pipelines — {viewingType?.name}</span>
+              </span>
+              {viewingType && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleOpenCreatePipeline(viewingType.id)}
+                  className="h-7 text-xs font-bold gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Pipeline</span>
+                </Button>
+              )}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            {loadingTypePipelines ? (
+              <div className="py-8 text-center text-xs text-muted-foreground">Loading pipelines...</div>
+            ) : typePipelines.length === 0 ? (
+              <div className="py-10 text-center border border-dashed rounded-xl bg-muted/20 space-y-2">
+                <GitFork className="w-8 h-8 text-muted-foreground/50 mx-auto" />
+                <p className="text-xs font-semibold text-foreground">No pipelines for this work type yet</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleOpenCreatePipeline(viewingType?.id)}
+                  className="text-xs font-bold gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Pipeline</span>
+                </Button>
+              </div>
+            ) : (
+              typePipelines.map((p) => {
+                const phases = Array.isArray(p.phases) ? p.phases : [];
+                const totalHours = phases.reduce((s, ph) => s + (Number(ph.estimated_duration_hours) || 0), 0);
+                return (
+                  <div key={p.id} className="rounded-xl border p-3.5 bg-card space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-bold text-foreground">{p.name}</h4>
+                          {p.is_default && (
+                            <Badge variant="secondary" className="text-[10px] py-0 px-1.5 gap-1">
+                              <Star className="w-2.5 h-2.5 text-amber-500 fill-amber-500" />
+                              Default
+                            </Badge>
+                          )}
+                          <Badge variant="outline" className="text-[10px] py-0 px-1.5">
+                            {p.status}
+                          </Badge>
+                        </div>
+                        {p.description && (
+                          <p className="text-xs text-muted-foreground mt-0.5">{p.description}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!p.is_default && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleSetDefaultPipeline(p)}
+                            className="h-7 px-2 text-[11px] text-primary cursor-pointer"
+                          >
+                            Set Default
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleOpenEditPipeline(p)}
+                          className="h-7 w-7 p-0 text-muted-foreground hover:text-primary cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDeletePipeline(p)}
+                          className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1">
+                        <Layers className="w-3 h-3 text-primary" />
+                        {phases.length} phases
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-primary" />
+                        {totalHours}h est.
+                      </span>
+                    </div>
+                    {phases.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {phases.map((ph, idx) => (
+                          <span
+                            key={ph.id || idx}
+                            className="text-[10px] px-2 py-0.5 rounded-full bg-muted/60 border text-foreground/80"
+                          >
+                            {idx + 1}. {ph.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: Create / Edit Pipeline */}
+      <Dialog open={pipelineModalOpen} onOpenChange={setPipelineModalOpen}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-bold">
+              <GitFork className="w-5 h-5 text-primary" />
+              {editingPipeline ? `Edit Pipeline: ${editingPipeline.name}` : "Create Pipeline"}
+            </DialogTitle>
+          </DialogHeader>
+
+          <form onSubmit={handleSavePipeline} className="space-y-5 py-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-muted/20 p-4 rounded-xl border">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold">Pipeline Name *</Label>
+                <Input
+                  value={pipeName}
+                  onChange={(e) => setPipeName(e.target.value)}
+                  placeholder="e.g. Standard E-commerce Pipeline"
+                  className="h-9 text-xs"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold">Work Type *</Label>
+                <select
+                  value={pipeProjectTypeId}
+                  onChange={(e) => setPipeProjectTypeId(Number(e.target.value))}
+                  className="h-9 text-xs w-full rounded-md border bg-background px-3 outline-none font-medium cursor-pointer"
+                  required
+                >
+                  <option value="" disabled>
+                    Select Work Type
+                  </option>
+                  {projectTypes.map((pt) => (
+                    <option key={pt.id} value={pt.id}>
+                      {pt.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-2 space-y-1.5">
+                <Label className="text-xs font-bold">Description</Label>
+                <Textarea
+                  value={pipeDescription}
+                  onChange={(e) => setPipeDescription(e.target.value)}
+                  placeholder="Describe when this pipeline should be applied..."
+                  rows={2}
+                  className="text-xs resize-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-6 md:col-span-2 pt-1">
+                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pipeIsDefault}
+                    onChange={(e) => setPipeIsDefault(e.target.checked)}
+                    className="rounded border-input text-primary focus:ring-primary h-4 w-4"
+                  />
+                  <span>Set as Default Pipeline for this Work Type</span>
+                </label>
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <span className="text-xs font-bold">Status:</span>
+                  <select
+                    value={pipeStatus}
+                    onChange={(e) => setPipeStatus(e.target.value as "active" | "inactive")}
+                    className="h-8 text-xs rounded-md border bg-background px-2 font-medium cursor-pointer"
+                  >
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b pb-2">
+                <div>
+                  <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-primary" />
+                    Pipeline Phases ({pipePhases.length})
+                  </h4>
+                  <p className="text-xs text-muted-foreground">
+                    Configure phases, duration, roles, and sign-off gates.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-mono font-bold text-muted-foreground">
+                    Total: {totalBuilderHours}h
+                  </span>
+                  <Button
+                    type="button"
+                    onClick={handleAddPipePhase}
+                    size="sm"
+                    className="h-8 text-xs font-semibold gap-1 bg-primary text-primary-foreground cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Phase
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {pipePhases.map((phase, idx) => (
+                  <div
+                    key={phase.id || idx}
+                    className="bg-card rounded-xl border p-3.5 shadow-2xs space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold bg-muted px-2 py-0.5 rounded text-muted-foreground">
+                          Step {idx + 1}
+                        </span>
+                        <Input
+                          value={phase.name}
+                          onChange={(e) => handleUpdatePipePhase(idx, "name", e.target.value)}
+                          placeholder="Phase Name"
+                          className="h-8 text-xs font-bold w-60"
+                          required
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          disabled={idx === 0}
+                          onClick={() => handleMovePipePhase(idx, "up")}
+                          className="h-7 w-7 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          disabled={idx === pipePhases.length - 1}
+                          onClick={() => handleMovePipePhase(idx, "down")}
+                          className="h-7 w-7 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleRemovePipePhase(idx)}
+                          className="h-7 w-7 text-destructive hover:bg-destructive/10 cursor-pointer ml-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Assigned Role / Dept</Label>
+                        <input
+                          list={`wt-roles-list-${idx}`}
+                          value={phase.assigned_role || ""}
+                          onChange={(e) => handleUpdatePipePhase(idx, "assigned_role", e.target.value)}
+                          placeholder="Role"
+                          className="h-8 text-xs w-full rounded-md border bg-background px-2.5 outline-none font-medium"
+                        />
+                        <datalist id={`wt-roles-list-${idx}`}>
+                          {PIPELINE_ROLES.map((r) => (
+                            <option key={r} value={r} />
+                          ))}
+                        </datalist>
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Estimated Duration (Hours)</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={phase.estimated_duration_hours ?? 0}
+                          onChange={(e) =>
+                            handleUpdatePipePhase(idx, "estimated_duration_hours", parseFloat(e.target.value) || 0)
+                          }
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-4 pt-4">
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={phase.is_mandatory ?? true}
+                            onChange={(e) => handleUpdatePipePhase(idx, "is_mandatory", e.target.checked)}
+                            className="rounded border-input text-primary h-3.5 w-3.5"
+                          />
+                          <span className="font-medium text-[11px]">Mandatory</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={phase.requires_approval ?? false}
+                            onChange={(e) => handleUpdatePipePhase(idx, "requires_approval", e.target.checked)}
+                            className="rounded border-input text-amber-600 h-3.5 w-3.5"
+                          />
+                          <span className="font-medium text-[11px] text-amber-700 dark:text-amber-400">
+                            Requires Sign-off
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <Input
+                      value={phase.description || ""}
+                      onChange={(e) => handleUpdatePipePhase(idx, "description", e.target.value)}
+                      placeholder="Brief description / deliverables expected in this phase..."
+                      className="h-7 text-[11px] bg-muted/20"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <DialogFooter className="gap-2 pt-3 border-t">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPipelineModalOpen(false)}
+                className="cursor-pointer"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={savingPipeline}
+                className="bg-primary text-primary-foreground font-semibold cursor-pointer"
+              >
+                {savingPipeline ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1.5" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 mr-1.5" />
+                )}
+                {editingPipeline ? "Update Pipeline" : "Create Pipeline"}
               </Button>
             </DialogFooter>
           </form>

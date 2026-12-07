@@ -1,5 +1,5 @@
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
-import { isBusinessDeployment, isPlatformDeployment } from "@/lib/deployment/app-mode";
+import { isBusinessDeployment } from "@/lib/deployment/app-mode";
 
 export const FULL_ACCESS_PERMISSION = "*";
 export const AUTHENTICATED_LOOKUP_PERMISSION = "__authenticated_lookup";
@@ -887,7 +887,7 @@ export function isAdminPathVisibleForRole(
   }
 
   if (normalized === "/admin/operations/work-chat" || normalized === "/admin/work-chat") {
-    return !isPlatformDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user);
+    return !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user);
   }
 
   if (normalized === "/admin/operations" || normalized.startsWith("/admin/operations/")) {
@@ -1766,7 +1766,7 @@ export function hasAdminPagePermission(
   }
 
   if (normalized === "/admin/operations/work-chat" || normalized === "/admin/work-chat") {
-    return !isPlatformDeployment() && !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user);
+    return !isPlatformAdminUser(user) && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user);
   }
 
   if (normalized === "/admin/operations" || normalized.startsWith("/admin/operations")) {

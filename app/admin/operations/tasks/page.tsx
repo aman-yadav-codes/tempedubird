@@ -205,6 +205,12 @@ export type OperationTask = {
     phone?: string | null;
     client_type?: string | null;
   }>;
+  shared_clients?: Array<{
+    id: number;
+    name: string;
+    email?: string | null;
+    source: "link_approved" | "chat";
+  }>;
   estimated_hours: string | number;
   logged_hours: string | number;
   deadline: string | null;
@@ -219,6 +225,8 @@ export type OperationTask = {
   review_image_url?: string | null;
   review_submitted_at?: string | null;
   review_submitted_by?: string | null;
+  can_view_tasks?: boolean;
+  hidden_tasks_count?: number;
   created_at: string;
   updated_at: string;
 };
@@ -1091,7 +1099,7 @@ export default function OperationsTasksPage() {
           params.set("institution_id", orgFilter);
         } else if (effectiveInstId) {
           params.set("institution_id", String(effectiveInstId));
-        } else if (envDefaultInstId && envDefaultInstId !== "none" && envDefaultInstId !== "all") {
+        } else if (isPlatformAdmin && envDefaultInstId && envDefaultInstId !== "none" && envDefaultInstId !== "all") {
           params.set("institution_id", envDefaultInstId);
         }
       }
@@ -1245,20 +1253,34 @@ export default function OperationsTasksPage() {
     const isForClient = Boolean(t.client_id || (Array.isArray(t.assigned_clients) && t.assigned_clients.length > 0) || (t.client_name && t.client_name !== "EduBird"));
     setFormProjectFor(t.project_for === "client" || isForClient ? "client" : "own_company");
     setFormCompanyName(t.company_name || "EduBird");
-    setFormStartDate(t.start_date ? t.start_date.split("T")[0] : "");
-    setFormDueDate(t.due_date ? t.due_date.split("T")[0] : (t.deadline ? t.deadline.split("T")[0] : ""));
+    setFormStartDate(
+      t.start_date
+        ? (/^\d{4}-\d{2}-\d{2}/.test(String(t.start_date))
+          ? String(t.start_date).slice(0, 10)
+          : (!isNaN(Date.parse(String(t.start_date))) ? new Date(t.start_date).toISOString().split("T")[0] : ""))
+        : ""
+    );
+    const rawDue = t.due_date || t.deadline;
+    setFormDueDate(
+      rawDue
+        ? (/^\d{4}-\d{2}-\d{2}/.test(String(rawDue))
+          ? String(rawDue).slice(0, 10)
+          : (!isNaN(Date.parse(String(rawDue))) ? new Date(rawDue).toISOString().split("T")[0] : ""))
+        : ""
+    );
     setFormCurrency(t.currency || "INR");
-    setFormCost(t.cost !== undefined ? String(t.cost) : (t.price !== undefined ? String(t.price) : "0"));
+    setFormCost(t.cost !== undefined && t.cost !== null ? String(t.cost) : (t.price !== undefined && t.price !== null ? String(t.price) : "0"));
     setFormLiveUrl(t.live_url || "");
     setFormDemoUrl(t.demo_url || "");
     setFormProjectLeaderId(t.project_leader_id ? String(t.project_leader_id) : "none");
     setFormProjectLeaderName(t.project_leader_name || "");
     setFormAgreementDocUrl(t.agreement_document_url || "");
     setFormAgreementDocName(t.agreement_document_name || "");
+    setUploadingAgreement(false);
     setFormDetails(t.details || "");
     setFormIsDailyRecurring(Boolean(t.is_daily_recurring));
-    setFormPoints(t.points !== undefined ? String(t.points) : "20");
-    setFormPenaltyPoints(t.penalty_points !== undefined ? String(t.penalty_points) : "10");
+    setFormPoints(t.points !== undefined && t.points !== null ? String(t.points) : "20");
+    setFormPenaltyPoints(t.penalty_points !== undefined && t.penalty_points !== null ? String(t.penalty_points) : "10");
     setFormProjectTypeId(t.project_type_id ? String(t.project_type_id) : "none");
     setFormProjectTypeName(t.project_type_name || "");
     setFormPipelineId(t.pipeline_id ? String(t.pipeline_id) : "none");
@@ -1293,17 +1315,26 @@ export default function OperationsTasksPage() {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
 
-      const selectedClientObjects = clients
-        .filter((c) => formAssignedClientIds.includes(String(c.id)))
-        .map((c) => ({
-          id: c.id,
-          name: c.name,
-          company_name: c.company_name || c.name,
-          email: c.email || null,
-          phone: c.phone || null,
-          client_type: c.client_type || null,
-          user_id: c.user_id || null,
-        }));
+      const existingClientsList = Array.isArray(editingTask?.assigned_clients) ? editingTask.assigned_clients : [];
+      const selectedClientObjects = formAssignedClientIds
+        .map((cid) => {
+          const found = clients.find((c) => String(c.id) === cid);
+          if (found) {
+            return {
+              id: found.id,
+              name: found.name,
+              company_name: found.company_name || found.name,
+              email: found.email || null,
+              phone: found.phone || null,
+              client_type: found.client_type || null,
+              user_id: found.user_id || null,
+            };
+          }
+          const existing = existingClientsList.find((c) => String(c.id) === cid);
+          if (existing) return existing;
+          return null;
+        })
+        .filter((c): c is NonNullable<typeof c> => Boolean(c));
 
       const primaryClientId = selectedClientObjects.length > 0
         ? selectedClientObjects[0].id
@@ -1312,19 +1343,49 @@ export default function OperationsTasksPage() {
         ? selectedClientObjects.map((c) => c.company_name || c.name).filter(Boolean).join(", ")
         : (formClientName.trim() || null);
 
-      const selectedStaffObjects = dialogStaffList
-        .filter((s) => formAssignedStaffIds.includes(String(s.id)))
-        .map((s) => ({ id: s.id, name: s.name, role: s.role || null, email: s.email || null }));
+      const existingStaffList = Array.isArray(editingTask?.assigned_employees) ? editingTask.assigned_employees : [];
+      const selectedStaffObjects = formAssignedStaffIds
+        .map((sid) => {
+          const found =
+            dialogStaffList.find((s) => String(s.id) === sid) ||
+            staffList.find((s) => String(s.id) === sid);
+          if (found) {
+            return { id: found.id, name: found.name, role: found.role || null, email: found.email || null };
+          }
+          const existing = existingStaffList.find((e) => String(e.id) === sid);
+          if (existing) {
+            return { id: existing.id, name: existing.name, role: existing.role || null, email: existing.email || null };
+          }
+          const numId = parseInt(sid, 10);
+          return Number.isInteger(numId) && numId > 0
+            ? { id: numId, name: `Staff #${numId}`, role: null, email: null }
+            : null;
+        })
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
       const primaryStaffId = selectedStaffObjects.length > 0
         ? selectedStaffObjects[0].id
         : (formAssignedStaffId !== "none" ? parseInt(formAssignedStaffId) : null);
       const combinedStaffNames = selectedStaffObjects.length > 0
         ? selectedStaffObjects.map((s) => s.name).filter(Boolean).join(", ")
-        : (formAssignedStaffName.trim() || null);
+        : (selectedStaffObjects.length === 0 && formAssignedStaffIds.length === 0 ? null : (formAssignedStaffName.trim() || null));
       const combinedStaffRoles = selectedStaffObjects.length > 0
         ? selectedStaffObjects.map((s) => s.role).filter(Boolean).join(", ")
-        : (formAssignedStaffRole.trim() || null);
+        : (selectedStaffObjects.length === 0 && formAssignedStaffIds.length === 0 ? null : (formAssignedStaffRole.trim() || null));
+
+      const resolvedLeaderId = formProjectLeaderId !== "none" ? parseInt(formProjectLeaderId) : null;
+      const leaderOption = resolvedLeaderId
+        ? (dialogStaffList.find((s) => Number(s.id) === resolvedLeaderId) ||
+          staffList.find((s) => Number(s.id) === resolvedLeaderId))
+        : null;
+      const resolvedLeaderName = resolvedLeaderId
+        ? (leaderOption?.name || formProjectLeaderName.trim() || (Number(editingTask?.project_leader_id) === resolvedLeaderId ? editingTask?.project_leader_name : null) || null)
+        : null;
+
+      const resolvedInstitutionId =
+        formInstitutionId !== "none" && formInstitutionId !== "all"
+          ? parseInt(formInstitutionId)
+          : (editingTask ? (editingTask.institution_id ?? null) : (isPlatformRoute ? null : null));
 
       const res = await fetch("/api/admin/operations/tasks", {
         method,
@@ -1332,11 +1393,11 @@ export default function OperationsTasksPage() {
         body: JSON.stringify({
           id: editingTask?.id,
           title: formTitle.trim(),
-          institution_id: isPlatformRoute ? null : (formInstitutionId !== "none" && formInstitutionId !== "all" ? parseInt(formInstitutionId) : null),
+          institution_id: resolvedInstitutionId,
           project_for: formProjectFor,
           company_name: formProjectFor === "own_company" ? formCompanyName : null,
           client_id: formProjectFor === "client" ? primaryClientId : null,
-          client_name: formProjectFor === "client" ? combinedClientNames : "EduBird",
+          client_name: formProjectFor === "client" ? (combinedClientNames || null) : null,
           assigned_clients: formProjectFor === "client" ? selectedClientObjects : [],
           assigned_employees: selectedStaffObjects,
           assigned_employee_id: primaryStaffId,
@@ -1350,15 +1411,15 @@ export default function OperationsTasksPage() {
           price: parseFloat(formCost) || 0,
           live_url: formLiveUrl.trim() || null,
           demo_url: formDemoUrl.trim() || null,
-          project_leader_id: formProjectLeaderId !== "none" ? parseInt(formProjectLeaderId) : null,
-          project_leader_name: formProjectLeaderName.trim() || null,
+          project_leader_id: resolvedLeaderId,
+          project_leader_name: resolvedLeaderName,
           agreement_document_url: formAgreementDocUrl.trim() || null,
           agreement_document_name: formAgreementDocName.trim() || null,
           details: formDetails.trim() || null,
           is_daily_recurring: formIsDailyRecurring,
           points: parseFloat(formPoints) || 20,
           penalty_points: parseFloat(formPenaltyPoints) || 10,
-          sub_tasks: editingTask?.sub_tasks || [],
+          ...(editingTask ? {} : { sub_tasks: [] }),
           project_type_id: formProjectTypeId !== "none" ? parseInt(formProjectTypeId) : null,
           project_type_name: formProjectTypeName.trim() || null,
           pipeline_id: formPipelineId !== "none" ? parseInt(formPipelineId) : null,
@@ -1370,8 +1431,10 @@ export default function OperationsTasksPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save task");
 
+      clearTaskDraft();
       toast.success(editingTask ? "Work updated successfully!" : "Work created successfully!");
       setTaskDialogOpen(false);
+      setEditingTask(null);
       await fetchTasks();
 
       if (!editingTask && data.task) {
@@ -1386,6 +1449,10 @@ export default function OperationsTasksPage() {
 
   // Step 2: Open Dedicated Sub-Tasks Manager Modal
   const handleOpenSubtasksModal = async (task: OperationTask) => {
+    if (task.can_view_tasks === false) {
+      toast.info("You can only view tasks for works assigned to you.");
+      return;
+    }
     setSelectedTaskForSubtasks(task);
     setEditingSubtaskObject(null);
     setActiveSubTasks(Array.isArray(task.sub_tasks) ? [...task.sub_tasks] : []);
@@ -2063,6 +2130,7 @@ export default function OperationsTasksPage() {
       });
       if (res.ok) {
         toast.success("Task deleted successfully");
+        window.dispatchEvent(new CustomEvent("work-chat-refresh", { detail: { deletedTaskId: id } }));
         fetchTasks();
       } else {
         const d = await res.json();
@@ -2203,6 +2271,7 @@ export default function OperationsTasksPage() {
 
     if (selectedStatusTab !== "all") {
       pool = pool.filter((t) => {
+        if (t.can_view_tasks === false) return false;
         if (normalizeStatus(t.status) === selectedStatusTab) return true;
         const subs: SubTask[] = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
         return subs.some((s) => normalizeStatus(s.status) === selectedStatusTab);
@@ -2224,6 +2293,7 @@ export default function OperationsTasksPage() {
 
     let count = 0;
     for (const t of pool) {
+      if (t.can_view_tasks === false) continue;
       const subs: SubTask[] = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
       if (subs.length > 0) {
         const matchingSubsCount = subs.filter((s) => normalizeStatus(s.status) === tabId).length;
@@ -2285,18 +2355,6 @@ export default function OperationsTasksPage() {
                 >
                   <FolderKanban className="w-4 h-4 text-primary" />
                   <span>Work Types</span>
-                </Button>
-              </Link>
-
-              <Link href={`${opsBasePath}/project-pipelines`}>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 text-xs font-semibold gap-1.5 border hover:bg-muted/60 transition-colors shadow-2xs"
-                  title="Design and manage work pipeline templates"
-                >
-                  <GitFork className="w-4 h-4 text-primary" />
-                  <span>Work Pipelines</span>
                 </Button>
               </Link>
 
@@ -2602,7 +2660,8 @@ export default function OperationsTasksPage() {
             const isExpanded = expandedTaskSubtasks[task.id] ?? false;
             const isCreator = Boolean(user?.id && task.created_by && Number(task.created_by) === Number(user.id));
             const isAssigned = isTaskDirectlyAssignedToMe(task);
-            const canEditOrRemove = !isStaffViewer || isCreator;
+            const canViewTasksForWork = task.can_view_tasks !== false;
+            const canEditOrRemove = (!isStaffViewer || isCreator) && canViewTasksForWork;
 
             return (
               <Card
@@ -2654,7 +2713,7 @@ export default function OperationsTasksPage() {
 
                     <div className="flex items-center gap-2 shrink-0 ml-auto flex-wrap">
                       {/* Add Sub-Task Button */}
-                      {(
+                      {canViewTasksForWork && (
                         <Button
                           size="sm"
                           onClick={() => handleOpenSubtasksModal(task)}
@@ -2670,8 +2729,9 @@ export default function OperationsTasksPage() {
                       <select
                         value={task.status === "recheck" ? "rework" : task.status || "pending"}
                         onChange={(e) => handleQuickTaskStatusChange(task.id, e.target.value)}
-                        className="h-8 text-xs font-bold w-32 bg-muted/30 rounded-lg border border-input px-2 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer text-foreground capitalize"
-                        title="Change work status"
+                        disabled={!canViewTasksForWork}
+                        className="h-8 text-xs font-bold w-32 bg-muted/30 rounded-lg border border-input px-2 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 text-foreground capitalize"
+                        title={canViewTasksForWork ? "Change work status" : "Only assigned staff or owner can update status"}
                       >
                         <option value="pending">Pending</option>
                         <option value="in_progress">In progress</option>
@@ -2772,22 +2832,47 @@ export default function OperationsTasksPage() {
                   </div>
 
                   {/* Assigned Clients Badges */}
-                  {(Array.isArray(task.assigned_clients) && task.assigned_clients.length > 0) || task.client_name ? (
-                    <div className="flex items-center gap-1.5 text-xs pt-1 flex-wrap">
-                      <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
-                      <span className="text-muted-foreground text-[11px] font-medium">Client:</span>
-                      {Array.isArray(task.assigned_clients) && task.assigned_clients.length > 0 ? (
-                        task.assigned_clients.map((c) => (
-                          <Badge key={c.id} variant="secondary" className="text-[11px] py-0 px-2 font-semibold gap-1">
+                  {(() => {
+                    const assignedClientsList = Array.isArray(task.assigned_clients) ? task.assigned_clients : [];
+                    const sharedClientsList = Array.isArray(task.shared_clients) ? task.shared_clients : [];
+                    const hasAssignedClients = assignedClientsList.length > 0;
+                    const explicitClientName =
+                      task.client_name &&
+                      (task.client_id || task.project_for === "client" || task.client_name !== "EduBird")
+                        ? task.client_name
+                        : null;
+                    const hasSharedClients = sharedClientsList.length > 0;
+                    return (
+                      <div className="flex items-center gap-1.5 text-xs pt-1 flex-wrap">
+                        <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
+                        <span className="text-muted-foreground text-[11px] font-medium">Client:</span>
+                        {hasAssignedClients ? (
+                          assignedClientsList.map((c) => (
+                            <Badge key={c.id} variant="secondary" className="text-[11px] py-0 px-2 font-semibold gap-1">
+                              <Building2 className="w-2.5 h-2.5 text-primary" />
+                              {c.company_name || c.name}
+                            </Badge>
+                          ))
+                        ) : explicitClientName ? (
+                          <span className="font-bold text-foreground text-xs">{explicitClientName}</span>
+                        ) : null}
+                        {sharedClientsList.map((sc, idx) => (
+                          <Badge
+                            key={`shared-${sc.id}-${sc.name}-${idx}`}
+                            variant="secondary"
+                            className="text-[11px] py-0 px-2 font-semibold gap-1"
+                            title={sc.email ? `${sc.name} (${sc.email})` : sc.name}
+                          >
                             <Building2 className="w-2.5 h-2.5 text-primary" />
-                            {c.company_name || c.name}
+                            {sc.name}
                           </Badge>
-                        ))
-                      ) : (
-                        <span className="font-bold text-foreground text-xs">{task.client_name}</span>
-                      )}
-                    </div>
-                  ) : null}
+                        ))}
+                        {!hasAssignedClients && !explicitClientName && !hasSharedClients && (
+                          <span className="text-muted-foreground italic text-xs">Client not assigned</span>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {task.details && (
                     <p className="text-muted-foreground text-xs leading-relaxed bg-muted/20 p-2.5 rounded-xl border">
@@ -2974,7 +3059,9 @@ export default function OperationsTasksPage() {
                     <div className="border-l pl-3">
                       <span className="text-muted-foreground block text-[10px] font-medium uppercase">Tasks</span>
                       <span className="font-bold text-foreground font-mono text-sm">
-                        {completedSubs}/{subTasksList.length} Done
+                        {canViewTasksForWork
+                          ? `${completedSubs}/${subTasksList.length} Done`
+                          : "Assigned only"}
                       </span>
                     </div>
                   </div>
@@ -3338,6 +3425,18 @@ export default function OperationsTasksPage() {
 
                   {/* Full-Width Sub-Tasks List */}
                   <div className="space-y-2 pt-1 border-t">
+                    {!canViewTasksForWork ? (
+                      <div className="flex items-center justify-between text-xs text-muted-foreground py-1">
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          <Layers className="w-4 h-4 text-muted-foreground/60" />
+                          <span>Tasks & Assignees</span>
+                        </div>
+                        <span className="text-[11px] italic">
+                          Tasks are visible only for works assigned to you
+                        </span>
+                      </div>
+                    ) : (
+                      <>
                     <div
                       className="flex items-center justify-between cursor-pointer hover:text-primary transition-colors text-xs font-bold text-foreground"
                       onClick={() =>
@@ -3402,6 +3501,8 @@ export default function OperationsTasksPage() {
                           />
                         ))}
                       </div>
+                    )}
+                      </>
                     )}
                   </div>
                 </CardContent>
@@ -3567,6 +3668,12 @@ export default function OperationsTasksPage() {
                     className="w-full h-9 px-3 text-xs rounded-md border border-input bg-background shadow-xs hover:bg-muted/40 transition-colors focus:outline-none focus:ring-1 focus:ring-ring font-medium"
                   >
                     <option value="none">-- Select New Work Leader --</option>
+                    {formProjectLeaderId !== "none" &&
+                      !dialogStaffList.some((s) => String(s.id) === formProjectLeaderId) && (
+                        <option value={formProjectLeaderId}>
+                          {formProjectLeaderName || editingTask.project_leader_name || `Leader #${formProjectLeaderId}`}
+                        </option>
+                      )}
                     {dialogStaffList.map((s) => {
                       const isOwner = s.role === "Business Owner" || s.role_code === "business_owner" || s.role_code === "institution_admin";
                       return (
