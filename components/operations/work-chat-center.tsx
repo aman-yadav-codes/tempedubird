@@ -1068,6 +1068,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
               (eventType === "message" ||
                 eventType === "message_edited" ||
                 eventType === "message_deleted" ||
+                eventType === "subtask_added" ||
+                eventType === "subtask_updated" ||
                 eventType === "access_updated") &&
               dataLines.length > 0
             ) {
@@ -3932,39 +3934,59 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                   {/* Task Toolbar: Status Update, Delete, Comment */}
                                   <div className="flex items-center justify-between gap-1.5 flex-wrap">
                                     <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                      <select
-                                        value={st.status || "pending"}
-                                        disabled={isTaskBusy}
-                                        onChange={(e) =>
-                                          void handleSubTaskMutation({
-                                            action: "update",
-                                            subTaskId: st.id,
-                                            status: e.target.value,
-                                          })
+                                      {(() => {
+                                        const stAssignedIds = new Set<number>();
+                                        if (st.assigned_employee_id && Number(st.assigned_employee_id) > 0) {
+                                          stAssignedIds.add(Number(st.assigned_employee_id));
                                         }
-                                        title="Update task status"
-                                        className={cn(
-                                          "h-6 text-[10px] font-bold rounded-md border px-1.5 outline-none cursor-pointer transition-colors",
-                                          stStyle,
-                                        )}
-                                      >
-                                        <option value="pending">Pending</option>
-                                        <option value="in_progress">In Progress</option>
-                                        <option value="under_review">Under Review</option>
-                                        <option value="completed">Completed</option>
-                                        {(canSetAdminStatus || st.status === "recheck") && (
-                                          <option value="recheck">Needs Recheck</option>
-                                        )}
-                                        {(canSetAdminStatus || st.status === "rework") && (
-                                          <option value="rework">Rework</option>
-                                        )}
-                                        {(canSetAdminStatus || st.status === "on_hold") && (
-                                          <option value="on_hold">On Hold</option>
-                                        )}
-                                        {(canSetAdminStatus || st.status === "cancelled") && (
-                                          <option value="cancelled">Cancelled</option>
-                                        )}
-                                      </select>
+                                        if (Array.isArray(st.assigned_employees)) {
+                                          for (const emp of st.assigned_employees) {
+                                            if (emp?.id && Number(emp.id) > 0) stAssignedIds.add(Number(emp.id));
+                                          }
+                                        }
+                                        const canStartInProgress =
+                                          st.status === "in_progress" ||
+                                          stAssignedIds.size === 0 ||
+                                          (Boolean(user?.id) && stAssignedIds.has(Number(user?.id)));
+
+                                        return (
+                                          <select
+                                            value={st.status || "pending"}
+                                            disabled={isTaskBusy}
+                                            onChange={(e) =>
+                                              void handleSubTaskMutation({
+                                                action: "update",
+                                                subTaskId: st.id,
+                                                status: e.target.value,
+                                              })
+                                            }
+                                            title="Update task status"
+                                            className={cn(
+                                              "h-6 text-[10px] font-bold rounded-md border px-1.5 outline-none cursor-pointer transition-colors",
+                                              stStyle,
+                                            )}
+                                          >
+                                            <option value="pending">Pending</option>
+                                            <option value="in_progress" disabled={!canStartInProgress}>
+                                              {canStartInProgress ? "In Progress" : "In Progress (Assignee only)"}
+                                            </option>
+                                            <option value="under_review">Under Review</option>
+                                            <option value="completed">Completed</option>
+                                            {(canSetAdminStatus || st.status === "recheck") && (
+                                              <option value="recheck">Needs Recheck</option>
+                                            )}
+                                            {(canSetAdminStatus || st.status === "rework") && (
+                                              <option value="rework">Rework</option>
+                                            )}
+                                            {(canSetAdminStatus || st.status === "on_hold") && (
+                                              <option value="on_hold">On Hold</option>
+                                            )}
+                                            {(canSetAdminStatus || st.status === "cancelled") && (
+                                              <option value="cancelled">Cancelled</option>
+                                            )}
+                                          </select>
+                                        );
+                                      })()}
 
                                       {st.deadline_date && (
                                         <span className="text-[10px] text-muted-foreground">
@@ -4321,36 +4343,39 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                   </div>
                                                 </div>
 
-                                                {/* Deliverable Actions Toolbar: Status, Delete, Comments, History */}
+                                                {/* Deliverable Actions Toolbar: Done Checkmark, Delete, Comments, History */}
                                                 <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/50">
-                                                  <select
-                                                    value={delivStatus}
-                                                    disabled={isBusy}
-                                                    onChange={(e) =>
-                                                      void handleDeliverableMutation({
-                                                        action: "deliverable_status",
-                                                        subTaskId: st.id,
-                                                        deliverableId: deliv.id,
-                                                        status: e.target.value,
-                                                      })
-                                                    }
-                                                    title="Deliverable verification status"
-                                                    className={cn(
-                                                      "h-6 max-w-[115px] text-[10px] font-bold rounded-md border px-1.5 outline-none cursor-pointer transition-colors",
-                                                      delivStatusClass,
-                                                    )}
-                                                  >
-                                                    <option value="pending">Pending</option>
-                                                    <option value="in_progress">In Progress</option>
-                                                    <option value="ready_for_testing">Ready for testing</option>
-                                                    <option value="passed">Passed</option>
-                                                    <option value="failed">Failed</option>
-                                                    <option value="stuck">Stuck</option>
-                                                    <option value="awaiting_confirmation">Awaiting confirmation</option>
-                                                    {delivStatus === "completed" && (
-                                                      <option value="completed">Completed</option>
-                                                    )}
-                                                  </select>
+                                                  {(() => {
+                                                    const isDone = delivStatus === "completed" || delivStatus === "passed";
+                                                    return (
+                                                      <button
+                                                        type="button"
+                                                        disabled={isBusy}
+                                                        onClick={() =>
+                                                          void handleDeliverableMutation({
+                                                            action: "deliverable_status",
+                                                            subTaskId: st.id,
+                                                            deliverableId: deliv.id,
+                                                            status: isDone ? "pending" : "completed",
+                                                          })
+                                                        }
+                                                        title={isDone ? "Marked Done (click to undo)" : "Mark deliverable as Done"}
+                                                        className={cn(
+                                                          "h-6 px-2 rounded-md border text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50",
+                                                          isDone
+                                                            ? "bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700"
+                                                            : "bg-background text-muted-foreground border-border hover:border-emerald-500 hover:text-emerald-700",
+                                                        )}
+                                                      >
+                                                        {isBusy ? (
+                                                          <Loader2 className="size-3 animate-spin" />
+                                                        ) : (
+                                                          <Check className="size-3" />
+                                                        )}
+                                                        <span>{isDone ? "Done" : "Mark Done"}</span>
+                                                      </button>
+                                                    );
+                                                  })()}
 
                                                   <div className="flex items-center gap-1 shrink-0">
                                                     {canDeleteDeliv && (

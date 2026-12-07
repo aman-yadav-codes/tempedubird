@@ -1335,6 +1335,24 @@ export async function addWorkSubTaskUpdate(input: {
   const targetSub = rawSubs[subIdx] as Record<string, unknown>;
   const existingUpdates = Array.isArray(targetSub.work_updates) ? targetSub.work_updates : [];
   const prevStatus = typeof targetSub.status === "string" && targetSub.status ? targetSub.status : "pending";
+
+  if (requestedStatus === "in_progress" && prevStatus !== "in_progress") {
+    const assignedIds = new Set<number>();
+    if (targetSub.assigned_employee_id && Number(targetSub.assigned_employee_id) > 0) {
+      assignedIds.add(Number(targetSub.assigned_employee_id));
+    }
+    if (Array.isArray(targetSub.assigned_employees)) {
+      for (const emp of targetSub.assigned_employees) {
+        if (emp && typeof emp === "object" && Number((emp as { id?: unknown }).id) > 0) {
+          assignedIds.add(Number((emp as { id?: unknown }).id));
+        }
+      }
+    }
+    if (assignedIds.size > 0 && !assignedIds.has(Number(input.authorId))) {
+      throw new Error("Only the assigned person logged in can start this task (In Progress).");
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const noteInput = input.notes.trim();
 
@@ -1359,6 +1377,13 @@ export async function addWorkSubTaskUpdate(input: {
   rawSubs[subIdx] = {
     ...targetSub,
     status: requestedStatus || prevStatus,
+    ...(requestedStatus === "in_progress" && prevStatus !== "in_progress"
+      ? {
+          started_at: nowIso,
+          started_by_id: input.authorId,
+          started_by_name: input.authorName,
+        }
+      : {}),
     work_updates: nextUpdates,
   };
 

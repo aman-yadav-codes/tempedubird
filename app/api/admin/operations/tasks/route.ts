@@ -1767,6 +1767,30 @@ export async function PUT(req: Request) {
         ));
         const canModifyPriceAndPoints = isUserPlatformAdmin || isTaskLeader;
 
+        // Restrict starting a sub-task (In Progress) strictly to the logged-in assignee
+        if (Array.isArray(subs)) {
+          for (const s of subs as any[]) {
+            const ex = existingMap.get(String(s.id));
+            const isStarting = s.status === "in_progress" && (!ex || ex.status !== "in_progress");
+            if (isStarting) {
+              const target = ex || s;
+              const subAssignees = new Set<string>();
+              if (target.assigned_employee_id) subAssignees.add(String(target.assigned_employee_id));
+              if (Array.isArray(target.assigned_employees)) {
+                for (const emp of target.assigned_employees) {
+                  if (emp?.id) subAssignees.add(String(emp.id));
+                }
+              }
+              if (subAssignees.size > 0 && currentUserId && !subAssignees.has(String(currentUserId))) {
+                return NextResponse.json(
+                  { error: "Only the assigned person logged in can start this task (In Progress)." },
+                  { status: 403 },
+                );
+              }
+            }
+          }
+        }
+
         // Determine which subtask is being started (if any) to auto-stop others
         const startingSubId = Array.isArray(subs)
           ? subs.find((s: any) => {

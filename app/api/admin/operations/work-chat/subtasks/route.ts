@@ -316,7 +316,11 @@ export async function PATCH(req: NextRequest) {
         });
         result = res;
         if (res.previousStatus !== status.trim().toLowerCase()) {
-          activityText = `Deliverable "${res.fileName}" status changed: ${formatHumanWorkStatus(res.previousStatus)} -> ${formatHumanWorkStatus(status)}`;
+          const normalizedNext = status.trim().toLowerCase();
+          activityText =
+            normalizedNext === "completed" || normalizedNext === "passed"
+              ? `Deliverable "${res.fileName}" marked as Done ✓`
+              : `Deliverable "${res.fileName}" marked as Pending`;
         }
       } else if (action === "delete_deliverable") {
         result = await deleteWorkSubTaskDeliverable({
@@ -372,6 +376,22 @@ export async function PATCH(req: NextRequest) {
         },
         emittedAt: new Date().toISOString(),
       });
+
+      if (activityText) {
+        const notifyTargets = participants.filter((pid) => pid !== user.id);
+        if (notifyTargets.length > 0) {
+          void publishRealtimeNotification({
+            recipientIds: notifyTargets,
+            notification: {
+              id: `work-deliv-status-${taskId}-${subTaskId}-${Date.now()}`,
+              type: "work_chat.subtask_deliverable",
+              title: `Deliverable Update on "${result.updatedSubTask.title}"`,
+              message: `${authorName}: ${activityText}`,
+              priority: "normal",
+            },
+          }).catch(() => {});
+        }
+      }
 
       return NextResponse.json({
         success: true,
@@ -495,7 +515,7 @@ export async function PATCH(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Failed to update sub-task";
     const status = message.toLowerCase().includes("unauthorized")
       ? 401
-      : message.toLowerCase().includes("only admins")
+      : message.toLowerCase().includes("only admins") || message.toLowerCase().includes("only the assigned person")
         ? 403
         : 500;
     return NextResponse.json({ error: message }, { status });

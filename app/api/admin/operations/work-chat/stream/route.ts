@@ -54,7 +54,12 @@ export async function GET(req: NextRequest) {
           if (inAudience || (await getAccessibleWorkById(user, ev.taskId))) {
             sendEvent("message", ev);
           }
-        } else if (ev.type === "message_edited" || ev.type === "message_deleted") {
+        } else if (
+          ev.type === "message_edited" ||
+          ev.type === "message_deleted" ||
+          ev.type === "subtask_added" ||
+          ev.type === "subtask_updated"
+        ) {
           const inAudience = ev.participantIds.includes(user.id);
           if (inAudience || (await getAccessibleWorkById(user, ev.taskId))) {
             sendEvent(ev.type, ev);
