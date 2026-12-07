@@ -46,6 +46,9 @@ export interface CourseEnquiryTarget {
   institute?: string;
   institution_id?: number;
   institutionId?: number;
+  business_id?: number;
+  businessId?: number;
+  business_profile_id?: number;
   price?: string;
   fee_amount?: string | number;
   duration?: string;
@@ -198,7 +201,9 @@ export function CourseEnquiryDialog({
           preferred_program: course.title,
           program_id: isProd ? null : (isInst ? null : course.id),
           product_id: isProd ? course.id : null,
+          business_id: course.business_id || course.businessId || course.business_profile_id || (isInst ? course.id : null),
           institution_id: course.institution_id || course.institutionId || (isInst ? course.id : null),
+          source_url: typeof window !== "undefined" ? window.location.href : undefined,
           source: isProd
             ? (isParent ? "Parent Portal Product Inquiry" : "Website Product Inquiry")
             : isInst

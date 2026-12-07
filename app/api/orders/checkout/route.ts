@@ -212,11 +212,11 @@ export async function POST(req: Request) {
     let resolvedSellerUserId = sellerUserId ? Number(sellerUserId) : null;
     if (!resolvedSellerUserId && resolvedBusinessId) {
       const bOwner = await db.query(
-        "SELECT user_id, owner_id FROM business_profiles WHERE id = $1 LIMIT 1",
+        "SELECT user_id FROM business_profiles WHERE id = $1 LIMIT 1",
         [resolvedBusinessId]
       );
       if (bOwner.rows.length > 0) {
-        resolvedSellerUserId = bOwner.rows[0].user_id || bOwner.rows[0].owner_id || null;
+        resolvedSellerUserId = bOwner.rows[0].user_id || null;
       }
     }
     if (!resolvedSellerUserId && resolvedProfId) {
@@ -344,15 +344,44 @@ export async function POST(req: Request) {
       .filter(Boolean)
       .join(" | ");
 
+    const itemCode = resolvedVerticalType === "dish" ? "DISH-ORD" : "PRD-ORD";
+    const orderItems = hasMultiItems
+      ? items.map((it: { name?: string; quantity?: number; unitPrice?: number; price?: number }) => {
+          const itQty = Math.max(1, Number(it.quantity) || 1);
+          const itPrice = Number(it.unitPrice || it.price || 0);
+          return {
+            product_name: it.name || "Item",
+            product_code: itemCode,
+            quantity: itQty,
+            unit_price: itPrice,
+            total_price: itPrice * itQty,
+          };
+        })
+      : [
+          {
+            product_name: resolvedItemName,
+            product_code: itemCode,
+            quantity: Math.max(1, Number(quantity)),
+            unit_price: Number(unitPrice) || computedTotal,
+            total_price: computedTotal,
+          },
+        ];
+
     const orderRes = await db.query(
-      `INSERT INTO sales_orders (
-         order_number, institution_id, customer_name, customer_email, customer_phone,
-         subtotal_amount, discount_amount, tax_amount, total_amount,
-         payment_status, payment_method, fulfillment_status,
-         shipping_address, notes, created_by,
-         business_id, professional_id, seller_user_id, order_type, vertical_type, record_id, source_url
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
-       RETURNING *`,
+      `INSERT INTO platform_activities (
+         record_type, reference_code, institution_id, customer_name, customer_email, customer_phone,
+         subtotal_amount, discount_amount, tax_amount, amount,
+         payment_status, payment_method, fulfillment_status, status,
+         shipping_address, message, user_id,
+         business_id, professional_id, seller_user_id, target_type, title, source_url, items, metadata
+       ) VALUES (
+         'order', $1, $2, $3, $4, $5,
+         $6, $7, $8, $9,
+         $10, $11, $12, $12,
+         $13, $14, $15,
+         $16, $17, $18, $19, $20, $21, $22::jsonb, $23::jsonb
+       )
+       RETURNING *, reference_code AS order_number, amount AS total_amount`,
       [
         orderNumber,
         resolvedInstId || null,
@@ -373,41 +402,17 @@ export async function POST(req: Request) {
         resolvedProfId || null,
         resolvedSellerUserId || null,
         resolvedVerticalType,
-        resolvedVerticalType,
-        numericRecordId || null,
+        resolvedItemName,
         resolvedSourceUrl,
+        JSON.stringify(orderItems),
+        JSON.stringify({
+          vertical_type: resolvedVerticalType,
+          record_id: numericRecordId || null,
+        }),
       ]
     );
 
     const createdOrder = orderRes.rows[0];
-    const itemCode = resolvedVerticalType === "dish" ? "DISH-ORD" : "PRD-ORD";
-
-    if (hasMultiItems) {
-      for (const it of items) {
-        const itQty = Math.max(1, Number(it.quantity) || 1);
-        const itPrice = Number(it.unitPrice || it.price || 0);
-        await db.query(
-          `INSERT INTO sales_order_items (
-             order_id, product_name, product_code, quantity, unit_price, total_price
-           ) VALUES ($1, $2, $3, $4, $5, $6)`,
-          [createdOrder.id, it.name || "Item", itemCode, itQty, itPrice, itPrice * itQty]
-        );
-      }
-    } else {
-      await db.query(
-        `INSERT INTO sales_order_items (
-           order_id, product_name, product_code, quantity, unit_price, total_price
-         ) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          createdOrder.id,
-          resolvedItemName,
-          itemCode,
-          Math.max(1, Number(quantity)),
-          Number(unitPrice) || computedTotal,
-          computedTotal,
-        ]
-      );
-    }
 
     return NextResponse.json({
       success: true,

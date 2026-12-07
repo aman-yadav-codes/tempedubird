@@ -10,16 +10,22 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  Clock,
   Download,
   ExternalLink,
   FileText,
   Filter,
+  Globe,
   History,
   Image as ImageIcon,
+  KeyRound,
   Languages,
   Loader2,
+  Lock,
   MessageSquare,
   Mic,
+  PanelLeftClose,
+  PanelRightClose,
   Paperclip,
   Pencil,
   Plus,
@@ -27,6 +33,7 @@ import {
   Reply,
   Search,
   Send,
+  ShieldCheck,
   Square,
   Trash2,
   Upload,
@@ -58,6 +65,7 @@ import type {
   WorkThreadSummary,
 } from "@/lib/db/work-chat";
 import type { WorkChatRealtimeEvent } from "@/lib/realtime/work-chat-bus";
+import { WorkChatAccessDialog } from "@/components/operations/work-chat-access-dialog";
 
 interface SelectedTaskMeta {
   id: number;
@@ -76,6 +84,11 @@ interface SelectedTaskMeta {
   can_add_subtask?: boolean;
   can_manage_all_deliverables?: boolean;
   can_delete_work_subtasks?: boolean;
+  can_manage_chat_access?: boolean;
+  can_participate?: boolean;
+  access_mode?: "assigned_only" | "approval_required" | "anyone_with_link";
+  approval_status?: "assigned" | "approved" | "pending" | "rejected" | "none";
+  pending_requests_count?: number;
 }
 
 type BrowserSpeechRecognition = {
@@ -288,7 +301,7 @@ export function WorkChatCenter() {
       href={workChatHref}
       title="Work Chat (Real-Time Messages)"
       aria-label={`Work Chat${totalUnread > 0 ? `, ${totalUnread} unread` : ""}`}
-      className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+      className="relative inline-flex items-center justify-center p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
     >
       <MessageSquare className="size-4" />
       {totalUnread > 0 && (
@@ -327,6 +340,10 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [selectedSubTaskId, setSelectedSubTaskId] = useState<string | null>(null);
   const [filterBySubTask, setFilterBySubTask] = useState(false);
   const [showMobileTasks, setShowMobileTasks] = useState(false);
+  const [showWorksPane, setShowWorksPane] = useState(true);
+  const [showTasksPane, setShowTasksPane] = useState(true);
+  const [accessDialogOpen, setAccessDialogOpen] = useState(false);
+  const [requestingChatAccess, setRequestingChatAccess] = useState(false);
 
   const [showAddSubTask, setShowAddSubTask] = useState(false);
   const [subTaskTitle, setSubTaskTitle] = useState("");
@@ -506,6 +523,32 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       }
     },
     [accessToken, authHeaders, scrollToBottom],
+  );
+
+  const handleRequestChatParticipation = useCallback(
+    async (taskId: number, token?: string | null) => {
+      if (!accessToken) return;
+      setRequestingChatAccess(true);
+      try {
+        const res = await fetch("/api/admin/operations/work-chat/access", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({ taskId, ...(token ? { token } : {}) }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Failed to request access");
+        toast.success(json.message || "Request updated");
+        await Promise.all([fetchThreads(), fetchMessagesForTask(taskId)]);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to request access");
+      } finally {
+        setRequestingChatAccess(false);
+      }
+    },
+    [accessToken, authHeaders, fetchMessagesForTask, fetchThreads],
   );
 
   const stopAudioPlayback = useCallback(() => {
@@ -2160,13 +2203,17 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
 
   return (
     <>
-      <div className="flex flex-col h-[calc(100vh-7.5rem)] min-h-[540px] rounded-2xl border border-border bg-background overflow-hidden shadow-xs">
+      <div className="flex flex-col w-full h-[calc(100vh-4rem)] min-h-[540px] bg-background overflow-hidden">
           <div className="flex flex-1 min-h-0 overflow-hidden bg-background relative">
             {/* LEFT PANE: WORK / TASK THREAD LIST */}
             <aside
               className={cn(
-                "w-full md:w-72 lg:w-76 border-r border-border flex flex-col min-h-0 bg-muted/15 shrink-0",
-                selectedTaskId ? "hidden md:flex" : "flex",
+                "w-full md:w-60 lg:w-64 xl:w-72 border-r border-border flex flex-col min-h-0 min-w-0 bg-muted/15 shrink-0",
+                selectedTaskId
+                  ? showWorksPane
+                    ? "hidden md:flex"
+                    : "hidden"
+                  : "flex",
               )}
             >
               <div className="p-4 border-b border-border space-y-3 bg-card shrink-0">
@@ -2191,16 +2238,31 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                     </div>
                   </div>
 
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost"
-                    onClick={() => void fetchThreads({ showLoader: true })}
-                    title="Refresh work threads"
-                    className="cursor-pointer"
-                  >
-                    <RefreshCw className={cn("size-3.5", loadingThreads && "animate-spin")} />
-                  </Button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      onClick={() => void fetchThreads({ showLoader: true })}
+                      title="Refresh work threads"
+                      className="cursor-pointer"
+                    >
+                      <RefreshCw className={cn("size-3.5", loadingThreads && "animate-spin")} />
+                    </Button>
+                    {selectedTaskId && (
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        onClick={() => setShowWorksPane(false)}
+                        title="Hide works panel"
+                        aria-label="Hide works panel"
+                        className="hidden md:inline-flex cursor-pointer text-muted-foreground hover:text-foreground"
+                      >
+                        <PanelLeftClose className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="relative">
@@ -2273,11 +2335,26 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                           <span className="text-xs font-bold text-foreground line-clamp-1">
                             {t.title}
                           </span>
-                          {t.unread_count > 0 && (
-                            <span className="shrink-0 bg-rose-600 text-white text-[10px] font-extrabold min-w-5 h-4 px-1.5 rounded-full flex items-center justify-center">
-                              {t.unread_count}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {t.can_participate === false && (
+                              <span
+                                title={
+                                  t.approval_status === "pending"
+                                    ? "Pending approval"
+                                    : "Requires approval or assignment"
+                                }
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 text-[9px] font-bold"
+                              >
+                                <Lock className="size-2.5" />
+                                {t.approval_status === "pending" ? "Pending" : "Locked"}
+                              </span>
+                            )}
+                            {t.unread_count > 0 && (
+                              <span className="shrink-0 bg-rose-600 text-white text-[10px] font-extrabold min-w-5 h-4 px-1.5 rounded-full flex items-center justify-center">
+                                {t.unread_count}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -2343,8 +2420,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                 {/* CENTER COLUMN: HEADER + MESSAGES + COMPOSER */}
                 <section className="flex-1 flex flex-col min-w-0 min-h-0 bg-background">
                   {/* Conversation Header */}
-                  <div className="p-3.5 sm:px-5 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0 pr-12 md:pr-5">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-3 sm:px-4 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
                       <Button
                         type="button"
                         size="icon-sm"
@@ -2355,6 +2432,19 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       >
                         <ArrowLeft className="size-4" />
                       </Button>
+                      {!showWorksPane && (
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="outline"
+                          onClick={() => setShowWorksPane(true)}
+                          className="hidden md:inline-flex h-7 w-7 shrink-0 cursor-pointer"
+                          title="Show works list"
+                          aria-label="Show works list"
+                        >
+                          <Briefcase className="size-3.5 text-primary" />
+                        </Button>
+                      )}
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-sm font-extrabold text-foreground truncate max-w-[260px] sm:max-w-md">
@@ -2417,19 +2507,97 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0 md:hidden">
+                    <div className="flex items-center gap-2 shrink-0">
+                      {selectedTaskMeta?.can_manage_chat_access && (
+                        <button
+                          type="button"
+                          onClick={() => setAccessDialogOpen(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                          title="Manage Shareable Link & Approval Requests"
+                        >
+                          <KeyRound className="size-3.5" />
+                          <span className="hidden sm:inline">Share &amp; Access</span>
+                          {Number(selectedTaskMeta.pending_requests_count || 0) > 0 && (
+                            <span className="ml-0.5 bg-rose-600 text-white text-[9px] px-1.5 rounded-full">
+                              {selectedTaskMeta.pending_requests_count}
+                            </span>
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setShowMobileTasks((v) => !v)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-muted/50 text-[11px] font-bold text-foreground hover:bg-muted cursor-pointer"
+                        className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-muted/50 text-[11px] font-bold text-foreground hover:bg-muted cursor-pointer"
                       >
                         <CheckSquare className="size-3.5 text-primary" />
                         <span>Tasks ({activeSubTasks.length})</span>
                       </button>
+                      {!showTasksPane && (
+                        <button
+                          type="button"
+                          onClick={() => setShowTasksPane(true)}
+                          className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-muted/50 text-[11px] font-bold text-foreground hover:bg-muted cursor-pointer"
+                          title="Show tasks panel"
+                          aria-label="Show tasks panel"
+                        >
+                          <CheckSquare className="size-3.5 text-primary" />
+                          <span>({activeSubTasks.length})</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
                   {/* Messages Feed */}
+                  {selectedTaskMeta && selectedTaskMeta.can_participate === false ? (
+                    <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3 bg-muted/10">
+                      {selectedTaskMeta.approval_status === "pending" ? (
+                        <>
+                          <Clock className="size-10 text-amber-600" />
+                          <h4 className="text-sm font-bold text-foreground">Approval Request Pending</h4>
+                          <p className="text-xs text-muted-foreground max-w-sm">
+                            Your request to join this chat has been sent to the work leader / business owner. You can view and send messages as soon as it is approved.
+                          </p>
+                        </>
+                      ) : selectedTaskMeta.access_mode === "anyone_with_link" ? (
+                        <>
+                          <Globe className="size-10 text-emerald-600" />
+                          <h4 className="text-sm font-bold text-foreground">Open Chat Available</h4>
+                          <p className="text-xs text-muted-foreground max-w-sm">
+                            Anyone with access can participate in this conversation. Click below to join immediately.
+                          </p>
+                          <Button
+                            type="button"
+                            disabled={requestingChatAccess}
+                            onClick={() => selectedTaskId && void handleRequestChatParticipation(selectedTaskId)}
+                            className="bg-rose-600 hover:bg-rose-700 text-white"
+                          >
+                            {requestingChatAccess && <Loader2 className="size-4 mr-1.5 animate-spin" />}
+                            Join Chat Now
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="size-10 text-rose-600" />
+                          <h4 className="text-sm font-bold text-foreground">Assignment or Approval Required</h4>
+                          <p className="text-xs text-muted-foreground max-w-sm">
+                            Everyone can see this chat, but only assigned or approved participants can view messages and reply.
+                          </p>
+                          {selectedTaskMeta.access_mode === "approval_required" && (
+                            <Button
+                              type="button"
+                              disabled={requestingChatAccess}
+                              onClick={() => selectedTaskId && void handleRequestChatParticipation(selectedTaskId)}
+                              className="bg-rose-600 hover:bg-rose-700 text-white"
+                            >
+                              {requestingChatAccess && <Loader2 className="size-4 mr-1.5 animate-spin" />}
+                              Request Approval to Participate
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                  <>
                   <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-muted/10">
                       {loadingMessages ? (
                         <div className="h-full flex items-center justify-center text-xs text-muted-foreground gap-2">
@@ -3092,8 +3260,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                               void handleSendMessage();
                             }
                           }}
-                          placeholder="Write a message (@ to mention, Enter to send)..."
-                          className="min-h-10 max-h-28 resize-none text-xs rounded-xl bg-background py-2.5 pr-11"
+                          placeholder="Write a message..."
+                          className="min-h-10 max-h-28 resize-none text-xs rounded-xl bg-background py-2.5 pr-10"
                         />
                         <button
                           type="button"
@@ -3138,30 +3306,36 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
 
                       <Button
                         type="submit"
+                        size="icon"
                         disabled={sending || (!composerText.trim() && !pendingAttachment)}
-                        className="h-10 px-4 rounded-xl font-bold text-xs gap-1.5 shrink-0 cursor-pointer"
+                        aria-label="Send message"
+                        title="Send message"
+                        className="h-10 w-10 rounded-xl shrink-0 cursor-pointer"
                       >
                         {sending ? (
                           <Loader2 className="size-4 animate-spin" />
                         ) : (
                           <Send className="size-4" />
                         )}
-                        <span className="hidden sm:inline">Send</span>
                       </Button>
                     </div>
                   </form>
+                  </>
+                  )}
                 </section>
 
                 {/* RIGHT COLUMN (Full Height): Task Board + Tasks & Deliverables */}
                 <aside
                   className={cn(
-                    "border-l border-border bg-card/60 flex flex-col min-h-0 shrink-0",
+                    "border-l border-border bg-card/60 flex flex-col min-h-0 min-w-0 shrink-0 overflow-hidden",
                     showMobileTasks
-                      ? "flex absolute inset-y-0 right-0 z-20 w-76 shadow-xl bg-card md:static md:shadow-none md:w-72 lg:w-80 xl:w-88"
-                      : "hidden md:flex w-72 lg:w-80 xl:w-88",
+                      ? "flex absolute inset-y-0 right-0 z-20 w-76 shadow-xl bg-card md:static md:shadow-none md:w-64 lg:w-72 xl:w-80"
+                      : showTasksPane
+                        ? "hidden md:flex md:w-64 lg:w-72 xl:w-80"
+                        : "hidden",
                   )}
                 >
-                  <div className="px-3.5 py-3 border-b border-border bg-card flex items-center justify-between md:justify-end gap-2 shrink-0">
+                  <div className="px-3.5 py-3 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setShowMobileTasks(false)}
@@ -3170,6 +3344,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                     >
                       <X className="size-3.5" />
                       <span>Close</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowTasksPane(false)}
+                      title="Hide tasks panel"
+                      aria-label="Hide tasks panel"
+                      className="hidden md:inline-flex items-center justify-center p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                    >
+                      <PanelRightClose className="size-4" />
                     </button>
 
                     <Link
@@ -3417,7 +3601,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                         </form>
                       )}
 
-                      <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                      <div className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 p-2.5 space-y-2">
                         {activeSubTasks.length === 0 ? (
                           <div className="py-10 px-3 text-center text-[11px] text-muted-foreground space-y-2.5">
                             <CheckSquare className="size-6 mx-auto opacity-25" />
@@ -4184,6 +4368,19 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
           </div>
         </DialogContent>
       </Dialog>
+
+      {selectedTaskId && (
+        <WorkChatAccessDialog
+          open={accessDialogOpen}
+          onOpenChange={setAccessDialogOpen}
+          taskId={selectedTaskId}
+          taskTitle={selectedTaskMeta?.title || `Work #${selectedTaskId}`}
+          onAccessUpdated={() => {
+            if (selectedTaskId) void fetchMessagesForTask(selectedTaskId);
+            void fetchThreads();
+          }}
+        />
+      )}
     </>
   );
 }

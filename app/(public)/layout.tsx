@@ -58,8 +58,12 @@ function toFooterContact(
       null,
     phone: profile.phone || null,
     whatsapp: profile.whatsapp || null,
+    tollFree: profile.toll_free || null,
     email: profile.email || null,
     website: profile.website || null,
+    workingHours: profile.working_hours || null,
+    openingHours: profile.opening_hours || null,
+    socialLinks: profile.social_links || null,
     isBusinessMode,
   };
 }

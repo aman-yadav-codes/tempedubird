@@ -19,7 +19,7 @@ export async function GET(req: Request) {
         sc.name AS subcategory_name,
         (SELECT COUNT(*)::INT FROM business_products WHERE business_id = bp.id) AS products_count,
         (SELECT COUNT(*)::INT FROM business_services WHERE business_id = bp.id) AS services_count,
-        (SELECT COUNT(*)::INT FROM customer_inquiries WHERE business_id = bp.id) AS enquiries_count,
+        (SELECT COUNT(*)::INT FROM platform_activities WHERE business_id = bp.id AND record_type = 'enquiry') AS enquiries_count,
         (SELECT COUNT(*)::INT FROM platform_reviews WHERE business_id = bp.id) AS reviews_count,
         (SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 0) FROM platform_reviews WHERE business_id = bp.id) AS avg_rating
       FROM business_profiles bp

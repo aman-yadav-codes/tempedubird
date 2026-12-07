@@ -16,9 +16,9 @@ export async function GET(req: Request) {
       SELECT 
         ci.*,
         bp.name AS business_name
-      FROM customer_inquiries ci
+      FROM platform_activities ci
       JOIN business_profiles bp ON bp.id = ci.business_id
-      WHERE bp.user_id = $1
+      WHERE ci.record_type = 'enquiry' AND bp.user_id = $1
     `;
     const params: any[] = [user.id];
 
@@ -60,9 +60,9 @@ export async function PATCH(req: Request) {
     // Verify enquiry belongs to user's business
     const check = await db.query(
       `SELECT ci.id 
-       FROM customer_inquiries ci
+       FROM platform_activities ci
        JOIN business_profiles bp ON bp.id = ci.business_id
-       WHERE ci.id = $1 AND bp.user_id = $2 LIMIT 1`,
+       WHERE ci.id = $1 AND ci.record_type = 'enquiry' AND bp.user_id = $2 LIMIT 1`,
       [Number(id), user.id]
     );
 
@@ -70,7 +70,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Enquiry not found or unauthorized" }, { status: 403 });
     }
 
-    await db.query(`UPDATE customer_inquiries SET status = $1 WHERE id = $2`, [status, Number(id)]);
+    await db.query(`UPDATE platform_activities SET status = $1, updated_at = NOW() WHERE id = $2 AND record_type = 'enquiry'`, [status, Number(id)]);
 
     return NextResponse.json({ success: true, message: "Enquiry status updated" });
   } catch (err: unknown) {

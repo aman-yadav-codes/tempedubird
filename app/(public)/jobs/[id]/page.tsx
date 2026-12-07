@@ -145,11 +145,29 @@ function JobDetailContent({ jobId }: { jobId: string }) {
     }
     setEnquirySubmitting(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      const jobRecord = job as StaffJobPosting & { business_profile_id?: number | null; institution_id?: number | null };
+      const res = await fetch("/api/public/enquiries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          student_name: enquiryForm.name.trim(),
+          phone: enquiryForm.phone.trim(),
+          email: enquiryForm.email.trim(),
+          preferred_program: job.title,
+          job_id: job.id,
+          business_id: jobRecord.business_profile_id ?? null,
+          institution_id: jobRecord.institution_id ?? null,
+          source: "Job Enquiry",
+          source_url: typeof window !== "undefined" ? window.location.href : undefined,
+          notes: enquiryForm.message.trim() || `Job enquiry for ${job.title}`,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.error || "Failed to submit enquiry");
       setEnquirySubmitted(true);
       toast.success("Enquiry submitted successfully! Our recruitment team will get in touch with you shortly.");
-    } catch {
-      toast.error("Failed to submit enquiry. Please try again.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to submit enquiry. Please try again.");
     } finally {
       setEnquirySubmitting(false);
     }

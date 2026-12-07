@@ -5,6 +5,7 @@ import { db } from "@/lib/db/db";
 import { extractIdFromSlug, buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
 import { filterListingsByBusinessCategory } from "@/lib/utils/business-vertical-filter";
+import { getAllCompanyFaqs, getCompanyPaymentMethods } from "@/lib/queries/company";
 
 export const dynamic = "force-dynamic";
 
@@ -426,16 +427,29 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         if (!business.owner_image_url && pci.founder_image_url) business.owner_image_url = pci.founder_image_url;
         if (!business.founder_image_url && pci.founder_image_url) business.founder_image_url = pci.founder_image_url;
         if (!business.name && pci.brand_name) business.name = pci.brand_name;
+        if (!business.legal_name && pci.company_name) business.legal_name = pci.company_name;
+        if (!business.tagline && pci.tagline) business.tagline = pci.tagline;
+        if (!business.registration_no && pci.registration_no) business.registration_no = pci.registration_no;
+        if (!business.cin_number && pci.cin_number) business.cin_number = pci.cin_number;
+        if (!business.gstin && pci.gstin) business.gstin = pci.gstin;
+        if (!business.certified_or_affiliated_with && pci.certified_or_affiliated_with) {
+          business.certified_or_affiliated_with = pci.certified_or_affiliated_with;
+        }
         if (!business.logo_url && pci.logo_url) business.logo_url = pci.logo_url;
         if (!business.banner_url && pci.banner_url) business.banner_url = pci.banner_url;
         if (!business.about && pci.about) business.about = pci.about;
         if (!business.mission && pci.mission) business.mission = pci.mission;
         if (!business.vision && pci.vision) business.vision = pci.vision;
         if (!business.goal && pci.goal) business.goal = pci.goal;
+        if (!business.working_hours && pci.working_hours) business.working_hours = pci.working_hours;
         if (!business.opening_hours && (pci.opening_hours || pci.working_hours)) business.opening_hours = pci.opening_hours || pci.working_hours;
-        if (!business.social_links && pci.social_links) business.social_links = pci.social_links;
+        if (pci.social_links && typeof pci.social_links === "object") {
+          business.social_links = { ...pci.social_links, ...(business.social_links || {}) };
+        }
         if (!business.established_year && pci.established_year) business.established_year = pci.established_year;
         if (!business.phone && pci.phone) business.phone = pci.phone;
+        if (!business.whatsapp && pci.whatsapp) business.whatsapp = pci.whatsapp;
+        if (!business.toll_free && pci.toll_free) business.toll_free = pci.toll_free;
         if (!business.email && pci.support_email) business.email = pci.support_email;
         if (!business.website && pci.website_url) business.website = pci.website_url;
         if (!business.address && pci.headquarters_address) business.address = pci.headquarters_address;
@@ -445,6 +459,27 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       }
     } catch (e) {
       console.warn("fetchBusinessFullData pci fallback warning:", e);
+    }
+
+    // Merge social links saved in company_pages ('social-links') + fetch paymentMethods & faqs
+    const [socialPageRes, paymentMethods, faqs] = await Promise.all([
+      db
+        .query(
+          `SELECT metadata FROM company_pages
+           WHERE slug = 'social-links' AND (business_id = $1 OR ($2 > 0 AND business_id = $2))
+           ORDER BY (business_id = $1) DESC LIMIT 1`,
+          [bizId, instId]
+        )
+        .catch(() => ({ rows: [] as any[] })),
+      getCompanyPaymentMethods(db, { businessId: bizId, institutionId: instId, activeOnly: true }).catch(() => []),
+      getAllCompanyFaqs(db, true, bizId || instId).catch(() => []),
+    ]);
+    const socialMeta = socialPageRes.rows[0]?.metadata;
+    if (socialMeta && typeof socialMeta === "object") {
+      business.social_links = { ...(business.social_links || {}), ...socialMeta };
+      if (!business.whatsapp && typeof socialMeta.whatsapp === "string" && socialMeta.whatsapp.trim()) {
+        business.whatsapp = socialMeta.whatsapp.trim();
+      }
     }
 
 
@@ -523,6 +558,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       dishes: filteredBundle.dishes,
       rooms: filteredBundle.rooms,
       branches: branchesSettled.status === "fulfilled" ? branchesSettled.value.rows : [],
+      paymentMethods,
+      faqs,
     };
   } catch (err: any) {
     console.error("fetchBusinessFullData error:", err?.message || err);
@@ -590,6 +627,8 @@ export default async function BusinessProfilePage({ params }: Props) {
         dishes={data.dishes || []}
         rooms={data.rooms || []}
         branches={(data as any).branches || []}
+        paymentMethods={(data as any).paymentMethods || []}
+        faqs={(data as any).faqs || []}
       />
     </Suspense>
   );

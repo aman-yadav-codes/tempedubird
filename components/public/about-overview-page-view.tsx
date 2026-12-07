@@ -84,10 +84,15 @@ export function AboutOverviewPageView({ initialProfile, companyPage }: AboutOver
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          student_name: "Newsletter Subscriber",
           email: cleanEmail,
           notes: "Newsletter subscription request from About Us Overview page",
           source: "about_newsletter",
-          institution_id: profile?.id || defaultEnvInstitutionId,
+          business_id: profile?.is_platform_company ? null : (profile?.business_id || null),
+          institution_id: profile?.is_platform_company
+            ? null
+            : (profile?.institution_profile_id || (profile?.id > 0 ? profile.id : null) || defaultEnvInstitutionId),
+          source_url: typeof window !== "undefined" ? window.location.href : undefined,
         }),
       });
     } catch {

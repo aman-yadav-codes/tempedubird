@@ -29,20 +29,20 @@ export async function GET(req: Request) {
           `SELECT cf.id, cf.target_type, cf.created_at,
                   bp.name as business_name, bp.slug as business_slug,
                   pp.name as professional_name, pp.slug as professional_slug
-           FROM customer_favorites cf
+           FROM platform_activities cf
            LEFT JOIN business_profiles bp ON bp.id = cf.business_id
            LEFT JOIN professional_profiles pp ON pp.id = cf.professional_id
-           WHERE cf.user_id = $1
+           WHERE cf.user_id = $1 AND cf.record_type = 'favorite'
            ORDER BY cf.created_at DESC`,
           [cId]
         ),
         db.query(
           `SELECT ci.id, ci.message, ci.status, ci.created_at,
                   bp.name as business_name, pp.name as professional_name
-           FROM customer_inquiries ci
+           FROM platform_activities ci
            LEFT JOIN business_profiles bp ON bp.id = ci.business_id
            LEFT JOIN professional_profiles pp ON pp.id = ci.professional_id
-           WHERE ci.customer_user_id = $1
+           WHERE ci.user_id = $1 AND ci.record_type = 'enquiry'
            ORDER BY ci.created_at DESC`,
           [cId]
         ),
@@ -119,8 +119,8 @@ export async function GET(req: Request) {
         u.is_active,
         u.created_at,
         u.last_login_at,
-        (SELECT COUNT(*)::int FROM customer_favorites cf WHERE cf.user_id = u.id) as favorites_count,
-        (SELECT COUNT(*)::int FROM customer_inquiries ci WHERE ci.customer_user_id = u.id) as inquiries_count,
+        (SELECT COUNT(*)::int FROM platform_activities cf WHERE cf.user_id = u.id AND cf.record_type = 'favorite') as favorites_count,
+        (SELECT COUNT(*)::int FROM platform_activities ci WHERE ci.user_id = u.id AND ci.record_type = 'enquiry') as inquiries_count,
         (SELECT COUNT(*)::int FROM platform_reviews pr WHERE pr.author_user_id = u.id) as reviews_count,
         (SELECT COUNT(*)::int FROM listing_reports lr WHERE lr.reporter_user_id = u.id) as reports_count
       FROM users u

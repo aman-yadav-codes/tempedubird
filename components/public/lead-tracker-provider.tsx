@@ -193,12 +193,16 @@ export function LeadTrackerProvider({ children }: { children: React.ReactNode })
     async function submitLead() {
         setSubmitting(true);
         try {
+            const envBizId = process.env.NEXT_PUBLIC_BUSINESS_ID?.trim();
+            const envInstId = process.env.NEXT_PUBLIC_INSTITUTION_ID?.trim();
             const body = {
                 fullName,
                 email,
                 phone,
                 firstPageUrl: localStorage.getItem("visitor_first_page_url") || currentUrl(),
                 currentPageUrl: currentUrl(),
+                businessId: envBizId && /^\d+$/.test(envBizId) ? Number(envBizId) : undefined,
+                institutionId: envInstId && /^\d+$/.test(envInstId) ? Number(envInstId) : undefined,
                 ...getStoredUtm(),
             };
             localStorage.setItem("visitor_first_page_url", body.firstPageUrl);

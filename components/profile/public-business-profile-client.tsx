@@ -94,6 +94,14 @@ import {
   formatBranchAddress,
   buildBranchMapsUrl,
 } from "@/lib/utils/business-branches";
+import {
+  CompanyPaymentMethodsSection,
+  CompanyFaqsPreviewSection,
+  OfficialPolicyLinksCard,
+  SocialLinksPills,
+  normalizeOpeningHoursList,
+  extractSocialLinkEntries,
+} from "@/components/public/company-extras-sections";
 
 interface BusinessProfileClientProps {
   business: any;
@@ -110,6 +118,8 @@ interface BusinessProfileClientProps {
   dishes?: any[];
   rooms?: any[];
   branches?: any[];
+  paymentMethods?: any[];
+  faqs?: any[];
   isHomePage?: boolean;
 }
 
@@ -128,6 +138,8 @@ export function PublicBusinessProfileClient({
   dishes = [],
   rooms = [],
   branches = [],
+  paymentMethods = [],
+  faqs = [],
   isHomePage = false,
 }: BusinessProfileClientProps) {
   const { user } = useAuthStore();
@@ -911,19 +923,25 @@ export function PublicBusinessProfileClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           businessId: business.id,
+          institutionId: business.institution_profile_id || undefined,
+          customerName: enquiryForm.name,
+          customerEmail: enquiryForm.email,
+          customerPhone: enquiryForm.phone,
           name: enquiryForm.name,
           email: enquiryForm.email,
           phone: enquiryForm.phone,
-          message: enquiryForm.message,
+          itemTitle: business.name,
+          sourceUrl: typeof window !== "undefined" ? window.location.href : undefined,
+          message: enquiryForm.message || `Enquiry for ${business.name}`,
         }),
       });
-      if (!res.ok) throw new Error("Failed to send enquiry");
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.error || "Failed to send enquiry");
       toast.success("Your enquiry has been sent to the business owner!");
       setEnquiryOpen(false);
       setEnquiryForm({ name: "", email: "", phone: "", message: "" });
-    } catch {
-      toast.success("Enquiry received! The business owner will contact you shortly.");
-      setEnquiryOpen(false);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to send enquiry. Please try again.");
     } finally {
       setEnquirySubmitting(false);
     }
@@ -2221,6 +2239,20 @@ export function PublicBusinessProfileClient({
                       </div>
                     );
                   })()}
+
+                  {/* Accepted Payment Methods */}
+                  <CompanyPaymentMethodsSection
+                    paymentMethods={paymentMethods}
+                    businessName={business.name}
+                    compact
+                  />
+
+                  {/* Frequently Asked Questions */}
+                  <CompanyFaqsPreviewSection
+                    faqs={faqs}
+                    businessName={business.name}
+                  />
+
                   {!isHomePage && (
                     <PortalBannerAd
                       section="business"
@@ -2489,9 +2521,22 @@ export function PublicBusinessProfileClient({
                             </div>
                           )}
                         </div>
+
+                        {/* Social Media Links inside Leadership / Contact Card */}
+                        {extractSocialLinkEntries(business.social_links).length > 0 && (
+                          <div className="pt-2.5 border-t border-border/50 space-y-1.5">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                              Connect on Social Media
+                            </span>
+                            <SocialLinksPills socialLinks={business.social_links} />
+                          </div>
+                        )}
                       </CardContent>
                     </Card>
                   )}
+
+                  {/* Official Store Policies & FAQ Quick Links */}
+                  <OfficialPolicyLinksCard />
                   {!isHomePage && (
                     <PortalBannerAd
                       section="business"
@@ -4276,8 +4321,18 @@ export function PublicBusinessProfileClient({
                         </p>
                       )}
 
-                      {/* Featured Highlights Grid */}
+                      {/* Featured Highlights & Identity Grid */}
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-4 border-t">
+                        {business.legal_name && business.legal_name !== business.name && (
+                          <div className="p-3.5 rounded-xl bg-muted/40 border">
+                            <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                              Registered Name
+                            </span>
+                            <span className="text-xs font-bold text-foreground mt-0.5 block">
+                              {business.legal_name}
+                            </span>
+                          </div>
+                        )}
                         {business.business_type && (
                           <div className="p-3.5 rounded-xl bg-muted/40 border">
                             <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
@@ -4298,6 +4353,36 @@ export function PublicBusinessProfileClient({
                             </span>
                           </div>
                         ) : null}
+                        {business.gstin && (
+                          <div className="p-3.5 rounded-xl bg-muted/40 border">
+                            <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                              GSTIN
+                            </span>
+                            <span className="text-xs font-mono font-bold text-foreground mt-0.5 block">
+                              {business.gstin}
+                            </span>
+                          </div>
+                        )}
+                        {(business.registration_no || business.cin_number) && (
+                          <div className="p-3.5 rounded-xl bg-muted/40 border">
+                            <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                              Registration / CIN
+                            </span>
+                            <span className="text-xs font-mono font-bold text-foreground mt-0.5 block">
+                              {business.registration_no || business.cin_number}
+                            </span>
+                          </div>
+                        )}
+                        {business.certified_or_affiliated_with && (
+                          <div className="p-3.5 rounded-xl bg-muted/40 border sm:col-span-2">
+                            <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                              Certifications &amp; Affiliations
+                            </span>
+                            <span className="text-xs font-bold text-foreground mt-0.5 block">
+                              {business.certified_or_affiliated_with}
+                            </span>
+                          </div>
+                        )}
                         <div className="p-3.5 rounded-xl bg-muted/40 border">
                           <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
                             Verification
@@ -4367,6 +4452,18 @@ export function PublicBusinessProfileClient({
                       </CardContent>
                     </Card>
                   )}
+
+                  {/* Accepted Payment Methods in About Tab */}
+                  <CompanyPaymentMethodsSection
+                    paymentMethods={paymentMethods}
+                    businessName={business.name}
+                  />
+
+                  {/* FAQs Preview in About Tab */}
+                  <CompanyFaqsPreviewSection
+                    faqs={faqs}
+                    businessName={business.name}
+                  />
                 </div>
 
                 {/* Right 1 Col: Key Info, Business Details & Operating Hours */}
@@ -4481,27 +4578,51 @@ export function PublicBusinessProfileClient({
                       </CardTitle>
                     </CardHeader>
                     <CardContent className="pt-4 space-y-2 text-xs">
-                      {business.opening_time || business.closing_time ? (
-                        <div className="flex items-center justify-between py-1">
-                          <span className="text-muted-foreground font-medium">Monday - Saturday</span>
-                          <span className="font-bold text-foreground">
-                            {business.opening_time || "09:00 AM"} – {business.closing_time || "09:00 PM"}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between py-1">
-                          <span className="text-muted-foreground font-medium">Everyday (Mon - Sun)</span>
-                          <span className="font-bold text-emerald-600 dark:text-emerald-400">Open Daily</span>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between py-1 border-t text-muted-foreground">
-                        <span>Sunday</span>
-                        <span className="font-semibold text-foreground">
-                          {business.sunday_hours || "09:00 AM – 02:00 PM (or Open Daily)"}
-                        </span>
-                      </div>
+                      {(() => {
+                        const { entries, summaryText } = normalizeOpeningHoursList(
+                          business.opening_hours,
+                          business.working_hours
+                        );
+                        if (entries.length > 0) {
+                          return entries.map(({ day, label, isClosed }) => (
+                            <div key={day} className="flex items-center justify-between py-1 border-b last:border-b-0 border-border/50">
+                              <span className="font-semibold capitalize text-foreground">{day}</span>
+                              <span className={isClosed ? "text-rose-500 font-bold" : "text-muted-foreground font-medium"}>
+                                {label}
+                              </span>
+                            </div>
+                          ));
+                        }
+                        if (summaryText) {
+                          return <p className="font-medium text-foreground">{summaryText}</p>;
+                        }
+                        return (
+                          <div className="flex items-center justify-between py-1">
+                            <span className="text-muted-foreground font-medium">Everyday (Mon - Sat)</span>
+                            <span className="font-bold text-foreground">
+                              {business.opening_time || "09:00 AM"} – {business.closing_time || "07:00 PM"}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </CardContent>
                   </Card>
+
+                  {extractSocialLinkEntries(business.social_links).length > 0 && (
+                    <Card className="rounded-2xl border shadow-xs">
+                      <CardHeader className="pb-3 border-b">
+                        <CardTitle className="text-base font-bold flex items-center gap-2">
+                          <Share2 className="size-4 text-primary" />
+                          <span>Social Media Links</span>
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="pt-4">
+                        <SocialLinksPills socialLinks={business.social_links} />
+                      </CardContent>
+                    </Card>
+                  )}
+
+                  <OfficialPolicyLinksCard />
                 </div>
               </div>
             </TabsContent>

@@ -34,12 +34,11 @@ export async function GET(req: Request, { params }: RouteParams) {
          r.id,
          r.name,
          r.code,
-         st.code as scope_code,
-         st.name as scope_name,
+         CASE WHEN r.scope_id = 1 THEN 'platform' ELSE 'institution' END as scope_code,
+         CASE WHEN r.scope_id = 1 THEN 'Platform' ELSE 'Institution' END as scope_name,
          COALESCE(btr.is_enabled, TRUE) as is_enabled,
          btr.updated_at
        FROM roles r
-       LEFT JOIN scope_types st ON st.id = r.scope_id
        LEFT JOIN business_type_roles btr 
          ON btr.role_id = r.id AND btr.business_type_id = $1
        WHERE COALESCE(r.is_deleted, false) = false

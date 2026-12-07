@@ -16,11 +16,13 @@ import {
   CheckCircle2,
   ArrowRight,
   RefreshCw,
+  Clock,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { openPrivacyPreferences } from "@/lib/privacy/consent";
 import { useCategoryAvailability, type CategoryKey } from "@/hooks/use-category-availability";
+import { SocialLinksPills, extractSocialLinkEntries } from "@/components/public/company-extras-sections";
 
 function AppleIcon({ className = "size-4" }: { className?: string }) {
   return (
@@ -49,8 +51,12 @@ export type FooterCompanyContact = {
   address?: string | null;
   phone?: string | null;
   whatsapp?: string | null;
+  tollFree?: string | null;
   email?: string | null;
   website?: string | null;
+  workingHours?: string | null;
+  openingHours?: unknown;
+  socialLinks?: Record<string, unknown> | null;
   isBusinessMode?: boolean;
 };
 
@@ -517,7 +523,22 @@ export function PlatformAdminFooter({
                     </a>
                   </div>
                 )}
+                {companyContact?.workingHours && (
+                  <div className="flex items-start gap-2">
+                    <Clock className="size-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <span className="leading-snug">{companyContact.workingHours}</span>
+                  </div>
+                )}
               </div>
+
+              {extractSocialLinkEntries(companyContact?.socialLinks).length > 0 && (
+                <div className="pt-1 space-y-1.5">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Connect With Us
+                  </span>
+                  <SocialLinksPills socialLinks={companyContact?.socialLinks} dark />
+                </div>
+              )}
 
               <div className="flex items-center gap-2 pt-1 flex-wrap">
                 <Badge variant="outline" className="text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border-emerald-500/30">

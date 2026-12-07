@@ -181,7 +181,7 @@ function EnquiryStatusBadge({ status }: { status: EnquiryStatusValue }) {
 export default function SalesEnquiriesPage() {
     useAdminGuard();
     const { user, accessToken } = useAuthStore();
-    const { activeInstitution } = useActiveInstitution();
+    const { activeInstitution, activeInstitutionId, defaultEnvInstitutionId } = useActiveInstitution();
 
     // Check if on Platform Admin side or platform admin staff
     const pathname = typeof window !== "undefined" ? window.location.pathname : "";
@@ -201,6 +201,7 @@ export default function SalesEnquiriesPage() {
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
     const [statusFilter, setStatusFilter] = useState<string>("all");
+    const [scopeFilter, setScopeFilter] = useState<string>("all");
     const [timeframeFilter, setTimeframeFilter] = useState<string>("all");
     const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 20 });
     const [totalRows, setTotalRows] = useState(0);
@@ -295,6 +296,11 @@ export default function SalesEnquiriesPage() {
     const [updateNotes, setUpdateNotes] = useState("");
     const [updating, setUpdating] = useState(false);
 
+    const scopedBizId = useMemo(() => {
+        if (isPlatformSide) return "";
+        return String(activeInstitutionId || defaultEnvInstitutionId || "");
+    }, [isPlatformSide, activeInstitutionId, defaultEnvInstitutionId]);
+
     const fetchEnquiries = useCallback(async () => {
         if (!accessToken) return;
         setLoading(true);
@@ -305,9 +311,17 @@ export default function SalesEnquiriesPage() {
             });
             if (searchTerm.trim()) params.set("search", searchTerm.trim());
             if (statusFilter !== "all") params.set("status", statusFilter);
+            if (!isPlatformSide && scopedBizId) {
+                params.set("businessId", scopedBizId);
+            } else if (isPlatformSide && scopeFilter !== "all") {
+                params.set("scope", scopeFilter);
+            }
 
             const res = await fetch(`/api/admin/sales/enquiries?${params.toString()}`, {
-                headers: { Authorization: `Bearer ${accessToken}` },
+                headers: {
+                    Authorization: `Bearer ${accessToken}`,
+                    ...(scopedBizId ? { "x-business-id": scopedBizId, "x-institution-id": scopedBizId } : {}),
+                },
             });
             const json = await readJsonResponse<{ data?: EnquiryRecord[]; total?: number; error?: string }>(res);
             if (!res.ok) throw new Error(json.error || "Failed to load enquiries");
@@ -320,7 +334,7 @@ export default function SalesEnquiriesPage() {
         } finally {
             setLoading(false);
         }
-    }, [accessToken, pagination.pageIndex, pagination.pageSize, searchTerm, statusFilter]);
+    }, [accessToken, pagination.pageIndex, pagination.pageSize, searchTerm, statusFilter, isPlatformSide, scopedBizId, scopeFilter]);
 
     useEffect(() => {
         fetchEnquiries();
@@ -389,8 +403,11 @@ export default function SalesEnquiriesPage() {
                 headers: {
                     Authorization: `Bearer ${accessToken}`,
                     "Content-Type": "application/json",
+                    ...(scopedBizId ? { "x-business-id": scopedBizId, "x-institution-id": scopedBizId } : {}),
                 },
                 body: JSON.stringify({
+                    business_id: scopedBizId ? Number(scopedBizId) : null,
+                    institution_id: scopedBizId ? Number(scopedBizId) : null,
                     student_name: formName,
                     parent_name: formParent,
                     phone: formPhone,
@@ -900,6 +917,17 @@ export default function SalesEnquiriesPage() {
                                     <SelectItem value="yearly">Yearly (365 Days)</SelectItem>
                                 </SelectContent>
                             </Select>
+                            {isPlatformSide && (
+                                <Select value={scopeFilter} onValueChange={setScopeFilter}>
+                                    <SelectTrigger className="w-[175px]">
+                                        <SelectValue placeholder="All Enquiries" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">All Enquiries</SelectItem>
+                                        <SelectItem value="platform">Platform Only</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            )}
                         </div>
                     }
                 />

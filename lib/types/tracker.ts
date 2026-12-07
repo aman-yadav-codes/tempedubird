@@ -22,6 +22,9 @@ export interface CreateVisitorSessionData {
     utmCampaign?: string | null;
     utmTerm?: string | null;
     utmContent?: string | null;
+    businessId?: number | null;
+    institutionId?: number | null;
+    metadata?: Record<string, unknown> | null;
 }
 
 export interface TrackVisitorActivityData {

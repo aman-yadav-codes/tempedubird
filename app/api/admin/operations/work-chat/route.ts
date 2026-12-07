@@ -8,6 +8,7 @@ import {
   canUserAddSubTask,
   deleteWorkChatMessage,
   editWorkChatMessage,
+  ensureChatAccessSetting,
   ensureWorkChatTables,
   extractWorkParticipantIds,
   getAccessibleWorkById,
@@ -69,6 +70,37 @@ export async function GET(req: NextRequest) {
       if (!task) {
         return NextResponse.json({ error: "Work task not found or access denied" }, { status: 404 });
       }
+      const canParticipate = Boolean(task.can_participate);
+      const accessSetting = await ensureChatAccessSetting(taskId, Number(user.id));
+
+      if (!canParticipate) {
+        return NextResponse.json({
+          success: true,
+          task: {
+            id: task.id,
+            title: task.title,
+            status: task.status,
+            urgency: task.urgency,
+            institution_id: task.institution_id,
+            client_name: task.client_name,
+            assigned_employee_name: task.assigned_employee_name,
+            project_leader_name: task.project_leader_name,
+            sub_tasks: [],
+            team_members: [],
+            can_add_subtask: false,
+            can_manage_all_deliverables: false,
+            can_delete_work_subtasks: false,
+            can_manage_chat_access: false,
+            can_participate: false,
+            access_mode: task.access_mode || accessSetting.access_mode,
+            approval_status: task.approval_status || "none",
+            share_token: null,
+            pending_requests_count: 0,
+          },
+          messages: [],
+        });
+      }
+
       const afterIdParam = searchParams.get("afterId");
       const afterId = afterIdParam && /^\d+$/.test(afterIdParam) ? Number(afterIdParam) : undefined;
       const limit = Number(searchParams.get("limit")) || 100;
@@ -82,6 +114,9 @@ export async function GET(req: NextRequest) {
         const lastId = messages[messages.length - 1].id;
         await markWorkMessagesRead(taskId, user.id, lastId);
       }
+
+      const canManageAccess =
+        isWorkOwnerOrAdmin(user, task) || Number(task.created_by) === Number(user.id);
 
       return NextResponse.json({
         success: true,
@@ -103,6 +138,12 @@ export async function GET(req: NextRequest) {
           can_manage_all_deliverables: isWorkOwnerOrAdmin(user, task),
           can_delete_work_subtasks:
             isWorkOwnerOrAdmin(user, task) || Number(task.created_by) === Number(user.id),
+          can_manage_chat_access: canManageAccess,
+          can_participate: true,
+          access_mode: task.access_mode || accessSetting.access_mode,
+          approval_status: task.approval_status || "assigned",
+          share_token: canManageAccess ? accessSetting.share_token : null,
+          pending_requests_count: Number(task.pending_requests_count || 0),
         },
         messages,
       });
@@ -160,6 +201,12 @@ export async function POST(req: NextRequest) {
     const task = await getAccessibleWorkById(user, taskId);
     if (!task) {
       return NextResponse.json({ error: "Work task not found or access denied" }, { status: 404 });
+    }
+    if (!task.can_participate) {
+      return NextResponse.json(
+        { error: "You must be assigned or approved by the chat owner to participate in this chat" },
+        { status: 403 },
+      );
     }
 
     let resolvedReplyToId: number | null = null;
@@ -300,6 +347,12 @@ export async function PATCH(req: NextRequest) {
     if (!task) {
       return NextResponse.json({ error: "Work task not found or access denied" }, { status: 404 });
     }
+    if (!task.can_participate) {
+      return NextResponse.json(
+        { error: "You must be assigned or approved by the chat owner to participate in this chat" },
+        { status: 403 },
+      );
+    }
 
     const lastReadId = await markWorkMessagesRead(taskId, user.id, upToId);
     emitWorkChatEvent({
@@ -340,6 +393,12 @@ export async function PUT(req: NextRequest) {
     const task = await getAccessibleWorkById(user, taskId);
     if (!task) {
       return NextResponse.json({ error: "Work task not found or access denied" }, { status: 404 });
+    }
+    if (!task.can_participate) {
+      return NextResponse.json(
+        { error: "You must be assigned or approved by the chat owner to participate in this chat" },
+        { status: 403 },
+      );
     }
 
     const res = await editWorkChatMessage({
@@ -399,6 +458,12 @@ export async function DELETE(req: NextRequest) {
     const task = await getAccessibleWorkById(user, taskId);
     if (!task) {
       return NextResponse.json({ error: "Work task not found or access denied" }, { status: 404 });
+    }
+    if (!task.can_participate) {
+      return NextResponse.json(
+        { error: "You must be assigned or approved by the chat owner to participate in this chat" },
+        { status: 403 },
+      );
     }
 
     const res = await deleteWorkChatMessage({

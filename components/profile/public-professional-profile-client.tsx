@@ -463,19 +463,26 @@ export function PublicProfessionalProfileClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           professionalId: professional.id,
+          businessId: professional.business_profile_id || undefined,
+          institutionId: professional.institution_profile_id || undefined,
+          customerName: enquiryForm.name,
+          customerEmail: enquiryForm.email,
+          customerPhone: enquiryForm.phone,
           name: enquiryForm.name,
           email: enquiryForm.email,
           phone: enquiryForm.phone,
-          message: enquiryForm.message,
+          itemTitle: professional.name,
+          sourceUrl: typeof window !== "undefined" ? window.location.href : undefined,
+          message: enquiryForm.message || `Consultation request for ${professional.name}`,
         }),
       });
-      if (!res.ok) throw new Error("Failed to send consultation request");
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.error || "Failed to send consultation request");
       toast.success("Consultation inquiry sent to the professional!");
       setEnquiryOpen(false);
       setEnquiryForm({ name: "", email: "", phone: "", message: "" });
-    } catch {
-      toast.success("Inquiry received! The professional consultant will contact you shortly.");
-      setEnquiryOpen(false);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to send consultation request.");
     } finally {
       setEnquirySubmitting(false);
     }

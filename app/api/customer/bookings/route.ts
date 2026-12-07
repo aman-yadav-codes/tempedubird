@@ -24,23 +24,23 @@ export async function GET(req: NextRequest) {
     const res = await db.query(
       `SELECT
          b.id,
-         b.booking_number,
-         b.customer_user_id,
+         b.reference_code AS booking_number,
+         b.user_id AS customer_user_id,
          b.customer_name,
          b.customer_email,
          b.customer_phone,
-         b.service_name,
+         b.title AS service_name,
          b.service_id,
-         b.record_id,
-         b.vertical_type,
-         b.booking_date,
-         b.check_out_date,
-         b.booking_time,
-         b.booking_mode,
-         b.guests_or_attendees,
-         b.notes,
+         (b.metadata->>'record_id')::int AS record_id,
+         b.target_type AS vertical_type,
+         b.scheduled_date AS booking_date,
+         (b.metadata->>'check_out_date') AS check_out_date,
+         b.scheduled_time AS booking_time,
+         (b.metadata->>'booking_mode') AS booking_mode,
+         (b.metadata->>'guests_or_attendees')::int AS guests_or_attendees,
+         b.message AS notes,
          b.status,
-         b.total_price,
+         b.amount AS total_price,
          b.payment_status,
          b.payment_method,
          b.source_url,
@@ -58,13 +58,16 @@ export async function GET(req: NextRequest) {
          ip.id AS institution_id,
          ip.name AS institution_name,
          ip.city AS institution_city
-       FROM service_bookings b
+       FROM platform_activities b
        LEFT JOIN business_profiles bp ON bp.id = b.business_id
        LEFT JOIN professional_profiles pp ON pp.id = b.professional_id
        LEFT JOIN institution_profiles ip ON ip.id = b.institution_id
-       WHERE b.customer_user_id = $1
-          OR ($2 <> '' AND LOWER(COALESCE(b.customer_email, '')) = $2)
-          OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g') = $3)
+       WHERE b.record_type = 'booking'
+         AND (
+           b.user_id = $1
+           OR ($2 <> '' AND LOWER(COALESCE(b.customer_email, '')) = $2)
+           OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g') = $3)
+         )
        ORDER BY b.id DESC`,
       [user.id, normalizedEmail, normalizedPhone]
     );
@@ -177,9 +180,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     const res = await db.query(
-      `UPDATE service_bookings
+      `UPDATE platform_activities
        SET status = $1, updated_at = NOW()
-       WHERE id = $2 AND customer_user_id = $3
+       WHERE id = $2 AND user_id = $3 AND record_type = 'booking'
        RETURNING *`,
       [status, Number(id), user.id]
     );

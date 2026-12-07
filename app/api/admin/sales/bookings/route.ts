@@ -100,6 +100,14 @@ export async function GET(req: NextRequest) {
     const res = await db.query(
       `SELECT
          b.*,
+         b.reference_code AS booking_number,
+         b.user_id AS customer_user_id,
+         b.target_type AS vertical_type,
+         b.title AS service_name,
+         b.scheduled_date AS booking_date,
+         b.scheduled_time AS booking_time,
+         b.message AS notes,
+         b.amount AS total_price,
          COALESCE(bp.name, pp.name, ip.name, 'Store') AS store_name,
          bp.name AS business_name,
          bp.city AS business_city,
@@ -107,14 +115,14 @@ export async function GET(req: NextRequest) {
          pp.name AS professional_name,
          ip.name AS institution_name,
          COALESCE(u_bp.full_name, u_pp.full_name, u_ip.full_name, 'Business Owner') AS seller_name
-       FROM service_bookings b
+       FROM platform_activities b
        LEFT JOIN business_profiles bp ON bp.id = b.business_id
        LEFT JOIN users u_bp ON u_bp.id = bp.user_id
        LEFT JOIN professional_profiles pp ON pp.id = b.professional_id
        LEFT JOIN users u_pp ON u_pp.id = pp.user_id
        LEFT JOIN institution_profiles ip ON ip.id = b.institution_id
        LEFT JOIN users u_ip ON u_ip.id = ip.created_by
-       ${whereStr}
+       ${whereStr ? `${whereStr} AND b.record_type = 'booking'` : `WHERE b.record_type = 'booking'`}
        ORDER BY b.id DESC
        LIMIT 100`,
       params
@@ -225,10 +233,10 @@ export async function PATCH(req: NextRequest) {
 
     if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
       const checkRes = await db.query(
-        `SELECT b.id FROM service_bookings b
+        `SELECT b.id FROM platform_activities b
          LEFT JOIN business_profiles bp ON bp.id = b.business_id
          LEFT JOIN professional_profiles pp ON pp.id = b.professional_id
-         WHERE b.id = $1 AND (
+         WHERE b.id = $1 AND b.record_type = 'booking' AND (
            b.business_id = ANY($2::int[])
            OR b.institution_id = ANY($2::int[])
            OR bp.institution_profile_id = ANY($2::int[])
@@ -241,11 +249,11 @@ export async function PATCH(req: NextRequest) {
       }
     } else if (!isPlatformAdmin) {
       const checkRes = await db.query(
-        `SELECT b.id FROM service_bookings b
+        `SELECT b.id FROM platform_activities b
          LEFT JOIN business_profiles bp ON bp.id = b.business_id
          LEFT JOIN professional_profiles pp ON pp.id = b.professional_id
          LEFT JOIN institution_profiles ip ON ip.id = b.institution_id
-         WHERE b.id = $1 AND (bp.user_id = $2 OR pp.user_id = $2 OR ip.created_by = $2 OR b.seller_user_id = $2 OR b.customer_user_id = $2)`,
+         WHERE b.id = $1 AND b.record_type = 'booking' AND (bp.user_id = $2 OR pp.user_id = $2 OR ip.created_by = $2 OR b.seller_user_id = $2 OR b.user_id = $2)`,
         [Number(id), user.id]
       );
       if (checkRes.rows.length === 0) {
@@ -254,11 +262,11 @@ export async function PATCH(req: NextRequest) {
     }
 
     const res = await db.query(
-      `UPDATE service_bookings
+      `UPDATE platform_activities
        SET status = $1,
-           notes = COALESCE($2, notes),
+           message = COALESCE($2, message),
            updated_at = NOW()
-       WHERE id = $3
+       WHERE id = $3 AND record_type = 'booking'
        RETURNING *`,
       [status, notes || null, Number(id)]
     );

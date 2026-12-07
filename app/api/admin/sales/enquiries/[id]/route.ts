@@ -27,11 +27,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
         if (isCustomerInquiry) {
             const updatedCi = await db.query(
-                `UPDATE customer_inquiries
+                `UPDATE platform_activities
                  SET status = COALESCE($1, status),
                      reply = COALESCE($2, reply),
                      updated_at = NOW()
-                 WHERE id = $3
+                 WHERE id = $3 AND record_type = 'enquiry'
                  RETURNING *`,
                 [status, notes, numericId]
             );

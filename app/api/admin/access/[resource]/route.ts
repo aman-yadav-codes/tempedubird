@@ -21,7 +21,6 @@ type RouteContext = {
 type Body = Record<string, unknown>;
 
 const resources = new Set([
-  "scope-types",
   "permissions",
   "roles",
   "role-permissions",
@@ -37,7 +36,6 @@ const institutionScopedResources = new Set([
 ]);
 
 const resourcePermissionModules: Record<string, string> = {
-  "scope-types": "rolespermissions.scopetypes",
   permissions: "rolespermissions.permissions",
   roles: "rolespermissions.roles",
   "role-permissions": "rolespermissions.rolepermissions",
@@ -482,24 +480,6 @@ async function listResource(
   const searchable = search ? [like] : [];
 
   switch (resource) {
-    case "scope-types": {
-      const where = search
-        ? "WHERE COALESCE(is_deleted, FALSE) = FALSE AND (code ILIKE $1 OR name ILIKE $1)"
-        : "WHERE COALESCE(is_deleted, FALSE) = FALSE";
-      return countAndRows(
-        `SELECT COUNT(*)::int AS count FROM scope_types ${where}`,
-        `
-          SELECT id, code, name, is_active, created_at
-          FROM scope_types
-          ${where}
-          ORDER BY created_at DESC, id DESC
-          LIMIT $${searchable.length + 1} OFFSET $${searchable.length + 2}
-        `,
-        searchable,
-        limit,
-        offset
-      );
-    }
     case "permissions": {
       const params: unknown[] = [];
       const whereParts = [
@@ -1030,11 +1010,6 @@ async function listResource(
 
 async function createResource(resource: string, body: Body, scope: AccessScope) {
   switch (resource) {
-    case "scope-types":
-      return db.query(
-        `INSERT INTO scope_types (code, name, is_active) VALUES ($1,$2,$3) RETURNING *`,
-        [asText(body.code), asText(body.name), asBoolean(body.is_active)]
-      );
     case "permissions":
       return db.query(
         `INSERT INTO permissions (code, name, description) VALUES ($1,$2,$3) RETURNING *`,
@@ -1269,10 +1244,6 @@ async function updateResource(resource: string, body: Body, scope: AccessScope) 
     const ids = getIds(body);
     if (ids.length === 0) throw new Error("Select at least one row");
 
-    if (resource === "scope-types" && typeof body.is_active === "boolean") {
-      await db.query(`UPDATE scope_types SET is_active = $1 WHERE id = ANY($2::int[])`, [body.is_active, ids.map(Number)]);
-      return;
-    }
     if (resource === "institution-memberships" && typeof body.is_active === "boolean") {
       const scoped = scope.isPlatformAdmin ? "" : "AND institution_id = ANY($3::int[])";
       const params = scope.isPlatformAdmin
@@ -1326,14 +1297,6 @@ async function updateResource(resource: string, body: Body, scope: AccessScope) 
   }
 
   switch (resource) {
-    case "scope-types":
-      await db.query(`UPDATE scope_types SET code = $1, name = $2, is_active = $3 WHERE id = $4`, [
-        asText(body.code),
-        asText(body.name),
-        asBoolean(body.is_active),
-        asNumber(body.id),
-      ]);
-      return;
     case "permissions":
       await db.query(`UPDATE permissions SET code = $1, name = $2, description = $3 WHERE id = $4`, [
         asText(body.code),
@@ -1551,19 +1514,6 @@ async function deleteResource(resource: string, ids: string[], scope: AccessScop
   if (ids.length === 0) throw new Error("Select at least one row");
 
   switch (resource) {
-    case "scope-types":
-      await db.query(
-        `
-          UPDATE scope_types
-          SET is_deleted = TRUE,
-              deleted_at = CURRENT_TIMESTAMP,
-              deleted_by = $2
-          WHERE id = ANY($1::int[])
-            AND COALESCE(is_deleted, FALSE) = FALSE
-        `,
-        [ids.map(Number), scope.user.id]
-      );
-      return;
     case "permissions":
       await db.query(
         `

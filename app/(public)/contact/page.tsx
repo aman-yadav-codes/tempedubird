@@ -1,10 +1,8 @@
 import { headers } from "next/headers";
-import { getCurrentPublicInstitutionProfile } from "@/lib/api/public-institutions";
+import { getCurrentPublicCompanyScope } from "@/lib/api/public-institutions";
 import { getCompanyPageBySlug } from "@/lib/queries/company";
-import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { db } from "@/lib/db/db";
 import { ContactPageView } from "@/components/public/contact-page-view";
-
 import { resolvePageMetadata } from "@/lib/seo/metadata";
 
 export const dynamic = "force-dynamic";
@@ -15,25 +13,22 @@ async function getHost() {
 }
 
 export async function generateMetadata() {
-  const profile = await getCurrentPublicInstitutionProfile(await getHost());
-  const name = profile?.name ?? "143Panda";
+  const { institutionId, brandName } = await getCurrentPublicCompanyScope(await getHost());
 
-  return resolvePageMetadata("/contact", profile?.id && profile.id > 0 ? profile.id : undefined, {
-    title: `Contact ${name} | Address, Helplines & Enquiries`,
-    description: `Contact ${name} for enquiries, business listings, advertisements, support, and office locations.`,
+  return resolvePageMetadata("/contact", institutionId ?? undefined, {
+    title: `Contact ${brandName} | Address, Helplines & Enquiries`,
+    description: `Contact ${brandName} for enquiries, business listings, advertisements, support, and office locations.`,
   });
 }
 
 export default async function ContactPage() {
   const host = await getHost();
-  const frontendConfig = getFrontendConfig();
-  const isBusinessMode = frontendConfig.mode === "business";
-  const configuredBusinessId = isBusinessMode ? frontendConfig.businessId : null;
+  const { profile, businessId, isBusinessMode } = await getCurrentPublicCompanyScope(host);
+  const configuredBusinessId = businessId;
 
-  const profile = await getCurrentPublicInstitutionProfile(host);
-  const companyPage = isBusinessMode ? null : await getCompanyPageBySlug(db, "contact-us");
+  const companyPage = await getCompanyPageBySlug(db, "contact-us", businessId);
 
-  let programs: any[] = [];
+  let programs: Array<{ id: number; title: string; about: string; fee_amount: string | number | null }> = [];
   const programInstIds = Array.from(
     new Set(
       [profile?.institution_profile_id, profile?.id, profile?.business_id].filter(

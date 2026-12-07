@@ -13,9 +13,9 @@ export async function GET(req: Request) {
       `SELECT 
          ci.*,
          pp.name AS professional_name
-       FROM customer_inquiries ci
+       FROM platform_activities ci
        JOIN professional_profiles pp ON pp.id = ci.professional_id
-       WHERE pp.user_id = $1
+       WHERE pp.user_id = $1 AND ci.record_type = 'enquiry'
        ORDER BY ci.id DESC`,
       [user.id]
     );
@@ -49,9 +49,9 @@ export async function PATCH(req: Request) {
 
     const check = await db.query(
       `SELECT ci.id 
-       FROM customer_inquiries ci
+       FROM platform_activities ci
        JOIN professional_profiles pp ON pp.id = ci.professional_id
-       WHERE ci.id = $1 AND pp.user_id = $2 LIMIT 1`,
+       WHERE ci.id = $1 AND pp.user_id = $2 AND ci.record_type = 'enquiry' LIMIT 1`,
       [Number(id), user.id]
     );
 
@@ -59,7 +59,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Enquiry not found or unauthorized" }, { status: 403 });
     }
 
-    await db.query(`UPDATE customer_inquiries SET status = $1 WHERE id = $2`, [status, Number(id)]);
+    await db.query(`UPDATE platform_activities SET status = $1 WHERE id = $2 AND record_type = 'enquiry'`, [status, Number(id)]);
 
     return NextResponse.json({ success: true, message: "Enquiry status updated" });
   } catch (err: unknown) {

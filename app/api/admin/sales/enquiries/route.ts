@@ -18,8 +18,10 @@ async function ensureEnquiriesColumns() {
         await db.query(`ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS pipeline_stage VARCHAR(40) DEFAULT 'new'`);
         await db.query(`ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS estimated_value NUMERIC(12,2) DEFAULT 25000`);
         await db.query(`ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS institution_id INTEGER REFERENCES institution_profiles(id) ON DELETE SET NULL`);
+        await db.query(`ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS business_id INTEGER NULL`);
         await db.query(`ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb`);
         await db.query(`ALTER TABLE visitor_sessions ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) DEFAULT 'edubird'`);
+        await db.query(`ALTER TABLE customer_inquiries ADD COLUMN IF NOT EXISTS institution_id INTEGER NULL`);
         schemaEnquiriesReady = true;
     } catch {
         // ignore
@@ -35,16 +37,36 @@ export async function GET(req: Request) {
         const { limit, offset } = getPagination(url.searchParams.get("page"), url.searchParams.get("limit"));
         const search = url.searchParams.get("search")?.trim() || "";
         const status = url.searchParams.get("status")?.trim() || "";
-        const institutionIdParam = url.searchParams.get("institutionId") || req.headers.get("x-institution-id");
+        const scopeMode = url.searchParams.get("scope")?.trim().toLowerCase() || "";
+        const businessIdParam = url.searchParams.get("businessId") || url.searchParams.get("business_id") || req.headers.get("x-business-id");
+        const institutionIdParam = url.searchParams.get("institutionId") || url.searchParams.get("institution_id") || req.headers.get("x-institution-id");
 
         const isPlatformAdmin = isPlatformAdminUser(user);
 
-        let institutionId: number | null = null;
-        if (institutionIdParam && !isNaN(Number(institutionIdParam)) && institutionIdParam !== "all") {
-            institutionId = Number(institutionIdParam);
-        } else if (!isPlatformAdmin && user?.memberships?.length > 0) {
-            const instMem = user.memberships.find((m: any) => m.institution_id);
-            if (instMem) institutionId = Number(instMem.institution_id);
+        const parseScopeParam = (raw?: string | null): number | null => {
+            if (!raw || raw === "all" || raw === "platform") return null;
+            const n = Number(raw);
+            return Number.isInteger(n) && n > 0 ? n : null;
+        };
+
+        const explicitScopeId = parseScopeParam(businessIdParam) ?? parseScopeParam(institutionIdParam);
+        let requestedScopeIds: number[] = [];
+        if (explicitScopeId) {
+            requestedScopeIds = [explicitScopeId];
+            try {
+                const bpLinks = await db.query<{ id: number; institution_profile_id: number | null }>(
+                    `SELECT id, institution_profile_id FROM business_profiles WHERE id = $1 OR institution_profile_id = $1`,
+                    [explicitScopeId]
+                );
+                requestedScopeIds = Array.from(
+                    new Set(
+                        [
+                            explicitScopeId,
+                            ...bpLinks.rows.flatMap((r) => [r.id, r.institution_profile_id]),
+                        ].filter((v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0)
+                    )
+                );
+            } catch {}
         }
 
         const whereClauses: string[] = [];
@@ -59,14 +81,15 @@ export async function GET(req: Request) {
             )`);
         } else if (!isPlatformAdmin) {
             const [bpRes, ppRes, instRes] = await Promise.all([
-                db.query(`SELECT id FROM business_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
+                db.query(`SELECT id, institution_profile_id FROM business_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
                 db.query(`SELECT id FROM professional_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
                 db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 UNION SELECT id FROM institution_profiles WHERE created_by = $1`, [user.id]).catch(() => ({ rows: [] })),
             ]);
-            const businessIds: number[] = bpRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
-            const professionalIds: number[] = ppRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
-            const instIdsFromUser = (user.memberships || []).map((m: any) => Number(m.institution_id)).filter(Boolean);
-            const institutionIds: number[] = Array.from(new Set([...instRes.rows.map((r: any) => Number(r.institution_id || r.id)).filter(Boolean), ...instIdsFromUser]));
+            const businessIds: number[] = bpRes.rows.map((r: { id: number | string }) => Number(r.id)).filter(Boolean);
+            const bpInstIds: number[] = bpRes.rows.map((r: { institution_profile_id?: number | string | null }) => Number(r.institution_profile_id)).filter(Boolean);
+            const professionalIds: number[] = ppRes.rows.map((r: { id: number | string }) => Number(r.id)).filter(Boolean);
+            const instIdsFromUser = (user.memberships || []).map((m: { institution_id?: number | string | null }) => Number(m.institution_id)).filter(Boolean);
+            const institutionIds: number[] = Array.from(new Set([...instRes.rows.map((r: { institution_id?: number | string | null; id?: number | string | null }) => Number(r.institution_id || r.id)).filter(Boolean), ...bpInstIds, ...instIdsFromUser]));
 
             params.push(user.id);
             const uIdx = params.length;
@@ -84,9 +107,15 @@ export async function GET(req: Request) {
                 OR (ce.professional_id IS NOT NULL AND ce.professional_id = ANY($${pIdx}))
                 OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${iIdx}))
             )`);
-        } else if (institutionId) {
-            params.push(institutionId);
-            whereClauses.push(`ce.institution_id = $${params.length}`);
+        } else if (scopeMode === "platform") {
+            whereClauses.push(`(ce.business_id IS NULL AND ce.institution_id IS NULL)`);
+        } else if (requestedScopeIds.length > 0) {
+            params.push(requestedScopeIds);
+            const reqIdx = params.length;
+            whereClauses.push(`(
+                (ce.business_id IS NOT NULL AND ce.business_id = ANY($${reqIdx}::int[]))
+                OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${reqIdx}::int[]))
+            )`);
         }
 
         if (search) {
@@ -150,18 +179,29 @@ export async function GET(req: Request) {
                             ELSE 'EduBird'
                         END
                     ) AS source,
+                    COALESCE(
+                        NULLIF(vs.metadata->>'store_name', ''),
+                        bp_vs.name
+                    ) AS store_name,
                     vs.created_at,
                     vs.institution_id,
                     vs.user_id AS created_by_user_id,
-                    CASE
-                        WHEN COALESCE(vs.metadata->>'business_id', '') ~ '^[0-9]+$'
-                            THEN (vs.metadata->>'business_id')::integer
-                        ELSE NULL::integer
-                    END AS business_id,
+                    COALESCE(
+                        vs.business_id,
+                        CASE
+                            WHEN COALESCE(vs.metadata->>'business_id', '') ~ '^[0-9]+$'
+                                THEN (vs.metadata->>'business_id')::integer
+                            ELSE NULL::integer
+                        END
+                    ) AS business_id,
                     NULL::integer AS professional_id,
-                    NULL::integer AS seller_user_id
+                    bp_vs.user_id::integer AS seller_user_id
                 FROM visitor_sessions vs
                 LEFT JOIN institution_programs prog ON prog.id = vs.program_id
+                LEFT JOIN business_profiles bp_vs ON bp_vs.id = COALESCE(
+                    vs.business_id,
+                    CASE WHEN COALESCE(vs.metadata->>'business_id', '') ~ '^[0-9]+$' THEN (vs.metadata->>'business_id')::integer ELSE NULL::integer END
+                )
                 WHERE (COALESCE(vs.full_name, '') != '' OR COALESCE(vs.phone, '') != '' OR COALESCE(vs.email, '') != '')
 
                 UNION ALL
@@ -191,16 +231,23 @@ export async function GET(req: Request) {
                         WHEN se.institution_id IS NOT NULL THEN 'Own Website'
                         ELSE 'EduBird'
                     END AS source,
+                    bp_se.name AS store_name,
                     se.created_at,
                     se.institution_id,
                     sp.user_id AS created_by_user_id,
-                    NULL::integer AS business_id,
+                    bp_se.id AS business_id,
                     NULL::integer AS professional_id,
-                    NULL::integer AS seller_user_id
+                    bp_se.user_id::integer AS seller_user_id
                 FROM student_enrollments se
                 INNER JOIN student_profiles sp ON sp.id = se.student_id
                 INNER JOIN users u ON u.id = sp.user_id
                 LEFT JOIN institution_programs p ON p.id = se.program_id
+                LEFT JOIN LATERAL (
+                    SELECT id, name, user_id FROM business_profiles
+                    WHERE institution_profile_id = se.institution_id OR id = se.institution_id
+                    ORDER BY (institution_profile_id = se.institution_id) DESC
+                    LIMIT 1
+                ) bp_se ON TRUE
                 WHERE COALESCE(se.is_deleted, FALSE) = FALSE
 
                 UNION ALL
@@ -218,7 +265,7 @@ export async function GET(req: Request) {
                     COALESCE(ci.status, 'new') AS pipeline_stage,
                     25000::numeric AS estimated_value,
                     COALESCE(ci.message, 'Direct Customer Enquiry') AS notes,
-                    COALESCE(prod.title, s.title, bp.name, pp.name, 'Customer Inquiry') AS preferred_program,
+                    COALESCE(prod.title, bprod.custom_name, s.title, bsvc.custom_title, bp.name, pp.name, 'Customer Inquiry') AS preferred_program,
                     'inquiry' AS enquiry_type,
                     NULL AS package_id,
                     NULL AS package_name,
@@ -226,27 +273,33 @@ export async function GET(req: Request) {
                     NULL AS package_for,
                     NULL AS package_validity,
                     jsonb_build_object(
-                        'store_name', COALESCE(bp.name, pp.name, '143Panda Store'),
+                        'store_name', COALESCE(bp.name, b_from_prod.name, b_from_svc.name, pp.name, '143Panda Store'),
                         'seller_name', COALESCE(u_bp.full_name, u_pp.full_name, 'Store Merchant'),
-                        'source_url', COALESCE(ci.source_url, CASE WHEN ci.business_id IS NOT NULL THEN '/business/' || ci.business_id::text WHEN ci.professional_id IS NOT NULL THEN '/professional/' || ci.professional_id::text ELSE '/explore' END),
+                        'source_url', COALESCE(ci.source_url, CASE WHEN COALESCE(ci.business_id, prod.business_profile_id, bprod.business_id, bsvc.business_id, s.business_profile_id, pp.business_profile_id) IS NOT NULL THEN '/business/' || COALESCE(ci.business_id, prod.business_profile_id, bprod.business_id, bsvc.business_id, s.business_profile_id, pp.business_profile_id)::text WHEN ci.professional_id IS NOT NULL THEN '/professional/' || ci.professional_id::text ELSE '/explore' END),
                         'message', ci.message,
                         'preferred_date', ci.preferred_date,
                         'preferred_time', ci.preferred_time
                     ) AS metadata,
                     'Store Directory' AS source,
+                    COALESCE(bp.name, b_from_prod.name, b_from_svc.name, pp.name) AS store_name,
                     ci.created_at,
-                    COALESCE(bp.institution_profile_id, NULL)::integer AS institution_id,
-                    ci.customer_user_id AS created_by_user_id,
-                    ci.business_id AS business_id,
+                    COALESCE(ci.institution_id, bp.institution_profile_id, prod.institution_id, s.institution_id, pp.institution_profile_id)::integer AS institution_id,
+                    ci.user_id AS created_by_user_id,
+                    COALESCE(ci.business_id, bprod.business_profile_id, bprod.business_id, prod.business_profile_id, bsvc.business_id, s.business_profile_id, pp.business_profile_id)::integer AS business_id,
                     ci.professional_id AS professional_id,
-                    COALESCE(bp.user_id, pp.user_id, prod.created_by, s.created_by)::integer AS seller_user_id
-                FROM customer_inquiries ci
+                    COALESCE(bp.user_id, u_pp.id, prod.created_by, s.created_by)::integer AS seller_user_id
+                FROM platform_activities ci
                 LEFT JOIN business_profiles bp ON bp.id = ci.business_id
                 LEFT JOIN users u_bp ON u_bp.id = bp.user_id
                 LEFT JOIN professional_profiles pp ON pp.id = ci.professional_id
                 LEFT JOIN users u_pp ON u_pp.id = pp.user_id
                 LEFT JOIN products prod ON prod.id = ci.product_id
+                LEFT JOIN business_products bprod ON bprod.id = ci.product_id
+                LEFT JOIN business_profiles b_from_prod ON b_from_prod.id = COALESCE(bprod.business_profile_id, bprod.business_id, prod.business_profile_id)
                 LEFT JOIN services s ON s.id = ci.service_id
+                LEFT JOIN business_services bsvc ON bsvc.id = ci.service_id
+                LEFT JOIN business_profiles b_from_svc ON b_from_svc.id = COALESCE(bsvc.business_id, s.business_profile_id)
+                WHERE ci.record_type = 'enquiry'
             )
         `;
 
@@ -287,11 +340,12 @@ export async function GET(req: Request) {
                     ce.metadata,
                     ce.source,
                     ce.created_at,
+                    ce.business_id,
                     ce.institution_id,
-                    COALESCE(ce.metadata->>'store_name', ip.name, ip.slug, '143Panda Platform') AS store_name,
+                    COALESCE(ce.store_name, ce.metadata->>'store_name', ip.name, ip.slug, '143Panda Platform') AS store_name,
                     COALESCE(ce.metadata->>'seller_name', 'Store Merchant') AS seller_name,
                     COALESCE(ce.metadata->>'source_url', '/explore') AS source_url,
-                    COALESCE(ip.name, ip.slug, ce.metadata->>'store_name', 'EduBird Partner Institute') AS institution_name
+                    COALESCE(ip.name, ip.slug, ce.store_name, ce.metadata->>'store_name', '143Panda Platform') AS institution_name
                 FROM combined_enquiries ce
                 LEFT JOIN institution_profiles ip ON ip.id = ce.institution_id
                 ${whereSql}
@@ -356,7 +410,7 @@ export async function POST(req: Request) {
         } else if (body.institution_id && !isNaN(Number(body.institution_id))) {
             institutionId = Number(body.institution_id);
         } else if (user?.memberships?.length > 0) {
-            const instMem = user.memberships.find((m: any) => m.institution_id);
+            const instMem = user.memberships.find((m: { institution_id?: number | string | null }) => m.institution_id);
             if (instMem) institutionId = Number(instMem.institution_id);
         }
 
@@ -398,6 +452,7 @@ export async function POST(req: Request) {
             INSERT INTO visitor_sessions (
                 tracking_token,
                 institution_id,
+                business_id,
                 user_id,
                 full_name,
                 phone,
@@ -412,7 +467,7 @@ export async function POST(req: Request) {
                 created_at,
                 last_seen_at
             )
-            VALUES ($1::uuid, $2, $3, $4, $5, $6, 'new enquiry', $7, $8, $9, $10, $11, $12, NOW(), NOW())
+            VALUES ($1::uuid, $2, $13, $3, $4, $5, $6, 'new enquiry', $7, $8, $9, $10, $11, $12, NOW(), NOW())
             RETURNING id
             `,
             [
@@ -443,6 +498,7 @@ export async function POST(req: Request) {
                     package_features: packageFeatures,
                     preferred_program: resolvedItemName,
                 }),
+                businessId || null,
             ]
         );
 
@@ -454,7 +510,7 @@ export async function POST(req: Request) {
               activityType: "lead_created",
               referenceModule: "sales_lead",
               referenceRecordId: createdLeadId,
-              performedBy: { id: user.id, name: (user as any).full_name || "Sales Admin" },
+              performedBy: { id: user.id, name: (user as { full_name?: string | null }).full_name || "Sales Admin" },
               customDescription: "Created prospective sales lead: " + studentName,
               institutionId: institutionId || undefined,
             });

@@ -57,10 +57,10 @@ export async function POST(req: Request) {
 
     if (!sellerUserId && jobBusinessId) {
       const bpRes = await db.query(
-        `SELECT user_id, owner_id FROM business_profiles WHERE id = $1 LIMIT 1`,
+        `SELECT user_id FROM business_profiles WHERE id = $1 LIMIT 1`,
         [jobBusinessId]
       ).catch(() => ({ rows: [] as any[] }));
-      if (bpRes.rows.length > 0) sellerUserId = bpRes.rows[0].user_id || bpRes.rows[0].owner_id || null;
+      if (bpRes.rows.length > 0) sellerUserId = bpRes.rows[0].user_id || null;
     }
     if (!sellerUserId && jobInstId) {
       const ipRes = await db.query(

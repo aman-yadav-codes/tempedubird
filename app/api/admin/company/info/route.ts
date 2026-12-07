@@ -1344,6 +1344,7 @@ export async function PUT(req: Request) {
         goal = COALESCE($38, goal),
         established_year = COALESCE($39::integer, established_year),
         whatsapp = COALESCE($40, whatsapp),
+        social_links = CASE WHEN $41::jsonb IS NOT NULL THEN $41::jsonb ELSE social_links END,
         updated_at = timezone('Asia/Kolkata', NOW()),
         updated_by = $27
          WHERE id = COALESCE(
@@ -1392,6 +1393,7 @@ export async function PUT(req: Request) {
           finalGoal !== undefined ? finalGoal : null,
           finalEstablishedYear !== null ? finalEstablishedYear : null,
           finalWhatsapp,
+          finalSocialLinks,
         ]
       );
       updatedRow = res.rows[0];

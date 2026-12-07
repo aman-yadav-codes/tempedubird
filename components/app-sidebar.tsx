@@ -2,7 +2,7 @@
 
 import NextImage from "next/image";
 import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
-import { ArrowLeftRight, Gift, Clock } from "lucide-react";
+import { ArrowLeftRight, Gift, Clock, Pill } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -301,14 +301,7 @@ const navItems: SidebarItem[] = [
             { title: "Master Dishes", url: "/admin/catalog/dishes", icon: UtensilsCrossed },
             { title: "Master Rooms", url: "/admin/catalog/rooms", icon: BedDouble },
             { title: "Master Places", url: "/admin/catalog/places", icon: MapPin },
-            { title: "Synonyms & Keywords", url: "/admin/master-data/synonyms", icon: Sparkles },
             { title: "Blog", url: "/admin/content/blog", icon: FileText },
-            { title: "Skills", url: "/admin/master-data/skills", icon: BookOpen },
-            { title: "Designations", url: "/admin/master-data/designations", icon: UserCog },
-            { title: "Locations", url: "/admin/master-data/locations", icon: MapPin },
-            { title: "Card Categories", url: "/admin/master-data/card-categories", icon: LibraryBig },
-            { title: "Card Templates", url: "/admin/master-data/card-templates", icon: IdCard },
-            { title: "Default Calendar", url: "/admin/master-data/default-calendar", icon: CalendarDays },
             { title: "Languages", url: "/admin/institutions/languages", icon: BookOpen },
             { title: "Academic & Business Sessions", url: "/admin/institutions/academic-years", icon: CalendarDays },
         ],
@@ -318,7 +311,6 @@ const navItems: SidebarItem[] = [
         url: "/admin/access-control",
         icon: ShieldCheck,
         children: [
-            { title: "Scope Types", url: "/admin/access-control?section=scope-types", permissionPath: "/admin/access-control/scope-types", icon: ShieldCheck },
             { title: "Permissions", url: "/admin/access-control?section=permissions", permissionPath: "/admin/access-control/permissions", icon: ShieldCheck },
             { title: "Roles", url: "/admin/access-control?section=roles", permissionPath: "/admin/access-control/roles", icon: UserCog },
             { title: "Role Permissions", url: "/admin/access-control?section=role-permissions", permissionPath: "/admin/access-control/role-permissions", icon: ShieldCheck },
@@ -437,20 +429,20 @@ const navItems: SidebarItem[] = [
         url: "/admin/master-data",
         icon: Briefcase,
         children: [
-            { title: "Master Data Hub", url: "/platformadmin/master-data", icon: Boxes },
-            { title: "Vehicle Masters", url: "/platformadmin/master-data/vehicles", icon: Car },
-            { title: "Property Masters", url: "/platformadmin/master-data/properties", icon: Building2 },
-            { title: "Restaurant Masters", url: "/platformadmin/master-data/restaurants", icon: UtensilsCrossed },
-            { title: "Hotel Masters", url: "/platformadmin/master-data/hotels", icon: BedDouble },
-            { title: "Education Masters", url: "/platformadmin/master-data/education", icon: GraduationCap },
-            { title: "Healthcare Masters", url: "/platformadmin/master-data/healthcare", icon: HeartPulse },
-            { title: "Event Masters", url: "/platformadmin/master-data/events", icon: CalendarDays },
-            { title: "Category Tree", url: "/admin/content/tree", icon: FolderTree },
-            { title: "Manage Categories", url: "/admin/content/categories", icon: Edit2 },
-            { title: "Boards", url: "/admin/content/boards", icon: BookOpen },
-            { title: "Universities", url: "/admin/content/universities", icon: Building2 },
-            { title: "Affiliated By / Certifications", url: "/admin/content/certifications", icon: BadgeCheck },
-            { title: "Courses & Programs", url: "/admin/content/courses", icon: BookCheck },
+            { title: "Synonyms & Keywords", url: "/platformadmin/master-data/synonyms", icon: Sparkles },
+            { title: "Skills", url: "/platformadmin/master-data/skills", icon: BookOpen },
+            { title: "Designations", url: "/platformadmin/master-data/designations", icon: UserCog },
+            { title: "Locations", url: "/platformadmin/master-data/locations", icon: MapPin },
+            { title: "Card Categories", url: "/platformadmin/master-data/card-categories", icon: LibraryBig },
+            { title: "Card Templates", url: "/platformadmin/master-data/card-templates", icon: IdCard },
+            { title: "Default Calendar", url: "/platformadmin/master-data/default-calendar", icon: CalendarDays },
+            { title: "Entrance Exams", url: "/platformadmin/master-data/exams", icon: GraduationCap },
+            { title: "Category Tree", url: "/platformadmin/content/tree", icon: FolderTree },
+            { title: "Manage Categories", url: "/platformadmin/content/categories", icon: Edit2 },
+            { title: "Boards", url: "/platformadmin/content/boards", icon: BookOpen },
+            { title: "Universities", url: "/platformadmin/content/universities", icon: Building2 },
+            { title: "Affiliated By / Certifications", url: "/platformadmin/content/certifications", icon: BadgeCheck },
+            { title: "Courses & Programs", url: "/platformadmin/content/courses", icon: BookCheck },
             { title: "Assignments", url: "/admin/content/assignments", icon: ClipboardList },
             { title: "Practice Exams", url: "/admin/content/practice-exams", icon: ClipboardCheck },
             { title: "Government & Selection Exams", url: "/admin/content/exams", icon: Landmark },
@@ -543,6 +535,11 @@ const navItems: SidebarItem[] = [
             { title: "Refund Policy", url: "/admin/company?tab=refund-policy", icon: RefreshCw },
             { title: "Social Media Links", url: "/admin/company?tab=social-links", icon: Share2 },
         ],
+    },
+    {
+        title: "Medical Staff",
+        url: "/admin/medical-staff",
+        icon: Pill,
     },
     {
         title: "Settings",
@@ -963,8 +960,8 @@ export function AppSidebar() {
 
     useEffect(() => {
         if (!accessToken) return;
-        // If Platform Admin is viewing the platform management panel itself (and not previewing an institution in /admin), no need to filter
-        const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin") && !effectiveInstitutionId);
+        // If Platform Admin is viewing the platform management panel itself (/platformadmin), never filter by an institution's business type
+        const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
         if (isPlatformAdminPanel) {
             setDisabledBusinessTypeRoutes([]);
             useAuthStore.getState().setDisabledBusinessTypeRoutes([]);
@@ -1046,7 +1043,9 @@ export function AppSidebar() {
                 norm.startsWith("/admin/orders") ||
                 norm.startsWith("/admin/favorites") ||
                 norm.startsWith("/admin/finance") ||
-                norm.startsWith("/admin/my-profile");
+                norm.startsWith("/admin/my-profile") ||
+                norm.startsWith("/admin/work-chat") ||
+                norm.startsWith("/admin/operations/work-chat");
         }
         if (pathname === "/admin/account" || pathname.startsWith("/admin/account")) {
             return !isStudent && !isParent;
@@ -1096,6 +1095,11 @@ export function AppSidebar() {
                         url: "/admin/finance",
                         icon: CreditCard,
                     },
+                    {
+                        title: "Work Chat",
+                        url: "/admin/operations/work-chat",
+                        icon: MessageSquare,
+                    },
                 ];
             }
             if (isClient) {
@@ -1136,6 +1140,7 @@ export function AppSidebar() {
                     if (item.url === "/admin/students") return [];
                     if (item.url === "/admin/institutions") return [];
                     if (item.url === "/admin/vendors") return [];
+                    if (item.url === "/admin/medical-staff") return [];
                     if (item.url === "/admin/profiles" || item.url.startsWith("/admin/profiles")) return [item];
                     if (item.url === "/admin/business-type-access") return [item];
                     if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") {
@@ -1165,6 +1170,10 @@ export function AppSidebar() {
                     if (item.url === "/platformadmin/content/blog") return [];
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [];
                     if (item.url === "/admin/catalog/products") return [];
+                }
+                if (item.url === "/admin/medical-staff") {
+                    if (isStudent || isParent) return [];
+                    return [item];
                 }
                 if (item.url === "/admin/my-profile") {
                     if (isStudent || isParent) return [];
@@ -1427,7 +1436,7 @@ export function AppSidebar() {
         [canPage, isClient, isInstitutionAdmin, isParent, isPlatformAdmin, isRoleInstitutionUser, isStudent, isTeacher, pathname, disabledBusinessTypeRoutes]
     );
     const businessTypeFilteredNavItems = useMemo(() => {
-        const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin") && !activeInstitutionId);
+        const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
         if (isPlatformAdminPanel || disabledBusinessTypeRoutes.length === 0) {
             return roleAwareNavItems;
         }

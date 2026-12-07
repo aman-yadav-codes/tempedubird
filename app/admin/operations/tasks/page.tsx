@@ -1193,8 +1193,8 @@ export default function OperationsTasksPage() {
     setFormDueDate("");
     setFormLiveUrl("");
     setFormDemoUrl("");
-    setFormProjectLeaderId("none");
-    setFormProjectLeaderName("");
+    setFormProjectLeaderId(user?.id ? String(user.id) : "none");
+    setFormProjectLeaderName(user?.full_name || (user as any)?.email || "");
     setFormAgreementDocUrl("");
     setFormAgreementDocName("");
     setFormDetails("");
@@ -3440,285 +3440,6 @@ export default function OperationsTasksPage() {
                 />
               </div>
 
-              {/* Ownership: For Own Company or Client */}
-              <div className="space-y-2 p-3 rounded-xl border bg-muted/20">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-semibold flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-primary" />
-                    Work For *
-                  </Label>
-                  <span className="text-[10px] text-muted-foreground font-medium">Select internal company or sales client</span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormProjectFor("own_company");
-                      setFormCompanyName("EduBird");
-                      setFormClientName("EduBird");
-                      setFormClientId("none");
-                      setFormAssignedClientIds([]);
-                    }}
-                    className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${formProjectFor === "own_company"
-                      ? "bg-primary/10 border-primary shadow-xs ring-1 ring-primary/40 text-foreground font-semibold"
-                      : "bg-background hover:bg-muted/40 border-border text-muted-foreground"
-                      }`}
-                  >
-                    <Building2 className="w-4 h-4 text-primary shrink-0" />
-                    <div>
-                      <div className="text-xs font-bold text-foreground">Own Company (EduBird)</div>
-                      <div className="text-[10px] text-muted-foreground">Assign for EduBird platform</div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormProjectFor("client");
-                      setFormCompanyName("");
-                      if (formClientName === "EduBird") {
-                        setFormClientName("");
-                        setFormClientId("none");
-                      }
-                      void fetchClientsForModal();
-                    }}
-                    className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer ${formProjectFor === "client"
-                      ? "bg-primary/10 border-primary shadow-xs ring-1 ring-primary/40 text-foreground font-semibold"
-                      : "bg-background hover:bg-muted/40 border-border text-muted-foreground"
-                      }`}
-                  >
-                    <Users className="w-4 h-4 text-primary shrink-0" />
-                    <div>
-                      <div className="text-xs font-bold text-foreground">Client</div>
-                      <div className="text-[10px] text-muted-foreground">Select from sales client section</div>
-                    </div>
-                  </button>
-                </div>
-
-                {formProjectFor === "client" && (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold flex items-center gap-1.5">
-                        <Building2 className="w-3.5 h-3.5 text-primary" />
-                        Client Name (From Sales Client Section) <span className="text-destructive">*</span>
-                        {formAssignedClientIds.length > 0 && (
-                          <Badge variant="secondary" className="text-[10px] py-0 px-1.5 font-bold">
-                            {formAssignedClientIds.length} Selected
-                          </Badge>
-                        )}
-                      </Label>
-                      <div className="flex items-center gap-2">
-                        <a
-                          href={addClientUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1 bg-primary/10 hover:bg-primary/20 transition-colors px-2 py-0.5 rounded-full"
-                          title="Open clients directory to add a new client record"
-                        >
-                          <Plus className="w-3 h-3" /> Add Client
-                        </a>
-                        {formAssignedClientIds.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormAssignedClientIds([]);
-                              setFormClientId("none");
-                              setFormClientName("");
-                              setClientSearchQuery("");
-                            }}
-                            className="text-[10px] text-muted-foreground hover:text-destructive transition-colors font-medium underline cursor-pointer"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Multi-Client Searchable Picker Trigger */}
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!clientDropdownOpen) {
-                            void fetchClientsForModal();
-                          }
-                          setClientDropdownOpen(!clientDropdownOpen);
-                        }}
-                        className="w-full flex items-center justify-between h-9 px-3 py-1.5 text-xs rounded-md border border-input bg-background shadow-xs hover:bg-muted/40 transition-colors focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2 min-w-0 flex-1 truncate">
-                          <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                          <span className={`truncate text-left ${formAssignedClientIds.length === 0 ? "text-muted-foreground" : "text-foreground font-medium"}`}>
-                            {formAssignedClientIds.length === 0
-                              ? "-- Select Client Account (Searchable) --"
-                              : formAssignedClientIds.length === 1
-                                ? (() => {
-                                  const c = clients.find((cl) => String(cl.id) === formAssignedClientIds[0]);
-                                  return c ? `${c.company_name || c.name} (${c.client_type || "Client"})` : (formClientName || "1 client selected");
-                                })()
-                                : `${formAssignedClientIds.length} clients selected`}
-                          </span>
-                        </span>
-                        <ChevronDown className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform duration-200 ${clientDropdownOpen ? "rotate-180" : ""}`} />
-                      </button>
-
-                      {clientDropdownOpen && (
-                        <div className="mt-1.5 p-2 rounded-xl border bg-popover text-popover-foreground shadow-lg space-y-2 z-50">
-                          <div className="relative">
-                            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-                            <Input
-                              value={clientSearchQuery}
-                              onChange={(e) => setClientSearchQuery(e.target.value)}
-                              placeholder="Search clients by name, company, or type..."
-                              className="pl-8 text-xs h-8"
-                              autoFocus
-                            />
-                          </div>
-
-                          <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground border-b pb-1.5">
-                            <span>
-                              Showing {filteredClientList.length} client{filteredClientList.length === 1 ? "" : "s"}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              {filteredClientList.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const allIds = Array.from(new Set([...formAssignedClientIds, ...filteredClientList.map((c) => String(c.id))]));
-                                    setFormAssignedClientIds(allIds);
-                                    if (allIds.length > 0) {
-                                      setFormClientId(String(allIds[0]));
-                                      const primaryC = clients.find((c) => String(c.id) === String(allIds[0]));
-                                      if (primaryC) setFormClientName(primaryC.company_name || primaryC.name);
-                                    }
-                                  }}
-                                  className="text-[10px] text-primary hover:underline font-semibold cursor-pointer"
-                                >
-                                  Select All
-                                </button>
-                              )}
-                              {formAssignedClientIds.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setFormAssignedClientIds([]);
-                                    setFormClientId("none");
-                                    setFormClientName("");
-                                  }}
-                                  className="text-[10px] text-muted-foreground hover:underline cursor-pointer"
-                                >
-                                  Clear
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="max-h-48 overflow-y-auto space-y-0.5 pr-1">
-                            {filteredClientList.length === 0 ? (
-                              <div className="py-4 text-center text-xs text-muted-foreground">
-                                No clients found matching &quot;{clientSearchQuery}&quot;
-                              </div>
-                            ) : (
-                              filteredClientList.map((c) => {
-                                const isChecked = formAssignedClientIds.includes(String(c.id));
-                                return (
-                                  <div
-                                    key={c.id}
-                                    onClick={() => {
-                                      if (isChecked) {
-                                        const newIds = formAssignedClientIds.filter((id) => id !== String(c.id));
-                                        setFormAssignedClientIds(newIds);
-                                        if (newIds.length === 0) {
-                                          setFormClientId("none");
-                                          setFormClientName("");
-                                        } else {
-                                          setFormClientId(String(newIds[0]));
-                                          const primaryC = clients.find((cl) => String(cl.id) === String(newIds[0]));
-                                          if (primaryC) setFormClientName(primaryC.company_name || primaryC.name);
-                                        }
-                                      } else {
-                                        const newIds = [...formAssignedClientIds, String(c.id)];
-                                        setFormAssignedClientIds(newIds);
-                                        setFormClientId(String(newIds[0]));
-                                        setFormClientName(c.company_name || c.name);
-                                      }
-                                    }}
-                                    className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-colors text-xs ${isChecked
-                                      ? "bg-primary/10 text-primary font-bold"
-                                      : "hover:bg-muted"
-                                      }`}
-                                  >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <Checkbox
-                                        checked={isChecked}
-                                        onCheckedChange={() => { }}
-                                        className="h-3.5 w-3.5"
-                                      />
-                                      <Building2 className={`w-3.5 h-3.5 shrink-0 ${isChecked ? "text-primary" : "text-muted-foreground"}`} />
-                                      <div className="min-w-0">
-                                        <span className="font-semibold text-foreground truncate block">
-                                          {c.company_name || c.name}
-                                        </span>
-                                        {c.company_name && c.name && c.company_name !== c.name && (
-                                          <span className="text-[10px] text-muted-foreground truncate block font-normal">
-                                            {c.name}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <Badge variant="outline" className="text-[10px] py-0 px-1.5 shrink-0 bg-background/50 capitalize ml-2">
-                                      {c.client_type || "Client"}
-                                    </Badge>
-                                  </div>
-                                );
-                              })
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Selected Clients Badges / Chips */}
-                    {formAssignedClientIds.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {clients
-                          .filter((c) => formAssignedClientIds.includes(String(c.id)))
-                          .map((c) => (
-                            <Badge
-                              key={c.id}
-                              variant="secondary"
-                              className="text-[11px] py-1 pl-2 pr-1.5 gap-1.5 font-medium bg-muted/60 hover:bg-muted"
-                            >
-                              <Building2 className="w-3 h-3 text-primary" />
-                              <span className="truncate max-w-[150px]">{c.company_name || c.name}</span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  const newIds = formAssignedClientIds.filter((id) => id !== String(c.id));
-                                  setFormAssignedClientIds(newIds);
-                                  if (newIds.length === 0) {
-                                    setFormClientId("none");
-                                    setFormClientName("");
-                                  } else {
-                                    setFormClientId(String(newIds[0]));
-                                    const primaryC = clients.find((cl) => String(cl.id) === String(newIds[0]));
-                                    if (primaryC) setFormClientName(primaryC.company_name || primaryC.name);
-                                  }
-                                }}
-                                className="hover:bg-muted-foreground/20 rounded-full p-0.5 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </Badge>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
               {/* Timeline: Start Date and Due Date */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
@@ -3829,32 +3550,34 @@ export default function OperationsTasksPage() {
                 )}
               </div>
 
-              {/* Project Leader Assignment */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold flex items-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5 text-primary" />
-                  Work Leader (Responsible Owner)
-                </Label>
-                <select
-                  value={formProjectLeaderId}
-                  onChange={(e) => {
-                    setFormProjectLeaderId(e.target.value);
-                    const s = dialogStaffList.find((st) => String(st.id) === e.target.value);
-                    setFormProjectLeaderName(s?.name || "");
-                  }}
-                  className="w-full h-9 px-3 text-xs rounded-md border border-input bg-background shadow-xs hover:bg-muted/40 transition-colors focus:outline-none focus:ring-1 focus:ring-ring font-medium"
-                >
-                  <option value="none">-- Select Work Leader (Optional) --</option>
-                  {dialogStaffList.map((s) => {
-                    const isOwner = s.role === "Business Owner" || s.role_code === "business_owner" || s.role_code === "institution_admin";
-                    return (
-                      <option key={s.id} value={String(s.id)}>
-                        {isOwner ? `👑 ${s.name} (Business Owner${s.business_name ? ` - ${s.business_name}` : ""})` : `${s.name} (${s.role || "Staff Member"}${s.business_name ? ` - ${s.business_name}` : ""})`}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+              {/* Transfer Leadership (shown when editing existing work) */}
+              {editingTask && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <UserCheck className="w-3.5 h-3.5 text-primary" />
+                    Transfer Work Leadership (Current Leader: {editingTask.project_leader_name || "Creator"})
+                  </Label>
+                  <select
+                    value={formProjectLeaderId}
+                    onChange={(e) => {
+                      setFormProjectLeaderId(e.target.value);
+                      const s = dialogStaffList.find((st) => String(st.id) === e.target.value);
+                      setFormProjectLeaderName(s?.name || "");
+                    }}
+                    className="w-full h-9 px-3 text-xs rounded-md border border-input bg-background shadow-xs hover:bg-muted/40 transition-colors focus:outline-none focus:ring-1 focus:ring-ring font-medium"
+                  >
+                    <option value="none">-- Select New Work Leader --</option>
+                    {dialogStaffList.map((s) => {
+                      const isOwner = s.role === "Business Owner" || s.role_code === "business_owner" || s.role_code === "institution_admin";
+                      return (
+                        <option key={s.id} value={String(s.id)}>
+                          {isOwner ? `👑 ${s.name} (Business Owner${s.business_name ? ` - ${s.business_name}` : ""})` : `${s.name} (${s.role || "Staff Member"}${s.business_name ? ` - ${s.business_name}` : ""})`}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
 
               {/* Team Members Multi-Select */}
               <div className="space-y-1.5">

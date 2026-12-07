@@ -219,8 +219,7 @@ export async function GET(req: NextRequest) {
           EXISTS (
             SELECT 1 FROM user_roles ur_p
             INNER JOIN roles r_p ON r_p.id = ur_p.role_id
-            LEFT JOIN scope_types st ON st.id = r_p.scope_id
-            WHERE ur_p.user_id = u.id AND (r_p.code = 'platform_admin' OR st.code = 'platform')
+            WHERE ur_p.user_id = u.id AND (r_p.code = 'platform_admin' OR r_p.scope_id = 1)
           )
           OR (
             NOT EXISTS (

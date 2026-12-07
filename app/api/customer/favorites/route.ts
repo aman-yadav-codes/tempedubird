@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { ensurePlatformActivitiesTable } from "@/lib/queries/platform-activities";
 
 export async function GET(req: NextRequest) {
   try {
+    await ensurePlatformActivitiesTable();
     const user = await getAuthenticatedUser(req);
     if (!user?.id) {
       return NextResponse.json({ success: true, data: [] });
@@ -26,10 +28,10 @@ export async function GET(req: NextRequest) {
          pp.city AS professional_city,
          pp.profession_type,
          pp.avatar_url AS professional_avatar
-       FROM customer_favorites f
+       FROM platform_activities f
        LEFT JOIN business_profiles bp ON bp.id = f.business_id
        LEFT JOIN professional_profiles pp ON pp.id = f.professional_id
-       WHERE f.user_id = $1
+       WHERE f.record_type = 'favorite' AND f.user_id = $1
        ORDER BY f.id DESC`,
       [user.id]
     );
@@ -46,6 +48,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensurePlatformActivitiesTable();
     const user = await getAuthenticatedUser(req);
     if (!user?.id) {
       return NextResponse.json({ error: "Please log in to save favorites" }, { status: 401 });
@@ -64,8 +67,8 @@ export async function POST(req: NextRequest) {
 
     // Check if already favorited
     const existing = await db.query(
-      `SELECT id FROM customer_favorites
-       WHERE user_id = $1 AND target_type = $2
+      `SELECT id FROM platform_activities
+       WHERE record_type = 'favorite' AND user_id = $1 AND target_type = $2
          AND ($3::int IS NULL OR business_id = $3)
          AND ($4::int IS NULL OR professional_id = $4)
          AND ($5::int IS NULL OR product_id = $5)
@@ -76,14 +79,14 @@ export async function POST(req: NextRequest) {
 
     if (existing.rows.length > 0) {
       // Toggle off (remove)
-      await db.query(`DELETE FROM customer_favorites WHERE id = $1`, [existing.rows[0].id]);
+      await db.query(`DELETE FROM platform_activities WHERE id = $1`, [existing.rows[0].id]);
       return NextResponse.json({ success: true, saved: false, message: "Removed from saved favorites" });
     }
 
     // Insert new favorite
     const res = await db.query(
-      `INSERT INTO customer_favorites (user_id, target_type, business_id, professional_id, product_id, service_id, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+      `INSERT INTO platform_activities (record_type, user_id, target_type, business_id, professional_id, product_id, service_id, status, created_at, updated_at)
+       VALUES ('favorite', $1, $2, $3, $4, $5, $6, 'active', NOW(), NOW())
        RETURNING *`,
       [user.id, targetType, businessId, professionalId, productId, serviceId]
     );

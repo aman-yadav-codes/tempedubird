@@ -102,14 +102,12 @@ async function runPermissionRegistrySync(db: Queryable) {
       SELECT
         r.name,
         r.code,
-        scope.id AS scope_id,
+        1 AS scope_id,
         TRUE,
         FALSE,
         NULL,
         NULL
       FROM unnest($1::text[], $2::text[]) AS r(code, name)
-      CROSS JOIN scope_types scope
-      WHERE scope.code = 'platform'
       ON CONFLICT (code)
       DO UPDATE SET
         name = EXCLUDED.name,
@@ -134,14 +132,12 @@ async function runPermissionRegistrySync(db: Queryable) {
       SELECT
         r.name,
         r.code,
-        scope.id AS scope_id,
+        2 AS scope_id,
         TRUE,
         FALSE,
         NULL,
         NULL
       FROM unnest($1::text[], $2::text[]) AS r(code, name)
-      CROSS JOIN scope_types scope
-      WHERE scope.code = 'institution'
       ON CONFLICT (code)
       DO UPDATE SET
         name = EXCLUDED.name,

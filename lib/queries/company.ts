@@ -4,11 +4,12 @@ type Queryable = Pool | PoolClient;
 
 export type CompanyPageRow = {
   id: number;
+  business_id?: number | null;
   slug: string;
   title: string;
   subtitle: string | null;
   content: string;
-  metadata: Record<string, any>;
+  metadata: Record<string, unknown>;
   is_published: boolean;
   created_at: string;
   updated_at: string;
@@ -17,6 +18,7 @@ export type CompanyPageRow = {
 
 export type CompanyFaqRow = {
   id: number;
+  business_id?: number | null;
   question: string;
   answer: string;
   category: string;
@@ -26,12 +28,38 @@ export type CompanyFaqRow = {
   updated_at: string;
 };
 
+export type CompanyPaymentMethodRow = {
+  id: number;
+  business_id: number | null;
+  institution_id: number | null;
+  name: string;
+  method_type: string;
+  display_name: string | null;
+  upi_id: string | null;
+  qr_code_url: string | null;
+  bank_name: string | null;
+  account_holder_name: string | null;
+  account_number: string | null;
+  ifsc_code: string | null;
+  branch_name: string | null;
+  account_type: string | null;
+  gateway_provider: string | null;
+  merchant_id: string | null;
+  instructions: string | null;
+  convenience_fee_percent: number;
+  is_active: boolean;
+  sort_order: number;
+  created_by_name?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 const DEFAULT_PAGES: Array<{
   slug: string;
   title: string;
   subtitle: string;
   content: string;
-  metadata: Record<string, any>;
+  metadata: Record<string, unknown>;
 }> = [
   {
     slug: "about-us",
@@ -244,6 +272,7 @@ export async function ensureCompanyTables(db: Queryable): Promise<void> {
   await db.query(`
     CREATE TABLE IF NOT EXISTS company_faqs (
       id SERIAL PRIMARY KEY,
+      business_id INTEGER NULL,
       question TEXT NOT NULL,
       answer TEXT NOT NULL,
       category VARCHAR(100) NOT NULL DEFAULT 'General',
@@ -253,6 +282,8 @@ export async function ensureCompanyTables(db: Queryable): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  await db.query(`ALTER TABLE company_faqs ADD COLUMN IF NOT EXISTS business_id INTEGER NULL;`);
 
   // Seed default platform pages (business_id IS NULL) if not existing
   for (const page of DEFAULT_PAGES) {
@@ -337,7 +368,7 @@ export async function updateCompanyPage(
     title?: string;
     subtitle?: string | null;
     content?: string;
-    metadata?: Record<string, any>;
+    metadata?: Record<string, unknown>;
     is_published?: boolean;
     updated_by?: number | null;
   },
@@ -378,31 +409,59 @@ export async function updateCompanyPage(
   return result.rows[0] ?? null;
 }
 
-export async function getAllCompanyFaqs(db: Queryable, publishedOnly = false): Promise<CompanyFaqRow[]> {
+export async function getAllCompanyFaqs(
+  db: Queryable,
+  publishedOnly = false,
+  businessId?: number | null
+): Promise<CompanyFaqRow[]> {
   await ensureCompanyTables(db);
-  const queryText = publishedOnly
-    ? `SELECT * FROM company_faqs WHERE is_published = true ORDER BY sort_order ASC, id ASC;`
-    : `SELECT * FROM company_faqs ORDER BY sort_order ASC, id ASC;`;
-  const result = await db.query(queryText);
+  const scopeBizId = businessId && businessId > 0 ? businessId : null;
+  const publishedClause = publishedOnly ? "AND is_published = true" : "";
+
+  if (scopeBizId) {
+    const bizRes = await db.query(
+      `SELECT * FROM company_faqs
+       WHERE (
+         business_id = $1
+         OR business_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $1 AND institution_profile_id IS NOT NULL)
+         OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $1)
+       )
+       ${publishedClause}
+       ORDER BY sort_order ASC, id ASC;`,
+      [scopeBizId]
+    );
+    if (bizRes.rows.length > 0 || !publishedOnly) {
+      return bizRes.rows;
+    }
+  }
+
+  const result = await db.query(
+    `SELECT * FROM company_faqs
+     WHERE business_id IS NULL
+     ${publishedClause}
+     ORDER BY sort_order ASC, id ASC;`
+  );
   return result.rows;
 }
 
 export async function createCompanyFaq(
   db: Queryable,
-  data: { question: string; answer: string; category?: string; sort_order?: number; is_published?: boolean }
+  data: { question: string; answer: string; category?: string; sort_order?: number; is_published?: boolean },
+  businessId?: number | null
 ): Promise<CompanyFaqRow> {
   await ensureCompanyTables(db);
+  const scopeBizId = businessId && businessId > 0 ? businessId : null;
   const category = data.category || "General";
   const sort_order = data.sort_order ?? 0;
   const is_published = data.is_published ?? true;
 
   const result = await db.query(
     `
-    INSERT INTO company_faqs (question, answer, category, sort_order, is_published)
-    VALUES ($1, $2, $3, $4, $5)
+    INSERT INTO company_faqs (business_id, question, answer, category, sort_order, is_published)
+    VALUES ($1, $2, $3, $4, $5, $6)
     RETURNING *;
     `,
-    [data.question, data.answer, category, sort_order, is_published]
+    [scopeBizId, data.question, data.answer, category, sort_order, is_published]
   );
   return result.rows[0];
 }
@@ -410,10 +469,25 @@ export async function createCompanyFaq(
 export async function updateCompanyFaq(
   db: Queryable,
   id: number,
-  data: { question?: string; answer?: string; category?: string; sort_order?: number; is_published?: boolean }
+  data: { question?: string; answer?: string; category?: string; sort_order?: number; is_published?: boolean },
+  businessId?: number | null
 ): Promise<CompanyFaqRow | null> {
   await ensureCompanyTables(db);
-  const res = await db.query(`SELECT * FROM company_faqs WHERE id = $1;`, [id]);
+  const scopeBizId = businessId !== undefined ? (businessId && businessId > 0 ? businessId : null) : undefined;
+  const res =
+    scopeBizId === undefined
+      ? await db.query(`SELECT * FROM company_faqs WHERE id = $1;`, [id])
+      : scopeBizId === null
+        ? await db.query(`SELECT * FROM company_faqs WHERE id = $1 AND business_id IS NULL;`, [id])
+        : await db.query(
+            `SELECT * FROM company_faqs
+             WHERE id = $1 AND (
+               business_id = $2
+               OR business_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $2 AND institution_profile_id IS NOT NULL)
+               OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $2)
+             );`,
+            [id, scopeBizId]
+          );
   const existing = res.rows[0];
   if (!existing) return null;
 
@@ -435,8 +509,103 @@ export async function updateCompanyFaq(
   return result.rows[0] ?? null;
 }
 
-export async function deleteCompanyFaq(db: Queryable, id: number): Promise<boolean> {
+export async function deleteCompanyFaq(
+  db: Queryable,
+  id: number,
+  businessId?: number | null
+): Promise<boolean> {
   await ensureCompanyTables(db);
-  const result = await db.query(`DELETE FROM company_faqs WHERE id = $1;`, [id]);
+  const scopeBizId = businessId !== undefined ? (businessId && businessId > 0 ? businessId : null) : undefined;
+  const result =
+    scopeBizId === undefined
+      ? await db.query(`DELETE FROM company_faqs WHERE id = $1;`, [id])
+      : scopeBizId === null
+        ? await db.query(`DELETE FROM company_faqs WHERE id = $1 AND business_id IS NULL;`, [id])
+        : await db.query(
+            `DELETE FROM company_faqs
+             WHERE id = $1 AND (
+               business_id = $2
+               OR business_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $2 AND institution_profile_id IS NOT NULL)
+               OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $2)
+             );`,
+            [id, scopeBizId]
+          );
   return (result.rowCount ?? 0) > 0;
+}
+
+export async function ensureCompanyPaymentMethodsTable(db: Queryable): Promise<void> {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS company_payment_methods (
+      id SERIAL PRIMARY KEY,
+      business_id INTEGER NULL,
+      institution_id INTEGER REFERENCES institution_profiles(id) ON DELETE SET NULL,
+      name VARCHAR(255) NOT NULL,
+      method_type VARCHAR(50) NOT NULL DEFAULT 'upi_qr',
+      display_name VARCHAR(255),
+      upi_id VARCHAR(255),
+      qr_code_url TEXT,
+      bank_name VARCHAR(255),
+      account_holder_name VARCHAR(255),
+      account_number VARCHAR(100),
+      ifsc_code VARCHAR(50),
+      branch_name VARCHAR(255),
+      account_type VARCHAR(50) DEFAULT 'Current',
+      gateway_provider VARCHAR(100),
+      merchant_id VARCHAR(255),
+      instructions TEXT,
+      convenience_fee_percent NUMERIC(5, 2) DEFAULT 0,
+      is_active BOOLEAN DEFAULT true,
+      sort_order INTEGER DEFAULT 0,
+      created_by_name VARCHAR(255),
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  await db.query(`ALTER TABLE company_payment_methods ADD COLUMN IF NOT EXISTS business_id INTEGER NULL;`);
+}
+
+export async function getCompanyPaymentMethods(
+  db: Queryable,
+  options: {
+    businessId?: number | null;
+    institutionId?: number | null;
+    activeOnly?: boolean;
+  } = {}
+): Promise<CompanyPaymentMethodRow[]> {
+  await ensureCompanyPaymentMethodsTable(db);
+  const { businessId = null, institutionId = null, activeOnly = true } = options;
+  const bizScope = businessId && businessId > 0 ? businessId : null;
+  const instScope = institutionId && institutionId > 0 ? institutionId : null;
+  const activeClause = activeOnly ? "AND COALESCE(is_active, true) = true" : "";
+
+  if (bizScope || instScope) {
+    const res = await db.query(
+      `SELECT * FROM company_payment_methods
+       WHERE (
+         ($1::int IS NOT NULL AND (
+           business_id = $1
+           OR institution_id = $1
+           OR institution_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $1 AND institution_profile_id IS NOT NULL)
+           OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $1)
+         ))
+         OR ($2::int IS NOT NULL AND (
+           business_id = $2
+           OR institution_id = $2
+           OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $2)
+         ))
+       )
+       ${activeClause}
+       ORDER BY is_active DESC, sort_order ASC, id ASC;`,
+      [bizScope, instScope]
+    );
+    return res.rows || [];
+  }
+
+  const res = await db.query(
+    `SELECT * FROM company_payment_methods
+     WHERE business_id IS NULL AND institution_id IS NULL
+     ${activeClause}
+     ORDER BY is_active DESC, sort_order ASC, id ASC;`
+  );
+  return res.rows || [];
 }

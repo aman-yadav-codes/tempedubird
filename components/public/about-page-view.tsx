@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
-  Award,
   BookOpen,
+  Award,
   Building2,
   CheckCircle2,
   GraduationCap,
@@ -24,8 +24,17 @@ import {
   ArrowRight,
   ExternalLink,
   ChevronRight,
+  Clock,
+  Share2,
   type LucideIcon,
 } from "lucide-react";
+import {
+  CompanyPaymentMethodsSection,
+  CompanyFaqsPreviewSection,
+  SocialLinksPills,
+  normalizeOpeningHoursList,
+  extractSocialLinkEntries,
+} from "@/components/public/company-extras-sections";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -112,10 +121,15 @@ export function AboutPageView({ initialProfile, companyPage }: AboutPageViewProp
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          student_name: user?.full_name || "Newsletter Subscriber",
           email: cleanEmail,
           notes: "Newsletter subscription request from About Us page",
           source: "about_newsletter",
-          institution_id: profile?.id || defaultEnvInstitutionId,
+          business_id: profile?.is_platform_company ? null : (profile?.business_id || null),
+          institution_id: profile?.is_platform_company
+            ? null
+            : (profile?.institution_profile_id || (profile?.id > 0 ? profile.id : null) || defaultEnvInstitutionId),
+          source_url: typeof window !== "undefined" ? window.location.href : undefined,
         }),
       });
     } catch {
@@ -197,7 +211,26 @@ export function AboutPageView({ initialProfile, companyPage }: AboutPageViewProp
                   <span className="text-foreground">{location}</span>
                 </span>
               )}
+
+              {(profile?.gstin || profile?.registration_no || profile?.cin_number) && (
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 shadow-2xs font-mono text-xs text-muted-foreground">
+                  <ShieldCheck className="size-4 text-emerald-600" />
+                  <span className="text-foreground font-semibold">
+                    {profile?.gstin ? `GSTIN: ${profile.gstin}` : `Reg: ${profile.registration_no || profile.cin_number}`}
+                  </span>
+                </span>
+              )}
             </div>
+
+            {/* Social Media Links strip */}
+            {extractSocialLinkEntries(profile?.social_links).length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1 mr-1">
+                  <Share2 className="size-3.5 text-primary" /> Social:
+                </span>
+                <SocialLinksPills socialLinks={profile?.social_links} />
+              </div>
+            )}
 
             {/* In-page Navigation Jump Links */}
             <div className="mt-8 flex flex-wrap items-center gap-2 pt-4 border-t border-border/60">
@@ -434,6 +467,56 @@ export function AboutPageView({ initialProfile, companyPage }: AboutPageViewProp
 
       {/* ================= 4. UNIVERSAL VALUE PILLARS & SUBSCRIBE SECTION ================= */}
       <section id="subscribe-connect" className="container mx-auto px-4 py-16 scroll-mt-20">
+        {/* Working Hours, Payment Methods & FAQs (Fetched dynamically for Platform & Business Mode) */}
+        {(normalizeOpeningHoursList(profile?.opening_hours, profile?.working_hours).entries.length > 0 ||
+          normalizeOpeningHoursList(profile?.opening_hours, profile?.working_hours).summaryText ||
+          (Array.isArray(profile?.payment_methods) && profile.payment_methods.length > 0) ||
+          (Array.isArray(profile?.faqs) && profile.faqs.length > 0)) && (
+          <div className="grid gap-6 lg:grid-cols-2 mb-12">
+            {(() => {
+              const { entries, summaryText } = normalizeOpeningHoursList(
+                profile?.opening_hours,
+                profile?.working_hours
+              );
+              if (entries.length === 0 && !summaryText) return null;
+              return (
+                <div className="rounded-2xl border border-border bg-card p-6 shadow-xs space-y-4">
+                  <div className="flex items-center gap-2 border-b border-border pb-3">
+                    <Clock className="size-5 text-primary" />
+                    <h3 className="text-base sm:text-lg font-bold text-foreground">Working Hours</h3>
+                  </div>
+                  {entries.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                      {entries.map(({ day, label, isClosed }) => (
+                        <div key={day} className="flex items-center justify-between py-1 border-b border-border/40">
+                          <span className="font-semibold capitalize text-foreground">{day}</span>
+                          <span className={isClosed ? "text-rose-500 font-bold" : "text-muted-foreground font-medium"}>
+                            {label}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-foreground font-medium">{summaryText}</p>
+                  )}
+                </div>
+              );
+            })()}
+
+            <CompanyPaymentMethodsSection
+              paymentMethods={profile?.payment_methods || []}
+              businessName={name}
+              compact
+            />
+
+            {Array.isArray(profile?.faqs) && profile.faqs.length > 0 && (
+              <div className="lg:col-span-2">
+                <CompanyFaqsPreviewSection faqs={profile.faqs} businessName={name} />
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 3 Universal Pillars for all businesses */}
         <div className="grid gap-6 md:grid-cols-3 mb-12">
           {universalPillars.map(({ title, text, icon: Icon, badge }) => (

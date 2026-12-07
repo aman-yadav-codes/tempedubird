@@ -44,8 +44,8 @@ export async function GET(req: Request) {
         ),
         db.query(
           `SELECT ci.id, ci.customer_name, ci.customer_email, ci.customer_phone, ci.message, ci.status, ci.created_at
-           FROM customer_inquiries ci
-           WHERE ci.professional_id = $1
+           FROM platform_activities ci
+           WHERE ci.professional_id = $1 AND ci.record_type = 'enquiry'
            ORDER BY ci.created_at DESC LIMIT 10`,
           [pId]
         ),
@@ -117,7 +117,7 @@ export async function GET(req: Request) {
         (SELECT COUNT(*)::int FROM professional_services ps WHERE ps.professional_id = pp.id) as services_count,
         (SELECT COUNT(*)::int FROM platform_reviews pr WHERE pr.professional_id = pp.id) as reviews_count,
         (SELECT COALESCE(AVG(pr.rating), 0)::numeric(2,1) FROM platform_reviews pr WHERE pr.professional_id = pp.id) as average_rating,
-        (SELECT COUNT(*)::int FROM customer_inquiries ci WHERE ci.professional_id = pp.id) as enquiries_count
+        (SELECT COUNT(*)::int FROM platform_activities ci WHERE ci.professional_id = pp.id AND ci.record_type = 'enquiry') as enquiries_count
       FROM professional_profiles pp
       LEFT JOIN users u ON u.id = pp.user_id
       WHERE ${where.join(" AND ")}
