@@ -71,6 +71,12 @@ export async function GET(req: NextRequest) {
           if (inAudience || (await getAccessibleWorkById(user, ev.taskId))) {
             sendEvent("access_updated", ev);
           }
+        } else if (ev.type === "work_deleted") {
+          const isSuper = Boolean((user as { is_super_admin?: boolean })?.is_super_admin);
+          const inAudience = ev.participantIds.includes(user.id);
+          if (inAudience || isSuper) {
+            sendEvent("work_deleted", ev);
+          }
         }
       });
 

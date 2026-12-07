@@ -79,7 +79,7 @@ export function AdminActiveTaskWidget() {
   const fetchTasks = useCallback(async () => {
     if (!accessToken) return;
     try {
-      const res = await fetch("/api/admin/operations/tasks?scope=me&employee_id=me", {
+      const res = await fetch("/api/admin/operations/tasks?scope=me&employee_id=me&lite=1", {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
@@ -103,14 +103,20 @@ export function AdminActiveTaskWidget() {
   // Listen to custom cross-component event and window focus
   useEffect(() => {
     const handleTaskUpdated = () => {
-      fetchTasks();
+      if (document.visibilityState === "visible") {
+        fetchTasks();
+      }
     };
 
     window.addEventListener("task-status-updated", handleTaskUpdated);
     window.addEventListener("focus", handleTaskUpdated);
 
-    // Periodic sync every 20s
-    const pollInterval = setInterval(fetchTasks, 20000);
+    // Periodic sync every 60s when tab is visible
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchTasks();
+      }
+    }, 60000);
 
     return () => {
       window.removeEventListener("task-status-updated", handleTaskUpdated);

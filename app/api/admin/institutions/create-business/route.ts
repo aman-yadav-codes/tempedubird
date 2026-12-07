@@ -8,19 +8,68 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const parentIdParam = url.searchParams.get("parent_id");
-    const requestedType = url.searchParams.get("type")?.toLowerCase();
+    const requestedType = url.searchParams.get("type")?.toLowerCase().trim();
+    const summaryOnly = url.searchParams.get("summary") === "1";
+
+    // Lightweight check for button visibility without scanning categories
+    if (summaryOnly) {
+      const currentUser = await getAuthenticatedUser(req).catch(() => null);
+      let userProfileCount = 0;
+      if (currentUser?.id) {
+        const [bizCountRes, profCountRes, instMemRes, instCreatedRes] = await Promise.all([
+          db.query(`SELECT 1 FROM business_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
+          db.query(`SELECT 1 FROM professional_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
+          db.query(`SELECT 1 FROM institution_memberships WHERE user_id = $1 AND is_active = true AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
+          db.query(`SELECT 1 FROM institution_profiles WHERE created_by = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
+        ]);
+        userProfileCount =
+          (bizCountRes?.rowCount ?? 0) +
+          (profCountRes?.rowCount ?? 0) +
+          (instMemRes?.rowCount ?? 0) +
+          (instCreatedRes?.rowCount ?? 0);
+      }
+      return NextResponse.json({ success: true, userProfileCount });
+    }
 
     // If subcategories for a specific parent are requested
     if (parentIdParam) {
       const parentId = Number(parentIdParam);
+      if (!Number.isInteger(parentId) || parentId <= 0) {
+        return NextResponse.json({ success: true, subcategories: [], data: [] });
+      }
+
+      let targetCategoryType: string | null =
+        requestedType === "business" || requestedType === "professional" ? requestedType : null;
+      if (!targetCategoryType) {
+        const parentRes = await db
+          .query<{ category_type: string | null }>(
+            `SELECT category_type FROM categories WHERE id = $1 LIMIT 1`,
+            [parentId],
+          )
+          .catch(() => ({ rows: [] as Array<{ category_type: string | null }> }));
+        const inferred = parentRes.rows[0]?.category_type?.toLowerCase().trim();
+        if (inferred === "business" || inferred === "professional") {
+          targetCategoryType = inferred;
+        }
+      }
+
+      const subParams: unknown[] = [parentId];
+      let typeClause = "";
+      if (targetCategoryType) {
+        subParams.push(targetCategoryType);
+        typeClause = `AND category_type = $2`;
+      }
+
       const subRes = await db.query(
-        `SELECT id, name, slug, parent_id, depth, category_type, business_category_id 
-         FROM categories 
+        `SELECT id, name, slug, parent_id, depth, category_type, business_category_id
+         FROM categories
          WHERE (parent_id = $1 OR business_category_id = $1)
-           AND COALESCE(is_deleted, false) = false 
-           AND is_active = true 
+           AND id <> $1
+           ${typeClause}
+           AND COALESCE(is_deleted, false) = false
+           AND is_active = true
          ORDER BY name ASC`,
-        [parentId]
+        subParams,
       );
       return NextResponse.json({
         success: true,
@@ -34,26 +83,24 @@ export async function GET(req: Request) {
         `SELECT id, name, slug FROM institution_types WHERE COALESCE(is_deleted, false) = false ORDER BY id ASC`
       ),
       db.query(
-        `SELECT id, name, slug, parent_id, depth, category_type, business_category_id, business_subcategory_id 
-         FROM categories 
-         WHERE COALESCE(is_deleted, false) = false AND is_active = true 
+        `SELECT id, name, slug, parent_id, depth, category_type, business_category_id, business_subcategory_id
+         FROM categories
+         WHERE COALESCE(is_deleted, false) = false
+           AND is_active = true
+           AND category_type IN ('business', 'professional')
+           AND (parent_id IS NULL OR depth <= 1)
          ORDER BY name ASC`
       ),
       db.query(
         `SELECT id, name, slug, category_id, subcategory_id, city, state, country_code
-         FROM business_profiles 
-         WHERE COALESCE(is_active, true) = true AND COALESCE(is_deleted, false) = false 
-         ORDER BY name ASC`
+         FROM business_profiles
+         WHERE COALESCE(is_active, true) = true AND COALESCE(is_deleted, false) = false
+         ORDER BY name ASC
+         LIMIT 300`
       ).catch(() => ({ rows: [] })),
     ]);
 
-    const allCats = cats.rows;
-    const parentIdSet = new Set(
-      allCats
-        .map((c: any) => c.parent_id ?? c.business_category_id)
-        .filter(Boolean)
-        .map(Number)
-    );
+    const rootCats = cats.rows;
 
     const PRIORITY_BUSINESS_ROOTS = [
       "Healthcare & Medical",
@@ -70,13 +117,8 @@ export async function GET(req: Request) {
       "Home Services & Maintenance"
     ];
 
-    // Filter root categories (parent_id IS NULL or depth <= 1) that have subcategories or are recognized sectors
-    const businessRootCategories = allCats
-      .filter(
-        (c: any) =>
-          c.category_type === "business" &&
-          (!c.parent_id || c.depth === 1 || c.depth === 0)
-      )
+    const businessRootCategories = rootCats
+      .filter((c: any) => c.category_type === "business")
       .sort((a: any, b: any) => {
         const aIdx = PRIORITY_BUSINESS_ROOTS.indexOf(a.name);
         const bIdx = PRIORITY_BUSINESS_ROOTS.indexOf(b.name);
@@ -86,12 +128,8 @@ export async function GET(req: Request) {
         return a.name.localeCompare(b.name);
       });
 
-    const professionalRootCategories = allCats
-      .filter(
-        (c: any) =>
-          c.category_type === "professional" &&
-          (!c.parent_id || c.depth === 1 || c.depth === 0)
-      )
+    const professionalRootCategories = rootCats
+      .filter((c: any) => c.category_type === "professional")
       .sort((a: any, b: any) => a.name.localeCompare(b.name));
 
     const currentUser = await getAuthenticatedUser(req).catch(() => null);
@@ -107,7 +145,7 @@ export async function GET(req: Request) {
     }
 
     const resolvedCategories = requestedType === "professional"
-      ? (professionalRootCategories.length > 0 ? professionalRootCategories : allCats.filter((c: any) => c.category_type === "professional"))
+      ? professionalRootCategories
       : businessRootCategories;
 
     return NextResponse.json({
@@ -116,11 +154,8 @@ export async function GET(req: Request) {
       institutionTypes: types.rows,
       categories: resolvedCategories,
       businessCategories: businessRootCategories,
-      professionalCategories:
-        professionalRootCategories.length > 0
-          ? professionalRootCategories
-          : allCats.filter((c: any) => c.category_type === "professional"),
-      subcategories: allCats,
+      professionalCategories: professionalRootCategories,
+      subcategories: [],
       businesses: businesses.rows,
       userProfileCount,
     });

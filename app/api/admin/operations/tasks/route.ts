@@ -9,6 +9,7 @@ import { isPlatformAdminUser, isInstitutionAdminUser, hasPermission } from "@/li
 import { syncTaskAttendanceToDatabase } from "@/app/lib/task-attendance-sync-server";
 import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
 import {
+  cleanupWorkChatForDeletedTask,
   extractWorkParticipantIds,
   normalizeWorkSubTasks,
   postActivityToWorkChat,
@@ -71,9 +72,21 @@ function notifyWorkChatOnTaskUpdate(
     });
   }
 }
+const RECURRING_CHECK_TTL_MS = 5 * 60 * 1000;
+let lastRecurringCheckAt = 0;
+let recurringCheckInFlight: Promise<void> | null = null;
+
 async function processDailyRecurringTasksAndPenalties(dbInstance: any) {
-  try {
-    const now = new Date();
+  const nowMs = Date.now();
+  if (nowMs - lastRecurringCheckAt < RECURRING_CHECK_TTL_MS) {
+    return;
+  }
+  if (recurringCheckInFlight) {
+    return recurringCheckInFlight;
+  }
+  recurringCheckInFlight = (async () => {
+    try {
+      const now = new Date();
     const todayDateStr = now.toISOString().split("T")[0]; // YYYY-MM-DD
     const todayFormatted = now.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }); // e.g. 01 Nov 2026
 
@@ -205,19 +218,18 @@ async function processDailyRecurringTasksAndPenalties(dbInstance: any) {
         ).catch((err: any) => console.error("Recurrence update error for task", t.id, err));
       }
     }
-  } catch (err) {
-    console.error("[processDailyRecurringTasksAndPenalties] Error:", err);
-  }
+      lastRecurringCheckAt = Date.now();
+    } catch (err) {
+      console.error("[processDailyRecurringTasksAndPenalties] Error:", err);
+    } finally {
+      recurringCheckInFlight = null;
+    }
+  })();
+  return recurringCheckInFlight;
 }
 
 export async function GET(req: Request) {
   try {
-    await ensureFeatureSchema();
-    await processDailyRecurringTasksAndPenalties(db);
-    const user = await getAuthenticatedUser(req);
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
     const url = new URL(req.url);
     const search = url.searchParams.get("search")?.trim() || "";
     const status = url.searchParams.get("status")?.trim() || "";
@@ -225,29 +237,72 @@ export async function GET(req: Request) {
     const clientId = url.searchParams.get("client_id")?.trim() || "";
     const employeeId = url.searchParams.get("employee_id")?.trim() || "";
     const scope = url.searchParams.get("scope")?.trim() || "";
-    let query = `SELECT * FROM operations_tasks WHERE 1=1`;
+    const isLite = url.searchParams.get("lite") === "1" || url.searchParams.get("lite") === "true";
+
+    await ensureFeatureSchema();
+    if (!isLite) {
+      await processDailyRecurringTasksAndPenalties(db);
+    }
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const taskColumns = isLite
+      ? `id, title, client_id, client_name, institution_id, details,
+         assigned_employee_id, assigned_employee_name, assigned_employee_role, assigned_employee_email,
+         estimated_hours, logged_hours, deadline, status, urgency, sub_tasks,
+         assigned_employees, created_by, project_for, company_name, start_date,
+         project_leader_id, project_leader_name, assigned_clients, created_at, updated_at`
+      : `*`;
+    let query = `SELECT ${taskColumns} FROM operations_tasks WHERE 1=1`;
     const params: any[] = [];
     const userRole = (user as any)?.role || (user as any)?.role_code || "";
-    let userInstId = (user as any)?.institution_id || (user as any)?.under_institution_id || user?.memberships?.[0]?.institution_id || null;
-    if (!userInstId && user?.id) {
+    const isSelfScope = employeeId === "me" || scope === "me";
+    const allowedInstSet = new Set<number>();
+    if (Array.isArray(user?.memberships)) {
+      for (const m of user.memberships) {
+        const mid = Number((m as any)?.institution_id);
+        if (Number.isInteger(mid) && mid > 0) allowedInstSet.add(mid);
+      }
+    }
+    for (const rawId of [(user as any)?.institution_id, (user as any)?.under_institution_id]) {
+      const n = Number(rawId);
+      if (Number.isInteger(n) && n > 0) allowedInstSet.add(n);
+    }
+    if (user?.id && !(isLite && isSelfScope)) {
       try {
-        const bpRes = await db.query(`SELECT institution_profile_id FROM business_profiles WHERE user_id = $1 AND is_active = TRUE LIMIT 1`, [user.id]);
-        if (bpRes.rows.length > 0 && bpRes.rows[0].institution_profile_id) {
-          userInstId = Number(bpRes.rows[0].institution_profile_id);
-        } else {
-          const imRes = await db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND is_active = TRUE AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`, [user.id]);
-          if (imRes.rows.length > 0 && imRes.rows[0].institution_id) {
-            userInstId = Number(imRes.rows[0].institution_id);
-          } else {
-            const upRes = await db.query(`SELECT under_institution_id FROM user_profiles WHERE user_id = $1 LIMIT 1`, [user.id]);
-            if (upRes.rows.length > 0 && upRes.rows[0].under_institution_id) {
-              userInstId = Number(upRes.rows[0].under_institution_id);
-            }
-          }
+        const [bpRes, ppRes, ipRes, imRes, upRes] = await Promise.all([
+          db.query(`SELECT institution_profile_id FROM business_profiles WHERE user_id = $1 AND is_active = TRUE`, [user.id]).catch(() => ({ rows: [] as any[] })),
+          db.query(`SELECT institution_profile_id FROM professional_profiles WHERE user_id = $1 AND is_active = TRUE`, [user.id]).catch(() => ({ rows: [] as any[] })),
+          db.query(`SELECT id FROM institution_profiles WHERE created_by = $1 AND COALESCE(is_deleted, FALSE) = FALSE`, [user.id]).catch(() => ({ rows: [] as any[] })),
+          db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND is_active = TRUE AND COALESCE(is_deleted, FALSE) = FALSE`, [user.id]).catch(() => ({ rows: [] as any[] })),
+          db.query(`SELECT under_institution_id FROM user_profiles WHERE user_id = $1 LIMIT 1`, [user.id]).catch(() => ({ rows: [] as any[] })),
+        ]);
+        for (const r of bpRes.rows) {
+          const n = Number(r.institution_profile_id);
+          if (Number.isInteger(n) && n > 0) allowedInstSet.add(n);
+        }
+        for (const r of ppRes.rows) {
+          const n = Number(r.institution_profile_id);
+          if (Number.isInteger(n) && n > 0) allowedInstSet.add(n);
+        }
+        for (const r of ipRes.rows) {
+          const n = Number(r.id);
+          if (Number.isInteger(n) && n > 0) allowedInstSet.add(n);
+        }
+        for (const r of imRes.rows) {
+          const n = Number(r.institution_id);
+          if (Number.isInteger(n) && n > 0) allowedInstSet.add(n);
+        }
+        for (const r of upRes.rows) {
+          const n = Number(r.under_institution_id);
+          if (Number.isInteger(n) && n > 0) allowedInstSet.add(n);
         }
       } catch {}
     }
-    const isPlatform = !userInstId || (user && isPlatformAdminUser(user));
+    const allowedInstIds = Array.from(allowedInstSet);
+    const userInstId = allowedInstIds[0] ?? null;
+    const isPlatform = Boolean(user && isPlatformAdminUser(user));
     const envInstRaw = String(
       process.env.INSTITUTION_ID ??
       process.env.NEXT_PUBLIC_INSTITUTION_ID ??
@@ -265,12 +320,16 @@ export async function GET(req: Request) {
     if (requestedInstParam !== null && requestedInstParam !== "" && requestedInstParam !== "all" && requestedInstParam !== "none") {
       const p = Number(requestedInstParam);
       if (Number.isInteger(p) && p > 0) {
-        targetInstId = p;
+        if (isPlatform || allowedInstIds.includes(p)) {
+          targetInstId = p;
+        } else {
+          targetInstId = userInstId;
+        }
       }
     } else if (requestedInstParam === "all") {
-      targetInstId = null;
+      targetInstId = isPlatform ? null : userInstId;
     } else if (requestedInstParam === "none") {
-      targetInstId = envDefaultInstId || userInstId || null;
+      targetInstId = isPlatform ? (envDefaultInstId || userInstId || null) : userInstId;
     } else if (userInstId) {
       targetInstId = userInstId;
     } else if (isPlatform) {
@@ -285,30 +344,70 @@ export async function GET(req: Request) {
       targetInstId = envDefaultInstId;
     }
     if (!isPlatform && userInstId) {
-      targetInstId = targetInstId || userInstId;
+      targetInstId = targetInstId && allowedInstIds.includes(targetInstId) ? targetInstId : userInstId;
     }
     const referer = req.headers.get("referer") || "";
     const isClientRoute = referer.includes("/client/") || referer.endsWith("/client") || url.pathname.includes("/client/");
     const isTaskManagementPage = referer.includes("/operations/tasks") || referer.includes("/tasks") || url.pathname.includes("/operations/tasks") || url.pathname.includes("/tasks");
     const isClient = !isTaskManagementPage && (userRole === "client" || user?.role_codes?.includes("client") || (user as any)?.roles?.some((r: any) => String(r).toLowerCase() === "client") || isClientRoute);
 
-    const isSelfScope = employeeId === "me" || scope === "me";
     const effectiveEmployeeId = isSelfScope ? (user?.id ? String(user.id) : "") : employeeId;
-    // Organization scoping: all work created for that business is visible to everyone in that business
-    // When isSelfScope is true, user views their own assigned/created tasks across the system
-    // Clients must see all projects associated with their client account across the system without institution scoping
+    // Organization scoping:
+    // - A business sees strictly works belonging to its own business (created by its owner or staff).
+    // - Staff members can see all works of their business; tasks inside unassigned works are sanitized below.
     const defaultScopedInstId = targetInstId || envDefaultInstId || 1;
     if (!isSelfScope && !isClient) {
-      if (targetInstId && !isPlatform) {
+      if (!isPlatform) {
+        if (requestedInstParam === "all" && allowedInstIds.length > 1) {
+          params.push(allowedInstIds);
+          const arrIdx = params.length;
+          query += ` AND (
+            operations_tasks.institution_id = ANY($${arrIdx}::int[])
+            OR (operations_tasks.institution_id IS NULL AND operations_tasks.created_by IN (
+              SELECT im.user_id FROM institution_memberships im
+              WHERE im.institution_id = ANY($${arrIdx}::int[]) AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
+              UNION
+              SELECT bp.user_id FROM business_profiles bp
+              WHERE bp.institution_profile_id = ANY($${arrIdx}::int[]) AND COALESCE(bp.is_active, TRUE) = TRUE
+              UNION
+              SELECT ip.created_by FROM institution_profiles ip
+              WHERE ip.id = ANY($${arrIdx}::int[]) AND ip.created_by IS NOT NULL
+            ))
+          )`;
+        } else if (targetInstId) {
+          params.push(targetInstId);
+          const instIdx = params.length;
+          query += ` AND (
+            operations_tasks.institution_id = $${instIdx}
+            OR (operations_tasks.institution_id IS NULL AND operations_tasks.created_by IN (
+              SELECT im.user_id FROM institution_memberships im
+              WHERE im.institution_id = $${instIdx} AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
+              UNION
+              SELECT bp.user_id FROM business_profiles bp
+              WHERE bp.institution_profile_id = $${instIdx} AND COALESCE(bp.is_active, TRUE) = TRUE
+              UNION
+              SELECT ip.created_by FROM institution_profiles ip
+              WHERE ip.id = $${instIdx} AND ip.created_by IS NOT NULL
+            ))
+          )`;
+        } else if (user?.id) {
+          params.push(String(user.id));
+          const uidIdx = params.length;
+          query += ` AND (
+            operations_tasks.created_by = $${uidIdx}::int
+            OR operations_tasks.assigned_employee_id::text = $${uidIdx}
+            OR operations_tasks.project_leader_id = $${uidIdx}::int
+            OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(COALESCE(operations_tasks.assigned_employees, '[]'::jsonb)) elem
+              WHERE elem->>'id' = $${uidIdx} OR elem->>'employee_id' = $${uidIdx} OR elem->>'user_id' = $${uidIdx}
+            )
+          )`;
+        } else {
+          query += ` AND FALSE`;
+        }
+      } else if (targetInstId) {
         params.push(targetInstId);
-        query += ` AND (
-          operations_tasks.institution_id = $${params.length}
-          OR (operations_tasks.institution_id IS NULL AND operations_tasks.created_by IN (
-            SELECT user_id FROM institution_memberships WHERE institution_id = $${params.length}
-            UNION
-            SELECT user_id FROM business_profiles WHERE institution_profile_id = $${params.length}
-          ))
-        )`;
+        query += ` AND operations_tasks.institution_id = $${params.length}`;
       } else if (requestedInstParam === "none" || (isPlatform && requestedInstParam !== "all")) {
         query += ` AND (institution_id = ${defaultScopedInstId} OR institution_id IS NULL)`;
       }
@@ -475,42 +574,46 @@ export async function GET(req: Request) {
       id DESC`;
     const res = await db.query(query, params);
     let tasks = res.rows;
-    // Fetch list of clients for picker
-    // Show all active clients associated with the logged-in institution / platform staff
-    const userMemberships = user?.memberships || [];
-    const userInstIds = userMemberships.map((m: any) => Number(m.institution_id)).filter(Boolean);
-    if (userInstId && !userInstIds.includes(Number(userInstId))) {
-      userInstIds.push(Number(userInstId));
-    }
-    const targetInst = targetInstId || userInstId || 1;
-    let clientsRes;
-    if (isClient && user) {
-      clientsRes = await db.query(
-        `SELECT id, name, company_name, email, phone, client_type, institution_id
-         FROM clients
-         WHERE id = ANY($1::int[]) OR user_id = $2::int
-         ORDER BY COALESCE(company_name, name) ASC`,
-        [allClientIds.length > 0 ? allClientIds : [-1], Number(user.id)]
-      );
-    } else {
-      clientsRes = await db.query(
-        `SELECT id, name, company_name, email, phone, client_type, institution_id
-         FROM clients
-         WHERE (status = 'active' OR status IS NULL)
-           AND (
-             $1::boolean = TRUE
-             OR institution_id = $2::int
-             OR institution_id = 1
-             OR institution_id IS NULL
-             OR institution_id = ANY($3::int[])
-           )
-         ORDER BY COALESCE(company_name, name) ASC`,
-        [Boolean(isPlatform), targetInst, userInstIds.length > 0 ? userInstIds : [1]]
-      );
-    }
-    
-    // Fetch list of staff/employees for picker strictly filtered to staff belonging to the active organization/platform
-    const staffRes = await db.query(
+    let clientsRows: any[] = [];
+    let finalStaffList: any[] = [];
+    if (!isLite) {
+      // Fetch list of clients for picker
+      // Show all active clients associated with the logged-in institution / platform staff
+      const userMemberships = user?.memberships || [];
+      const userInstIds = userMemberships.map((m: any) => Number(m.institution_id)).filter(Boolean);
+      if (userInstId && !userInstIds.includes(Number(userInstId))) {
+        userInstIds.push(Number(userInstId));
+      }
+      const targetInst = targetInstId || userInstId || 1;
+      let clientsRes;
+      if (isClient && user) {
+        clientsRes = await db.query(
+          `SELECT id, name, company_name, email, phone, client_type, institution_id
+           FROM clients
+           WHERE id = ANY($1::int[]) OR user_id = $2::int
+           ORDER BY COALESCE(company_name, name) ASC`,
+          [allClientIds.length > 0 ? allClientIds : [-1], Number(user.id)]
+        );
+      } else {
+        clientsRes = await db.query(
+          `SELECT id, name, company_name, email, phone, client_type, institution_id
+           FROM clients
+           WHERE (status = 'active' OR status IS NULL)
+             AND (
+               $1::boolean = TRUE
+               OR institution_id = $2::int
+               OR institution_id = 1
+               OR institution_id IS NULL
+               OR institution_id = ANY($3::int[])
+             )
+           ORDER BY COALESCE(company_name, name) ASC`,
+          [Boolean(isPlatform), targetInst, userInstIds.length > 0 ? userInstIds : [1]]
+        );
+      }
+      clientsRows = clientsRes.rows;
+
+      // Fetch list of staff/employees for picker strictly filtered to staff belonging to the active organization/platform
+      const staffRes = await db.query(
       `
         WITH staff_members AS (
           SELECT DISTINCT ON (u.id)
@@ -584,7 +687,7 @@ export async function GET(req: Request) {
       [targetInstId || envDefaultInstId || null]
     );
 
-    const finalStaffList = [...staffRes.rows];
+      finalStaffList = [...staffRes.rows];
     const targetLookupInst = targetInstId || userInstId;
     if (targetLookupInst) {
       try {
@@ -704,8 +807,9 @@ export async function GET(req: Request) {
             ]
           );
         }
-        const seeded = await db.query(`SELECT * FROM operations_tasks ORDER BY id DESC`);
-        tasks = seeded.rows;
+          const seeded = await db.query(`SELECT * FROM operations_tasks ORDER BY id DESC`);
+          tasks = seeded.rows;
+        }
       }
     }
     // Check if requester is platform admin / institution admin / head of operations
@@ -715,53 +819,241 @@ export async function GET(req: Request) {
     const hasLeaderRole = userRoleCodes.some((r: string) =>
       ["leader", "project_leader", "team_leader", "head_of_operations"].includes(String(r).toLowerCase())
     );
-    const isUserPlatformAdmin = Boolean(user && (
+    const isBusinessOwnerOrAdmin = Boolean(user && (
       isPlatformAdminUser(user) ||
       isInstitutionAdminUser(user) ||
-      userRoleCodes.some((r: string) => ["platform_admin", "superadmin", "super_admin", "admin", "institution_admin", "head_of_operations"].includes(String(r).toLowerCase())) ||
-      hasPermission(user, "operations.tasks.manage", { institutionId: targetInstId || undefined })
+      userRoleCodes.some((r: string) => [
+        "platform_admin", "superadmin", "super_admin", "admin",
+        "institution_admin", "business_owner", "professional_provider",
+        "school_owner", "college_owner", "university_owner", "director", "principal"
+      ].includes(String(r).toLowerCase()))
     ));
+    const isUserPlatformAdmin = Boolean(isBusinessOwnerOrAdmin || (user && (
+      userRoleCodes.some((r: string) => String(r).toLowerCase() === "head_of_operations") ||
+      hasPermission(user, "operations.tasks.manage", { institutionId: targetInstId || undefined })
+    )));
     const currentUserIdStr = user?.id ? String(user.id) : "";
     const currentUserNameLower = (user?.full_name || (user as any)?.name || "").toLowerCase().trim();
     const currentUserEmailLower = (user?.email || "").toLowerCase().trim();
 
-    // Mask task prices for staff members who are NOT the project leader and NOT platform admin
+    const isWorkAssignedToStaffMember = (t: any) => {
+      if (!user?.id) return false;
+      if (t.created_by && String(t.created_by) === currentUserIdStr) return true;
+      if (t.project_leader_id && String(t.project_leader_id) === currentUserIdStr) return true;
+      if (t.project_leader_email && currentUserEmailLower && String(t.project_leader_email).toLowerCase().trim() === currentUserEmailLower) return true;
+      if (t.assigned_employee_id && String(t.assigned_employee_id) === currentUserIdStr) return true;
+      if (t.assigned_employee_email && currentUserEmailLower && String(t.assigned_employee_email).toLowerCase().trim() === currentUserEmailLower) return true;
+      if (Array.isArray(t.assigned_employees) && t.assigned_employees.some((e: any) =>
+        (e?.id && String(e.id) === currentUserIdStr) ||
+        (e?.employee_id && String(e.employee_id) === currentUserIdStr) ||
+        (e?.user_id && String(e.user_id) === currentUserIdStr) ||
+        (currentUserEmailLower && e?.email && String(e.email).toLowerCase().trim() === currentUserEmailLower)
+      )) return true;
+      if (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => {
+        if (st?.assigned_employee_id && String(st.assigned_employee_id) === currentUserIdStr) return true;
+        if (currentUserEmailLower && st?.assigned_employee_email && String(st.assigned_employee_email).toLowerCase().trim() === currentUserEmailLower) return true;
+        if (Array.isArray(st?.assigned_employees) && st.assigned_employees.some((e: any) =>
+          (e?.id && String(e.id) === currentUserIdStr) ||
+          (e?.employee_id && String(e.employee_id) === currentUserIdStr) ||
+          (e?.user_id && String(e.user_id) === currentUserIdStr)
+        )) return true;
+        if (typeof st?.assigned_staff_ids === "string" && st.assigned_staff_ids.split(",").map((x: string) => x.trim()).includes(currentUserIdStr)) return true;
+        return false;
+      })) return true;
+      return false;
+    };
+
+    // Staff can see all works of their business, but tasks (sub_tasks) are visible ONLY for works assigned to them.
+    // Also resolve external/non-team participants who joined via approved share link or chatted on the work as clients.
+    const sharedClientsByTask = new Map<
+      number,
+      Array<{ id: number; name: string; email?: string | null; source: "link_approved" | "chat" }>
+    >();
+    if (!isLite && tasks.length > 0) {
+      const taskIds = tasks.map((t: any) => Number(t.id)).filter((id: number) => Number.isInteger(id) && id > 0);
+      if (taskIds.length > 0) {
+        try {
+          const [approvedReqRes, chatMsgRes] = await Promise.all([
+            db
+              .query<{
+                task_id: number;
+                user_id: number;
+                user_name: string | null;
+                user_email: string | null;
+                user_role: string | null;
+              }>(
+                `SELECT r.task_id, r.user_id, COALESCE(NULLIF(TRIM(u.full_name), ''), r.user_name, u.email) AS user_name,
+                        COALESCE(u.email, r.user_email) AS user_email, r.user_role
+                 FROM work_chat_access_requests r
+                 LEFT JOIN users u ON u.id = r.user_id
+                 WHERE r.task_id = ANY($1::int[]) AND r.status = 'approved'`,
+                [taskIds]
+              )
+              .catch(() => ({ rows: [] as any[] })),
+            db
+              .query<{
+                task_id: number;
+                sender_id: number | null;
+                sender_name: string | null;
+                sender_role: string | null;
+                sender_email: string | null;
+              }>(
+                `SELECT DISTINCT ON (m.task_id, COALESCE(m.sender_id, 0), LOWER(TRIM(COALESCE(m.sender_name, ''))))
+                        m.task_id,
+                        m.sender_id,
+                        COALESCE(NULLIF(TRIM(u.full_name), ''), m.sender_name, u.email) AS sender_name,
+                        m.sender_role,
+                        u.email AS sender_email
+                 FROM work_chat_messages m
+                 LEFT JOIN users u ON u.id = m.sender_id AND m.sender_id > 0
+                 WHERE m.task_id = ANY($1::int[])
+                   AND COALESCE(NULLIF(TRIM(m.sender_name), ''), u.full_name, u.email, '') <> ''
+                   AND m.message NOT LIKE 'Task "%'
+                   AND m.message NOT LIKE 'Deliverable "%'
+                   AND m.message NOT LIKE 'Added deliverable:%'
+                   AND m.message NOT LIKE 'Created task:%'`,
+                [taskIds]
+              )
+              .catch(() => ({ rows: [] as any[] })),
+          ]);
+
+          const getTeamSets = (t: any) => {
+            const teamIds = new Set<string>();
+            const teamNames = new Set<string>();
+            const addId = (v: unknown) => {
+              if (v !== null && v !== undefined && String(v).trim() !== "") {
+                teamIds.add(String(v).trim());
+              }
+            };
+            const addName = (v: unknown) => {
+              if (typeof v === "string" && v.trim()) {
+                teamNames.add(v.trim().toLowerCase());
+              }
+            };
+            addId(t.created_by);
+            addId(t.project_leader_id);
+            addName(t.project_leader_name);
+            addId(t.assigned_employee_id);
+            addName(t.assigned_employee_name);
+            if (Array.isArray(t.assigned_employees)) {
+              for (const e of t.assigned_employees) {
+                addId(e?.id ?? e?.employee_id ?? e?.user_id);
+                addName(e?.name);
+              }
+            }
+            if (Array.isArray(t.sub_tasks)) {
+              for (const st of t.sub_tasks) {
+                addId(st?.assigned_employee_id);
+                addName(st?.assigned_employee_name);
+                if (Array.isArray(st?.assigned_employees)) {
+                  for (const e of st.assigned_employees) {
+                    addId(e?.id ?? e?.employee_id ?? e?.user_id);
+                    addName(e?.name);
+                  }
+                }
+                if (typeof st?.assigned_staff_ids === "string") {
+                  for (const sid of st.assigned_staff_ids.split(",")) {
+                    addId(sid);
+                  }
+                }
+              }
+            }
+            return { teamIds, teamNames };
+          };
+
+          const taskById = new Map<number, any>();
+          for (const t of tasks) taskById.set(Number(t.id), t);
+
+          const addSharedClient = (
+            taskId: number,
+            entry: { id: number; name: string; email?: string | null; source: "link_approved" | "chat" }
+          ) => {
+            const cleanName = entry.name.trim();
+            if (!cleanName || cleanName.toLowerCase() === "system") return;
+            const list = sharedClientsByTask.get(taskId) || [];
+            const exists = list.some(
+              (c) =>
+                (entry.id > 0 && c.id === entry.id) ||
+                c.name.toLowerCase() === cleanName.toLowerCase()
+            );
+            if (!exists) {
+              list.push({ ...entry, name: cleanName });
+              sharedClientsByTask.set(taskId, list);
+            }
+          };
+
+          for (const r of approvedReqRes.rows) {
+            const t = taskById.get(Number(r.task_id));
+            if (!t) continue;
+            const { teamIds } = getTeamSets(t);
+            const uid = Number(r.user_id || 0);
+            if (uid > 0 && teamIds.has(String(uid))) continue;
+            addSharedClient(Number(r.task_id), {
+              id: uid,
+              name: String(r.user_name || r.user_email || `User #${uid}`),
+              email: r.user_email || null,
+              source: "link_approved",
+            });
+          }
+
+          for (const m of chatMsgRes.rows) {
+            const t = taskById.get(Number(m.task_id));
+            if (!t) continue;
+            const { teamIds, teamNames } = getTeamSets(t);
+            const sid = Number(m.sender_id || 0);
+            const sName = String(m.sender_name || "").trim();
+            if (sid > 0 && teamIds.has(String(sid))) continue;
+            if (sid === 0 && sName && teamNames.has(sName.toLowerCase())) continue;
+            addSharedClient(Number(m.task_id), {
+              id: sid,
+              name: sName || m.sender_email || "Client Guest",
+              email: m.sender_email || null,
+              source: "chat",
+            });
+          }
+        } catch {
+          // Non-fatal if work_chat tables have not been initialized yet
+        }
+      }
+    }
+
+    // Mask task prices for staff members who are NOT the project leader and NOT business/platform admin.
     const sanitizedTasks = tasks.map((t: any) => {
+      const canViewTasks = isBusinessOwnerOrAdmin || isClient || isWorkAssignedToStaffMember(t);
       const isTaskLeader = hasLeaderRole || Boolean(user && (
         (t.project_leader_id && String(t.project_leader_id) === currentUserIdStr) ||
         (t.project_leader_name && currentUserNameLower && t.project_leader_name.toLowerCase().trim() === currentUserNameLower) ||
         (t.project_leader_email && currentUserEmailLower && t.project_leader_email.toLowerCase().trim() === currentUserEmailLower)
       ));
       const canSeePrice = isUserPlatformAdmin || isTaskLeader;
-      if (!canSeePrice) {
-        return {
-          ...t,
-          price: null,
-          cost: null,
-          base_price: null,
-          extra_cost: null,
-          sub_tasks: Array.isArray(t.sub_tasks)
-            ? t.sub_tasks.map((st: any) => ({ ...st, price: null }))
-            : t.sub_tasks,
-        };
-      }
-      return t;
+      const rawSubs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
+      const visibleSubs = canViewTasks
+        ? (canSeePrice ? rawSubs : rawSubs.map((st: any) => ({ ...st, price: null })))
+        : [];
+      return {
+        ...t,
+        shared_clients: sharedClientsByTask.get(Number(t.id)) || [],
+        can_view_tasks: canViewTasks,
+        hidden_tasks_count: canViewTasks ? 0 : rawSubs.length,
+        ...(canSeePrice ? {} : { price: null, cost: null, base_price: null, extra_cost: null }),
+        sub_tasks: visibleSubs,
+      };
     });
 
-    // Compute Metrics Summary
-    const totalTasks = tasks.length;
-    const pendingTasks = tasks.filter(t => t.status === "pending").length;
-    const inProgressTasks = tasks.filter(
+    // Compute Metrics Summary from visible sanitized tasks
+    const totalTasks = sanitizedTasks.length;
+    const pendingTasks = sanitizedTasks.filter(t => t.status === "pending").length;
+    const inProgressTasks = sanitizedTasks.filter(
       (t) =>
         t.status === "in_progress" ||
         t.status === "under_review" ||
         (Array.isArray(t.sub_tasks) &&
           t.sub_tasks.some((st: any) => st.status === "in_progress"))
     ).length;
-    const completedTasks = tasks.filter(t => t.status === "completed").length;
-    const urgentTasks = tasks.filter(t => t.urgency === "urgent" || t.urgency === "high").length;
+    const completedTasks = sanitizedTasks.filter(t => t.status === "completed").length;
+    const urgentTasks = sanitizedTasks.filter(t => t.urgency === "urgent" || t.urgency === "high").length;
     const totalRevenue = isUserPlatformAdmin
-      ? tasks.reduce((sum, t) => {
+      ? sanitizedTasks.reduce((sum, t) => {
           const taskCost = parseFloat(t.cost || t.price || 0) || 0;
           const subtasksCost = Array.isArray(t.sub_tasks)
             ? t.sub_tasks.reduce((sSum: number, st: any) => sSum + (parseFloat(st.price || st.cost || 0) || 0), 0)
@@ -779,7 +1071,7 @@ export async function GET(req: Request) {
     ).length : 0;
     return NextResponse.json({
       tasks: sanitizedTasks,
-      clients: clientsRes.rows,
+      clients: clientsRows,
       staff: finalStaffList,
       configured_institution_id: targetInstId || envDefaultInstId || null,
       stats: {
@@ -829,8 +1121,20 @@ export async function POST(req: Request) {
         }
       } catch {}
     }
+    const creatorAllowedInstIds = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(user?.memberships) ? user.memberships.map((m: any) => Number(m.institution_id)) : []),
+          Number((user as any)?.institution_id),
+          Number((user as any)?.under_institution_id),
+          Number(creatorInstId),
+        ].filter((n) => Number.isInteger(n) && n > 0)
+      )
+    );
     const bodyInstId = body.institution_id && body.institution_id !== "none" && body.institution_id !== "all" ? Number(body.institution_id) : null;
-    const institutionId = (isAdmin && bodyInstId !== null) ? bodyInstId : (bodyInstId || creatorInstId || (isPlatformAdmin ? 1 : null));
+    const institutionId = isPlatformAdmin
+      ? (bodyInstId !== null ? bodyInstId : (creatorInstId || 1))
+      : (bodyInstId && creatorAllowedInstIds.includes(bodyInstId) ? bodyInstId : (creatorInstId || creatorAllowedInstIds[0] || null));
     const todayDateStr = new Date().toISOString().split("T")[0];
     // Handle Bulk Task Creation
     const isBulk = body.bulk === true || Array.isArray(body.tasks);
@@ -845,7 +1149,7 @@ export async function POST(req: Request) {
       const project_for = shared.project_for === "client" ? "client" : "own_company";
       const company_name = project_for === "own_company" ? (shared.company_name?.trim() || "EduBird") : null;
       const assignedClients = Array.isArray(shared.assigned_clients) ? [...shared.assigned_clients] : [];
-      const finalClientName = project_for === "client" ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (shared.client_name?.trim() || "Client")) : "EduBird";
+      const finalClientName = project_for === "client" ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (shared.client_name?.trim() || "Client")) : null;
       const finalClientId = project_for === "client" ? (shared.client_id ? parseInt(String(shared.client_id).replace("vendor_", "")) : (assignedClients.length > 0 && assignedClients[0]?.id ? parseInt(String(assignedClients[0].id)) : null)) : null;
       const currency = shared.currency?.trim() || "INR";
       const sharedCost = parseFloat(String(shared.cost || 0)) || 0;
@@ -1102,7 +1406,7 @@ export async function POST(req: Request) {
         }
       }
     }
-    const finalClientName = (project_for === "client" || isClientCreator) ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (client_name?.trim() || "Client")) : "EduBird";
+    const finalClientName = (project_for === "client" || isClientCreator) ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (client_name?.trim() || "Client")) : null;
     const finalClientId = (project_for === "client" || isClientCreator) ? (client_id ? parseInt(String(client_id).replace("vendor_", "")) : (assignedClients.length > 0 && assignedClients[0]?.id ? parseInt(String(assignedClients[0].id)) : null)) : null;
     const projectLeaderId = body.project_leader_id ? parseInt(String(body.project_leader_id)) : Number(user.id);
     const projectLeaderName = body.project_leader_name?.trim() || (user as any).full_name || (user as any).email || "Creator";
@@ -1308,8 +1612,22 @@ export async function PUT(req: Request) {
     const roleCodes: string[] = (user as any)?.role_codes || [(user as any)?.role || (user as any)?.primary_role || ""];
     const isOwnerOrAdmin =
       Boolean((user as any)?.is_super_admin) ||
+      Boolean((user as any)?.has_business_profile) ||
+      Boolean((user as any)?.has_professional_profile) ||
       roleCodes.some((r) =>
-        ["platform_admin", "super_admin", "institution_admin", "school_owner", "college_owner", "university_owner", "director", "principal"].includes(r)
+        [
+          "platform_admin",
+          "super_admin",
+          "institution_admin",
+          "business_owner",
+          "professional_provider",
+          "head_of_operations",
+          "school_owner",
+          "college_owner",
+          "university_owner",
+          "director",
+          "principal",
+        ].includes(r)
       );
     // Fetch existing task record first
     const existingRes = await db.query(`SELECT * FROM operations_tasks WHERE id = $1`, [id]);
@@ -2030,6 +2348,9 @@ export async function PUT(req: Request) {
             ...s,
             status: s.status || ex.status,
             uploads: s.uploads !== undefined ? s.uploads : ex.uploads || [],
+            deliverables: s.deliverables !== undefined ? s.deliverables : ex.deliverables || [],
+            comments: s.comments !== undefined ? s.comments : ex.comments || [],
+            status_history: s.status_history !== undefined ? s.status_history : ex.status_history || [],
             work_updates: s.work_updates !== undefined ? s.work_updates : ex.work_updates || [],
           };
         }
@@ -2052,10 +2373,39 @@ export async function PUT(req: Request) {
     const finalStartDate = body.start_date !== undefined ? (body.start_date ? new Date(body.start_date).toISOString() : null) : existingTask.start_date;
     const finalCurrency = body.currency !== undefined ? body.currency : (existingTask.currency || "INR");
     const finalCost = body.cost !== undefined ? (parseFloat(String(body.cost)) || 0) : (body.price !== undefined ? (parseFloat(String(body.price)) || 0) : (parseFloat(String(existingTask.cost || existingTask.price)) || 0));
+    const finalPrice = price !== undefined ? (parseFloat(String(price)) || 0) : finalCost;
     const finalLiveUrl = body.live_url !== undefined ? normalizeUrl(body.live_url) : existingTask.live_url;
     const finalDemoUrl = body.demo_url !== undefined ? normalizeUrl(body.demo_url) : existingTask.demo_url;
     const finalProjectLeaderId = body.project_leader_id !== undefined ? (body.project_leader_id ? Number(body.project_leader_id) : null) : existingTask.project_leader_id;
     const finalProjectLeaderName = body.project_leader_name !== undefined ? (body.project_leader_name ? String(body.project_leader_name).trim() : null) : existingTask.project_leader_name;
+    let finalProjectLeaderEmail = existingTask.project_leader_email ?? null;
+    if (
+      body.project_leader_id !== undefined &&
+      Number(finalProjectLeaderId || 0) !== Number(existingTask.project_leader_id || 0)
+    ) {
+      if (finalProjectLeaderId) {
+        const leaderEmailRes = await db
+          .query<{ email: string | null }>(`SELECT email FROM users WHERE id = $1 LIMIT 1`, [finalProjectLeaderId])
+          .catch(() => ({ rows: [] as Array<{ email: string | null }> }));
+        finalProjectLeaderEmail = leaderEmailRes.rows[0]?.email ?? null;
+      } else {
+        finalProjectLeaderEmail = null;
+      }
+    }
+    const finalAgreementDocUrl =
+      body.agreement_document_url !== undefined
+        ? (body.agreement_document_url ? String(body.agreement_document_url).trim() : null)
+        : existingTask.agreement_document_url;
+    const finalAgreementDocName =
+      body.agreement_document_name !== undefined
+        ? (body.agreement_document_name ? String(body.agreement_document_name).trim() : null)
+        : existingTask.agreement_document_name;
+    const finalDetails = details !== undefined ? (details?.trim() || null) : existingTask.details;
+    const finalEstimatedHours = estimated_hours !== undefined ? (parseFloat(String(estimated_hours)) || 0) : (parseFloat(String(existingTask.estimated_hours)) || 0);
+    const finalLoggedHours = logged_hours !== undefined ? (parseFloat(String(logged_hours)) || 0) : (parseFloat(String(existingTask.logged_hours)) || 0);
+    const finalStatus = status !== undefined && status !== null && String(status).trim() !== "" ? String(status).trim() : (existingTask.status || "pending");
+    const finalUrgency = urgency !== undefined && urgency !== null && String(urgency).trim() !== "" ? String(urgency).trim() : (existingTask.urgency || "medium");
+    const finalIsDailyRecurring = is_daily_recurring !== undefined ? Boolean(is_daily_recurring) : Boolean(existingTask.is_daily_recurring);
     const finalTitle = (title !== undefined && title !== null && String(title).trim() !== "") ? String(title).trim() : existingTask.title;
     const finalProjectTypeId = body.project_type_id !== undefined ? (body.project_type_id ? Number(body.project_type_id) : null) : existingTask.project_type_id;
     const finalProjectTypeName = body.project_type_name !== undefined ? (body.project_type_name ? String(body.project_type_name).trim() : null) : existingTask.project_type_name;
@@ -2110,6 +2460,9 @@ export async function PUT(req: Request) {
         pipeline_name = $36,
         pipeline_phases = $37::jsonb,
         current_phase_index = $38,
+        agreement_document_url = $39,
+        agreement_document_name = $40,
+        project_leader_email = $41,
         updated_at = NOW()
       WHERE id = $32
       RETURNING *`,
@@ -2117,19 +2470,19 @@ export async function PUT(req: Request) {
         finalTitle,
         finalClientId,
         finalClientName,
-        parseFloat(String(price)) || 0,
-        details?.trim() || null,
+        finalPrice,
+        finalDetails,
         assignedEmpId,
         assignedEmpName,
         assignedEmpRole,
         assignedEmpEmail,
-        parseFloat(String(estimated_hours)) || 0,
-        parseFloat(String(logged_hours)) || 0,
+        finalEstimatedHours,
+        finalLoggedHours,
         ((body.due_date !== undefined || body.deadline !== undefined) ? (body.due_date ? new Date(body.due_date).toISOString() : (body.deadline ? new Date(body.deadline).toISOString() : null)) : existingTask.deadline),
-        status || "pending",
-        urgency || "medium",
+        finalStatus,
+        finalUrgency,
         JSON.stringify(finalSubTasks),
-        Boolean(is_daily_recurring),
+        finalIsDailyRecurring,
         calcPoints,
         calcPenaltyPoints,
         JSON.stringify(assignedEmployees),
@@ -2144,7 +2497,7 @@ export async function PUT(req: Request) {
             user_name: (user as any)?.full_name || (user as any)?.name || (user as any)?.email || "User",
             user_role: (user as any)?.role || "Staff",
             details: "Task definition updated",
-            new_status: status || existingTask.status,
+            new_status: finalStatus,
           }
         ].slice(-100)),
         JSON.stringify(assignedClientsArr),
@@ -2164,6 +2517,9 @@ export async function PUT(req: Request) {
         finalPipelineName,
         JSON.stringify(finalPipelinePhases),
         finalCurrentPhaseIndex,
+        finalAgreementDocUrl,
+        finalAgreementDocName,
+        finalProjectLeaderEmail,
       ]
     );
     if (res.rows.length === 0) {
@@ -2179,7 +2535,7 @@ export async function PUT(req: Request) {
         console.error("Auto attendance sync error:", e)
       );
     }
-    if (status === "completed" && existingTask.status !== "completed") {
+    if (finalStatus === "completed" && existingTask.status !== "completed") {
       const empId = updatedTask.assigned_employee_id || (user as any)?.id;
       if (empId) {
         void recordPointsTransaction({
@@ -2192,7 +2548,7 @@ export async function PUT(req: Request) {
           awardedBy: user ? (user as any).id : null,
         });
       }
-    } else if (status === "cancelled" && existingTask.status !== "cancelled") {
+    } else if (finalStatus === "cancelled" && existingTask.status !== "cancelled") {
       const empId = updatedTask.assigned_employee_id || (user as any)?.id;
       if (empId) {
         void recordPointsTransaction({
@@ -2206,7 +2562,7 @@ export async function PUT(req: Request) {
         });
       }
     }
-    if (markedUnderReview || (status === "under_review" && existingTask.status !== "under_review")) {
+    if (markedUnderReview || (finalStatus === "under_review" && existingTask.status !== "under_review")) {
       const staffName = user?.full_name || updatedTask.assigned_employee_name || "Staff Member";
       const staffId = updatedTask.assigned_employee_id || (user as any)?.id || null;
       void notifyAdminsForTaskReview(
@@ -2427,17 +2783,32 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const url = new URL(req.url);
-    const id = url.searchParams.get("id");
-    if (!id) {
-      return NextResponse.json({ error: "Task ID is required" }, { status: 400 });
+    const idParam = url.searchParams.get("id");
+    const taskId = Number(idParam);
+    if (!idParam || !Number.isInteger(taskId) || taskId <= 0) {
+      return NextResponse.json({ error: "Valid Task ID is required" }, { status: 400 });
     }
     const roleCodes: string[] = (user as any)?.role_codes || [(user as any)?.role || (user as any)?.primary_role || ""];
     const isOwnerOrAdmin =
       Boolean((user as any)?.is_super_admin) ||
+      Boolean((user as any)?.has_business_profile) ||
+      Boolean((user as any)?.has_professional_profile) ||
       roleCodes.some((r) =>
-        ["platform_admin", "super_admin", "institution_admin", "school_owner", "college_owner", "university_owner", "director", "principal"].includes(r)
+        [
+          "platform_admin",
+          "super_admin",
+          "institution_admin",
+          "business_owner",
+          "professional_provider",
+          "head_of_operations",
+          "school_owner",
+          "college_owner",
+          "university_owner",
+          "director",
+          "principal",
+        ].includes(r)
       );
-    const taskCheck = await db.query(`SELECT created_by FROM operations_tasks WHERE id = $1`, [id]);
+    const taskCheck = await db.query(`SELECT created_by FROM operations_tasks WHERE id = $1`, [taskId]);
     if (taskCheck.rows.length === 0) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
@@ -2447,8 +2818,27 @@ export async function DELETE(req: Request) {
         { status: 403 }
       );
     }
-    await db.query(`DELETE FROM operations_tasks WHERE id = $1`, [id]);
-    return NextResponse.json({ success: true, message: "Task deleted successfully" });
+
+    const cleanup = await cleanupWorkChatForDeletedTask(taskId);
+    await db.query(`DELETE FROM operations_tasks WHERE id = $1`, [taskId]);
+
+    const audience = Array.from(new Set([...cleanup.audienceIds, Number(user.id)])).filter(
+      (uid) => Number.isInteger(uid) && uid > 0
+    );
+    emitWorkChatEvent({
+      type: "work_deleted",
+      taskId,
+      institutionId: cleanup.institutionId,
+      participantIds: audience,
+      payload: {
+        taskId,
+        title: cleanup.title,
+        deletedBy: Number(user.id),
+      },
+      emittedAt: new Date().toISOString(),
+    });
+
+    return NextResponse.json({ success: true, message: "Task deleted successfully", deletedTaskId: taskId });
   } catch (error: any) {
     console.error("[Operations Tasks DELETE] Error:", error);
     return NextResponse.json({ error: error.message || "Failed to delete task" }, { status: 500 });

@@ -18,8 +18,6 @@ export const TRACKED_SECTIONS: TrackedSectionDefinition[] = [
   { key: "operations.tasks", group: "operations", groupLabel: "Operations", label: "Task Management", route: "/admin/operations/tasks" },
   { key: "operations.work_logs", group: "operations", groupLabel: "Operations", label: "Daily Work Logs", route: "/admin/operations/work-logs" },
   { key: "operations.project_types", group: "operations", groupLabel: "Operations", label: "Work Types", route: "/admin/operations/project-types" },
-  { key: "operations.project_pipelines", group: "operations", groupLabel: "Operations", label: "Work Pipelines", route: "/admin/operations/project-pipelines" },
-  { key: "operations.generate_documents", group: "operations", groupLabel: "Operations", label: "Generate Documents", route: "/admin/operations/generate-documents" },
   { key: "operations.penalty_rules", group: "operations", groupLabel: "Operations", label: "Penalty Rules", route: "/admin/operations/penalty-rules" },
 
   // Manage Staff
@@ -163,7 +161,50 @@ export async function resolveUserActivityScope(
   };
 }
 
-async function safeCount(db: Pool, sql: string, params: unknown[]): Promise<number> {
+type QueryOnlyDb = Pick<Pool, "query">;
+
+function createConcurrencyLimiter(maxConcurrent: number) {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async function runLimited<T>(fn: () => Promise<T>): Promise<T> {
+    if (active >= maxConcurrent) {
+      await new Promise<void>((resolve) => queue.push(resolve));
+    }
+    active++;
+    try {
+      return await fn();
+    } finally {
+      active--;
+      const next = queue.shift();
+      if (next) next();
+    }
+  };
+}
+
+const ACTIVITY_CACHE_TTL_MS = 20_000;
+const activityCountsCache = new Map<string, { expiresAt: number; payload: ActivityCountsPayload }>();
+const activityCountsInFlight = new Map<string, Promise<ActivityCountsPayload>>();
+
+function getActivityCacheKey(scope: SectionScopeIds): string {
+  return [
+    scope.userId,
+    scope.isPlatformGlobal ? "global" : "scoped",
+    scope.institutionIds.join(","),
+    scope.businessIds.join(","),
+    scope.professionalIds.join(","),
+  ].join(":");
+}
+
+function invalidateActivityCacheForUser(userId: number): void {
+  const prefix = `${userId}:`;
+  for (const key of activityCountsCache.keys()) {
+    if (key.startsWith(prefix)) {
+      activityCountsCache.delete(key);
+    }
+  }
+}
+
+async function safeCount(db: QueryOnlyDb, sql: string, params: unknown[]): Promise<number> {
   try {
     const res = await db.query<{ cnt: number }>(sql, params);
     return Number(res.rows[0]?.cnt || 0);
@@ -190,6 +231,7 @@ export async function markSectionsSeen(
      DO UPDATE SET last_seen_at = NOW(), updated_at = NOW()`,
     [userId, validKeys]
   );
+  invalidateActivityCacheForUser(userId);
 }
 
 export interface ActivityCountsPayload {
@@ -210,12 +252,49 @@ export interface ActivityCountsPayload {
 }
 
 export async function getUserActivityCounts(
-  db: Pool,
+  rawDb: Pool,
   scope: SectionScopeIds
 ): Promise<ActivityCountsPayload> {
-  await ensureSectionSeenTable(db);
+  const cacheKey = getActivityCacheKey(scope);
+  const cached = activityCountsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.payload;
+  }
 
-  const seenRes = await db.query<{ section_key: string; last_seen_at: string }>(
+  const inFlight = activityCountsInFlight.get(cacheKey);
+  if (inFlight) {
+    return inFlight;
+  }
+
+  const promise = computeUserActivityCounts(rawDb, scope)
+    .then((payload) => {
+      activityCountsCache.set(cacheKey, {
+        expiresAt: Date.now() + ACTIVITY_CACHE_TTL_MS,
+        payload,
+      });
+      return payload;
+    })
+    .finally(() => {
+      activityCountsInFlight.delete(cacheKey);
+    });
+
+  activityCountsInFlight.set(cacheKey, promise);
+  return promise;
+}
+
+async function computeUserActivityCounts(
+  rawDb: Pool,
+  scope: SectionScopeIds
+): Promise<ActivityCountsPayload> {
+  await ensureSectionSeenTable(rawDb);
+
+  const runLimited = createConcurrencyLimiter(4);
+  const db: QueryOnlyDb = {
+    query: ((...args: unknown[]) =>
+      runLimited(() => (rawDb.query as (...qArgs: unknown[]) => Promise<unknown>)(...args))) as Pool["query"],
+  };
+
+  const seenRes = await rawDb.query<{ section_key: string; last_seen_at: string }>(
     `SELECT section_key, last_seen_at FROM user_section_seen_states WHERE user_id = $1`,
     [scope.userId]
   );

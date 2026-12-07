@@ -259,7 +259,107 @@ export async function ensureWorkChatTables(): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_work_chat_access_req_task ON work_chat_access_requests (task_id, status);
   `);
+  // Purge any orphaned chat records whose parent work no longer exists in operations_tasks.
+  await db
+    .query(`
+      DELETE FROM work_chat_messages m
+      WHERE NOT EXISTS (SELECT 1 FROM operations_tasks t WHERE t.id = m.task_id);
+      DELETE FROM work_chat_reads r
+      WHERE NOT EXISTS (SELECT 1 FROM operations_tasks t WHERE t.id = r.task_id);
+      DELETE FROM work_chat_access_requests ar
+      WHERE NOT EXISTS (SELECT 1 FROM operations_tasks t WHERE t.id = ar.task_id);
+      DELETE FROM work_chat_access_settings s
+      WHERE NOT EXISTS (SELECT 1 FROM operations_tasks t WHERE t.id = s.task_id);
+    `)
+    .catch(() => {});
   ensuredWorkChatSchema = true;
+}
+
+/**
+ * Removes all Work Chat rows and related notifications for a deleted work task,
+ * and returns the affected audience IDs so real-time clients can drop the thread.
+ */
+export async function cleanupWorkChatForDeletedTask(taskId: number): Promise<{
+  title: string | null;
+  institutionId: number | null;
+  audienceIds: number[];
+}> {
+  await ensureWorkChatTables();
+  const audience = new Set<number>();
+  let title: string | null = null;
+  let institutionId: number | null = null;
+
+  try {
+    const taskRes = await db.query<WorkTaskDetail>(
+      `SELECT id, title, status, urgency, institution_id, client_id, client_name,
+              created_by, created_at, assigned_employee_id, assigned_employee_name,
+              project_leader_id, project_leader_name, assigned_employees, sub_tasks, assigned_clients
+       FROM operations_tasks
+       WHERE id = $1
+       LIMIT 1`,
+      [taskId],
+    );
+    const task = taskRes.rows[0];
+    if (task) {
+      title = task.title || null;
+      institutionId = task.institution_id ?? null;
+      for (const id of extractWorkParticipantIds(task)) {
+        audience.add(id);
+      }
+      if (institutionId && institutionId > 0) {
+        const adminRes = await db.query<{ user_id: number }>(
+          `SELECT DISTINCT im.user_id
+           FROM institution_memberships im
+           JOIN roles r ON r.id = im.role_id
+           WHERE im.institution_id = $1
+             AND im.is_active = TRUE
+             AND COALESCE(im.is_deleted, FALSE) = FALSE
+             AND r.code IN ('institution_admin', 'business_owner', 'head_of_operations', 'school_owner', 'college_owner', 'university_owner', 'director', 'principal')`,
+          [institutionId],
+        );
+        for (const r of adminRes.rows) {
+          if (Number(r.user_id) > 0) audience.add(Number(r.user_id));
+        }
+      }
+    }
+
+    const [reqUsersRes, readUsersRes] = await Promise.all([
+      db.query<{ user_id: number }>(
+        `SELECT DISTINCT user_id FROM work_chat_access_requests WHERE task_id = $1`,
+        [taskId],
+      ),
+      db.query<{ user_id: number }>(
+        `SELECT DISTINCT user_id FROM work_chat_reads WHERE task_id = $1`,
+        [taskId],
+      ),
+    ]);
+    for (const r of [...reqUsersRes.rows, ...readUsersRes.rows]) {
+      if (Number(r.user_id) > 0) audience.add(Number(r.user_id));
+    }
+  } catch {
+    // Proceed with cleanup even if audience resolution partially fails
+  }
+
+  await Promise.all([
+    db.query(`DELETE FROM work_chat_messages WHERE task_id = $1`, [taskId]),
+    db.query(`DELETE FROM work_chat_reads WHERE task_id = $1`, [taskId]),
+    db.query(`DELETE FROM work_chat_access_requests WHERE task_id = $1`, [taskId]),
+    db.query(`DELETE FROM work_chat_access_settings WHERE task_id = $1`, [taskId]),
+    db
+      .query(
+        `DELETE FROM notifications
+         WHERE (entity_type IN ('work_chat', 'operation_task', 'operations_task', 'task') AND entity_id = $1)
+            OR (payload->>'taskId' = $2)`,
+        [taskId, String(taskId)],
+      )
+      .catch(() => {}),
+  ]);
+
+  return {
+    title,
+    institutionId,
+    audienceIds: Array.from(audience),
+  };
 }
 
 function resolveUserInstitutionIds(user: AuthUserLike): number[] {
@@ -638,7 +738,7 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
 
   if (isInstAdmin) {
     return {
-      whereSql: `(t.institution_id = ANY($3::int[]) OR ${participantPredicate} OR ${approvedPredicate} OR ${discoverablePredicate})`,
+      whereSql: `(t.institution_id = ANY($3::int[]) OR ${participantPredicate} OR ${approvedPredicate})`,
       participateSql: `(t.institution_id = ANY($3::int[]) OR ${participantPredicate} OR ${approvedPredicate})`,
       params,
     };
@@ -646,10 +746,13 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
 
   const participateSql = `(${participantPredicate} OR ${approvedPredicate})`;
 
-  if (isBusinessScoped && uniqueInstIds.length > 0) {
+  if (uniqueInstIds.length > 0) {
+    const instScope = isBusinessScoped
+      ? `(t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL)`
+      : `t.institution_id = ANY($3::int[])`;
     return {
-      whereSql: `((t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL) AND (${participateSql} OR ${discoverablePredicate}))`,
-      participateSql: `((t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL) AND ${participateSql})`,
+      whereSql: `((${instScope} AND (${participateSql} OR ${discoverablePredicate})) OR ${participateSql})`,
+      participateSql: `(${instScope} AND ${participateSql})`,
       params,
     };
   }
@@ -839,6 +942,28 @@ export async function listWorkThreadsForUser(
     threads = threads.filter((t) => t.unread_count > 0);
   }
   return { threads, totalUnread };
+}
+
+export async function getUnreadChatCountForUser(user: AuthUserLike): Promise<number> {
+  await ensureWorkChatTables();
+  const vis = await resolveVisibilityClause(user);
+  const params: unknown[] = [...vis.params, Number(user.id)];
+  const readUserParam = params.length;
+
+  const res = await db.query<{ total_unread: number }>(
+    `SELECT COALESCE(COUNT(*), 0)::int AS total_unread
+     FROM work_chat_messages m
+     INNER JOIN operations_tasks t ON t.id = m.task_id
+     LEFT JOIN work_chat_access_settings wcas ON wcas.task_id = t.id
+     LEFT JOIN work_chat_reads wcr
+       ON wcr.task_id = t.id AND wcr.user_id = $${readUserParam}
+     WHERE (${vis.whereSql})
+       AND (${vis.participateSql})
+       AND m.sender_id <> $${readUserParam}
+       AND m.id > COALESCE(wcr.last_read_message_id, 0)`,
+    params,
+  );
+  return Number(res.rows[0]?.total_unread || 0);
 }
 
 export async function getWorkMessages(
@@ -1777,6 +1902,21 @@ export async function syncTaskActivityToWorkChat(input: {
       await postActivityToWorkChat({
         task: input.updatedTask,
         message: `Work status changed: ${formatHumanWorkStatus(prevWorkStatus)} -> ${formatHumanWorkStatus(nextWorkStatus)}`,
+        ...commonSender,
+      }),
+    );
+  }
+
+  // 1b. Work leadership transferred
+  const prevLeaderId = Number(input.existingTask.project_leader_id || 0);
+  const nextLeaderId = Number(input.updatedTask.project_leader_id || 0);
+  if (nextLeaderId > 0 && prevLeaderId !== nextLeaderId) {
+    const prevLeaderName = input.existingTask.project_leader_name || "Creator";
+    const nextLeaderName = input.updatedTask.project_leader_name || `User #${nextLeaderId}`;
+    createdMessages.push(
+      await postActivityToWorkChat({
+        task: input.updatedTask,
+        message: `Work leadership transferred: ${prevLeaderName} -> ${nextLeaderName}`,
         ...commonSender,
       }),
     );

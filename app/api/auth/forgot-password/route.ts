@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { hashPassword } from "@/lib/auth/hash";
+import {
+  normalizeResetIdentifier,
+  verifyAndConsumePasswordResetOtp,
+} from "@/lib/auth/password-reset-otp";
 import { getUserByEmailQuery, resetUserPasswordQuery } from "@/lib/queries/user";
 import { saveUserPlainPassword } from "@/lib/queries/user-passwords";
 
@@ -8,12 +12,20 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const identifier = String(body.identifier || "").trim();
+    const otp = String(body.otp || "").trim();
     const newPassword = String(body.newPassword || "");
     const confirmPassword = String(body.confirmPassword || "");
 
     if (!identifier) {
       return NextResponse.json(
         { error: "Please enter your registered phone number or email address." },
+        { status: 400 }
+      );
+    }
+
+    if (!otp) {
+      return NextResponse.json(
+        { error: "Please enter the 6-digit OTP sent to your email." },
         { status: 400 }
       );
     }
@@ -32,9 +44,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const cleanInput = identifier.replace(/\D/g, "").length === 10
-      ? identifier.replace(/\D/g, "").slice(-10)
-      : identifier.toLowerCase();
+    const cleanInput = normalizeResetIdentifier(identifier);
 
     const existing = await getUserByEmailQuery(db, cleanInput);
     if (!existing) {
@@ -42,6 +52,11 @@ export async function POST(req: Request) {
         { error: "No registered account found with this phone number or email." },
         { status: 404 }
       );
+    }
+
+    const otpCheck = await verifyAndConsumePasswordResetOtp(Number(existing.id), otp);
+    if ("error" in otpCheck) {
+      return NextResponse.json({ error: otpCheck.error }, { status: otpCheck.status });
     }
 
     const hashedPassword = await hashPassword(newPassword);

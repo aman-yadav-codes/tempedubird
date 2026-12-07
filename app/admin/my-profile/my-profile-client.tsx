@@ -639,6 +639,7 @@ export function MyProfileClient() {
       });
       if (res.ok) {
         toast.success("Task deleted successfully");
+        window.dispatchEvent(new CustomEvent("work-chat-refresh", { detail: { deletedTaskId: id } }));
         setTasks(prev => prev.filter(t => t.id !== id));
       } else {
         const d = await res.json().catch(() => ({}));

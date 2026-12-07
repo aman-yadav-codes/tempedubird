@@ -12,6 +12,7 @@ import {
   ensureWorkChatTables,
   extractWorkParticipantIds,
   getAccessibleWorkById,
+  getUnreadChatCountForUser,
   getWorkMessages,
   getWorkTeamMembers,
   insertWorkChatMessage,
@@ -63,6 +64,15 @@ export async function GET(req: NextRequest) {
     }
     const { searchParams } = new URL(req.url);
     const taskIdParam = searchParams.get("taskId");
+    const summaryMode = searchParams.get("summary");
+
+    if (summaryMode === "unread") {
+      const totalUnread = await getUnreadChatCountForUser(user);
+      return NextResponse.json({
+        success: true,
+        totalUnread,
+      });
+    }
 
     if (taskIdParam && /^\d+$/.test(taskIdParam)) {
       const taskId = Number(taskIdParam);

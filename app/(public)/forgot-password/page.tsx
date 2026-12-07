@@ -36,6 +36,11 @@ function ForgotPasswordContent() {
   const initialIdentifier = searchParams.get("identifier") || searchParams.get("phone") || searchParams.get("email") || "";
 
   const [identifier, setIdentifier] = useState(initialIdentifier);
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [maskedEmail, setMaskedEmail] = useState("");
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -52,10 +57,17 @@ function ForgotPasswordContent() {
   } | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
 
+  // Cooldown countdown for Resend OTP
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = window.setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => window.clearTimeout(id);
+  }, [resendCooldown]);
+
   // Auto look up profile if identifier is 10 digits
   useEffect(() => {
     const clean = identifier.replace(/\D/g, "").slice(-10);
-    if (clean.length === 10) {
+    if (!identifier.includes("@") && clean.length === 10) {
       setLookingUp(true);
       fetch(`/api/auth/phone-lookup?phone=${clean}`)
         .then((res) => res.json())
@@ -73,11 +85,54 @@ function ForgotPasswordContent() {
     }
   }, [identifier]);
 
+  const handleSendOtp = async () => {
+    if (!identifier.trim()) {
+      toast.error("Please enter your registered phone number or email address.");
+      return;
+    }
+
+    setSendingOtp(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password/send-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: identifier.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        if (typeof json.retryAfterSeconds === "number") {
+          setResendCooldown(json.retryAfterSeconds);
+        }
+        throw new Error(json.error || "Failed to send OTP");
+      }
+
+      setOtpSent(true);
+      setMaskedEmail(json.maskedEmail || "");
+      setResendCooldown(Number(json.cooldownSeconds || 45));
+      toast.success(json.message || "OTP sent to your registered email address.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to send OTP");
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!otpSent) {
+      await handleSendOtp();
+      return;
+    }
+
     if (!identifier.trim()) {
       toast.error("Please enter your registered phone number or email.");
+      return;
+    }
+
+    const cleanOtp = otp.replace(/\s+/g, "").trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      toast.error("Please enter the 6-digit OTP sent to your email.");
       return;
     }
 
@@ -98,6 +153,7 @@ function ForgotPasswordContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           identifier: identifier.trim(),
+          otp: cleanOtp,
           newPassword,
           confirmPassword,
         }),
@@ -158,7 +214,7 @@ function ForgotPasswordContent() {
             Reset Your Password
           </h1>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Recover your account using your registered phone number or email address.
+            Verify your identity with a 6-digit OTP sent to your registered email address.
           </p>
         </div>
 
@@ -214,19 +270,40 @@ function ForgotPasswordContent() {
 
               {/* Registered Identifier */}
               <div className="space-y-1">
-                <Label className="text-xs font-bold text-slate-700">
-                  Phone Number or Email Address
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs font-bold text-slate-700">
+                    Phone Number or Email Address
+                  </Label>
+                  {otpSent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpSent(false);
+                        setOtp("");
+                        setMaskedEmail("");
+                        setResendCooldown(0);
+                      }}
+                      disabled={submitting || sendingOtp}
+                      className="text-[11px] font-bold text-[#D91B1B] hover:underline"
+                    >
+                      Change
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                    <Phone className="h-4 w-4" />
+                    {identifier.includes("@") ? (
+                      <Mail className="h-4 w-4" />
+                    ) : (
+                      <Phone className="h-4 w-4" />
+                    )}
                   </div>
                   <Input
                     type="text"
                     placeholder="Enter 10-digit mobile or email"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    disabled={submitting}
+                    disabled={submitting || sendingOtp || otpSent}
                     className="pl-9 text-xs font-semibold h-11 rounded-xl border-slate-200 focus-visible:ring-[#D91B1B]"
                   />
                   {lookingUp && (
@@ -237,77 +314,143 @@ function ForgotPasswordContent() {
                 </div>
               </div>
 
-              {/* New Password */}
-              <div className="space-y-1">
-                <Label className="text-xs font-bold text-slate-700">
-                  New Password
-                </Label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                    <Lock className="h-4 w-4" />
+              {otpSent ? (
+                <>
+                  {/* Email OTP Sent Banner */}
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-between gap-2 animate-in fade-in slide-in-from-top-1 duration-200">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span className="text-[11px] font-semibold text-emerald-900 truncate">
+                        OTP sent to <span className="font-bold">{maskedEmail || "your email"}</span>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleSendOtp()}
+                      disabled={sendingOtp || submitting || resendCooldown > 0}
+                      className="text-[11px] font-bold text-[#D91B1B] hover:underline disabled:text-slate-400 disabled:no-underline shrink-0"
+                    >
+                      {sendingOtp
+                        ? "Sending..."
+                        : resendCooldown > 0
+                          ? `Resend (${resendCooldown}s)`
+                          : "Resend OTP"}
+                    </button>
                   </div>
-                  <Input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Min 6 characters"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    disabled={submitting}
-                    className="pl-9 pr-10 text-xs font-semibold h-11 rounded-xl border-slate-200 focus-visible:ring-[#D91B1B]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
 
-              {/* Confirm Password */}
-              <div className="space-y-1">
-                <Label className="text-xs font-bold text-slate-700">
-                  Confirm New Password
-                </Label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                    <Lock className="h-4 w-4" />
+                  {/* 6-Digit OTP */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold text-slate-700">
+                      6-Digit Email OTP
+                    </Label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                        <KeyRound className="h-4 w-4" />
+                      </div>
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        placeholder="Enter 6-digit OTP"
+                        value={otp}
+                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        disabled={submitting}
+                        className="pl-9 text-sm font-bold tracking-[0.28em] h-11 rounded-xl border-slate-200 focus-visible:ring-[#D91B1B]"
+                      />
+                    </div>
                   </div>
-                  <Input
-                    type={showConfirmPassword ? "text" : "password"}
-                    placeholder="Re-enter new password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    disabled={submitting}
-                    className="pl-9 pr-10 text-xs font-semibold h-11 rounded-xl border-slate-200 focus-visible:ring-[#D91B1B]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
-                  >
-                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
 
-              {/* Submit Button */}
-              <Button
-                type="submit"
-                disabled={submitting}
-                className="w-full bg-[#D91B1B] hover:bg-[#b01414] text-white font-bold h-11 rounded-xl shadow-md text-xs mt-3 gap-2"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Updating Password...
-                  </>
-                ) : (
-                  <>
-                    Set New Password & Sign In <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
-              </Button>
+                  {/* New Password */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold text-slate-700">
+                      New Password
+                    </Label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                        <Lock className="h-4 w-4" />
+                      </div>
+                      <Input
+                        type={showPassword ? "text" : "password"}
+                        placeholder="Min 6 characters"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        disabled={submitting}
+                        className="pl-9 pr-10 text-xs font-semibold h-11 rounded-xl border-slate-200 focus-visible:ring-[#D91B1B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Confirm Password */}
+                  <div className="space-y-1">
+                    <Label className="text-xs font-bold text-slate-700">
+                      Confirm New Password
+                    </Label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                        <Lock className="h-4 w-4" />
+                      </div>
+                      <Input
+                        type={showConfirmPassword ? "text" : "password"}
+                        placeholder="Re-enter new password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        disabled={submitting}
+                        className="pl-9 pr-10 text-xs font-semibold h-11 rounded-xl border-slate-200 focus-visible:ring-[#D91B1B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                      >
+                        {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Submit Button */}
+                  <Button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full bg-[#D91B1B] hover:bg-[#b01414] text-white font-bold h-11 rounded-xl shadow-md text-xs mt-3 gap-2"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Verifying & Updating Password...
+                      </>
+                    ) : (
+                      <>
+                        Set New Password & Sign In <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="submit"
+                  disabled={sendingOtp}
+                  className="w-full bg-[#D91B1B] hover:bg-[#b01414] text-white font-bold h-11 rounded-xl shadow-md text-xs mt-3 gap-2"
+                >
+                  {sendingOtp ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Sending OTP to Email...
+                    </>
+                  ) : (
+                    <>
+                      Send OTP to Email <ArrowRight className="h-4 w-4" />
+                    </>
+                  )}
+                </Button>
+              )}
 
               {/* Back to Home / Sign In */}
               <div className="text-center pt-2">
