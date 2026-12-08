@@ -12,9 +12,9 @@ export function PlatformAdminLayout({
   companyContact?: FooterCompanyContact | null;
 }) {
   return (
-    <div className="min-h-screen bg-background flex flex-col justify-between selection:bg-primary/20 selection:text-primary">
+    <div className="min-h-screen bg-background flex flex-col justify-between w-full overflow-x-clip selection:bg-primary/20 selection:text-primary">
       <PlatformAdminHeader />
-      <main className="flex-1 flex flex-col">{children}</main>
+      <main className="public-main-shell flex-1 flex flex-col w-full min-w-0">{children}</main>
       <PlatformAdminFooter companyContact={companyContact} />
     </div>
   );

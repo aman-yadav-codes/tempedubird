@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { getAllowedInstitutionIds, getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 
@@ -22,9 +23,41 @@ export async function GET(req: Request) {
     const isPlatform = isPlatformAdminUser(user);
     const isInst = isInstitutionAdminUser(user);
     const isAdmin = isPlatform || isInst;
+    const institutionIdParam = searchParams.get("institution_id") || searchParams.get("institutionId");
+    const requestedInstId =
+      institutionIdParam && institutionIdParam !== "all" && /^\d+$/.test(institutionIdParam)
+        ? Number(institutionIdParam)
+        : null;
+
+    const allowedIds = getAllowedInstitutionIds(user) ?? [];
+    const dbInstIds = await getUserInstitutionIds(db, user.id);
+    const accessibleIds = Array.from(new Set([...allowedIds, ...dbInstIds]));
+
+    let targetInstitutionId: number | null = null;
+    if (isPlatform) {
+      targetInstitutionId = requestedInstId;
+    } else if (requestedInstId) {
+      if (!accessibleIds.includes(requestedInstId)) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+      targetInstitutionId = requestedInstId;
+    } else {
+      targetInstitutionId = accessibleIds[0] ?? null;
+    }
 
     const whereClauses: string[] = ["1=1"];
     const params: any[] = [];
+
+    if (targetInstitutionId) {
+      params.push(targetInstitutionId);
+      whereClauses.push(`(t.institution_id = $${params.length} OR t.institution_id IS NULL)`);
+      params.push(targetInstitutionId);
+      whereClauses.push(`EXISTS (
+        SELECT 1 FROM institution_memberships im_tx
+        WHERE im_tx.user_id = t.employee_id AND im_tx.institution_id = $${params.length}
+          AND im_tx.is_active = TRUE AND COALESCE(im_tx.is_deleted, FALSE) = FALSE
+      )`);
+    }
 
     // Non-admins can only see their own private performance transactions
     if (!isAdmin) {

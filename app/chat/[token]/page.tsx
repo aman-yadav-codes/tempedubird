@@ -328,7 +328,10 @@ function SharedWorkChatContent() {
   const [requiresLogin, setRequiresLogin] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ id: number; full_name: string; email?: string } | null>(null);
   const [messages, setMessages] = useState<SharedChatMessage[]>([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [subTasks, setSubTasks] = useState<WorkSubTaskItem[]>([]);
+  const [visibleDeliverablesBySubTask, setVisibleDeliverablesBySubTask] = useState<Record<string, number>>({});
 
   const [leftThreadPanelOpen, setLeftThreadPanelOpen] = useState(true);
   const [threadSearch, setThreadSearch] = useState("");
@@ -352,8 +355,11 @@ function SharedWorkChatContent() {
   const [showDeliverableFormForId, setShowDeliverableFormForId] = useState<string | null>(null);
   const [deliverableTitle, setDeliverableTitle] = useState("");
   const [deliverableNotes, setDeliverableNotes] = useState("");
-  const [deliverableFile, setDeliverableFile] = useState<File | null>(null);
-  const [deliverablePreviewUrl, setDeliverablePreviewUrl] = useState<string | null>(null);
+  const [deliverableFiles, setDeliverableFiles] = useState<File[]>([]);
+  const [deliverablePreviews, setDeliverablePreviews] = useState<
+    Array<{ url: string | null; name: string; isImage: boolean }>
+  >([]);
+  const [deliverableDragActive, setDeliverableDragActive] = useState(false);
   const [savingDeliverable, setSavingDeliverable] = useState(false);
   const [busyDeliverableId, setBusyDeliverableId] = useState<string | null>(null);
   const [openCommentsDelivId, setOpenCommentsDelivId] = useState<string | null>(null);
@@ -374,7 +380,16 @@ function SharedWorkChatContent() {
 
   const prevCanParticipateRef = useRef<boolean | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const msgCountRef = useRef(0);
+  const messagesRef = useRef<SharedChatMessage[]>([]);
+  const loadingOlderMessagesRef = useRef(false);
+  const skipNextAutoScrollRef = useRef(false);
+  const initialMessagesLoadedRef = useRef(false);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const isAuthenticated = Boolean(accessToken && (storeUser || currentUser));
 
@@ -385,21 +400,25 @@ function SharedWorkChatContent() {
   }, []);
 
   useEffect(() => {
-    if (!deliverableFile) {
-      setDeliverablePreviewUrl(null);
+    if (deliverableFiles.length === 0) {
+      setDeliverablePreviews([]);
       return;
     }
-    const isImg =
-      deliverableFile.type.startsWith("image/") ||
-      /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(deliverableFile.name);
-    if (!isImg) {
-      setDeliverablePreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(deliverableFile);
-    setDeliverablePreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [deliverableFile]);
+    const urls: string[] = [];
+    const list = deliverableFiles.map((file) => {
+      const isImg =
+        file.type.startsWith("image/") ||
+        /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(file.name);
+      if (!isImg) return { url: null, name: file.name, isImage: false };
+      const url = URL.createObjectURL(file);
+      urls.push(url);
+      return { url, name: file.name, isImage: true };
+    });
+    setDeliverablePreviews(list);
+    return () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [deliverableFiles]);
 
   const promptRestrictedSignIn = useCallback((customMsg?: string) => {
     toast.info(customMsg || "Please sign in to access Workspace features.");
@@ -420,8 +439,9 @@ function SharedWorkChatContent() {
       try {
         const headers: Record<string, string> = {};
         if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-        const qs = inviteToken ? `?invite=${encodeURIComponent(inviteToken)}` : "";
-        const res = await fetch(`/api/public/work-chat/${token}${qs}`, {
+        const qsParams = new URLSearchParams({ limit: "30" });
+        if (inviteToken) qsParams.set("invite", inviteToken);
+        const res = await fetch(`/api/public/work-chat/${token}?${qsParams.toString()}`, {
           headers,
           cache: "no-store",
         });
@@ -442,7 +462,22 @@ function SharedWorkChatContent() {
         setPendingInvite(json.pending_invite || null);
         setRequiresLogin(Boolean(json.requires_login));
         setCurrentUser(json.user || null);
-        setMessages(Array.isArray(json.messages) ? json.messages : []);
+        const nextMsgs = Array.isArray(json.messages) ? (json.messages as SharedChatMessage[]) : [];
+        if (!initialMessagesLoadedRef.current) {
+          setMessages(nextMsgs);
+          setHasMoreMessages(Boolean(json.hasMoreMessages));
+          initialMessagesLoadedRef.current = true;
+        } else {
+          setMessages((prev) => {
+            if (prev.length === 0) return nextMsgs;
+            const oldestNewId = nextMsgs[0]?.id ?? Number.MAX_SAFE_INTEGER;
+            const olderKept = prev.filter((m) => m.id < oldestNewId);
+            if (olderKept.length > 0) {
+              skipNextAutoScrollRef.current = true;
+            }
+            return [...olderKept, ...nextMsgs];
+          });
+        }
         setSubTasks(Array.isArray(json.sub_tasks) ? json.sub_tasks : []);
       } catch {
         // ignore transient refresh failure
@@ -453,6 +488,55 @@ function SharedWorkChatContent() {
     },
     [token, inviteToken, accessToken],
   );
+
+  const loadOlderMessages = useCallback(async () => {
+    if (!token || !hasMoreMessages || loadingOlderMessagesRef.current) return;
+    const currentMsgs = messagesRef.current;
+    const oldestId = currentMsgs[0]?.id;
+    if (!oldestId) return;
+
+    loadingOlderMessagesRef.current = true;
+    setLoadingOlderMessages(true);
+    const container = messagesContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    const prevScrollTop = container?.scrollTop ?? 0;
+
+    try {
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      const qsParams = new URLSearchParams({
+        beforeId: String(oldestId),
+        limit: "30",
+      });
+      if (inviteToken) qsParams.set("invite", inviteToken);
+      const res = await fetch(`/api/public/work-chat/${token}?${qsParams.toString()}`, {
+        headers,
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      const older = Array.isArray(json.messages) ? (json.messages as SharedChatMessage[]) : [];
+      setHasMoreMessages(Boolean(json.hasMoreMessages));
+      if (older.length > 0) {
+        skipNextAutoScrollRef.current = true;
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const uniqueOlder = older.filter((m) => !seen.has(m.id));
+          return uniqueOlder.length > 0 ? [...uniqueOlder, ...prev] : prev;
+        });
+        window.requestAnimationFrame(() => {
+          if (container) {
+            container.scrollTop = prevScrollTop + (container.scrollHeight - prevScrollHeight);
+          }
+        });
+      }
+    } catch {
+      // ignore transient failure
+    } finally {
+      loadingOlderMessagesRef.current = false;
+      setLoadingOlderMessages(false);
+    }
+  }, [accessToken, hasMoreMessages, inviteToken, token]);
 
   useEffect(() => {
     void loadChat();
@@ -465,6 +549,11 @@ function SharedWorkChatContent() {
   }, [loadChat]);
 
   useEffect(() => {
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
+      msgCountRef.current = messages.length;
+      return;
+    }
     if (messages.length > msgCountRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
@@ -660,22 +749,27 @@ function SharedWorkChatContent() {
   const handleCreateDeliverable = async (subTaskId: string, e: React.FormEvent) => {
     e.preventDefault();
     if (chatRole !== "editor" || savingDeliverable) return;
-    if (!deliverableTitle.trim() && !deliverableFile) {
-      toast.error("Enter a deliverable name or attach a file");
+    if (!deliverableTitle.trim() && deliverableFiles.length === 0) {
+      toast.error("Enter a deliverable name or attach image(s)/file(s)");
       return;
     }
     setSavingDeliverable(true);
     try {
-      let fileUrl = "";
-      let fileType = "";
-      if (deliverableFile) {
-        const up = await uploadFile(deliverableFile);
-        if (!up) {
-          setSavingDeliverable(false);
-          return;
+      const uploadedFiles: Array<{ fileName: string; fileUrl: string; fileType: string; fileSize: number }> = [];
+      if (deliverableFiles.length > 0) {
+        for (const file of deliverableFiles) {
+          const up = await uploadFile(file);
+          if (!up) {
+            setSavingDeliverable(false);
+            return;
+          }
+          uploadedFiles.push({
+            fileName: file.name,
+            fileUrl: up.url,
+            fileType: file.name.split(".").pop()?.toLowerCase() || file.type || "file",
+            fileSize: file.size || 0,
+          });
         }
-        fileUrl = up.url;
-        fileType = deliverableFile.name.split(".").pop()?.toLowerCase() || deliverableFile.type || "file";
       }
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
@@ -688,9 +782,10 @@ function SharedWorkChatContent() {
           inviteToken: inviteToken || undefined,
           guestName: guestName.trim(),
           subTaskId,
-          deliverableName: deliverableTitle.trim() || deliverableFile?.name || "Deliverable",
-          fileUrl,
-          fileType,
+          deliverableName:
+            deliverableTitle.trim() ||
+            (uploadedFiles.length === 1 ? uploadedFiles[0].fileName : ""),
+          files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
           notes: deliverableNotes.trim(),
         }),
       });
@@ -699,9 +794,12 @@ function SharedWorkChatContent() {
       if (Array.isArray(json.subTasks)) setSubTasks(json.subTasks);
       setDeliverableTitle("");
       setDeliverableNotes("");
-      setDeliverableFile(null);
+      setDeliverableFiles([]);
+      setDeliverableDragActive(false);
       setShowDeliverableFormForId(null);
-      toast.success("Deliverable added");
+      toast.success(
+        uploadedFiles.length > 1 ? `${uploadedFiles.length} deliverables added` : "Deliverable added",
+      );
       await loadChat();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save deliverable");
@@ -1220,7 +1318,34 @@ function SharedWorkChatContent() {
               ) : (
                 <>
                   {/* Messages Stream */}
-                  <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-slate-50/60">
+                  <div
+                    ref={messagesContainerRef}
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      if (el.scrollTop < 80 && hasMoreMessages && !loadingOlderMessagesRef.current) {
+                        void loadOlderMessages();
+                      }
+                    }}
+                    className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-slate-50/60"
+                  >
+                    {(loadingOlderMessages || hasMoreMessages) && displayedMessages.length > 0 && (
+                      <div className="flex justify-center pb-1">
+                        {loadingOlderMessages ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 text-[11px] text-slate-600 shadow-2xs">
+                            <Loader2 className="size-3 animate-spin text-rose-600" />
+                            Loading older 30 messages...
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void loadOlderMessages()}
+                            className="px-3 py-1 rounded-full bg-white border border-slate-200 hover:border-rose-300 text-[11px] font-semibold text-rose-600 shadow-2xs cursor-pointer"
+                          >
+                            Load older 30 messages
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {displayedMessages.length === 0 ? (
                       <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-500 py-14 space-y-2">
                         <MessageSquare className="size-8 opacity-30" />
@@ -1507,7 +1632,27 @@ function SharedWorkChatContent() {
                   </form>
                 )}
 
-                <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                <div
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    if (el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
+                      setVisibleDeliverablesBySubTask((prev) => {
+                        let changed = false;
+                        const next = { ...prev };
+                        for (const stItem of subTasks) {
+                          const total = Array.isArray(stItem.deliverables) ? stItem.deliverables.length : 0;
+                          const current = prev[stItem.id] ?? 30;
+                          if (total > current) {
+                            next[stItem.id] = Math.min(total, current + 30);
+                            changed = true;
+                          }
+                        }
+                        return changed ? next : prev;
+                      });
+                    }
+                  }}
+                  className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5"
+                >
                   {subTasks.length === 0 ? (
                     <p className="text-xs text-slate-500 text-center py-8">No tasks added yet.</p>
                   ) : (
@@ -1650,7 +1795,7 @@ function SharedWorkChatContent() {
                                     const img = extractClipboardImageFile(e.clipboardData);
                                     if (img) {
                                       e.preventDefault();
-                                      setDeliverableFile(img);
+                                      setDeliverableFiles((prev) => [...prev, img]);
                                       toast.success("Image pasted for deliverable");
                                     }
                                   }}
@@ -1662,20 +1807,87 @@ function SharedWorkChatContent() {
                                     placeholder="Deliverable name..."
                                     className="h-7 text-[11px]"
                                   />
-                                  <label className="flex items-center gap-1.5 px-2 h-7 rounded-md border border-dashed text-[10px] text-slate-500 cursor-pointer truncate">
-                                    <Paperclip className="size-3 text-rose-600 shrink-0" />
-                                    <span className="truncate">
-                                      {deliverableFile ? deliverableFile.name : "Upload or paste image (Ctrl+V)"}
-                                    </span>
-                                    <input
-                                      type="file"
-                                      className="hidden"
-                                      onChange={(e) => setDeliverableFile(e.target.files?.[0] || null)}
-                                    />
-                                  </label>
-                                  {deliverablePreviewUrl && (
-                                    <img src={deliverablePreviewUrl} alt="Preview" className="max-h-24 w-full object-contain rounded border" />
-                                  )}
+                                  <div
+                                    onDragEnter={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setDeliverableDragActive(true);
+                                    }}
+                                    onDragOver={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setDeliverableDragActive(true);
+                                    }}
+                                    onDragLeave={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setDeliverableDragActive(false);
+                                    }}
+                                    onDrop={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setDeliverableDragActive(false);
+                                      const dropped = Array.from(e.dataTransfer?.files || []);
+                                      if (dropped.length > 0) {
+                                        setDeliverableFiles((prev) => [...prev, ...dropped]);
+                                      }
+                                    }}
+                                    className="space-y-1.5"
+                                  >
+                                    <label
+                                      className={`flex items-center gap-1.5 px-2 h-8 rounded-md border border-dashed text-[10px] cursor-pointer truncate ${
+                                        deliverableDragActive
+                                          ? "border-rose-500 bg-rose-50 text-rose-700 font-semibold"
+                                          : "text-slate-500 border-slate-300"
+                                      }`}
+                                    >
+                                      <Paperclip className="size-3 text-rose-600 shrink-0" />
+                                      <span className="truncate">
+                                        {deliverableFiles.length > 0
+                                          ? `${deliverableFiles.length} file${deliverableFiles.length > 1 ? "s" : ""} selected — click or drop more`
+                                          : "Upload, drop multiple images/files, or paste (Ctrl+V)"}
+                                      </span>
+                                      <input
+                                        type="file"
+                                        multiple
+                                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.json,.mp4,.mov,.webm"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const picked = Array.from(e.target.files || []);
+                                          if (picked.length > 0) {
+                                            setDeliverableFiles((prev) => [...prev, ...picked]);
+                                          }
+                                          e.currentTarget.value = "";
+                                        }}
+                                      />
+                                    </label>
+                                    {deliverablePreviews.length > 0 && (
+                                      <div className="grid grid-cols-3 gap-1.5">
+                                        {deliverablePreviews.map((prev, idx) => (
+                                          <div key={`${prev.name}-${idx}`} className="relative rounded border bg-slate-50 p-1">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setDeliverableFiles((list) =>
+                                                  list.filter((_, itemIdx) => itemIdx !== idx),
+                                                )
+                                              }
+                                              className="absolute top-0.5 right-0.5 size-4 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                                            >
+                                              <X className="size-2.5" />
+                                            </button>
+                                            {prev.isImage && prev.url ? (
+                                              <img src={prev.url} alt={prev.name} className="h-14 w-full object-cover rounded" />
+                                            ) : (
+                                              <div className="text-[9px] text-slate-600 truncate px-1 py-2 text-center">
+                                                {prev.name}
+                                              </div>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                   <Textarea
                                     rows={2}
                                     value={deliverableNotes}
@@ -1685,7 +1897,9 @@ function SharedWorkChatContent() {
                                   />
                                   <Button type="submit" size="sm" disabled={savingDeliverable} className="h-7 w-full text-[11px] bg-rose-600 hover:bg-rose-700 text-white">
                                     {savingDeliverable && <Loader2 className="size-3 mr-1 animate-spin" />}
-                                    Save Deliverable
+                                    {deliverableFiles.length > 1
+                                      ? `Save ${deliverableFiles.length} Deliverables`
+                                      : "Save Deliverable"}
                                   </Button>
                                 </form>
                               )}
@@ -1697,7 +1911,9 @@ function SharedWorkChatContent() {
                                 {deliverables.length === 0 ? (
                                   <p className="text-[10px] text-slate-400 italic">No deliverables yet</p>
                                 ) : (
-                                  deliverables.map((deliv) => {
+                                  deliverables
+                                    .slice(0, visibleDeliverablesBySubTask[st.id] ?? 30)
+                                    .map((deliv) => {
                                     const isDone = deliv.status === "completed" || deliv.status === "passed";
                                     const isDelivImg = isImageAttachment(deliv.file_url, deliv.file_type);
                                     const isCommentsOpen = openCommentsDelivId === deliv.id;
@@ -1813,6 +2029,24 @@ function SharedWorkChatContent() {
                                       </div>
                                     );
                                   })
+                                )}
+                                {deliverables.length > (visibleDeliverablesBySubTask[st.id] ?? 30) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setVisibleDeliverablesBySubTask((prev) => ({
+                                        ...prev,
+                                        [st.id]: Math.min(
+                                          deliverables.length,
+                                          (prev[st.id] ?? 30) + 30,
+                                        ),
+                                      }))
+                                    }
+                                    className="w-full py-1.5 rounded-lg border border-dashed border-rose-300 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  >
+                                    Showing {Math.min(visibleDeliverablesBySubTask[st.id] ?? 30, deliverables.length)} of{" "}
+                                    {deliverables.length} — Scroll or click to load 30 more
+                                  </button>
                                 )}
                               </div>
                             </div>

@@ -602,8 +602,8 @@ export function PlatformAdminHeader() {
   );
 
   return (
-    <header className="w-full border-b border-sky-100 bg-gradient-to-r from-sky-50/95 via-white/95 to-sky-50/95 backdrop-blur-md sticky top-0 z-40 transition-colors shadow-2xs">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-3 lg:gap-6">
+    <header className="w-full border-b border-sky-100 bg-gradient-to-r from-sky-50/95 via-white/95 to-sky-50/95 backdrop-blur-md sticky top-0 z-50 transition-colors shadow-2xs">
+      <div className="w-full px-3 sm:px-5 lg:px-6 h-16 sm:h-20 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
         {/* Left: 143Panda Platform Brand */}
         <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
           <Link

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { isPlatformAdminUser, isInstitutionAdminUser, hasPermission } from "@/lib/auth/permissions";
+import { getAllowedInstitutionIds, getUserInstitutionIds } from "@/lib/auth/institution-scope";
 
 export type StaffPerformanceRecord = {
   employee_id: number;
@@ -114,23 +115,39 @@ export type StaffPerformanceRecord = {
 export async function GET(req: NextRequest) {
   try {
     const user = await getAuthUser(req);
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
     const { searchParams } = new URL(req.url);
     const timeframe = searchParams.get("timeframe") || "monthly";
     const institutionIdParam = searchParams.get("institution_id") || searchParams.get("institutionId");
     const roleFilter = searchParams.get("role") || "all";
     const searchQuery = (searchParams.get("search") || "").trim().toLowerCase();
 
-    const isPlatformAdmin = user ? isPlatformAdminUser(user) : true;
+    const isPlatformAdmin = isPlatformAdminUser(user);
+    const allowedIds = getAllowedInstitutionIds(user) ?? [];
+    const dbInstIds = await getUserInstitutionIds(db, user.id);
+    const accessibleIds = Array.from(new Set([...allowedIds, ...dbInstIds]));
 
-    // Determine target institution
+    const requestedInstitutionId =
+      institutionIdParam && institutionIdParam !== "all" && /^\d+$/.test(institutionIdParam)
+        ? Number(institutionIdParam)
+        : null;
+
+    // Determine target institution strictly
     let targetInstitutionId: number | null = null;
-    if (institutionIdParam && institutionIdParam !== "all" && /^\d+$/.test(institutionIdParam)) {
-      targetInstitutionId = Number(institutionIdParam);
-    } else if (user && !isPlatformAdmin) {
-      targetInstitutionId =
-        user.memberships?.find((m) => m.institution_id)?.institution_id ||
-        (user as any).under_institution_id ||
-        null;
+    if (isPlatformAdmin) {
+      targetInstitutionId = requestedInstitutionId;
+    } else if (requestedInstitutionId) {
+      if (!accessibleIds.includes(requestedInstitutionId)) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: You do not have access to this business" },
+          { status: 403 }
+        );
+      }
+      targetInstitutionId = requestedInstitutionId;
+    } else {
+      targetInstitutionId = accessibleIds[0] ?? null;
     }
 
     const isInstAdmin = user
@@ -173,45 +190,55 @@ export async function GET(req: NextRequest) {
 
     if (targetInstitutionId && modeParam !== "self") {
       staffParams.push(targetInstitutionId);
+      const instParam = `$${staffParams.length}`;
       staffWhereClause += `
         AND (
-          -- Institution memberships (Institution Admin, Teachers, etc.)
+          -- Active staff/owner/admin memberships in this business
           EXISTS (
             SELECT 1 FROM institution_memberships im_filter
             INNER JOIN roles r_filter ON r_filter.id = im_filter.role_id
             WHERE im_filter.user_id = u.id
-              AND im_filter.institution_id = $${staffParams.length}
+              AND im_filter.institution_id = ${instParam}
               AND im_filter.is_active = TRUE
               AND COALESCE(im_filter.is_deleted, FALSE) = FALSE
-              AND LOWER(COALESCE(r_filter.code, '')) NOT IN ('student', 'parent', 'guardian')
+              AND LOWER(COALESCE(r_filter.code, '')) NOT IN ('student', 'parent', 'guardian', 'customer')
           )
-          -- Platform Admins (counted as staff also)
-          OR EXISTS (
-            SELECT 1 FROM user_roles ur_pa
-            INNER JOIN roles r_pa ON r_pa.id = ur_pa.role_id
-            WHERE ur_pa.user_id = u.id
-              AND r_pa.code = 'platform_admin'
-          )
+          -- Profile assigned under this business (excluding learners/customers)
           OR (
-            up.under_institution_id = $${staffParams.length}
+            up.under_institution_id = ${instParam}
             AND NOT EXISTS (
               SELECT 1 FROM institution_memberships im_ex
               INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
-              WHERE im_ex.user_id = u.id AND LOWER(COALESCE(r_ex.code, '')) IN ('student', 'parent', 'guardian')
+              WHERE im_ex.user_id = u.id
+                AND im_ex.institution_id = ${instParam}
+                AND im_ex.is_active = TRUE
+                AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+                AND LOWER(COALESCE(r_ex.code, '')) IN ('student', 'parent', 'guardian', 'customer')
             )
           )
+          -- Business / Institution owners linked to this profile
           OR EXISTS (
-            SELECT 1 FROM staff_attendance sa_filter
-            WHERE sa_filter.staff_user_id = u.id
-              AND sa_filter.institution_id = $${staffParams.length}
+            SELECT 1 FROM institution_profiles ip_own
+            WHERE ip_own.id = ${instParam} AND ip_own.created_by = u.id
           )
           OR EXISTS (
-            SELECT 1 FROM operations_tasks ot_filter
-            WHERE (ot_filter.assigned_employee_id = u.id OR ot_filter.created_by = u.id)
-              AND ot_filter.institution_id = $${staffParams.length}
+            SELECT 1 FROM business_profiles bp_own
+            WHERE bp_own.institution_profile_id = ${instParam}
+              AND bp_own.user_id = u.id
+              AND COALESCE(bp_own.is_active, TRUE) = TRUE
+          )
+          OR EXISTS (
+            SELECT 1 FROM professional_profiles pp_own
+            WHERE pp_own.institution_profile_id = ${instParam}
+              AND pp_own.user_id = u.id
+              AND COALESCE(pp_own.is_active, TRUE) = TRUE
           )
         )
       `;
+    } else if (!isPlatformAdmin && modeParam !== "self") {
+      // Non-platform user with no resolved business: restrict strictly to self
+      staffParams.push(user.id);
+      staffWhereClause += ` AND u.id = $${staffParams.length}`;
     } else if (isPlatformAdmin && institutionIdParam === "platform") {
       // Platform admin viewing platform staff specifically (EduBird Company Staff)
       staffWhereClause += `
@@ -337,11 +364,13 @@ export async function GET(req: NextRequest) {
       LEFT JOIN LATERAL (
         SELECT im.institution_id
         FROM institution_memberships im
-        WHERE im.user_id = u.id AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
+        WHERE im.user_id = u.id
+          ${targetInstitutionId ? `AND im.institution_id = ${Number(targetInstitutionId)}` : ""}
+          AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
         ORDER BY im.id DESC
         LIMIT 1
       ) im_active ON TRUE
-      LEFT JOIN institution_profiles ip ON ip.id = COALESCE(im_active.institution_id, up.under_institution_id)
+      LEFT JOIN institution_profiles ip ON ip.id = COALESCE(im_active.institution_id, ${targetInstitutionId ? Number(targetInstitutionId) : "up.under_institution_id"})
       ${staffWhereClause}
       ORDER BY u.full_name ASC
       LIMIT 200
@@ -356,9 +385,9 @@ export async function GET(req: NextRequest) {
     // 2. Fetch Tasks Data from operations_tasks
     let taskWhere = "WHERE 1=1";
     const taskParams: unknown[] = [];
-    if (targetInstitutionId && modeParam !== "self") {
+    if (targetInstitutionId) {
       taskParams.push(targetInstitutionId);
-      taskWhere += ` AND (institution_id = $${taskParams.length} OR institution_id IS NULL)`;
+      taskWhere += ` AND institution_id = $${taskParams.length}`;
     }
 
     const tasksRes = await db.query(
@@ -393,7 +422,7 @@ export async function GET(req: NextRequest) {
     const attParams: unknown[] = [];
     if (targetInstitutionId) {
       attParams.push(targetInstitutionId);
-      attWhere += ` AND (institution_id = $${attParams.length} OR institution_id IS NULL)`;
+      attWhere += ` AND institution_id = $${attParams.length}`;
     }
 
     const attRes = await db.query(

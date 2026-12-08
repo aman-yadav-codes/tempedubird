@@ -324,6 +324,11 @@ export default function OperationsTasksPage() {
   const effectiveEnvInstId = serverConfiguredInstId || envDefaultInstId || (effectiveInstId ? String(effectiveInstId) : "");
   const fetchSeqRef = React.useRef(0);
   const [tasks, setTasks] = useState<OperationTask[]>([]);
+  const [hasMoreTasks, setHasMoreTasks] = useState(false);
+  const [loadingMoreTasks, setLoadingMoreTasks] = useState(false);
+  const loadingMoreTasksRef = React.useRef(false);
+  const tasksLengthRef = React.useRef(0);
+  const loadMoreSentinelRef = React.useRef<HTMLDivElement>(null);
   const [clients, setClients] = useState<any[]>([]);
   const [staffList, setStaffList] = useState<any[]>([]);
   const [modalStaffList, setModalStaffList] = useState<any[]>([]);
@@ -443,7 +448,17 @@ export default function OperationsTasksPage() {
   const [expandedTaskSubtasks, setExpandedTaskSubtasks] = useState<Record<number, boolean>>({});
 
   // Stats
-  const [stats, setStats] = useState({
+  const [stats, setStats] = useState<{
+    totalTasks: number;
+    pendingTasks: number;
+    inProgressTasks: number;
+    completedTasks: number;
+    urgentTasks: number;
+    totalRevenue: number;
+    totalEstimatedHours: number;
+    totalLoggedHours: number;
+    tabCounts?: Record<string, number>;
+  }>({
     totalTasks: 0,
     pendingTasks: 0,
     inProgressTasks: 0,
@@ -1080,14 +1095,34 @@ export default function OperationsTasksPage() {
   const [uploadModalState, setUploadModalState] = useState<{ task: OperationTask; subtask: SubTask } | null>(null);
   const [invoicesModalTask, setInvoicesModalTask] = useState<OperationTask | null>(null);
 
-  const fetchTasks = useCallback(async () => {
-    const seq = ++fetchSeqRef.current;
+  useEffect(() => {
+    tasksLengthRef.current = tasks.length;
+  }, [tasks.length]);
+
+  const fetchTasks = useCallback(async (opts?: { append?: boolean; offset?: number; limit?: number }) => {
+    const isAppend = Boolean(opts?.append);
+    if (isAppend) {
+      if (loadingMoreTasksRef.current) return;
+      loadingMoreTasksRef.current = true;
+      setLoadingMoreTasks(true);
+    }
+    const seq = isAppend ? fetchSeqRef.current : ++fetchSeqRef.current;
     try {
       const isStaffRoute = Boolean(pathname?.startsWith("/staff"));
       const isStaffContext = isStaffRole || isStaffRoute;
       const isClient = isClientRole || Boolean(pathname?.startsWith("/client"));
 
+      const offset = isAppend ? (opts?.offset ?? tasksLengthRef.current) : (opts?.offset ?? 0);
+      const limit = isAppend
+        ? (opts?.limit ?? 30)
+        : (opts?.limit ?? Math.max(30, tasksLengthRef.current || 30));
+
       const params = new URLSearchParams();
+      params.set("limit", String(limit));
+      params.set("offset", String(offset));
+      if (selectedStatusTab && selectedStatusTab !== "all") {
+        params.set("tab_status", selectedStatusTab);
+      }
       if (isPlatformRoute) {
         if (envDefaultInstId && envDefaultInstId !== "none" && envDefaultInstId !== "all") {
           params.set("institution_id", envDefaultInstId);
@@ -1115,31 +1150,66 @@ export default function OperationsTasksPage() {
 
       const res = await fetch(`/api/admin/operations/tasks?${params.toString()}`, { headers });
       const data = await res.json();
-      if (seq !== fetchSeqRef.current) return;
+      if (!isAppend && seq !== fetchSeqRef.current) return;
       if (!res.ok) throw new Error(data.error || "Failed to load operations tasks");
 
-      setTasks(data.tasks || []);
+      const incomingTasks = Array.isArray(data.tasks) ? data.tasks : [];
+      if (isAppend) {
+        setTasks((prev) => {
+          const seen = new Set(prev.map((t) => t.id));
+          const merged = [...prev];
+          for (const t of incomingTasks) {
+            if (!seen.has(t.id)) {
+              seen.add(t.id);
+              merged.push(t);
+            }
+          }
+          return merged;
+        });
+      } else {
+        setTasks(incomingTasks);
+      }
+      setHasMoreTasks(Boolean(data.hasMore));
       if (Array.isArray(data.clients)) setClients(data.clients);
       if (Array.isArray(data.staff)) setStaffList(data.staff);
       if (data.configured_institution_id) setServerConfiguredInstId(String(data.configured_institution_id));
       if (data.stats) setStats(data.stats);
     } catch (err: any) {
-      if (seq === fetchSeqRef.current) {
+      if (isAppend || seq === fetchSeqRef.current) {
         toast.error(err.message || "Failed to fetch operations tasks");
       }
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (isAppend) {
+        loadingMoreTasksRef.current = false;
+        setLoadingMoreTasks(false);
+      }
+      if (!isAppend && seq === fetchSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [effectiveInstId, orgFilter, searchQuery, urgencyFilter, clientFilter, staffFilter, accessToken, pathname, isStaffRole, isPlatformRoute]);
+  }, [effectiveInstId, orgFilter, searchQuery, urgencyFilter, clientFilter, staffFilter, selectedStatusTab, accessToken, pathname, isStaffRole, isPlatformRoute]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchTasks();
+      void fetchTasks({ limit: 30, offset: 0 });
     }, 200);
     return () => clearTimeout(timer);
   }, [fetchTasks]);
+
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || !hasMoreTasks || loading) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasMoreTasks && !loadingMoreTasksRef.current) {
+          void fetchTasks({ append: true, offset: tasksLengthRef.current, limit: 30 });
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMoreTasks, loading, tasks.length, fetchTasks]);
 
   // Handle opening subtasks modal directly from URL query param
   useEffect(() => {
@@ -2288,6 +2358,9 @@ export default function OperationsTasksPage() {
 
   // Get task count for tab across subtasks and parent works
   const getTabCount = (tabId: string) => {
+    if (stats?.tabCounts && typeof stats.tabCounts[tabId] === "number") {
+      return stats.tabCounts[tabId];
+    }
     const pool = tasks;
     if (tabId === "all") return pool.length;
 
@@ -2326,7 +2399,7 @@ export default function OperationsTasksPage() {
   const completedSubModalCount = activeSubTasks.filter((s) => s.status === "completed").length;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full p-0.5 sm:p-2 space-y-4 sm:space-y-6">
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-4">
         <div>
@@ -2334,7 +2407,7 @@ export default function OperationsTasksPage() {
             <ClipboardCheck className="w-4 h-4" />
             <span>Operations & Team Workflow</span>
           </div>
-          <h1 className="text-3xl font-black tracking-tight text-foreground">Task & Operations Board</h1>
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">Task &amp; Operations Board</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Click any Status Tab to view its tasks in full-width, assign sub-tasks, and track employee deliverables.
           </p>
@@ -2370,7 +2443,7 @@ export default function OperationsTasksPage() {
       </div>
 
       {/* Metrics Row */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
         <Card className="rounded-2xl border bg-card/60 shadow-xs">
           <CardContent className="p-3.5 flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold">
@@ -2433,7 +2506,7 @@ export default function OperationsTasksPage() {
       </div>
 
       {/* TABS NAVIGATION BAR: Click any tab to view full-width tasks */}
-      <div className="flex items-center gap-1.5 p-1.5 bg-muted/40 rounded-2xl border overflow-x-auto">
+      <div className="flex items-center gap-1.5 p-1.5 bg-muted/40 rounded-2xl border overflow-x-auto no-scrollbar w-full">
         {STATUS_TABS.map((tab) => {
           const isSelected = selectedStatusTab === tab.id;
           const count = getTabCount(tab.id);
@@ -2460,8 +2533,8 @@ export default function OperationsTasksPage() {
       </div>
 
       {/* Search & Filter Bar */}
-      <div className="flex flex-col md:flex-row items-center gap-3 bg-muted/20 p-3 rounded-2xl border">
-        <div className="relative flex-1 w-full">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-row lg:items-center gap-2.5 sm:gap-3 bg-muted/20 p-3 rounded-2xl border">
+        <div className="relative sm:col-span-2 lg:flex-1 w-full min-w-0">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={searchQuery}
@@ -2473,11 +2546,11 @@ export default function OperationsTasksPage() {
 
         {/* Organization Filter (Multi-Institution only for institute routes; hidden on platform admin since all staff are assigned to EduBird organization) */}
         {!isPlatformRoute && institutions.length > 1 && (
-          <div className="w-full sm:w-48">
+          <div className="w-full lg:w-44 min-w-0">
             <select
               value={orgFilter}
               onChange={(e) => setOrgFilter(e.target.value)}
-              className="w-full h-10 text-xs bg-background rounded-xl border border-input px-3 font-medium outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer text-foreground"
+              className="w-full h-10 text-xs bg-background rounded-xl border border-input px-3 font-medium outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer text-foreground truncate"
             >
               <option value="all">All Organizations</option>
               {institutions.map((inst) => (
@@ -2490,11 +2563,11 @@ export default function OperationsTasksPage() {
         )}
 
         {/* Urgency Filter */}
-        <div className="w-full sm:w-44">
+        <div className="w-full lg:w-40 min-w-0">
           <select
             value={urgencyFilter}
             onChange={(e) => setUrgencyFilter(e.target.value)}
-            className="w-full h-10 text-xs bg-background rounded-xl border border-input px-3 font-medium outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer text-foreground"
+            className="w-full h-10 text-xs bg-background rounded-xl border border-input px-3 font-medium outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer text-foreground truncate"
           >
             <option value="all">All Urgencies</option>
             {SUBTASK_URGENCIES.map((u) => (
@@ -2507,11 +2580,11 @@ export default function OperationsTasksPage() {
 
         {/* Client Filter */}
         {!isInstitutionAdmin && !(isClientRole || Boolean(pathname?.startsWith("/client"))) && (
-          <div className="w-full sm:w-44">
+          <div className="w-full lg:w-44 min-w-0">
             <select
               value={clientFilter}
               onChange={(e) => setClientFilter(e.target.value)}
-              className="w-full h-10 text-xs bg-background rounded-xl border border-input px-3 font-medium outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer text-foreground"
+              className="w-full h-10 text-xs bg-background rounded-xl border border-input px-3 font-medium outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer text-foreground truncate"
             >
               <option value="all">All Clients</option>
               {(isPlatformRoute ? clients.filter((c) => !c.institution_id) : clients).map((c) => (
@@ -2524,7 +2597,7 @@ export default function OperationsTasksPage() {
         )}
 
         {/* Staff / Employee Filter */}
-        <div className="w-full sm:w-48">
+        <div className="w-full lg:w-48 min-w-0">
           <select
             value={staffFilter}
             onChange={(e) => setStaffFilter(e.target.value)}
@@ -2672,7 +2745,7 @@ export default function OperationsTasksPage() {
                   {/* Top Bar: Badges row, Status & Action Button on right */}
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     {!isInstitutionAdmin ? (
-                      <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[200px]">
+                      <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0 w-full sm:w-auto">
                         {getUrgencyBadge(task.urgency)}
                         <span className="text-[11px] text-muted-foreground font-mono shrink-0">#{task.id}</span>
                         <h3 className="text-base font-bold text-foreground leading-snug break-words">
@@ -2703,7 +2776,7 @@ export default function OperationsTasksPage() {
                         )}
                       </div>
                     ) : (
-                      <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0 w-full sm:w-auto">
                         <span className="text-xs font-mono font-bold text-muted-foreground shrink-0">#{task.id}</span>
                         <h3 className="text-base font-bold text-foreground leading-snug break-words">
                           {task.title}
@@ -2711,7 +2784,7 @@ export default function OperationsTasksPage() {
                       </div>
                     )}
 
-                    <div className="flex items-center gap-2 shrink-0 ml-auto flex-wrap">
+                    <div className="flex items-center gap-2 shrink-0 sm:ml-auto w-full sm:w-auto justify-between sm:justify-end flex-wrap">
                       {/* Add Sub-Task Button */}
                       {canViewTasksForWork && (
                         <Button
@@ -2904,30 +2977,30 @@ export default function OperationsTasksPage() {
                     );
 
                     return (
-                      <div className="p-3 bg-muted/20 rounded-xl border text-xs">
+                      <div className="p-2.5 sm:p-3 bg-muted/20 rounded-xl border text-xs overflow-hidden">
                         {/* Project Leader, Teams Staff, Timeline Dates & Agreement Document */}
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                             {/* Project Leader */}
                             {task.project_leader_name ? (
-                              <Badge variant="outline" className="bg-amber-500/10 text-amber-900 dark:text-amber-300 border-amber-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px]">
+                              <Badge variant="outline" className="bg-amber-500/10 text-amber-900 dark:text-amber-300 border-amber-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px] max-w-full whitespace-normal text-left h-auto flex-wrap">
                                 <Crown className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                 <span className="text-muted-foreground font-normal">Leader:</span>
-                                <strong className="text-foreground">{task.project_leader_name}</strong>
+                                <strong className="text-foreground break-words">{task.project_leader_name}</strong>
                               </Badge>
                             ) : (
-                              <Badge variant="outline" className="bg-muted/40 text-muted-foreground border-dashed gap-1 py-1 px-2 text-[11px]">
+                              <Badge variant="outline" className="bg-muted/40 text-muted-foreground border-dashed gap-1 py-1 px-2 text-[11px] max-w-full whitespace-normal h-auto">
                                 <Crown className="w-3 h-3 opacity-50 shrink-0" />
                                 <span>No Leader Assigned</span>
                               </Badge>
                             )}
 
                             {/* Teams Staff */}
-                            <Badge variant="outline" className="bg-blue-500/10 text-blue-900 dark:text-blue-300 border-blue-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px]">
+                            <Badge variant="outline" className="bg-blue-500/10 text-blue-900 dark:text-blue-300 border-blue-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px] max-w-full whitespace-normal text-left h-auto flex-wrap">
                               <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                               <span className="text-muted-foreground font-normal">Team Staff:</span>
                               {teamStaffList.length > 0 ? (
-                                <strong className="text-foreground">
+                                <strong className="text-foreground break-words">
                                   {teamStaffList.map((m) => m.name).join(", ")}
                                 </strong>
                               ) : (
@@ -2937,15 +3010,15 @@ export default function OperationsTasksPage() {
                           </div>
 
                           {/* Start Date, Due Date & Project Agreement Document */}
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <Badge variant="outline" className="bg-background text-foreground border gap-1.5 py-1 px-2.5 text-[11px] font-medium">
+                          <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
+                            <Badge variant="outline" className="bg-background text-foreground border gap-1.5 py-1 px-2.5 text-[11px] font-medium max-w-full whitespace-normal h-auto">
                               <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
                               <span className="text-muted-foreground">Start Date:</span>
                               <strong className="font-mono">{task.start_date ? formatDateDisplay(task.start_date) : "Not set"}</strong>
                             </Badge>
                             <Badge
                               variant="outline"
-                              className={`gap-1.5 py-1 px-2.5 text-[11px] font-medium ${isOverdue
+                              className={`gap-1.5 py-1 px-2.5 text-[11px] font-medium max-w-full whitespace-normal h-auto ${isOverdue
                                   ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/40"
                                   : "bg-background text-foreground border"
                                 }`}
@@ -2962,19 +3035,19 @@ export default function OperationsTasksPage() {
 
                             {/* Project Agreement Document */}
                             {task.agreement_document_url ? (
-                              <div className="inline-flex items-center gap-1.5 flex-wrap">
+                              <div className="inline-flex items-center gap-1.5 flex-wrap max-w-full min-w-0">
                                 <a
                                   href={task.agreement_document_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-500/10 text-violet-800 dark:text-violet-300 border border-violet-500/30 hover:bg-violet-500/20 transition-all group shadow-2xs"
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-500/10 text-violet-800 dark:text-violet-300 border border-violet-500/30 hover:bg-violet-500/20 transition-all group shadow-2xs max-w-full min-w-0"
                                   title={`View/Download Agreement: ${task.agreement_document_name || "Work Agreement Document"}`}
                                 >
                                   <FileText className="w-3.5 h-3.5 text-violet-600 group-hover:scale-110 transition-transform shrink-0" />
-                                  <span className="truncate max-w-[220px]">
+                                  <span className="truncate max-w-[165px] sm:max-w-[240px]">
                                     {task.agreement_document_name || "Work Agreement Document"}
                                   </span>
-                                  <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                                  <ExternalLink className="w-2.5 h-2.5 opacity-70 shrink-0" />
                                 </a>
                                 <label
                                   className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/80 cursor-pointer border border-dashed border-border transition-colors"
@@ -3032,8 +3105,8 @@ export default function OperationsTasksPage() {
                   })()}
 
                   {/* Summary Bar: Total Cost, Duration, Sub-Tasks Progress */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-muted/30 p-3 rounded-xl border text-xs">
-                    <div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-2 bg-muted/30 p-3 rounded-xl border text-xs">
+                    <div className="min-w-0">
                       <span className="text-muted-foreground block text-[10px] font-medium uppercase">Total Cost</span>
                       <span className="font-bold text-foreground font-mono text-sm tracking-wider">
                         {formatPriceDisplay(totalCost, task)}
@@ -3044,19 +3117,19 @@ export default function OperationsTasksPage() {
                         </span>
                       )}
                     </div>
-                    <div className="border-l pl-3">
+                    <div className="border-l pl-3 min-w-0">
                       <span className="text-muted-foreground block text-[10px] font-medium uppercase">Expected Duration</span>
                       <span className="font-bold text-foreground font-mono text-sm">
                         {expectedDurationDisplay}
                       </span>
                     </div>
-                    <div className="border-l pl-3">
+                    <div className="border-t pt-2 sm:border-t-0 sm:pt-0 sm:border-l sm:pl-3 min-w-0">
                       <span className="text-muted-foreground block text-[10px] font-medium uppercase">Duration Taken</span>
                       <span className="font-bold text-foreground font-mono text-sm">
                         {durationTakenDisplay}
                       </span>
                     </div>
-                    <div className="border-l pl-3">
+                    <div className="border-t pt-2 border-l pl-3 sm:border-t-0 sm:pt-0 min-w-0">
                       <span className="text-muted-foreground block text-[10px] font-medium uppercase">Tasks</span>
                       <span className="font-bold text-foreground font-mono text-sm">
                         {canViewTasksForWork
@@ -3511,12 +3584,34 @@ export default function OperationsTasksPage() {
               </Card>
             );
           })}
+          {(hasMoreTasks || loadingMoreTasks) && (
+            <div ref={loadMoreSentinelRef} className="py-4 flex items-center justify-center">
+              {loadingMoreTasks ? (
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border bg-card text-xs font-medium text-muted-foreground shadow-2xs">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                  <span>Loading next 30 works...</span>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void fetchTasks({ append: true, offset: tasksLengthRef.current, limit: 30 })
+                  }
+                  className="text-xs font-semibold cursor-pointer"
+                >
+                  Load next 30 works
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {/* MODAL 1: Create / Edit Project */}
       <Dialog open={taskDialogOpen} onOpenChange={setTaskDialogOpen}>
-        <DialogContent className="sm:max-w-2xl w-[94vw] max-h-[90vh] flex flex-col p-0 overflow-hidden shadow-2xl border">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[calc(100vw-2rem)] max-w-[calc(100vw-1rem)] sm:max-w-2xl max-h-[90dvh] flex flex-col p-0 overflow-hidden shadow-2xl border">
           <DialogHeader className="px-6 pt-5 pb-4 border-b shrink-0 bg-background/95 backdrop-blur-xs">
             <DialogTitle className="text-xl font-bold flex items-center gap-2">
               <FolderPlus className="w-5 h-5 text-primary" />
@@ -3925,7 +4020,7 @@ export default function OperationsTasksPage() {
 
       {/* MODAL: Phase Status & Details Modal */}
       <Dialog open={Boolean(phaseModalState)} onOpenChange={(open) => !open && setPhaseModalState(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-md max-h-[90dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
               <Layers className="w-5 h-5 text-primary" />
@@ -4034,28 +4129,28 @@ export default function OperationsTasksPage() {
 
       {/* MODAL: Assign Pipeline Workflow to Existing Project */}
       <Dialog open={Boolean(attachPipelineTask)} onOpenChange={(open) => !open && setAttachPipelineTask(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-bold">
-              <GitFork className="w-5 h-5 text-primary" />
-              <span>Assign Work Type & Pipeline</span>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-md max-h-[90dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
+          <DialogHeader className="min-w-0 pr-6">
+            <DialogTitle className="flex items-center gap-2 text-base font-bold leading-snug">
+              <GitFork className="w-5 h-5 shrink-0 text-primary" />
+              <span className="break-words">Assign Work Type &amp; Pipeline</span>
             </DialogTitle>
-            <DialogDescription className="text-xs">
+            <DialogDescription className="text-xs break-words">
               Work: <strong>{attachPipelineTask?.title}</strong>
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 py-2 text-xs">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-bold flex items-center gap-1.5">
-                  <FolderKanban className="w-3.5 h-3.5 text-primary" />
+          <div className="space-y-3 py-2 text-xs min-w-0 w-full">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-bold flex items-center gap-1.5 min-w-0">
+                  <FolderKanban className="w-3.5 h-3.5 shrink-0 text-primary" />
                   Work Type
                 </Label>
                 <Link
                   href="/admin/operations/project-types"
                   target="_blank"
-                  className="text-[10px] text-primary hover:underline font-medium"
+                  className="text-[10px] text-primary hover:underline font-medium shrink-0"
                 >
                   Manage Types
                 </Link>
@@ -4083,7 +4178,7 @@ export default function OperationsTasksPage() {
                     console.error("Error loading pipelines:", err);
                   }
                 }}
-                className="w-full h-9 px-3 text-xs rounded-md border border-input bg-background font-medium cursor-pointer"
+                className="w-full max-w-full min-w-0 h-9 px-3 text-xs rounded-md border border-input bg-background font-medium cursor-pointer truncate"
               >
                 <option value="none">-- Select Work Type --</option>
                 {projectTypesList.map((pt) => (
@@ -4094,16 +4189,16 @@ export default function OperationsTasksPage() {
               </select>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-bold flex items-center gap-1.5">
-                  <GitFork className="w-3.5 h-3.5 text-primary" />
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-bold flex items-center gap-1.5 min-w-0">
+                  <GitFork className="w-3.5 h-3.5 shrink-0 text-primary" />
                   Pipeline Template
                 </Label>
                 <Link
                   href="/admin/operations/project-pipelines"
                   target="_blank"
-                  className="text-[10px] text-primary hover:underline font-medium"
+                  className="text-[10px] text-primary hover:underline font-medium shrink-0"
                 >
                   Manage Pipelines
                 </Link>
@@ -4112,7 +4207,7 @@ export default function OperationsTasksPage() {
                 value={attachPipelineId}
                 disabled={attachTypeId === "none" || attachAvailablePipelines.length === 0}
                 onChange={(e) => setAttachPipelineId(e.target.value)}
-                className="w-full h-9 px-3 text-xs rounded-md border border-input bg-background font-medium cursor-pointer disabled:opacity-50"
+                className="w-full max-w-full min-w-0 h-9 px-3 text-xs rounded-md border border-input bg-background font-medium cursor-pointer disabled:opacity-50 truncate"
               >
                 <option value="none">
                   {attachTypeId === "none"
@@ -4142,14 +4237,14 @@ export default function OperationsTasksPage() {
                       Pipeline Preview ({phases.length} Phases)
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto py-1 no-scrollbar">
+                  <div className="flex flex-wrap items-center gap-1.5 py-1 min-w-0">
                     {phases.map((ph: any, idx: number) => (
                       <div
                         key={ph.id || idx}
-                        className="flex items-center gap-1 text-[10px] bg-muted/40 border px-2 py-1 rounded-md shrink-0"
+                        className="flex items-center gap-1 text-[10px] bg-muted/40 border px-2 py-1 rounded-md max-w-full min-w-0"
                       >
-                        <span className="font-mono font-bold text-primary">{idx + 1}.</span>
-                        <span className="font-medium text-foreground max-w-[120px] truncate" title={ph.name}>
+                        <span className="font-mono font-bold text-primary shrink-0">{idx + 1}.</span>
+                        <span className="font-medium text-foreground truncate max-w-[160px]" title={ph.name}>
                           {ph.name}
                         </span>
                       </div>
@@ -4160,13 +4255,13 @@ export default function OperationsTasksPage() {
             })()}
           </div>
 
-          <DialogFooter className="gap-2 pt-2 border-t">
+          <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2 pt-3 border-t min-w-0">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setAttachPipelineTask(null)}
-              className="cursor-pointer"
+              className="w-full sm:w-auto cursor-pointer"
             >
               Cancel
             </Button>
@@ -4217,7 +4312,7 @@ export default function OperationsTasksPage() {
                   setSavingAttachPipeline(false);
                 }
               }}
-              className="bg-primary text-primary-foreground font-semibold cursor-pointer"
+              className="w-full sm:w-auto bg-primary text-primary-foreground font-semibold cursor-pointer"
             >
               {savingAttachPipeline ? "Assigning..." : "Assign Work Type & Pipeline"}
             </Button>
@@ -4247,7 +4342,7 @@ export default function OperationsTasksPage() {
 
       {/* Modal 3: Submit Task Under Review Dialog (Optional Text & Image) */}
       <Dialog open={reviewModalOpen} onOpenChange={setReviewModalOpen}>
-        <DialogContent className="sm:max-w-lg w-[92vw] max-h-[90vh] overflow-y-auto p-6">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[calc(100vw-2rem)] max-w-[calc(100vw-1rem)] sm:max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold flex items-center gap-2">
               <FileCheck className="w-5 h-5 text-amber-500" />
@@ -4399,7 +4494,7 @@ export default function OperationsTasksPage() {
           MODAL 4: Adjust Score — Manual Bonus / Penalty (Admin Only)
       ════════════════════════════════════════════════════════════════════════ */}
       <Dialog open={adjustScoreModalOpen} onOpenChange={setAdjustScoreModalOpen}>
-        <DialogContent className="sm:max-w-2xl w-[94vw] max-h-[92vh] overflow-y-auto p-6">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[calc(100vw-2rem)] max-w-[calc(100vw-1rem)] sm:max-w-2xl max-h-[92dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold flex items-center gap-2">
               <Trophy className="w-5 h-5 text-amber-500" />

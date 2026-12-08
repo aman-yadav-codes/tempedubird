@@ -41,6 +41,9 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { useAuthStore } from "@/store";
 
 interface LeaderboardEntry {
@@ -59,7 +62,13 @@ interface LeaderboardEntry {
 }
 
 export default function PerformanceLeaderboardPage() {
-  const { user } = useAuthStore();
+  const pathname = usePathname();
+  const { user, accessToken } = useAuthStore();
+  const { activeInstitution, activeInstitutionId } = useActiveInstitution();
+  const isPlatformAdmin = isPlatformAdminUser(user);
+  const isPlatformPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
+  const effectiveInstitutionId = activeInstitutionId ?? activeInstitution?.id ?? null;
+
   const [loading, setLoading] = useState(true);
   const [timeframe, setTimeframe] = useState("this_month");
   const [department, setDepartment] = useState("all");
@@ -82,8 +91,14 @@ export default function PerformanceLeaderboardPage() {
       if (department !== "all") params.set("department", department);
       if (designation !== "all") params.set("designation", designation);
       if (search) params.set("search", search);
+      if (!isPlatformPanel && effectiveInstitutionId) {
+        params.set("institution_id", String(effectiveInstitutionId));
+      }
 
-      const res = await fetch(`/api/admin/performance/leaderboard?${params.toString()}`);
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+
+      const res = await fetch(`/api/admin/performance/leaderboard?${params.toString()}`, { headers });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load leaderboard");
 
@@ -98,14 +113,24 @@ export default function PerformanceLeaderboardPage() {
   };
 
   useEffect(() => {
+    if (!accessToken) return;
     fetchLeaderboard();
-  }, [timeframe, department, designation]);
+  }, [timeframe, department, designation, effectiveInstitutionId, isPlatformPanel, accessToken]);
 
   const handleOpenColleagueModal = async (empId: number) => {
     try {
       setLoadingColleague(true);
       setColleagueModalOpen(true);
-      const res = await fetch(`/api/admin/performance/leaderboard?employeeId=${empId}&timeframe=${timeframe}`);
+      const params = new URLSearchParams({
+        employeeId: String(empId),
+        timeframe,
+      });
+      if (!isPlatformPanel && effectiveInstitutionId) {
+        params.set("institution_id", String(effectiveInstitutionId));
+      }
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      const res = await fetch(`/api/admin/performance/leaderboard?${params.toString()}`, { headers });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load employee details");
 
@@ -211,11 +236,16 @@ export default function PerformanceLeaderboardPage() {
             <Trophy className="w-7 h-7" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2 flex-wrap">
               Performance Leaderboard
               <Badge variant="secondary" className="text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30">
                 Live Rankings
               </Badge>
+              {!isPlatformPanel && activeInstitution?.name && (
+                <Badge variant="outline" className="text-xs bg-emerald-500/10 text-emerald-700 border-emerald-500/20 font-bold">
+                  {activeInstitution.name}
+                </Badge>
+              )}
             </h1>
             <p className="text-xs sm:text-sm text-muted-foreground">
               Company-wide employee performance rankings calculated in real time across attendance, projects, finance, and recruitment.

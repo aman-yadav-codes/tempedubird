@@ -148,7 +148,7 @@ export default async function PublicLayout({ children }: { children: React.React
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen bg-background flex flex-col w-full overflow-x-clip">
       <LeadTrackerProvider>
         <Suspense fallback={<div className="h-16 w-full bg-white border-b border-gray-100" />}>
           <PublicNavbar
@@ -159,7 +159,7 @@ export default async function PublicLayout({ children }: { children: React.React
             isBusinessMode={frontendConfig.mode === "business"}
           />
         </Suspense>
-        <main className="flex-1">{children}</main>
+        <main className="public-main-shell flex-1 w-full min-w-0">{children}</main>
         <PublicFooter configuredInstitutionId={configuredInstId} companyContact={footerCompanyContact} />
       </LeadTrackerProvider>
     </div>

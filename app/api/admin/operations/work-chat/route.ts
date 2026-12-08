@@ -14,6 +14,7 @@ import {
   getAccessibleWorkById,
   getUnreadChatCountForUser,
   getWorkMessages,
+  getWorkMessagesPage,
   getWorkTeamMembers,
   insertWorkChatMessage,
   isWorkOwnerOrAdmin,
@@ -130,14 +131,16 @@ export async function GET(req: NextRequest) {
 
       const afterIdParam = searchParams.get("afterId");
       const afterId = afterIdParam && /^\d+$/.test(afterIdParam) ? Number(afterIdParam) : undefined;
-      const limit = Number(searchParams.get("limit")) || 100;
-      const [messages, teamMembers] = await Promise.all([
-        getWorkMessages(taskId, { afterId, limit }),
+      const beforeIdParam = searchParams.get("beforeId");
+      const beforeId = beforeIdParam && /^\d+$/.test(beforeIdParam) ? Number(beforeIdParam) : undefined;
+      const limit = Number(searchParams.get("limit")) || 30;
+      const [{ messages, hasMore }, teamMembers] = await Promise.all([
+        getWorkMessagesPage(taskId, { afterId, beforeId, limit }),
         getWorkTeamMembers(task),
       ]);
 
       const markRead = searchParams.get("markRead") !== "false";
-      if (markRead && messages.length > 0) {
+      if (markRead && !beforeId && messages.length > 0) {
         const lastId = messages[messages.length - 1].id;
         await markWorkMessagesRead(taskId, user.id, lastId);
       }
@@ -178,18 +181,22 @@ export async function GET(req: NextRequest) {
           pending_requests_count: Number(task.pending_requests_count || 0),
         },
         messages,
+        hasMore,
       });
     }
 
     const search = searchParams.get("search") || "";
     const onlyUnread = searchParams.get("onlyUnread") === "true";
-    const limit = Number(searchParams.get("limit")) || 100;
-    const { threads, totalUnread } = await listWorkThreadsForUser(user, { search, onlyUnread, limit });
+    const limit = Number(searchParams.get("limit")) || 30;
+    const offsetParam = searchParams.get("offset");
+    const offset = offsetParam && /^\d+$/.test(offsetParam) ? Number(offsetParam) : 0;
+    const { threads, totalUnread, hasMore } = await listWorkThreadsForUser(user, { search, onlyUnread, limit, offset });
 
     return NextResponse.json({
       success: true,
       threads,
       totalUnread,
+      hasMore,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to load work chat";

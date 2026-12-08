@@ -103,8 +103,9 @@ export default function AdminLayout({
           <AdminFetchScope />
           <InstitutionSubscriptionGate />
           <AppSidebar />
-          <div className="flex flex-1 flex-col min-h-screen min-w-0 overflow-hidden">
-            <header className="sticky top-0 z-30 flex h-16 items-center border-b border-border/80 bg-background/95 backdrop-blur-md px-4 gap-3 shadow-2xs">
+          <div className="flex flex-1 flex-col min-h-screen min-w-0 w-full overflow-x-clip">
+            <div className="sticky top-0 z-40 w-full bg-background/95 backdrop-blur-md shadow-2xs">
+              <header className="flex h-14 sm:h-16 items-center border-b border-border/80 px-2.5 sm:px-4 gap-2 sm:gap-3">
               <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
               {!isBusinessContext && !isCustomer && (
                 <>
@@ -159,15 +160,16 @@ export default function AdminLayout({
               </div>
             </header>
             {showActiveTaskWidget && (
-              <div className="md:hidden border-b border-border/70 bg-background/95 backdrop-blur-md px-3 py-2 shrink-0">
+              <div className="md:hidden border-b border-border/70 px-2.5 py-1.5 w-full">
                 <AdminActiveTaskWidget />
               </div>
             )}
+            </div>
             <main
               className={
                 isWorkChatRoute
-                  ? "flex-1 overflow-hidden p-0 min-w-0"
-                  : "flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8"
+                  ? "flex-1 overflow-hidden p-0 min-w-0 w-full"
+                  : "admin-main-shell flex-1 min-w-0 w-full p-2.5 sm:p-4 lg:p-5"
               }
             >
               {children}

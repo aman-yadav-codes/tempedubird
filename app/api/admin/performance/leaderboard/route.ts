@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { getAllowedInstitutionIds, getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 import { awardMonthlyAdminRewards } from "@/lib/performance/performance-engine";
@@ -23,45 +25,129 @@ export async function GET(req: Request) {
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");
     const targetEmployeeId = searchParams.get("employeeId");
+    const institutionIdParam = searchParams.get("institution_id") || searchParams.get("institutionId");
 
-    // Build date filters
+    const isPlatformAdmin = isPlatformAdminUser(user);
+    const allowedIds = getAllowedInstitutionIds(user) ?? [];
+    const dbInstIds = await getUserInstitutionIds(db, user.id);
+    const accessibleIds = Array.from(new Set([...allowedIds, ...dbInstIds]));
+
+    const requestedInstId =
+      institutionIdParam && institutionIdParam !== "all" && /^\d+$/.test(institutionIdParam)
+        ? Number(institutionIdParam)
+        : null;
+
+    let targetInstitutionId: number | null = null;
+    if (isPlatformAdmin) {
+      targetInstitutionId = requestedInstId;
+    } else if (requestedInstId) {
+      if (!accessibleIds.includes(requestedInstId)) {
+        return NextResponse.json(
+          { error: "Forbidden: You do not have access to this business leaderboard" },
+          { status: 403 }
+        );
+      }
+      targetInstitutionId = requestedInstId;
+    } else {
+      targetInstitutionId = accessibleIds[0] ?? null;
+    }
+
+    // Build date filters + business transaction filter
     let dateFilterSql = "";
     const filterParams: any[] = [];
+
+    if (targetInstitutionId) {
+      filterParams.push(targetInstitutionId);
+      dateFilterSql += ` AND (t.institution_id = $${filterParams.length} OR t.institution_id IS NULL)`;
+    }
 
     const now = new Date();
     if (timeframe === "today") {
       filterParams.push(now.toISOString().substring(0, 10));
-      dateFilterSql = `AND t.transaction_date::date = $${filterParams.length}::date`;
+      dateFilterSql += ` AND t.transaction_date::date = $${filterParams.length}::date`;
     } else if (timeframe === "this_week") {
-      dateFilterSql = `AND t.transaction_date >= date_trunc('week', NOW())`;
+      dateFilterSql += ` AND t.transaction_date >= date_trunc('week', NOW())`;
     } else if (timeframe === "this_month") {
-      dateFilterSql = `AND t.transaction_date >= date_trunc('month', NOW())`;
+      dateFilterSql += ` AND t.transaction_date >= date_trunc('month', NOW())`;
     } else if (timeframe === "last_month") {
-      dateFilterSql = `AND t.transaction_date >= date_trunc('month', NOW() - INTERVAL '1 month') 
+      dateFilterSql += ` AND t.transaction_date >= date_trunc('month', NOW() - INTERVAL '1 month') 
                        AND t.transaction_date < date_trunc('month', NOW())`;
     } else if (timeframe === "this_year") {
-      dateFilterSql = `AND t.transaction_date >= date_trunc('year', NOW())`;
+      dateFilterSql += ` AND t.transaction_date >= date_trunc('year', NOW())`;
     } else if (startDateParam && endDateParam) {
       filterParams.push(startDateParam);
       filterParams.push(endDateParam);
-      dateFilterSql = `AND t.transaction_date::date BETWEEN $${filterParams.length - 1}::date AND $${filterParams.length}::date`;
+      dateFilterSql += ` AND t.transaction_date::date BETWEEN $${filterParams.length - 1}::date AND $${filterParams.length}::date`;
     }
+
+    const buildEmployeeMembershipWhere = (instPlaceholder: string) => `
+      (
+        EXISTS (
+          SELECT 1 FROM institution_memberships im_f
+          INNER JOIN roles r_f ON r_f.id = im_f.role_id
+          WHERE im_f.user_id = u.id
+            AND im_f.institution_id = ${instPlaceholder}
+            AND im_f.is_active = TRUE
+            AND COALESCE(im_f.is_deleted, FALSE) = FALSE
+            AND LOWER(COALESCE(r_f.code, '')) NOT IN ('student', 'parent', 'guardian', 'customer')
+        )
+        OR (
+          up.under_institution_id = ${instPlaceholder}
+          AND NOT EXISTS (
+            SELECT 1 FROM institution_memberships im_ex
+            INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
+            WHERE im_ex.user_id = u.id
+              AND im_ex.institution_id = ${instPlaceholder}
+              AND im_ex.is_active = TRUE
+              AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+              AND LOWER(COALESCE(r_ex.code, '')) IN ('student', 'parent', 'guardian', 'customer')
+          )
+        )
+        OR EXISTS (
+          SELECT 1 FROM institution_profiles ip_own
+          WHERE ip_own.id = ${instPlaceholder} AND ip_own.created_by = u.id
+        )
+        OR EXISTS (
+          SELECT 1 FROM business_profiles bp_own
+          WHERE bp_own.institution_profile_id = ${instPlaceholder}
+            AND bp_own.user_id = u.id
+            AND COALESCE(bp_own.is_active, TRUE) = TRUE
+        )
+        OR EXISTS (
+          SELECT 1 FROM professional_profiles pp_own
+          WHERE pp_own.institution_profile_id = ${instPlaceholder}
+            AND pp_own.user_id = u.id
+            AND COALESCE(pp_own.is_active, TRUE) = TRUE
+        )
+      )
+    `;
 
     // Single employee detailed lookup (for modal or profile)
     if (targetEmployeeId && !isNaN(Number(targetEmployeeId))) {
       const empId = Number(targetEmployeeId);
+      if (!isPlatformAdmin && !targetInstitutionId && empId !== Number(user.id)) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
 
-      // User info
+      const empLookupParams: any[] = [empId];
+      let empScopeSql = "";
+      if (targetInstitutionId) {
+        empLookupParams.push(targetInstitutionId);
+        empScopeSql = ` AND ${buildEmployeeMembershipWhere(`$${empLookupParams.length}`)}`;
+      }
+
+      // User info (ensuring the employee belongs to the target business when scoped)
       const uRes = await db.query(`
         SELECT u.id, u.full_name, u.email, u.phone, u.avatar_url AS profile_picture_url,
                up.department, up.designation, up.joining_date
         FROM users u
         LEFT JOIN user_profiles up ON up.user_id = u.id
-        WHERE u.id = $1 LIMIT 1
-      `, [empId]);
+        WHERE u.id = $1 AND COALESCE(u.is_deleted, FALSE) = FALSE${empScopeSql}
+        LIMIT 1
+      `, empLookupParams);
 
       if (uRes.rows.length === 0) {
-        return NextResponse.json({ error: "Employee not found" }, { status: 404 });
+        return NextResponse.json({ error: "Employee not found in this business" }, { status: 404 });
       }
 
       const employee = uRes.rows[0];
@@ -91,6 +177,13 @@ export async function GET(req: Request) {
       `, [empId, ...filterParams]);
 
       // Previous month performance for comparison
+      const prevParams: any[] = [empId];
+      const prevInstSql = targetInstitutionId
+        ? (() => {
+            prevParams.push(targetInstitutionId);
+            return ` AND (t.institution_id = $${prevParams.length} OR t.institution_id IS NULL)`;
+          })()
+        : "";
       const prevMonthRes = await db.query(`
         SELECT 
           COALESCE(SUM(points_earned), 0) AS prev_earned,
@@ -99,8 +192,8 @@ export async function GET(req: Request) {
         FROM employee_performance_transactions t
         WHERE t.employee_id = $1 
           AND t.transaction_date >= date_trunc('month', NOW() - INTERVAL '1 month') 
-          AND t.transaction_date < date_trunc('month', NOW())
-      `, [empId]);
+          AND t.transaction_date < date_trunc('month', NOW())${prevInstSql}
+      `, prevParams);
 
       // Recent transactions (filtered if private: only show if requesting user is this employee OR admin)
       const isSelf = user.id === empId;
@@ -132,7 +225,17 @@ export async function GET(req: Request) {
       });
     }
 
-    // Company-wide leaderboard query
+    // Business-scoped / company-wide leaderboard query
+    const leaderboardParams = [...filterParams];
+    let userScopeSql = "";
+    if (targetInstitutionId) {
+      leaderboardParams.push(targetInstitutionId);
+      userScopeSql = ` AND ${buildEmployeeMembershipWhere(`$${leaderboardParams.length}`)}`;
+    } else if (!isPlatformAdmin) {
+      leaderboardParams.push(Number(user.id));
+      userScopeSql = ` AND u.id = $${leaderboardParams.length}`;
+    }
+
     const leaderboardRes = await db.query(`
       WITH emp_scores AS (
         SELECT 
@@ -163,7 +266,7 @@ export async function GET(req: Request) {
         u.email,
         u.avatar_url AS profile_picture_url,
         COALESCE(up.department, 'Operations') AS department,
-        COALESCE(up.designation, r.name, 'Team Member') AS designation,
+        COALESCE(up.designation, role_meta.role_name, 'Team Member') AS designation,
         COALESCE(es.total_earned, 0) AS total_earned,
         COALESCE(es.total_deducted, 0) AS total_deducted,
         COALESCE(es.net_points, 0) AS net_points,
@@ -178,15 +281,30 @@ export async function GET(req: Request) {
         ) AS categories
       FROM users u
       LEFT JOIN user_profiles up ON up.user_id = u.id
-      LEFT JOIN user_roles ur ON ur.user_id = u.id
-      LEFT JOIN roles r ON r.id = ur.role_id
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(
+          ${targetInstitutionId
+            ? `(SELECT r_im.name FROM institution_memberships im_r INNER JOIN roles r_im ON r_im.id = im_r.role_id WHERE im_r.user_id = u.id AND im_r.institution_id = ${Number(targetInstitutionId)} AND im_r.is_active = TRUE AND COALESCE(im_r.is_deleted, FALSE) = FALSE LIMIT 1),`
+            : ""}
+          (SELECT r_ur.name FROM user_roles ur INNER JOIN roles r_ur ON r_ur.id = ur.role_id WHERE ur.user_id = u.id ORDER BY CASE WHEN r_ur.code = 'platform_admin' THEN 0 ELSE 1 END LIMIT 1),
+          (SELECT r_im2.name FROM institution_memberships im_r2 INNER JOIN roles r_im2 ON r_im2.id = im_r2.role_id WHERE im_r2.user_id = u.id AND im_r2.is_active = TRUE AND COALESCE(im_r2.is_deleted, FALSE) = FALSE LIMIT 1)
+        ) AS role_name,
+        COALESCE(
+          ${targetInstitutionId
+            ? `(SELECT r_im.code FROM institution_memberships im_r INNER JOIN roles r_im ON r_im.id = im_r.role_id WHERE im_r.user_id = u.id AND im_r.institution_id = ${Number(targetInstitutionId)} AND im_r.is_active = TRUE AND COALESCE(im_r.is_deleted, FALSE) = FALSE LIMIT 1),`
+            : ""}
+          (SELECT r_ur.code FROM user_roles ur INNER JOIN roles r_ur ON r_ur.id = ur.role_id WHERE ur.user_id = u.id LIMIT 1)
+        ) AS role_code
+      ) role_meta ON TRUE
       LEFT JOIN emp_scores es ON es.employee_id = u.id
       LEFT JOIN cat_breakdown cb ON cb.employee_id = u.id
-      WHERE COALESCE(u.is_active, TRUE) = TRUE AND COALESCE(u.is_deleted, FALSE) = FALSE
-        AND (r.code IS NULL OR r.code != 'student')
-      GROUP BY u.id, u.full_name, u.email, u.avatar_url, up.department, up.designation, r.name, es.total_earned, es.total_deducted, es.net_points, es.total_activities, es.last_activity
+      WHERE COALESCE(u.is_active, TRUE) = TRUE
+        AND COALESCE(u.is_deleted, FALSE) = FALSE
+        AND LOWER(COALESCE(role_meta.role_code, '')) NOT IN ('student', 'parent', 'guardian', 'customer')
+        ${userScopeSql}
+      GROUP BY u.id, u.full_name, u.email, u.avatar_url, up.department, up.designation, role_meta.role_name, es.total_earned, es.total_deducted, es.net_points, es.total_activities, es.last_activity
       ORDER BY net_points DESC, total_earned DESC, u.full_name ASC
-    `, filterParams);
+    `, leaderboardParams);
 
     // Filter by department, designation, and search in memory or SQL
     let rows = leaderboardRes.rows;
@@ -238,6 +356,8 @@ export async function GET(req: Request) {
     return NextResponse.json({
       success: true,
       timeframe,
+      institution_id: targetInstitutionId,
+      scope: targetInstitutionId ? "business" : isPlatformAdmin ? "platform" : "self",
       metrics: {
         totalEmployees,
         positiveEmployees,

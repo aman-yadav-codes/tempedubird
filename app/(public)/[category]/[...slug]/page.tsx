@@ -1555,6 +1555,8 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
             events={data.events || []}
             dishes={data.dishes || []}
             rooms={data.rooms || []}
+            places={(data as any).places || []}
+            finance={(data as any).finance || []}
             branches={(data as any).branches || []}
             paymentMethods={(data as any).paymentMethods || []}
             faqs={(data as any).faqs || []}

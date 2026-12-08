@@ -234,6 +234,8 @@ const navItems: SidebarItem[] = [
             { title: "Dishes", url: "/admin/profiles?tab=dish", icon: UtensilsCrossed },
             { title: "Events", url: "/admin/profiles?tab=event", icon: CalendarDays },
             { title: "Properties", url: "/admin/profiles?tab=property", icon: Building2 },
+            { title: "Places to Visit", url: "/admin/profiles?tab=places", icon: MapPin },
+            { title: "Finance", url: "/admin/profiles?tab=finance", icon: Landmark },
         ],
     },
     {
@@ -500,6 +502,9 @@ const navItems: SidebarItem[] = [
             { title: "Dishes & Menu", url: "/admin/marketing/dishes", icon: UtensilsCrossed },
             { title: "Rooms & Stays", url: "/admin/marketing/rooms", icon: BedDouble },
             { title: "Places to Visit", url: "/admin/marketing/places", icon: MapPin },
+            { title: "Jobs", url: "/admin/staff/jobs", icon: Briefcase },
+            { title: "Professionals", url: "/admin/profiles?tab=professional", icon: UserCheck },
+            { title: "Finance", url: "/admin/marketing/services?type=finance", icon: Landmark },
             { title: "Patients", url: "/admin/sales/patients", icon: HeartPulse },
             { title: "Students", url: "/admin/sales/students", icon: GraduationCap },
             { title: "Clients", url: "/admin/sales/clients", icon: Building2 },
@@ -854,6 +859,7 @@ export function AppSidebar() {
     const [disabledBusinessTypeRoutes, setDisabledBusinessTypeRoutes] = useState<string[]>(() => {
         return useAuthStore.getState().disabledBusinessTypeRoutes || [];
     });
+    const [addedListingTypes, setAddedListingTypes] = useState<string[]>([]);
     const [activityCountsByRoute, setActivityCountsByRoute] = useState<Record<string, number>>({});
 
     useEffect(() => {
@@ -998,10 +1004,16 @@ export function AppSidebar() {
                     setDisabledBusinessTypeRoutes([]);
                     useAuthStore.getState().setDisabledBusinessTypeRoutes([]);
                 }
+                if (Array.isArray(res.addedListingTypes)) {
+                    setAddedListingTypes(res.addedListingTypes);
+                } else {
+                    setAddedListingTypes([]);
+                }
             })
             .catch(() => {
                 setDisabledBusinessTypeRoutes([]);
                 useAuthStore.getState().setDisabledBusinessTypeRoutes([]);
+                setAddedListingTypes([]);
             });
     }, [isPlatformAdmin, accessToken, effectiveInstitutionId, pathname]);
 
@@ -1043,7 +1055,6 @@ export function AppSidebar() {
         }
         if (isInstitutionAdmin) {
             if (pathname === "/admin/users" || pathname.startsWith("/admin/users/")) return false;
-            if (pathname === "/admin/profiles" || pathname.startsWith("/admin/profiles/")) return false;
             if (pathname === "/admin/categories" || pathname.startsWith("/admin/categories/")) return false;
             if (pathname === "/admin/catalog" || pathname.startsWith("/admin/catalog/")) return false;
             if (pathname === "/admin/locations" || pathname.startsWith("/admin/locations/")) return false;
@@ -1178,7 +1189,10 @@ export function AppSidebar() {
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [item];
                     if (item.url === "/admin/catalog/products") return [item];
                 } else {
-                    if (item.url === "/admin/profiles" || item.url.startsWith("/admin/profiles")) return [];
+                    if (item.url === "/admin/profiles" || item.url.startsWith("/admin/profiles")) {
+                        if (!isInstitutionAdmin) return [];
+                        return [item];
+                    }
                     if (item.url === "/admin/business-type-access") return [];
                     if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") {
                         if (isStudent || isParent) return [];
@@ -1510,7 +1524,29 @@ export function AppSidebar() {
                     }
 
                     // Filter child items
-                    const remainingChildren = item.children.filter((child) => !isRouteDisabled(child.url));
+                    const remainingChildren = item.children.filter((child) => {
+                        if (isRouteDisabled(child.url)) return false;
+                        // Map Listings (/admin/profiles?tab=...) tabs to their corresponding vertical routes
+                        if (item.url === "/admin/profiles" && child.url.includes("tab=")) {
+                            const tabName = child.url.split("tab=")[1]?.split("&")[0];
+                            if (tabName && addedListingTypes.includes(tabName)) return true;
+                            const tabRouteMap: Record<string, string> = {
+                                vehicle: "/admin/marketing/vehicles",
+                                dish: "/admin/marketing/dishes",
+                                room: "/admin/marketing/rooms",
+                                event: "/admin/marketing/events",
+                                property: "/admin/marketing/properties",
+                                places: "/admin/marketing/places",
+                                course: "/admin/marketing/courses",
+                                products: "/admin/marketing/products",
+                                services: "/admin/marketing/services",
+                                job: "/admin/staff/jobs",
+                            };
+                            const mappedRoute = tabName ? tabRouteMap[tabName] : undefined;
+                            if (mappedRoute && isRouteDisabled(mappedRoute)) return false;
+                        }
+                        return true;
+                    });
 
                     // If all children are disabled, hide the parent item completely
                     if (remainingChildren.length === 0) {
@@ -1538,7 +1574,7 @@ export function AppSidebar() {
                 return item;
             })
             .filter((item): item is SidebarItem => item !== null);
-    }, [isPlatformAdmin, pathname, activeInstitutionId, disabledBusinessTypeRoutes, roleAwareNavItems]);
+    }, [isPlatformAdmin, pathname, activeInstitutionId, disabledBusinessTypeRoutes, addedListingTypes, roleAwareNavItems]);
 
     const visibleNavItems = filterNavItems(
         businessTypeFilteredNavItems,

@@ -162,11 +162,14 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           COALESCE(s.duration_minutes || ' mins', ms.estimated_duration, '30 mins') AS estimated_duration,
           COALESCE(s.service_location, ms.service_location, 'At Center') AS service_location,
           COALESCE(sc.name, s.category, c.name, 'General') AS category_name,
+          COALESCE(s_cat.category_type, c.category_type) AS service_category_type,
+          COALESCE(sc.slug, s_cat.slug, c.slug, '') AS service_category_slug,
           ssc.name AS subcategory_name,
           s.branch_id,
           s.branch_name
         FROM services s
         LEFT JOIN service_categories sc ON sc.id = s.category_id
+        LEFT JOIN categories s_cat ON s_cat.id = s.category_id
         LEFT JOIN master_services ms ON ms.id = s.master_service_id
         LEFT JOIN categories c ON c.id = ms.category_id
         LEFT JOIN categories ssc ON ssc.id = ms.subcategory_id
@@ -441,50 +444,27 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
 
 
 
-    let resolvedServices = servicesSettled.status === "fulfilled" ? servicesSettled.value.rows : [];
-    try {
-      const targetInstId = instId > 0 ? instId : bizId;
-      const disabledCheck = await db.query(
-        `SELECT 1 FROM business_type_modules btm
-         JOIN system_modules sm ON sm.id = btm.module_id
-         JOIN institution_profiles ip ON (ip.institution_type_id = btm.business_type_id OR btm.business_type_id = 27)
-         WHERE ip.id = $1 AND (sm.route = '/admin/marketing/services' OR sm.module_key = 'admin_services' OR sm.route = '/admin/catalog/services') AND btm.is_enabled = FALSE
-         LIMIT 1`,
-        [targetInstId]
-      );
-      if (disabledCheck.rows.length > 0) {
-        resolvedServices = [];
-      }
-    } catch {
-      // ignore
-    }
+    const resolvedServices = servicesSettled.status === "fulfilled" ? servicesSettled.value.rows : [];
 
     const recordsRows = recordsSettled.status === "fulfilled" ? recordsSettled.value.rows : [];
-    const properties = recordsRows.filter((r: any) => r.vertical_code === "properties").map((r: any) => ({
+    const mapRecordRow = (r: any) => ({
       ...r,
       ...(r.details || {}),
       image_url: r.image_url || r.featured_image || null,
-    }));
-    const vehicles = recordsRows.filter((r: any) => r.vertical_code === "vehicles").map((r: any) => ({
-      ...r,
-      ...(r.details || {}),
-      image_url: r.image_url || r.featured_image || null,
-    }));
-    const events = recordsRows.filter((r: any) => r.vertical_code === "events").map((r: any) => ({
-      ...r,
-      ...(r.details || {}),
-      image_url: r.image_url || r.featured_image || null,
-    }));
-    const dishes = recordsRows.filter((r: any) => r.vertical_code === "restaurants").map((r: any) => ({
-      ...r,
-      ...(r.details || {}),
-      image_url: r.image_url || r.featured_image || null,
-    }));
-    const rooms = recordsRows.filter((r: any) => r.vertical_code === "hotels").map((r: any) => ({
-      ...r,
-      ...(r.details || {}),
-      image_url: r.image_url || r.featured_image || null,
-    }));
+    });
+    const properties = recordsRows.filter((r: any) => r.vertical_code === "properties").map(mapRecordRow);
+    const vehicles = recordsRows.filter((r: any) => r.vertical_code === "vehicles").map(mapRecordRow);
+    const events = recordsRows.filter((r: any) => r.vertical_code === "events").map(mapRecordRow);
+    const dishes = recordsRows.filter((r: any) => r.vertical_code === "restaurants" || r.vertical_code === "dishes" || r.vertical_code === "dish").map(mapRecordRow);
+    const rooms = recordsRows.filter((r: any) => r.vertical_code === "hotels" || r.vertical_code === "rooms" || r.vertical_code === "room").map(mapRecordRow);
+    const places = recordsRows.filter((r: any) => r.vertical_code === "places" || r.vertical_code === "place").map(mapRecordRow);
+    const recordFinance = recordsRows.filter((r: any) => r.vertical_code === "finance" || r.vertical_code === "financial").map(mapRecordRow);
+    const serviceFinance = resolvedServices.filter((s: any) => {
+      const cType = String(s.service_category_type || "").toLowerCase();
+      const catText = `${s.service_category_slug || ""} ${s.category_name || ""} ${s.name || ""}`.toLowerCase();
+      return cType === "finance" || /\b(financ|tax|loan|insurance|audit|account|invest|wealth|bank)\b/.test(catText);
+    });
+    const finance = [...recordFinance, ...serviceFinance];
 
     const resolvedTeamMembers = await fetchBusinessTeamMembers(business, bizId, instId, userId);
 
@@ -500,6 +480,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       events,
       dishes,
       rooms,
+      places,
+      finance,
     });
 
     return {
@@ -516,6 +498,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       events: filteredBundle.events,
       dishes: filteredBundle.dishes,
       rooms: filteredBundle.rooms,
+      places: filteredBundle.places || [],
+      finance: filteredBundle.finance || [],
       branches: branchesSettled.status === "fulfilled" ? branchesSettled.value.rows : [],
       paymentMethods,
       faqs,
@@ -624,6 +608,8 @@ export default async function BusinessProfilePage({ params }: Props) {
         events={data.events || []}
         dishes={data.dishes || []}
         rooms={data.rooms || []}
+        places={data.places || []}
+        finance={data.finance || []}
         branches={(data as any).branches || []}
         paymentMethods={(data as any).paymentMethods || []}
         faqs={(data as any).faqs || []}

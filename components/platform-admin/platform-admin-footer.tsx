@@ -198,8 +198,8 @@ export function PlatformAdminFooter({
   return (
     <footer className="w-full border-t border-border/60 bg-gradient-to-b from-card via-muted/20 to-card text-foreground">
       {/* Top Pre-Footer Bar: Subscribe Now & App Download + Community Stats */}
-      <div className="py-6 px-4 sm:px-6 lg:px-8 border-b border-border/40">
-        <div className="max-w-7xl mx-auto space-y-4">
+      <div className="py-6 px-3 sm:px-5 lg:px-6 border-b border-border/40">
+        <div className="w-full space-y-4">
           {/* 1. Dedicated "Subscribe Now" Section matching user mockup */}
           <div className="rounded-2xl bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-600 text-white p-5 sm:p-6 shadow-sm overflow-hidden relative">
             {/* Soft decorative background glows */}
@@ -438,7 +438,7 @@ export function PlatformAdminFooter({
           }}
         />
 
-        <div className="relative z-10 max-w-7xl mx-auto py-12 sm:py-14 px-4 sm:px-6 lg:px-8">
+        <div className="relative z-10 w-full py-12 sm:py-14 px-3 sm:px-5 lg:px-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
             {/* Left Brand Info Column */}
             <div className="lg:col-span-3 space-y-4">
@@ -796,8 +796,8 @@ export function PlatformAdminFooter({
         </div>
 
         {/* Bottom Copyright & Legal Bar */}
-        <div className="relative z-10 border-t border-white/10 py-5 px-4 sm:px-6 lg:px-8 bg-[#040d19]/70">
-          <div className="max-w-7xl mx-auto text-center space-y-1 text-xs text-slate-400">
+        <div className="relative z-10 border-t border-white/10 py-5 px-3 sm:px-5 lg:px-6 bg-[#040d19]/70">
+          <div className="w-full text-center space-y-1 text-xs text-slate-400">
             <p className="text-slate-300/90 font-medium">
               {isBusinessScoped
                 ? `${brandLabel} — ${businessType || "Official Portal"}`

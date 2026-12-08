@@ -571,16 +571,16 @@ export function WorkChatAccessDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl shadow-2xl border",
+          "max-h-[92dvh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl shadow-2xl border",
           inviteComposeMode || emailSetupNeeded
-            ? "sm:max-w-[560px]"
-            : "sm:max-w-[920px] w-[calc(100vw-2rem)]",
+            ? "w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-[560px]"
+            : "w-[calc(100vw-1rem)] sm:w-[calc(100vw-2rem)] max-w-[calc(100vw-1rem)] sm:max-w-[920px]",
         )}
       >
         {/* Header */}
-        <DialogHeader className="px-6 py-4 border-b bg-card shrink-0">
-          <DialogTitle className="flex items-center justify-between gap-3 text-base sm:text-lg font-semibold text-foreground pr-7">
-            <div className="flex items-center gap-2.5 min-w-0">
+        <DialogHeader className="px-4 sm:px-6 py-3.5 sm:py-4 border-b bg-card shrink-0">
+          <DialogTitle className="flex flex-wrap items-center justify-between gap-2 text-base sm:text-lg font-semibold text-foreground pr-7 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
               {inviteComposeMode ? (
                 <button
                   type="button"
@@ -815,21 +815,21 @@ export function WorkChatAccessDialog({
           </div>
         ) : (
           <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
-            <div className="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0 overflow-y-auto md:overflow-hidden">
+            <div className="flex flex-col md:grid md:grid-cols-12 flex-1 min-h-0 overflow-y-auto md:overflow-hidden">
               {/* LEFT COLUMN: Add People, People with Access, General Access */}
-              <div className="md:col-span-6 lg:col-span-7 flex flex-col min-h-0 p-5 sm:px-6 space-y-4 md:overflow-y-auto">
+              <div className="md:col-span-6 lg:col-span-7 flex flex-col md:min-h-0 p-4 sm:p-5 sm:px-6 space-y-4 md:overflow-y-auto shrink-0 md:shrink min-w-0">
                 {/* Top Add / Filter Input */}
-                <form onSubmit={handleEnterInviteCompose} className="flex items-center gap-2 shrink-0">
+                <form onSubmit={handleEnterInviteCompose} className="flex items-center gap-2 shrink-0 min-w-0">
                   <Input
                     value={peopleQuery}
                     onChange={(e) => setPeopleQuery(e.target.value)}
                     placeholder="Add people by email or search access..."
-                    className="h-10 rounded-xl text-sm"
+                    className="h-10 rounded-xl text-sm min-w-0 flex-1"
                   />
                   <Button
                     type="submit"
                     size="sm"
-                    className="h-10 px-4 rounded-xl shrink-0 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer font-semibold"
+                    className="h-10 px-3.5 sm:px-4 rounded-xl shrink-0 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer font-semibold"
                   >
                     <UserPlus className="size-3.5 mr-1.5" />
                     <span>Add</span>
@@ -837,18 +837,18 @@ export function WorkChatAccessDialog({
                 </form>
 
                 {/* People with access */}
-                <div className="space-y-2 flex-1 min-h-0 flex flex-col">
-                  <div className="flex items-center justify-between shrink-0">
-                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                      <Users className="size-3.5 text-primary" />
-                      <span>People with access</span>
+                <div className="space-y-2 md:flex-1 md:min-h-0 flex flex-col min-w-0">
+                  <div className="flex items-center justify-between shrink-0 gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 min-w-0">
+                      <Users className="size-3.5 text-primary shrink-0" />
+                      <span className="truncate">People with access</span>
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[11px] text-muted-foreground shrink-0">
                       {filteredTeam.length + externalRequests.filter((r) => r.status === "approved").length + filteredInvites.length} active
                     </span>
                   </div>
 
-                  <div className="flex-1 min-h-[140px] max-h-[290px] overflow-y-auto pr-1 divide-y divide-border/40">
+                  <div className="max-h-[220px] md:flex-1 md:min-h-[140px] md:max-h-[290px] overflow-y-auto pr-1 divide-y divide-border/40">
                     {filteredInvites.map((inv) => (
                       <div
                         key={`inv-${inv.id}`}
@@ -1116,23 +1116,23 @@ export function WorkChatAccessDialog({
               </div>
 
               {/* RIGHT COLUMN: Access Requests & History */}
-              <div className="md:col-span-6 lg:col-span-5 border-t md:border-t-0 md:border-l border-border bg-muted/20 flex flex-col min-h-0 p-5 space-y-4 md:overflow-y-auto">
-                <div className="flex items-center justify-between gap-2 shrink-0">
-                  <div className="flex items-center gap-1.5">
+              <div className="md:col-span-6 lg:col-span-5 border-t md:border-t-0 md:border-l border-border bg-muted/20 flex flex-col md:min-h-0 p-4 sm:p-5 space-y-4 md:overflow-y-auto shrink-0 md:shrink min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <History className="size-4 text-rose-600 shrink-0" />
-                    <span className="text-sm font-bold text-foreground">
+                    <span className="text-sm font-bold text-foreground truncate">
                       Access Requests &amp; History
                     </span>
                   </div>
 
-                  <div className="inline-flex items-center rounded-lg border bg-background p-0.5 text-[11px] font-semibold">
+                  <div className="inline-flex items-center rounded-lg border bg-background p-0.5 text-[11px] font-semibold shrink-0 max-w-full overflow-x-auto no-scrollbar">
                     {(["all", "pending", "history"] as const).map((tab) => (
                       <button
                         key={tab}
                         type="button"
                         onClick={() => setActivityFilter(tab)}
                         className={cn(
-                          "px-2 py-1 rounded-md capitalize transition-colors cursor-pointer",
+                          "px-2 py-1 rounded-md capitalize transition-colors cursor-pointer whitespace-nowrap",
                           activityFilter === tab
                             ? "bg-primary text-primary-foreground shadow-2xs"
                             : "text-muted-foreground hover:text-foreground",
@@ -1239,7 +1239,7 @@ export function WorkChatAccessDialog({
 
                 {/* History List */}
                 {(activityFilter === "all" || activityFilter === "history") && (
-                  <div className="space-y-2 flex-1 min-h-0 flex flex-col">
+                  <div className="space-y-2 md:flex-1 md:min-h-0 flex flex-col">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
                       Access History ({historyItems.length})
                     </div>
@@ -1249,7 +1249,7 @@ export function WorkChatAccessDialog({
                         Approved, rejected, and invite activity will appear here.
                       </div>
                     ) : (
-                      <div className="space-y-2 flex-1 overflow-y-auto pr-0.5 max-h-[300px]">
+                      <div className="space-y-2 md:flex-1 overflow-y-auto pr-0.5 max-h-[260px] md:max-h-[300px]">
                         {historyItems.map((item) => (
                           <div
                             key={item.key}
@@ -1324,7 +1324,7 @@ export function WorkChatAccessDialog({
             </div>
 
             {/* Footer */}
-            <div className="px-6 py-3.5 border-t bg-card flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 sm:px-6 py-3 sm:py-3.5 border-t bg-card flex items-center justify-between gap-3 shrink-0">
               <Button
                 type="button"
                 variant="outline"

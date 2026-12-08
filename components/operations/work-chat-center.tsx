@@ -169,31 +169,37 @@ function isImageAttachment(url: string | null | undefined, type: string | null |
   return /\.(png|jpe?g|webp|gif|svg|avif|bmp)(\?|$)/i.test(url);
 }
 
-function extractClipboardImageFile(clipboardData: DataTransfer | null): File | null {
-  if (!clipboardData) return null;
-  let rawFile: File | null = null;
+function extractClipboardImageFiles(clipboardData: DataTransfer | null): File[] {
+  if (!clipboardData) return [];
+  const collected: File[] = [];
+  const stamp = Date.now();
   const items = Array.from(clipboardData.items || []);
-  for (const item of items) {
+  items.forEach((item) => {
     if (item.kind === "file" && item.type.startsWith("image/")) {
-      rawFile = item.getAsFile();
-      if (rawFile) break;
+      const raw = item.getAsFile();
+      if (raw) collected.push(raw);
     }
-  }
-  if (!rawFile) {
-    const files = Array.from(clipboardData.files || []);
-    rawFile =
-      files.find((f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(f.name)) ||
-      null;
-  }
-  if (!rawFile) return null;
-
-  const isGenericName = !rawFile.name || /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(rawFile.name);
-  if (!isGenericName) return rawFile;
-
-  const mimeExt = rawFile.type.split("/")[1]?.replace("jpeg", "jpg").replace("+xml", "") || "png";
-  return new File([rawFile], `pasted-image-${Date.now()}.${mimeExt}`, {
-    type: rawFile.type || `image/${mimeExt}`,
   });
+  if (collected.length === 0) {
+    const files = Array.from(clipboardData.files || []);
+    files.forEach((f) => {
+      if (f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(f.name)) {
+        collected.push(f);
+      }
+    });
+  }
+  return collected.map((rawFile, idx) => {
+    const isGenericName = !rawFile.name || /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(rawFile.name);
+    if (!isGenericName) return rawFile;
+    const mimeExt = rawFile.type.split("/")[1]?.replace("jpeg", "jpg").replace("+xml", "") || "png";
+    return new File([rawFile], `pasted-image-${stamp}-${idx + 1}.${mimeExt}`, {
+      type: rawFile.type || `image/${mimeExt}`,
+    });
+  });
+}
+
+function extractClipboardImageFile(clipboardData: DataTransfer | null): File | null {
+  return extractClipboardImageFiles(clipboardData)[0] ?? null;
 }
 
 function escapeRegExp(value: string): string {
@@ -376,11 +382,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [threads, setThreads] = useState<WorkThreadSummary[]>([]);
   const [totalUnread, setTotalUnread] = useState(0);
   const [loadingThreads, setLoadingThreads] = useState(false);
+  const [hasMoreThreads, setHasMoreThreads] = useState(false);
+  const [loadingMoreThreads, setLoadingMoreThreads] = useState(false);
 
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [selectedTaskMeta, setSelectedTaskMeta] = useState<SelectedTaskMeta | null>(null);
   const [messages, setMessages] = useState<WorkChatMessageRow[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
+  const [visibleDeliverablesBySubTask, setVisibleDeliverablesBySubTask] = useState<Record<string, number>>({});
 
   const [selectedSubTaskId, setSelectedSubTaskId] = useState<string | null>(null);
   const [filterBySubTask, setFilterBySubTask] = useState(false);
@@ -404,28 +415,49 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [showDeliverableFormForId, setShowDeliverableFormForId] = useState<string | null>(null);
   const [deliverableTitleInput, setDeliverableTitleInput] = useState("");
   const [deliverableNotesInput, setDeliverableNotesInput] = useState("");
-  const [deliverableFile, setDeliverableFile] = useState<File | null>(null);
-  const [deliverablePreviewUrl, setDeliverablePreviewUrl] = useState<string | null>(null);
+  const [deliverableFiles, setDeliverableFiles] = useState<File[]>([]);
+  const [deliverablePreviews, setDeliverablePreviews] = useState<
+    Array<{ url: string | null; name: string; isImage: boolean; size: number }>
+  >([]);
+  const [deliverableDragActive, setDeliverableDragActive] = useState(false);
   const [savingDeliverable, setSavingDeliverable] = useState(false);
 
+  const appendDeliverableFiles = useCallback((incoming: File[]) => {
+    if (!incoming || incoming.length === 0) return;
+    setDeliverableFiles((prev) => {
+      const next = [...prev];
+      for (const f of incoming) {
+        const dup = next.some(
+          (x) => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified,
+        );
+        if (!dup) next.push(f);
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
-    if (!deliverableFile) {
-      setDeliverablePreviewUrl(null);
+    if (deliverableFiles.length === 0) {
+      setDeliverablePreviews([]);
       return;
     }
-    const looksLikeImage =
-      deliverableFile.type.startsWith("image/") ||
-      /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(deliverableFile.name);
-    if (!looksLikeImage) {
-      setDeliverablePreviewUrl(null);
-      return;
-    }
-    const objectUrl = URL.createObjectURL(deliverableFile);
-    setDeliverablePreviewUrl(objectUrl);
+    const createdUrls: string[] = [];
+    const entries = deliverableFiles.map((file) => {
+      const looksLikeImage =
+        file.type.startsWith("image/") ||
+        /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.test(file.name);
+      if (!looksLikeImage) {
+        return { url: null, name: file.name, isImage: false, size: file.size || 0 };
+      }
+      const objectUrl = URL.createObjectURL(file);
+      createdUrls.push(objectUrl);
+      return { url: objectUrl, name: file.name, isImage: true, size: file.size || 0 };
+    });
+    setDeliverablePreviews(entries);
     return () => {
-      URL.revokeObjectURL(objectUrl);
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [deliverableFile]);
+  }, [deliverableFiles]);
 
   const [activeDeliverablePanel, setActiveDeliverablePanel] = useState<{
     deliverableId: string;
@@ -485,10 +517,14 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const openRef = useRef(open);
   const selectedTaskIdRef = useRef(selectedTaskId);
   const latestRequestTaskIdRef = useRef<number | null>(null);
   const threadsRef = useRef(threads);
+  const messagesRef = useRef(messages);
+  const loadingMoreThreadsRef = useRef(false);
+  const loadingOlderMessagesRef = useRef(false);
   const composerTextRef = useRef(composerText);
   const replyingToRef = useRef(replyingTo);
   const highlightTimeoutRef = useRef<number | null>(null);
@@ -512,6 +548,10 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   useEffect(() => {
     threadsRef.current = threads;
   }, [threads]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     openRef.current = open;
@@ -581,11 +621,28 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   );
 
   const fetchThreads = useCallback(
-    async (opts?: { showLoader?: boolean }) => {
+    async (opts?: { showLoader?: boolean; append?: boolean; offset?: number; search?: string; onlyUnread?: boolean }) => {
       if (!accessToken || isStudentOrParent) return;
-      if (opts?.showLoader) setLoadingThreads(true);
+      const isAppend = Boolean(opts?.append);
+      if (isAppend) {
+        if (loadingMoreThreadsRef.current) return;
+        loadingMoreThreadsRef.current = true;
+        setLoadingMoreThreads(true);
+      } else if (opts?.showLoader) {
+        setLoadingThreads(true);
+      }
       try {
-        const res = await fetch("/api/admin/operations/work-chat?limit=150", {
+        const offset = isAppend ? (opts?.offset ?? threadsRef.current.length) : 0;
+        const activeSearch = (opts?.search ?? searchQuery).trim();
+        const activeOnlyUnread = opts?.onlyUnread ?? (filterMode === "unread");
+        const qs = new URLSearchParams({
+          limit: "30",
+          offset: String(offset),
+        });
+        if (activeSearch) qs.set("search", activeSearch);
+        if (activeOnlyUnread) qs.set("onlyUnread", "true");
+
+        const res = await fetch(`/api/admin/operations/work-chat?${qs.toString()}`, {
           headers: authHeaders,
           credentials: "include",
         });
@@ -593,20 +650,54 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         const json = await res.json();
         if (json?.success) {
           const nextThreads = Array.isArray(json.threads) ? (json.threads as WorkThreadSummary[]) : [];
-          setThreads(nextThreads);
-          setTotalUnread(Number(json.totalUnread || 0));
-          const currentId = selectedTaskIdRef.current;
-          if (currentId && nextThreads.length < 150 && !nextThreads.some((t) => t.task_id === currentId)) {
-            removeDeletedWorkFromView(currentId);
+          if (isAppend) {
+            setThreads((prev) => {
+              const seen = new Set(prev.map((t) => t.task_id));
+              const merged = [...prev];
+              for (const item of nextThreads) {
+                if (!seen.has(item.task_id)) {
+                  seen.add(item.task_id);
+                  merged.push(item);
+                }
+              }
+              return merged;
+            });
+            setHasMoreThreads(Boolean(json.hasMore));
+          } else {
+            if (threadsRef.current.length > 30 && !activeSearch && !activeOnlyUnread) {
+              setThreads((prev) => {
+                const topIds = new Set(nextThreads.map((t) => t.task_id));
+                const rest = prev.filter((t) => !topIds.has(t.task_id));
+                return [...nextThreads, ...rest];
+              });
+            } else {
+              setThreads(nextThreads);
+              setHasMoreThreads(Boolean(json.hasMore));
+            }
+            const currentId = selectedTaskIdRef.current;
+            if (
+              currentId &&
+              !json.hasMore &&
+              !activeSearch &&
+              !activeOnlyUnread &&
+              !nextThreads.some((t) => t.task_id === currentId)
+            ) {
+              removeDeletedWorkFromView(currentId);
+            }
           }
+          setTotalUnread(Number(json.totalUnread || 0));
         }
       } catch {
         // Non-fatal background fetch failure
       } finally {
+        if (isAppend) {
+          loadingMoreThreadsRef.current = false;
+          setLoadingMoreThreads(false);
+        }
         setLoadingThreads(false);
       }
     },
-    [accessToken, authHeaders, isStudentOrParent, removeDeletedWorkFromView],
+    [accessToken, authHeaders, filterMode, isStudentOrParent, removeDeletedWorkFromView, searchQuery],
   );
 
   const fetchMessagesForTask = useCallback(
@@ -616,7 +707,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       setLoadingMessages(true);
       try {
         const res = await fetch(
-          `/api/admin/operations/work-chat?taskId=${taskId}&limit=150&markRead=true`,
+          `/api/admin/operations/work-chat?taskId=${taskId}&limit=30&markRead=true`,
           {
             headers: authHeaders,
             credentials: "include",
@@ -645,6 +736,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         }
         setSelectedTaskMeta(nextTaskMeta);
         setMessages(Array.isArray(json.messages) ? json.messages : []);
+        setHasMoreMessages(Boolean(json.hasMore));
         setThreads((prev) => {
           const cleared = prev.find((t) => t.task_id === taskId)?.unread_count || 0;
           if (cleared > 0) {
@@ -665,6 +757,54 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     },
     [accessToken, authHeaders, removeDeletedWorkFromView, scrollToBottom],
   );
+
+  const fetchOlderMessages = useCallback(async () => {
+    const taskId = selectedTaskIdRef.current;
+    const currentMsgs = messagesRef.current;
+    if (!accessToken || !taskId || currentMsgs.length === 0) return;
+    if (loadingOlderMessagesRef.current || !hasMoreMessages) return;
+    const oldestId = currentMsgs[0]?.id;
+    if (!oldestId) return;
+
+    loadingOlderMessagesRef.current = true;
+    setLoadingOlderMessages(true);
+    const container = messagesContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    const prevScrollTop = container?.scrollTop ?? 0;
+
+    try {
+      const res = await fetch(
+        `/api/admin/operations/work-chat?taskId=${taskId}&beforeId=${oldestId}&limit=30&markRead=false`,
+        {
+          headers: authHeaders,
+          credentials: "include",
+        },
+      );
+      if (!res.ok) return;
+      const json = await res.json();
+      if (latestRequestTaskIdRef.current !== taskId) return;
+      const older = Array.isArray(json.messages) ? (json.messages as WorkChatMessageRow[]) : [];
+      setHasMoreMessages(Boolean(json.hasMore));
+      if (older.length > 0) {
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const uniqueOlder = older.filter((m) => !seen.has(m.id));
+          return uniqueOlder.length > 0 ? [...uniqueOlder, ...prev] : prev;
+        });
+        window.requestAnimationFrame(() => {
+          if (container) {
+            const delta = container.scrollHeight - prevScrollHeight;
+            container.scrollTop = prevScrollTop + delta;
+          }
+        });
+      }
+    } catch {
+      // Non-fatal pagination error
+    } finally {
+      loadingOlderMessagesRef.current = false;
+      setLoadingOlderMessages(false);
+    }
+  }, [accessToken, authHeaders, hasMoreMessages]);
 
   const handleAcceptInvitation = useCallback(
     async (taskId: number, inviteToken: string) => {
@@ -804,8 +944,11 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       setSubTaskCost("");
       setDeliverableTitleInput("");
       setDeliverableNotesInput("");
-      setDeliverableFile(null);
+      setDeliverableFiles([]);
+      setDeliverableDragActive(false);
       setMessages([]);
+      setHasMoreMessages(false);
+      setVisibleDeliverablesBySubTask({});
       const thread = threadsRef.current.find((item) => item.task_id === taskId);
       if (thread) {
         setSelectedTaskMeta({
@@ -899,14 +1042,14 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     };
   }, [accessToken, isStudentOrParent, fetchThreads, handleSelectWork]);
 
-  // Refresh threads when opening dialog
+  // Refresh threads when opening dialog or when search/filter changes
   useEffect(() => {
     if (!open || !accessToken || isStudentOrParent) return;
     const timer = window.setTimeout(() => {
       void fetchThreads({ showLoader: threadsRef.current.length === 0 });
-    }, 0);
+    }, searchQuery.trim() ? 220 : 0);
     return () => window.clearTimeout(timer);
-  }, [open, accessToken, isStudentOrParent, fetchThreads]);
+  }, [open, accessToken, isStudentOrParent, fetchThreads, searchQuery, filterMode]);
 
   // Apply explicit taskId query parameter when opening Work Chat page
   useEffect(() => {
@@ -2255,35 +2398,47 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     if (e) e.preventDefault();
     if (!selectedTaskId || !subTaskId || savingDeliverable) return;
     const trimmedTitle = deliverableTitleInput.trim();
-    if (!trimmedTitle && !deliverableFile) {
-      toast.error("Enter a deliverable name or attach a file");
+    if (!trimmedTitle && deliverableFiles.length === 0) {
+      toast.error("Enter a deliverable name or attach image(s)/file(s)");
       return;
     }
 
     setSavingDeliverable(true);
     try {
-      let uploadedUrl = "";
-      let uploadedFileType = "";
-      let uploadedFileSize = 0;
+      const uploadedFiles: Array<{
+        fileName: string;
+        fileUrl: string;
+        fileType: string;
+        fileSize: number;
+      }> = [];
 
-      if (deliverableFile) {
-        const fd = new FormData();
-        fd.append("file", deliverableFile);
-        fd.append("documentType", "task_deliverable");
-        const uploadRes = await fetch("/api/admin/uploads/documents", {
-          method: "POST",
-          headers: authHeaders,
-          credentials: "include",
-          body: fd,
-        });
-        const uploadJson = await uploadRes.json();
-        if (!uploadRes.ok) {
-          throw new Error(uploadJson?.error || "Failed to upload deliverable file");
-        }
-        uploadedUrl = uploadJson?.data?.url || uploadJson?.url || "";
-        uploadedFileType =
-          deliverableFile.name.split(".").pop()?.toLowerCase() || deliverableFile.type || "file";
-        uploadedFileSize = deliverableFile.size || 0;
+      if (deliverableFiles.length > 0) {
+        const results = await Promise.all(
+          deliverableFiles.map(async (file) => {
+            const fd = new FormData();
+            fd.append("file", file);
+            fd.append("documentType", "task_deliverable");
+            const uploadRes = await fetch("/api/admin/uploads/documents", {
+              method: "POST",
+              headers: authHeaders,
+              credentials: "include",
+              body: fd,
+            });
+            const uploadJson = await uploadRes.json();
+            if (!uploadRes.ok) {
+              throw new Error(uploadJson?.error || `Failed to upload ${file.name}`);
+            }
+            const url = uploadJson?.data?.url || uploadJson?.url || "";
+            if (!url) throw new Error(`Upload returned empty URL for ${file.name}`);
+            return {
+              fileName: file.name,
+              fileUrl: url,
+              fileType: file.name.split(".").pop()?.toLowerCase() || file.type || "file",
+              fileSize: file.size || 0,
+            };
+          }),
+        );
+        uploadedFiles.push(...results);
       }
 
       const res = await fetch("/api/admin/operations/work-chat/subtasks", {
@@ -2297,10 +2452,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
           action: "add_deliverable",
           taskId: selectedTaskId,
           subTaskId,
-          deliverableName: trimmedTitle || deliverableFile?.name || "Deliverable",
-          fileUrl: uploadedUrl,
-          fileType: uploadedFileType,
-          fileSize: uploadedFileSize,
+          deliverableName: trimmedTitle || (uploadedFiles.length === 1 ? uploadedFiles[0].fileName : ""),
+          files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
           notes: deliverableNotesInput.trim(),
         }),
       });
@@ -2321,9 +2474,14 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       });
       setDeliverableTitleInput("");
       setDeliverableNotesInput("");
-      setDeliverableFile(null);
+      setDeliverableFiles([]);
+      setDeliverableDragActive(false);
       setShowDeliverableFormForId(null);
-      toast.success("Deliverable added");
+      toast.success(
+        uploadedFiles.length > 1
+          ? `${uploadedFiles.length} deliverables added`
+          : "Deliverable added",
+      );
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to add deliverable");
     } finally {
@@ -2602,7 +2760,20 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+              <div
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  if (
+                    el.scrollHeight - el.scrollTop - el.clientHeight < 120 &&
+                    hasMoreThreads &&
+                    !loadingMoreThreadsRef.current &&
+                    !loadingThreads
+                  ) {
+                    void fetchThreads({ append: true, offset: threads.length });
+                  }
+                }}
+                className="flex-1 overflow-y-auto p-2 space-y-1.5"
+              >
                 {loadingThreads && threads.length === 0 ? (
                   <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
                     <Loader2 className="size-5 animate-spin text-primary" />
@@ -2696,6 +2867,21 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       </button>
                     );
                   })
+                )}
+                {visibleThreads.length > 0 && loadingMoreThreads && (
+                  <div className="py-2.5 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin text-primary" />
+                    <span>Loading more works...</span>
+                  </div>
+                )}
+                {visibleThreads.length > 0 && !loadingMoreThreads && hasMoreThreads && (
+                  <button
+                    type="button"
+                    onClick={() => void fetchThreads({ append: true, offset: threads.length })}
+                    className="w-full py-2 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    Scroll or click to load 30 more works
+                  </button>
                 )}
               </div>
             </aside>
@@ -2846,7 +3032,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       <button
                         type="button"
                         onClick={() => setShowMobileTasks((v) => !v)}
-                        className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-muted/50 text-[11px] font-bold text-foreground hover:bg-muted cursor-pointer"
+                        className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-muted/50 text-[11px] font-bold text-foreground hover:bg-muted cursor-pointer"
                       >
                         <CheckSquare className="size-3.5 text-primary" />
                         <span>Tasks ({activeSubTasks.length})</span>
@@ -2855,7 +3041,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                         <button
                           type="button"
                           onClick={() => setShowTasksPane(true)}
-                          className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-muted/50 text-[11px] font-bold text-foreground hover:bg-muted cursor-pointer"
+                          className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-muted/50 text-[11px] font-bold text-foreground hover:bg-muted cursor-pointer"
                           title="Show tasks panel"
                           aria-label="Show tasks panel"
                         >
@@ -2942,7 +3128,39 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                     </div>
                   ) : (
                   <>
-                  <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-muted/10">
+                  <div
+                    ref={messagesContainerRef}
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      if (
+                        el.scrollTop < 80 &&
+                        hasMoreMessages &&
+                        !loadingOlderMessagesRef.current &&
+                        !loadingMessages
+                      ) {
+                        void fetchOlderMessages();
+                      }
+                    }}
+                    className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-muted/10"
+                  >
+                      {!loadingMessages && (loadingOlderMessages || hasMoreMessages) && displayedMessages.length > 0 && (
+                        <div className="flex justify-center pb-1">
+                          {loadingOlderMessages ? (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-background border border-border text-[11px] text-muted-foreground shadow-2xs">
+                              <Loader2 className="size-3 animate-spin text-primary" />
+                              Loading older 30 messages...
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void fetchOlderMessages()}
+                              className="px-3 py-1 rounded-full bg-background border border-border hover:border-primary/40 text-[11px] font-semibold text-primary shadow-2xs cursor-pointer"
+                            >
+                              Load older 30 messages
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {loadingMessages ? (
                         <div className="h-full flex items-center justify-center text-xs text-muted-foreground gap-2">
                           <Loader2 className="size-4 animate-spin text-primary" />
@@ -3714,9 +3932,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                   className={cn(
                     "border-l border-border bg-card/60 flex flex-col min-h-0 min-w-0 shrink-0 overflow-hidden",
                     showMobileTasks
-                      ? "flex absolute inset-y-0 right-0 z-20 w-76 shadow-xl bg-card md:static md:shadow-none md:w-64 lg:w-72 xl:w-80"
+                      ? "flex absolute inset-y-0 right-0 z-20 w-76 max-w-[85vw] shadow-xl bg-card lg:static lg:shadow-none lg:w-72 xl:w-80"
                       : showTasksPane
-                        ? "hidden md:flex md:w-64 lg:w-72 xl:w-80"
+                        ? "hidden lg:flex lg:w-72 xl:w-80"
                         : "hidden",
                   )}
                 >
@@ -3725,7 +3943,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       type="button"
                       onClick={() => setShowMobileTasks(false)}
                       aria-label="Close tasks panel"
-                      className="md:hidden inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                      className="lg:hidden inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
                     >
                       <X className="size-3.5" />
                       <span>Close</span>
@@ -3736,7 +3954,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       onClick={() => setShowTasksPane(false)}
                       title="Hide tasks panel"
                       aria-label="Hide tasks panel"
-                      className="hidden md:inline-flex items-center justify-center p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                      className="hidden lg:inline-flex items-center justify-center p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
                     >
                       <PanelRightClose className="size-4" />
                     </button>
@@ -3986,7 +4204,27 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                         </form>
                       )}
 
-                      <div className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 p-2.5 space-y-2">
+                      <div
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          if (el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
+                            setVisibleDeliverablesBySubTask((prev) => {
+                              let changed = false;
+                              const next = { ...prev };
+                              for (const stItem of activeSubTasks) {
+                                const total = Array.isArray(stItem.deliverables) ? stItem.deliverables.length : 0;
+                                const current = prev[stItem.id] ?? 30;
+                                if (total > current) {
+                                  next[stItem.id] = Math.min(total, current + 30);
+                                  changed = true;
+                                }
+                              }
+                              return changed ? next : prev;
+                            });
+                          }
+                        }}
+                        className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 p-2.5 space-y-2"
+                      >
                         {activeSubTasks.length === 0 ? (
                           <div className="py-10 px-3 text-center text-[11px] text-muted-foreground space-y-2.5">
                             <CheckSquare className="size-6 mx-auto opacity-25" />
@@ -4390,7 +4628,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                               setShowDeliverableFormForId(st.id);
                                               setDeliverableTitleInput("");
                                               setDeliverableNotesInput("");
-                                              setDeliverableFile(null);
+                                              setDeliverableFiles([]);
+                                              setDeliverableDragActive(false);
                                             }
                                           }}
                                           className={cn(
@@ -4410,11 +4649,15 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                       <form
                                         onSubmit={(e) => void handleCreateDeliverable(st.id, e)}
                                         onPaste={(e) => {
-                                          const pastedImg = extractClipboardImageFile(e.clipboardData);
-                                          if (pastedImg) {
+                                          const pastedImgs = extractClipboardImageFiles(e.clipboardData);
+                                          if (pastedImgs.length > 0) {
                                             e.preventDefault();
-                                            setDeliverableFile(pastedImg);
-                                            toast.success("Image pasted for deliverable");
+                                            appendDeliverableFiles(pastedImgs);
+                                            toast.success(
+                                              pastedImgs.length > 1
+                                                ? `${pastedImgs.length} images pasted for deliverable`
+                                                : "Image pasted for deliverable",
+                                            );
                                           }
                                         }}
                                         className="space-y-1.5 p-2 rounded-lg bg-muted/40 border border-border"
@@ -4432,63 +4675,119 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
 
                                         <div
                                           className="space-y-1.5"
+                                          onDragEnter={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setDeliverableDragActive(true);
+                                          }}
                                           onDragOver={(e) => {
                                             e.preventDefault();
                                             e.stopPropagation();
+                                            setDeliverableDragActive(true);
+                                          }}
+                                          onDragLeave={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setDeliverableDragActive(false);
                                           }}
                                           onDrop={(e) => {
                                             e.preventDefault();
                                             e.stopPropagation();
-                                            const droppedFile = e.dataTransfer?.files?.[0];
-                                            if (droppedFile) {
-                                              setDeliverableFile(droppedFile);
+                                            setDeliverableDragActive(false);
+                                            const droppedFiles = Array.from(e.dataTransfer?.files || []);
+                                            if (droppedFiles.length > 0) {
+                                              appendDeliverableFiles(droppedFiles);
+                                              toast.success(
+                                                droppedFiles.length > 1
+                                                  ? `${droppedFiles.length} files added to deliverable`
+                                                  : "File added to deliverable",
+                                              );
                                             }
                                           }}
                                         >
                                           <div className="flex items-center gap-1.5">
-                                            <label className="flex-1 inline-flex items-center gap-1.5 px-2 h-7 rounded-md border border-dashed border-input bg-background text-[10px] text-muted-foreground hover:text-foreground hover:border-primary/50 cursor-pointer truncate">
+                                            <label
+                                              className={cn(
+                                                "flex-1 inline-flex items-center gap-1.5 px-2 min-h-8 py-1 rounded-md border border-dashed text-[10px] cursor-pointer transition-colors",
+                                                deliverableDragActive
+                                                  ? "border-primary bg-primary/10 text-primary font-semibold"
+                                                  : "border-input bg-background text-muted-foreground hover:text-foreground hover:border-primary/50",
+                                              )}
+                                            >
                                               <Paperclip className="size-3 shrink-0 text-primary" />
                                               <span className="truncate">
-                                                {deliverableFile
-                                                  ? deliverableFile.name
-                                                  : "Upload, drop, or paste image/file (Ctrl+V)"}
+                                                {deliverableFiles.length > 0
+                                                  ? `${deliverableFiles.length} file${deliverableFiles.length > 1 ? "s" : ""} selected — click or drop more`
+                                                  : "Upload, drag & drop multiple images/files, or paste (Ctrl+V)"}
                                               </span>
                                               <input
                                                 type="file"
+                                                multiple
                                                 accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.json,.mp4,.mov,.webm"
                                                 className="hidden"
                                                 onChange={(e) => {
-                                                  const picked = e.target.files?.[0] || null;
-                                                  setDeliverableFile(picked);
+                                                  const picked = Array.from(e.target.files || []);
+                                                  if (picked.length > 0) {
+                                                    appendDeliverableFiles(picked);
+                                                  }
                                                   e.currentTarget.value = "";
                                                 }}
                                               />
                                             </label>
-                                            {deliverableFile && (
+                                            {deliverableFiles.length > 0 && (
                                               <button
                                                 type="button"
-                                                onClick={() => setDeliverableFile(null)}
-                                                aria-label="Remove deliverable file"
-                                                className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer"
+                                                onClick={() => setDeliverableFiles([])}
+                                                aria-label="Remove all deliverable files"
+                                                title="Clear all files"
+                                                className="p-1 text-muted-foreground hover:text-rose-600 cursor-pointer shrink-0"
                                               >
-                                                <X className="size-3" />
+                                                <X className="size-3.5" />
                                               </button>
                                             )}
                                           </div>
 
-                                          {deliverablePreviewUrl && (
-                                            <div className="relative rounded-md overflow-hidden border border-border bg-background/80 p-1">
-                                              <img
-                                                src={deliverablePreviewUrl}
-                                                alt={deliverableFile?.name || "Pasted image preview"}
-                                                onClick={() =>
-                                                  setPreviewImage({
-                                                    url: deliverablePreviewUrl,
-                                                    name: deliverableFile?.name || "Deliverable Preview",
-                                                  })
-                                                }
-                                                className="max-h-32 w-full object-contain rounded cursor-zoom-in"
-                                              />
+                                          {deliverablePreviews.length > 0 && (
+                                            <div className="grid grid-cols-3 gap-1.5">
+                                              {deliverablePreviews.map((prev, idx) => (
+                                                <div
+                                                  key={`${prev.name}-${prev.size}-${idx}`}
+                                                  className="relative group rounded-md overflow-hidden border border-border bg-background/80 p-1 flex flex-col items-center justify-center min-h-16"
+                                                >
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setDeliverableFiles((list) =>
+                                                        list.filter((_, itemIdx) => itemIdx !== idx),
+                                                      )
+                                                    }
+                                                    aria-label={`Remove ${prev.name}`}
+                                                    className="absolute top-0.5 right-0.5 z-10 size-4 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                                                  >
+                                                    <X className="size-2.5" />
+                                                  </button>
+                                                  {prev.isImage && prev.url ? (
+                                                    <img
+                                                      src={prev.url}
+                                                      alt={prev.name}
+                                                      onClick={() =>
+                                                        setPreviewImage({
+                                                          url: prev.url!,
+                                                          name: prev.name,
+                                                        })
+                                                      }
+                                                      className="h-16 w-full object-cover rounded cursor-zoom-in"
+                                                    />
+                                                  ) : (
+                                                    <div className="flex flex-col items-center justify-center px-1 py-1 text-center">
+                                                      <FileText className="size-4 text-primary mb-0.5" />
+                                                      <span className="text-[9px] text-foreground truncate max-w-[68px]">
+                                                        {prev.name}
+                                                      </span>
+                                                    </div>
+                                                  )}
+                                                </div>
+                                              ))}
                                             </div>
                                           )}
                                         </div>
@@ -4497,7 +4796,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                           rows={2}
                                           value={deliverableNotesInput}
                                           onChange={(e) => setDeliverableNotesInput(e.target.value)}
-                                          placeholder="Deliverable notes (optional)... You can also paste an image here (Ctrl+V)"
+                                          placeholder="Deliverable notes (optional)... You can also paste images here (Ctrl+V)"
                                           className="min-h-11 text-[11px] rounded-md bg-background resize-none py-1.5"
                                         />
 
@@ -4506,7 +4805,11 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                             type="button"
                                             size="xs"
                                             variant="ghost"
-                                            onClick={() => setShowDeliverableFormForId(null)}
+                                            onClick={() => {
+                                              setShowDeliverableFormForId(null);
+                                              setDeliverableFiles([]);
+                                              setDeliverableDragActive(false);
+                                            }}
                                             className="h-6 px-2 text-[10px] cursor-pointer"
                                           >
                                             Cancel
@@ -4516,14 +4819,18 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                             size="xs"
                                             disabled={
                                               savingDeliverable ||
-                                              (!deliverableTitleInput.trim() && !deliverableFile)
+                                              (!deliverableTitleInput.trim() && deliverableFiles.length === 0)
                                             }
                                             className="h-6 px-2 text-[10px] font-bold gap-1 cursor-pointer"
                                           >
                                             {savingDeliverable && (
                                               <Loader2 className="size-2.5 animate-spin" />
                                             )}
-                                            <span>Save Deliverable</span>
+                                            <span>
+                                              {deliverableFiles.length > 1
+                                                ? `Save ${deliverableFiles.length} Deliverables`
+                                                : "Save Deliverable"}
+                                            </span>
                                           </Button>
                                         </div>
                                       </form>
@@ -4539,7 +4846,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                         </p>
                                       ) : (
                                         <div className="space-y-1.5">
-                                          {deliverables.map((deliv, dIdx) => {
+                                          {deliverables
+                                            .slice(0, visibleDeliverablesBySubTask[st.id] ?? 30)
+                                            .map((deliv, dIdx) => {
                                             const delivStatus = deliv.status || "pending";
                                             const delivStatusClass =
                                               DELIVERABLE_STATUS_CLASS_MAP[delivStatus] ||
@@ -4870,6 +5179,24 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                               </div>
                                             );
                                           })}
+                                          {deliverables.length > (visibleDeliverablesBySubTask[st.id] ?? 30) && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setVisibleDeliverablesBySubTask((prev) => ({
+                                                  ...prev,
+                                                  [st.id]: Math.min(
+                                                    deliverables.length,
+                                                    (prev[st.id] ?? 30) + 30,
+                                                  ),
+                                                }))
+                                              }
+                                              className="w-full py-1.5 rounded-lg border border-dashed border-primary/30 text-[10px] font-semibold text-primary hover:bg-primary/5 cursor-pointer"
+                                            >
+                                              Showing {Math.min(visibleDeliverablesBySubTask[st.id] ?? 30, deliverables.length)} of{" "}
+                                              {deliverables.length} — Scroll or click to load 30 more
+                                            </button>
+                                          )}
                                         </div>
                                       )}
                                     </div>

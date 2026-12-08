@@ -878,8 +878,8 @@ export async function getAccessibleWorkById(
 
 export async function listWorkThreadsForUser(
   user: AuthUserLike,
-  options?: { search?: string; onlyUnread?: boolean; limit?: number },
-): Promise<{ threads: WorkThreadSummary[]; totalUnread: number }> {
+  options?: { search?: string; onlyUnread?: boolean; limit?: number; offset?: number },
+): Promise<{ threads: WorkThreadSummary[]; totalUnread: number; hasMore: boolean }> {
   await ensureWorkChatTables();
   const vis = await resolveVisibilityClause(user);
   const params: unknown[] = [...vis.params, Number(user.id)];
@@ -898,9 +898,16 @@ export async function listWorkThreadsForUser(
     )`;
   }
 
-  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 100));
-  params.push(limit);
+  const unreadFilterClause = options?.onlyUnread
+    ? `AND (${vis.participateSql}) AND COALESCE(unread.cnt, 0) > 0`
+    : "";
+
+  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 30));
+  const offset = Math.max(0, Number(options?.offset) || 0);
+  params.push(limit + 1);
   const limitParam = params.length;
+  params.push(offset);
+  const offsetParam = params.length;
 
   const sql = `
     SELECT
@@ -971,16 +978,22 @@ export async function listWorkThreadsForUser(
     ) unread ON TRUE
     WHERE (${vis.whereSql})
       ${searchClause}
+      ${unreadFilterClause}
     ORDER BY
       (${vis.participateSql}) DESC,
       (CASE WHEN (${vis.participateSql}) THEN COALESCE(unread.cnt, 0) ELSE 0 END > 0) DESC,
       COALESCE(lm.created_at, t.updated_at, t.created_at) DESC NULLS LAST,
       t.id DESC
-    LIMIT $${limitParam}
+    LIMIT $${limitParam} OFFSET $${offsetParam}
   `;
 
-  const res = await db.query(sql, params);
-  let threads: WorkThreadSummary[] = res.rows.map((rawRow) => {
+  const [res, totalUnread] = await Promise.all([
+    db.query(sql, params),
+    getUnreadChatCountForUser(user),
+  ]);
+  const hasMore = res.rows.length > limit;
+  const pageRows = hasMore ? res.rows.slice(0, limit) : res.rows;
+  let threads: WorkThreadSummary[] = pageRows.map((rawRow) => {
     const r = rawRow as Record<string, unknown>;
     const participants = extractWorkParticipantIds(rawRow as WorkTaskDetail);
     return {
@@ -1012,11 +1025,7 @@ export async function listWorkThreadsForUser(
     };
   });
 
-  const totalUnread = threads.reduce((acc, item) => acc + item.unread_count, 0);
-  if (options?.onlyUnread) {
-    threads = threads.filter((t) => t.unread_count > 0);
-  }
-  return { threads, totalUnread };
+  return { threads, totalUnread, hasMore };
 }
 
 export async function getUnreadChatCountForUser(user: AuthUserLike): Promise<number> {
@@ -1041,14 +1050,17 @@ export async function getUnreadChatCountForUser(user: AuthUserLike): Promise<num
   return Number(res.rows[0]?.total_unread || 0);
 }
 
-export async function getWorkMessages(
+export async function getWorkMessagesPage(
   taskId: number,
-  options?: { afterId?: number; limit?: number },
-): Promise<WorkChatMessageRow[]> {
+  options?: { afterId?: number; beforeId?: number; limit?: number },
+): Promise<{ messages: WorkChatMessageRow[]; hasMore: boolean }> {
   await ensureWorkChatTables();
-  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 100));
+  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 30));
   const afterId = options?.afterId && Number.isInteger(options.afterId) && options.afterId > 0
     ? options.afterId
+    : null;
+  const beforeId = options?.beforeId && Number.isInteger(options.beforeId) && options.beforeId > 0
+    ? options.beforeId
     : null;
 
   if (afterId) {
@@ -1060,9 +1072,29 @@ export async function getWorkMessages(
        WHERE task_id = $1 AND id > $2
        ORDER BY id ASC
        LIMIT $3`,
-      [taskId, afterId, limit],
+      [taskId, afterId, limit + 1],
     );
-    return res.rows;
+    const hasMore = res.rows.length > limit;
+    return { messages: res.rows.slice(0, limit), hasMore };
+  }
+
+  if (beforeId) {
+    const res = await db.query<WorkChatMessageRow>(
+      `SELECT * FROM (
+         SELECT id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
+                message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
+                reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at
+         FROM work_chat_messages
+         WHERE task_id = $1 AND id < $2
+         ORDER BY id DESC
+         LIMIT $3
+       ) sub
+       ORDER BY id ASC`,
+      [taskId, beforeId, limit + 1],
+    );
+    const hasMore = res.rows.length > limit;
+    const messages = hasMore ? res.rows.slice(1) : res.rows;
+    return { messages, hasMore };
   }
 
   const res = await db.query<WorkChatMessageRow>(
@@ -1076,9 +1108,19 @@ export async function getWorkMessages(
        LIMIT $2
      ) sub
      ORDER BY id ASC`,
-    [taskId, limit],
+    [taskId, limit + 1],
   );
-  return res.rows;
+  const hasMore = res.rows.length > limit;
+  const messages = hasMore ? res.rows.slice(1) : res.rows;
+  return { messages, hasMore };
+}
+
+export async function getWorkMessages(
+  taskId: number,
+  options?: { afterId?: number; beforeId?: number; limit?: number },
+): Promise<WorkChatMessageRow[]> {
+  const { messages } = await getWorkMessagesPage(taskId, options);
+  return messages;
 }
 
 export async function markWorkMessagesRead(
@@ -1707,22 +1749,28 @@ export async function deleteWorkSubTask(input: {
   return { deletedTitle, subTasks };
 }
 
-export async function addWorkSubTaskDeliverable(input: {
+export async function addWorkSubTaskDeliverablesBatch(input: {
   taskId: number;
   subTaskId: string;
-  deliverableName: string;
-  fileUrl?: string | null;
-  fileType?: string | null;
-  fileSize?: number;
-  notes?: string | null;
+  deliverables: Array<{
+    deliverableName: string;
+    fileUrl?: string | null;
+    fileType?: string | null;
+    fileSize?: number;
+    notes?: string | null;
+  }>;
   authorId: number;
   authorName: string;
   authorRole?: string | null;
 }): Promise<{
-  deliverableItem: WorkSubTaskDeliverableItem;
+  deliverableItems: WorkSubTaskDeliverableItem[];
   updatedSubTask: WorkSubTaskItem;
   subTasks: WorkSubTaskItem[];
 }> {
+  if (!input.deliverables || input.deliverables.length === 0) {
+    throw new Error("At least one deliverable item is required");
+  }
+
   const rowRes = await db.query<{ sub_tasks: unknown; history: unknown }>(
     `SELECT sub_tasks, history FROM operations_tasks WHERE id = $1 LIMIT 1`,
     [input.taskId],
@@ -1743,42 +1791,54 @@ export async function addWorkSubTaskDeliverable(input: {
   const targetSub = rawSubs[subIdx] as Record<string, unknown>;
   const existingUploads = Array.isArray(targetSub.uploads) ? targetSub.uploads : [];
   const nowIso = new Date().toISOString();
-  const cleanUrl = input.fileUrl?.trim() || "";
-  const cleanName = input.deliverableName.trim() || "Deliverable";
-  const cleanNotes = input.notes?.trim() || null;
 
-  const newDeliverablePayload = {
-    id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    file_name: cleanName,
-    file_url: cleanUrl,
-    file_type: cleanUrl ? input.fileType || "file" : "task_item",
-    file_size: typeof input.fileSize === "number" ? input.fileSize : 0,
-    notes: cleanNotes,
-    uploaded_at: nowIso,
-    uploaded_by_id: input.authorId,
-    uploaded_by_name: input.authorName,
-    uploaded_by_role: input.authorRole || "Team Member",
-    status: "pending",
-    status_history: [
-      {
-        id: `uph_${Date.now()}`,
-        action: cleanUrl ? "uploaded" : "task_created",
-        status: "pending",
-        changed_at: nowIso,
-        changed_by_id: input.authorId,
-        changed_by_name: input.authorName,
-        notes: cleanNotes || `Deliverable added: ${cleanName}`,
-      },
-    ],
-    comments: [],
-  };
+  const newDeliverablePayloads = input.deliverables.map((entry, idx) => {
+    const cleanUrl = entry.fileUrl?.trim() || "";
+    const cleanName = entry.deliverableName.trim() || "Deliverable";
+    const cleanNotes = entry.notes?.trim() || null;
+    const itemId = `task_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+    return {
+      id: itemId,
+      file_name: cleanName,
+      file_url: cleanUrl,
+      file_type: cleanUrl ? entry.fileType || "file" : "task_item",
+      file_size: typeof entry.fileSize === "number" ? entry.fileSize : 0,
+      notes: cleanNotes,
+      uploaded_at: nowIso,
+      uploaded_by_id: input.authorId,
+      uploaded_by_name: input.authorName,
+      uploaded_by_role: input.authorRole || "Team Member",
+      status: "pending",
+      status_history: [
+        {
+          id: `uph_${Date.now()}_${idx}`,
+          action: cleanUrl ? "uploaded" : "task_created",
+          status: "pending",
+          changed_at: nowIso,
+          changed_by_id: input.authorId,
+          changed_by_name: input.authorName,
+          notes: cleanNotes || `Deliverable added: ${cleanName}`,
+        },
+      ],
+      comments: [],
+    };
+  });
 
   rawSubs[subIdx] = {
     ...targetSub,
-    uploads: [newDeliverablePayload, ...existingUploads],
+    uploads: [...newDeliverablePayloads, ...existingUploads],
   };
 
   const currentHistory = Array.isArray(row.history) ? [...row.history] : [];
+  const subTitle = typeof targetSub.title === "string" ? targetSub.title : input.subTaskId;
+  const summaryNames =
+    newDeliverablePayloads.length === 1
+      ? newDeliverablePayloads[0].file_name
+      : `${newDeliverablePayloads.length} deliverables (${newDeliverablePayloads
+          .slice(0, 3)
+          .map((d) => d.file_name)
+          .join(", ")}${newDeliverablePayloads.length > 3 ? "…" : ""})`;
+
   currentHistory.push({
     id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     action: "deliverable_added",
@@ -1787,8 +1847,8 @@ export async function addWorkSubTaskDeliverable(input: {
     user_name: input.authorName,
     user_role: input.authorRole || "Team Member",
     subtask_id: input.subTaskId,
-    subtask_title: typeof targetSub.title === "string" ? targetSub.title : input.subTaskId,
-    details: `Deliverable added to "${typeof targetSub.title === "string" ? targetSub.title : input.subTaskId}": ${cleanName}`,
+    subtask_title: subTitle,
+    details: `Deliverable added to "${subTitle}": ${summaryNames}`,
   });
 
   const updRes = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
@@ -1803,23 +1863,66 @@ export async function addWorkSubTaskDeliverable(input: {
 
   const subTasks = normalizeWorkSubTasks(updRes.rows[0]?.sub_tasks, updRes.rows[0]?.created_at);
   const updatedSubTask = subTasks.find((s) => s.id === input.subTaskId) || subTasks[subIdx];
-  const deliverableItem =
-    updatedSubTask?.deliverables?.find((d) => d.id === newDeliverablePayload.id) || {
-      id: newDeliverablePayload.id,
-      file_name: cleanName,
-      file_url: cleanUrl,
-      file_type: newDeliverablePayload.file_type,
-      file_size: newDeliverablePayload.file_size,
-      notes: cleanNotes,
-      status: "pending",
-      uploaded_at: nowIso,
-      uploaded_by_id: input.authorId,
-      uploaded_by_name: input.authorName,
-      status_history: newDeliverablePayload.status_history,
-      comments: [],
-    };
+  const createdIdSet = new Set(newDeliverablePayloads.map((p) => p.id));
+  const normalizedCreated = (updatedSubTask?.deliverables || []).filter((d) => createdIdSet.has(d.id));
+  const deliverableItems: WorkSubTaskDeliverableItem[] =
+    normalizedCreated.length > 0
+      ? normalizedCreated
+      : newDeliverablePayloads.map((p) => ({
+          id: p.id,
+          file_name: p.file_name,
+          file_url: p.file_url,
+          file_type: p.file_type,
+          file_size: p.file_size,
+          notes: p.notes,
+          status: p.status,
+          uploaded_at: p.uploaded_at,
+          uploaded_by_id: p.uploaded_by_id,
+          uploaded_by_name: p.uploaded_by_name,
+          status_history: p.status_history,
+          comments: [],
+        }));
 
-  return { deliverableItem, updatedSubTask, subTasks };
+  return { deliverableItems, updatedSubTask, subTasks };
+}
+
+export async function addWorkSubTaskDeliverable(input: {
+  taskId: number;
+  subTaskId: string;
+  deliverableName: string;
+  fileUrl?: string | null;
+  fileType?: string | null;
+  fileSize?: number;
+  notes?: string | null;
+  authorId: number;
+  authorName: string;
+  authorRole?: string | null;
+}): Promise<{
+  deliverableItem: WorkSubTaskDeliverableItem;
+  updatedSubTask: WorkSubTaskItem;
+  subTasks: WorkSubTaskItem[];
+}> {
+  const res = await addWorkSubTaskDeliverablesBatch({
+    taskId: input.taskId,
+    subTaskId: input.subTaskId,
+    deliverables: [
+      {
+        deliverableName: input.deliverableName,
+        fileUrl: input.fileUrl,
+        fileType: input.fileType,
+        fileSize: input.fileSize,
+        notes: input.notes,
+      },
+    ],
+    authorId: input.authorId,
+    authorName: input.authorName,
+    authorRole: input.authorRole,
+  });
+  return {
+    deliverableItem: res.deliverableItems[0],
+    updatedSubTask: res.updatedSubTask,
+    subTasks: res.subTasks,
+  };
 }
 
 export function formatHumanWorkStatus(status: string): string {
@@ -1919,7 +2022,7 @@ export async function postDeliverableToWorkChat(input: {
   });
 }
 
-async function postBulkOrSingleDeliverables(args: {
+export async function postBulkOrSingleDeliverables(args: {
   task: WorkTaskDetail;
   subTask: WorkSubTaskItem;
   deliverables: WorkSubTaskDeliverableItem[];

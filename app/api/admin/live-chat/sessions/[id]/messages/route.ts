@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/auth";
 import {
   addLiveChatMessage,
-  getLiveChatMessages,
+  getLiveChatMessagesPage,
   getLiveChatSessionById,
   markLiveChatReadByAdmin,
 } from "@/lib/queries/live-chat";
@@ -27,18 +27,27 @@ export async function GET(req: Request, context: Context) {
     }
 
     const { searchParams } = new URL(req.url);
-    const afterIdStr = searchParams.get("after_id");
-    const afterId = afterIdStr ? parseInt(afterIdStr, 10) : undefined;
+    const afterIdStr = searchParams.get("after_id") || searchParams.get("afterId");
+    const afterId = afterIdStr && /^\d+$/.test(afterIdStr) ? parseInt(afterIdStr, 10) : undefined;
+    const beforeIdStr = searchParams.get("before_id") || searchParams.get("beforeId");
+    const beforeId = beforeIdStr && /^\d+$/.test(beforeIdStr) ? parseInt(beforeIdStr, 10) : undefined;
+    const limit = Math.max(1, Math.min(parseInt(searchParams.get("limit") ?? "30", 10) || 30, 100));
 
-    const messages = await getLiveChatMessages(sessionId, afterId);
+    const { messages, hasMore } = await getLiveChatMessagesPage(sessionId, {
+      afterId,
+      beforeId,
+      limit,
+    });
 
-    // Mark read by admin
-    await markLiveChatReadByAdmin(sessionId);
+    if (!beforeId) {
+      await markLiveChatReadByAdmin(sessionId);
+    }
 
     return NextResponse.json({
       success: true,
       session,
       messages,
+      hasMore,
     });
   } catch (error) {
     console.error("Error fetching admin live chat messages:", error);

@@ -196,6 +196,11 @@ export function SubTaskUploadDialog({
   const [deliverableMode, setDeliverableMode] = useState<"single" | "bulk">("single");
   const [bulkDeliverablesText, setBulkDeliverablesText] = useState("");
   const [bulkStripBullets, setBulkStripBullets] = useState(true);
+  const [visibleUploadsCount, setVisibleUploadsCount] = useState(30);
+
+  React.useEffect(() => {
+    setVisibleUploadsCount(30);
+  }, [open, subtask?.id]);
 
   const parsedBulkDeliverables = React.useMemo(() => {
     if (!bulkDeliverablesText.trim()) return [];
@@ -1489,7 +1494,19 @@ export function SubTaskUploadDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 overflow-y-auto p-6 space-y-5" onPaste={handlePasteImages}>
+          <div
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (
+                el.scrollHeight - el.scrollTop - el.clientHeight < 160 &&
+                visibleUploadsCount < uploadsList.length
+              ) {
+                setVisibleUploadsCount((c) => Math.min(uploadsList.length, c + 30));
+              }
+            }}
+            className="flex-1 overflow-y-auto p-6 space-y-5"
+            onPaste={handlePasteImages}
+          >
             {/* Deliverable Creation Header: Single Deliverable / Bulk Deliverable Toggle */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -1657,7 +1674,7 @@ export function SubTaskUploadDialog({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {uploadsList.map((upl) => {
+                  {uploadsList.slice(0, visibleUploadsCount).map((upl) => {
                     const canDelete =
                       isOwnerOrAdmin || String(upl.uploaded_by_id) === currentUserId;
 
@@ -2150,6 +2167,17 @@ export function SubTaskUploadDialog({
                       </div>
                     );
                   })}
+                  {uploadsList.length > visibleUploadsCount && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleUploadsCount((c) => Math.min(uploadsList.length, c + 30))
+                      }
+                      className="w-full py-2 rounded-xl border border-dashed border-primary/30 text-xs font-semibold text-primary hover:bg-primary/5 cursor-pointer"
+                    >
+                      Showing {Math.min(visibleUploadsCount, uploadsList.length)} of {uploadsList.length} — Scroll or click to load 30 more
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -75,6 +75,7 @@ import {
   ChevronDown,
   MoreHorizontal,
   MoreVertical,
+  Landmark,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -88,6 +89,8 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { useAuthStore } from "@/store";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { toast } from "sonner";
 import Link from "next/link";
 import { CreateBusinessProfileDialog } from "@/components/business/create-business-profile-dialog";
@@ -103,7 +106,9 @@ export type ListingVertical =
   | "vehicle"
   | "dish"
   | "event"
-  | "property";
+  | "property"
+  | "places"
+  | "finance";
 
 export const getPublicUrl = (type: ListingVertical, item: any): string => {
   switch (type) {
@@ -118,6 +123,7 @@ export const getPublicUrl = (type: ListingVertical, item: any): string => {
     case "products":
       return `/products/${item.id}`;
     case "services":
+    case "finance":
       return `/services/${item.id}`;
     case "room":
       return `/rooms?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
@@ -129,6 +135,8 @@ export const getPublicUrl = (type: ListingVertical, item: any): string => {
       return `/events?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
     case "property":
       return `/properties?q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
+    case "places":
+      return `/explore?type=places&q=${encodeURIComponent(item.slug || item.name || item.title || "")}`;
     default:
       return `/explore?q=${encodeURIComponent(item.name || item.title || "")}`;
   }
@@ -154,10 +162,14 @@ const TAB_CONFIG: TabMeta[] = [
   { id: "dish", label: "Dishes", icon: Utensils, color: "text-orange-600", badgeClass: "bg-orange-50 text-orange-700 dark:bg-orange-950/50 dark:text-orange-400" },
   { id: "event", label: "Events", icon: Calendar, color: "text-pink-600", badgeClass: "bg-pink-50 text-pink-700 dark:bg-pink-950/50 dark:text-pink-400" },
   { id: "property", label: "Properties", icon: Home, color: "text-green-600", badgeClass: "bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-400" },
+  { id: "places", label: "Places to Visit", icon: MapPin, color: "text-emerald-600", badgeClass: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400" },
+  { id: "finance", label: "Finance", icon: Landmark, color: "text-sky-600", badgeClass: "bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-400" },
 ];
 
 function PlatformListingsManagementPageContent() {
-  const { accessToken } = useAuthStore();
+  const { user, accessToken } = useAuthStore();
+  const { activeInstitutionId } = useActiveInstitution();
+  const isPlatformAdmin = isPlatformAdminUser(user);
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -199,6 +211,8 @@ function PlatformListingsManagementPageContent() {
     dish: 0,
     event: 0,
     property: 0,
+    places: 0,
+    finance: 0,
   });
 
   const [loading, setLoading] = useState(true);
@@ -245,6 +259,9 @@ function PlatformListingsManagementPageContent() {
     try {
       const url = new URL("/api/admin/profiles", window.location.origin);
       url.searchParams.set("type", activeTab);
+      if ((!isPlatformAdmin || pathname?.startsWith("/workspace")) && activeInstitutionId) {
+        url.searchParams.set("institutionId", String(activeInstitutionId));
+      }
       if (searchQuery) url.searchParams.set("search", searchQuery);
       if (countryFilter !== "all") url.searchParams.set("country", countryFilter);
       if (statusFilter !== "all") url.searchParams.set("status", statusFilter);
@@ -264,7 +281,7 @@ function PlatformListingsManagementPageContent() {
     } finally {
       setLoading(false);
     }
-  }, [accessToken, activeTab, searchQuery, countryFilter, statusFilter]);
+  }, [accessToken, activeTab, activeInstitutionId, isPlatformAdmin, pathname, searchQuery, countryFilter, statusFilter]);
 
   useEffect(() => {
     loadListings();
@@ -415,7 +432,7 @@ function PlatformListingsManagementPageContent() {
   );
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full max-w-none p-2 sm:p-4 space-y-5">
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b pb-4">
         <div>
@@ -470,6 +487,38 @@ function PlatformListingsManagementPageContent() {
             <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </Button>
+        </div>
+      </div>
+
+      {/* Horizontal Vertical Switcher */}
+      <div className="w-full overflow-x-auto no-scrollbar pb-1">
+        <div className="inline-flex items-center gap-1.5 min-w-max">
+          {TAB_CONFIG.filter((tab) => {
+            if (isPlatformAdmin && pathname?.startsWith("/platformadmin")) return true;
+            if (tab.id === activeTab) return true;
+            return (counts[tab.id] || 0) > 0 || ["business", "products", "services"].includes(tab.id);
+          }).map((tab) => {
+            const TabIcon = tab.icon;
+            const isActiveTab = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabChange(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                  isActiveTab
+                    ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                    : "bg-card text-muted-foreground hover:text-foreground border-border"
+                }`}
+              >
+                <TabIcon className="size-3.5 shrink-0" />
+                <span>{tab.label}</span>
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${isActiveTab ? "bg-white/20 text-white" : "bg-muted text-foreground"}`}>
+                  {counts[tab.id] || 0}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

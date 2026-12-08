@@ -442,6 +442,7 @@ export async function ensureFeatureSchema() {
       ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS demo_url TEXT;
       ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS project_leader_id INTEGER;
       ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS project_leader_name VARCHAR(255);
+      ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS project_leader_email VARCHAR(255);
       ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS agreement_document_url TEXT;
       ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS agreement_document_name VARCHAR(255);
       ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS invoices JSONB DEFAULT '[]'::jsonb;
@@ -953,6 +954,7 @@ export async function ensureFeatureSchema() {
       `ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS invoices JSONB DEFAULT '[]'::jsonb`,
       `ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS project_leader_id INTEGER`,
       `ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS project_leader_name VARCHAR(255)`,
+      `ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS project_leader_email VARCHAR(255)`,
       `ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS base_price NUMERIC DEFAULT 0`,
       `ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS extra_cost NUMERIC DEFAULT 0`,
       `ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS cost NUMERIC DEFAULT 0`,
