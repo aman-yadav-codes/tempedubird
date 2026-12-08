@@ -4,6 +4,7 @@ import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { ensureAnalyticsSchema } from "@/lib/db/ensure-analytics-schema";
 import { ensureSeoLinkStatesTable, ensureSeoTextContentTable, normalizeSeoPageUrl } from "@/lib/db/ensure-seo-text-content";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+import { getBusinessSeoPreferenceMap } from "@/lib/db/business-seo-preferences";
 import {
   normalizeCategoryType,
   resolveBusinessDisabledListingTypes,
@@ -83,7 +84,7 @@ export async function GET(req: NextRequest) {
       ensureSeoLinkStatesTable(),
       db.query(`ALTER TABLE seo_meta_tags ADD COLUMN IF NOT EXISTS business_id INTEGER`).catch(() => {}),
     ]);
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const scopedBusinessId = isScopedBusiness ? scope.businessId! : null;
 
@@ -198,32 +199,32 @@ export async function GET(req: NextRequest) {
     const locScopeWhere = isScopedBusiness ? ` AND (LOWER(name) = ANY($1::text[]) OR LOWER(slug) = ANY($1::text[]))` : "";
     const locScopeParams = isScopedBusiness ? [locTerms] : [];
 
-    const [catRes, locRes, seoRes, contentRes, linkStatesRes, analyticsRes] = await Promise.all([
+    const [catRes, locRes, seoRes, contentRes, linkStatesRes, analyticsRes, catPrefMap, locPrefMap] = await Promise.all([
       db
         .query(
-          `SELECT id, name, slug, category_type, parent_id
+          `SELECT id, name, slug, category_type, parent_id, COALESCE(is_seo_active, TRUE) AS is_seo_active
            FROM categories
            WHERE COALESCE(is_deleted, FALSE) = FALSE
              AND COALESCE(is_active, TRUE) = TRUE
-             AND COALESCE(is_seo_active, TRUE) = TRUE
+             ${isScopedBusiness ? "" : "AND COALESCE(is_seo_active, TRUE) = TRUE"}
              AND NULLIF(TRIM(slug), '') IS NOT NULL
              AND (parent_id IS NULL OR (category_type = 'places' AND parent_id = 9652))${catScopeWhere}
            ORDER BY name ASC`,
           catScopeParams
         )
-        .catch(() => ({ rows: [] as Array<{ id: number; name: string; slug: string; category_type: string; parent_id: number | null }> })),
+        .catch(() => ({ rows: [] as Array<{ id: number; name: string; slug: string; category_type: string; parent_id: number | null; is_seo_active: boolean }> })),
       db
         .query(
-          `SELECT id, name, slug, type
+          `SELECT id, name, slug, type, COALESCE(is_seo_active, TRUE) AS is_seo_active
            FROM locations
            WHERE COALESCE(is_deleted, FALSE) = FALSE
              AND COALESCE(is_active, TRUE) = TRUE
-             AND COALESCE(is_seo_active, TRUE) = TRUE
+             ${isScopedBusiness ? "" : "AND COALESCE(is_seo_active, TRUE) = TRUE"}
              AND type IN ('state', 'city')${locScopeWhere}
            ORDER BY CASE WHEN type = 'city' THEN 1 ELSE 2 END, name ASC`,
           locScopeParams
         )
-        .catch(() => ({ rows: [] as Array<{ id: number; name: string; slug: string; type: string }> })),
+        .catch(() => ({ rows: [] as Array<{ id: number; name: string; slug: string; type: string; is_seo_active: boolean }> })),
       db
         .query(
           isScopedBusiness
@@ -275,7 +276,20 @@ export async function GET(req: NextRequest) {
           isScopedBusiness ? [scope.scopeIds, String(scopedBusinessId)] : []
         )
         .catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
+      isScopedBusiness
+        ? getBusinessSeoPreferenceMap(scope.scopeIds, scopedBusinessId, "category")
+        : Promise.resolve(new Map<number, boolean>()),
+      isScopedBusiness
+        ? getBusinessSeoPreferenceMap(scope.scopeIds, scopedBusinessId, "location")
+        : Promise.resolve(new Map<number, boolean>()),
     ]);
+
+    const effectiveCats = isScopedBusiness
+      ? catRes.rows.filter((c) => (catPrefMap.has(Number(c.id)) ? catPrefMap.get(Number(c.id))! : c.is_seo_active !== false))
+      : catRes.rows;
+    const effectiveLocs = isScopedBusiness
+      ? locRes.rows.filter((l) => (locPrefMap.has(Number(l.id)) ? locPrefMap.get(Number(l.id))! : l.is_seo_active !== false))
+      : locRes.rows;
 
     // Index link active/inactive overrides
     const stateByUrl = new Map<string, boolean>();
@@ -334,7 +348,7 @@ export async function GET(req: NextRequest) {
     // Deduplicated active locations with valid ASCII slugs
     const cleanLocations: Array<{ id: number; name: string; slug: string; type: string }> = [];
     const seenLocSlugs = new Set<string>();
-    for (const loc of locRes.rows) {
+    for (const loc of effectiveLocs) {
       const locSlug = (loc.slug || slugify(loc.name) || "").trim().toLowerCase();
       if (!locSlug || seenLocSlugs.has(locSlug)) continue;
       seenLocSlugs.add(locSlug);
@@ -359,13 +373,46 @@ export async function GET(req: NextRequest) {
       allLinks.push(entry);
     };
 
+    if (isScopedBusiness) {
+      pushLink({
+        url: "/",
+        normalizedUrl: "/",
+        label: `${scope.businessName || "Business Website"} (Home Page)`,
+        vertical: "business",
+        verticalLabel: "Storefront / Website",
+        kind: "custom",
+      });
+      if (scope.businessSlug) {
+        const storefrontPath = `/business/${scope.businessSlug}`;
+        pushLink({
+          url: storefrontPath,
+          normalizedUrl: normalizeSeoPageUrl(storefrontPath),
+          label: `${scope.businessName || "Store Front"} (/business/${scope.businessSlug})`,
+          vertical: "business",
+          verticalLabel: "Store Front",
+          kind: "custom",
+        });
+      }
+      if (scope.institutionSlug) {
+        const instPath = `/institutes/${scope.institutionSlug}`;
+        pushLink({
+          url: instPath,
+          normalizedUrl: normalizeSeoPageUrl(instPath),
+          label: `${scope.businessName || "Institution"} (/institutes/${scope.institutionSlug})`,
+          vertical: "business",
+          verticalLabel: "Store Front",
+          kind: "custom",
+        });
+      }
+    }
+
     // Determine allowed verticals in business mode based on this business's categories & enabled modules
     const disabledBusinessTypes = isScopedBusiness
       ? await resolveBusinessDisabledListingTypes(db, scope)
       : new Set<string>();
     const allowedBusinessVerticals = isScopedBusiness ? new Set<string>(["business"]) : null;
     if (allowedBusinessVerticals) {
-      for (const cat of catRes.rows) {
+      for (const cat of effectiveCats) {
         const rawType = String(cat.category_type || "business").toLowerCase().trim();
         const vMeta = VERTICAL_MAP[rawType] || (cat.parent_id === 9652 ? VERTICAL_MAP.places : VERTICAL_MAP.business);
         const normalizedType = normalizeCategoryType(rawType || vMeta.key);
@@ -389,7 +436,7 @@ export async function GET(req: NextRequest) {
     }
 
     // 2. Active Category URLs + Category x Location URLs
-    for (const cat of catRes.rows) {
+    for (const cat of effectiveCats) {
       const rawType = String(cat.category_type || "business").toLowerCase().trim();
       const vMeta = VERTICAL_MAP[rawType] || (cat.parent_id === 9652 ? VERTICAL_MAP.places : VERTICAL_MAP.business);
       if (allowedBusinessVerticals && !allowedBusinessVerticals.has(vMeta.key)) continue;
@@ -537,7 +584,7 @@ export async function PATCH(req: NextRequest) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoLinkStatesTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const stateScopeId = scope.isBusinessMode && scope.businessId ? scope.businessId : 0;
 
     const body = await req.json();

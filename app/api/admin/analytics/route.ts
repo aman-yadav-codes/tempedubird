@@ -15,33 +15,49 @@ function buildEventScopeFilter(
   startIndex: number,
   ids: number[],
   fallbackInstId: number | null,
-  isScopedBusiness: boolean
+  isScopedBusiness: boolean,
+  slugs: string[] = []
 ): AnalyticsScopeFilter {
+  const cleanSlugs = Array.from(new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean)));
   if (isScopedBusiness && ids.length > 0) {
     const p1 = startIndex;
     const p2 = startIndex + 1;
+    const paramsList: unknown[] = [ids, ids.map(String)];
+    let slugClause = "";
+    if (cleanSlugs.length > 0) {
+      const slugPatterns = cleanSlugs.flatMap((s) => [`%/business/${s}%`, `%/institutes/${s}%`]);
+      paramsList.push(slugPatterns);
+      slugClause = ` OR LOWER(COALESCE(ae.page_url, '')) LIKE ANY($${startIndex + 2}::text[])`;
+    }
     return {
       clause: ` AND (
         ae.institution_id = ANY($${p1}::int[])
         OR ae.metadata->>'institution_id' = ANY($${p2}::text[])
         OR ae.metadata->>'institutionId' = ANY($${p2}::text[])
         OR ae.metadata->>'business_id' = ANY($${p2}::text[])
-        OR ae.metadata->>'businessId' = ANY($${p2}::text[])
+        OR ae.metadata->>'businessId' = ANY($${p2}::text[])${slugClause}
       )`,
-      params: [ids, ids.map(String)],
+      params: paramsList,
     };
   }
   if (fallbackInstId) {
     const p1 = startIndex;
+    const paramsList: unknown[] = [fallbackInstId];
+    let slugClause = "";
+    if (cleanSlugs.length > 0) {
+      const slugPatterns = cleanSlugs.flatMap((s) => [`%/business/${s}%`, `%/institutes/${s}%`]);
+      paramsList.push(slugPatterns);
+      slugClause = ` OR LOWER(COALESCE(ae.page_url, '')) LIKE ANY($${startIndex + 1}::text[])`;
+    }
     return {
       clause: ` AND (
         ae.institution_id = $${p1}
         OR ae.metadata->>'institution_id' = '${fallbackInstId}'
         OR ae.metadata->>'institutionId' = '${fallbackInstId}'
         OR ae.page_url ILIKE '%/institutes/' || $${p1} || '%'
-        OR ae.page_url ILIKE '%/courses/' || $${p1} || '%'
+        OR ae.page_url ILIKE '%/courses/' || $${p1} || '%'${slugClause}
       )`,
-      params: [fallbackInstId],
+      params: paramsList,
     };
   }
   return { clause: "", params: [] };
@@ -50,11 +66,15 @@ function buildEventScopeFilter(
 export async function GET(req: Request) {
   try {
     await ensureAnalyticsSchema();
-    const businessScope = await resolveBusinessScopeContext(db);
+    const businessScope = await resolveBusinessScopeContext(db, { req });
     const currentUser = businessScope.isBusinessMode
       ? await requireBusinessOrPlatformAdmin(req)
       : await requireAdmin(req);
     const isScopedBusiness = Boolean(businessScope.isBusinessMode && businessScope.businessId);
+    const scopeSlugs = [
+      businessScope.businessSlug,
+      businessScope.institutionSlug,
+    ].filter((v): v is string => Boolean(v));
 
     const url = new URL(req.url);
     const tab = url.searchParams.get("tab") || "overview";
@@ -94,7 +114,7 @@ export async function GET(req: Request) {
       }
     }
 
-    const baseScope = buildEventScopeFilter(1, scopedIds, scopedInstId, isScopedBusiness);
+    const baseScope = buildEventScopeFilter(1, scopedIds, scopedInstId, isScopedBusiness, scopeSlugs);
     const institutionFilter = baseScope.clause;
     const params: unknown[] = [...baseScope.params];
 
@@ -228,7 +248,7 @@ export async function GET(req: Request) {
         return NextResponse.json({ error: "anonymousId is required" }, { status: 400 });
       }
 
-      const detailScope = buildEventScopeFilter(2, scopedIds, scopedInstId, isScopedBusiness);
+      const detailScope = buildEventScopeFilter(2, scopedIds, scopedInstId, isScopedBusiness, scopeSlugs);
       const detailParams = [anonymousId, ...detailScope.params];
 
       const [visitorRes, timelineRes] = await Promise.all([

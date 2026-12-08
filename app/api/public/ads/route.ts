@@ -48,8 +48,17 @@ export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     await ensureBusinessAdPreferencesTable();
-    const scope = await resolveBusinessScopeContext(db);
     const { searchParams } = new URL(req.url);
+    const explicitBusinessId = normalizeNullableInt(
+      searchParams.get("businessId") || searchParams.get("business_id")
+    );
+    const explicitInstitutionId = normalizeNullableInt(
+      searchParams.get("institutionId") || searchParams.get("institution_id")
+    );
+    const scope = await resolveBusinessScopeContext(db, {
+      explicitBusinessId,
+      explicitInstitutionId,
+    });
 
     const section = normalizeSection(searchParams.get("section"));
     const placement = (searchParams.get("placement") || searchParams.get("slot") || "all").trim().toLowerCase();

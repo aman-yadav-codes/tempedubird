@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTextContentTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
 
     const { searchParams } = new URL(req.url);
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTextContentTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
 
     const body = await req.json();
@@ -104,7 +104,7 @@ export async function PATCH(req: NextRequest) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTextContentTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
 
     const body = await req.json();
@@ -166,7 +166,7 @@ export async function DELETE(req: NextRequest) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTextContentTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
 
     const { searchParams } = new URL(req.url);

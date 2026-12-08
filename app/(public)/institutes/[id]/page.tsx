@@ -24,11 +24,17 @@ const fetchInstitutionFullData = cache(async (idOrSlug: string) => {
     // 0. Proactively check if this slug/id belongs to a Business or Professional
     const checkRedirect = await db.query(
       `
-      SELECT 'business' AS entity_type, slug FROM business_profiles 
-      WHERE (slug = $1 OR id = $2) AND COALESCE(is_active, TRUE) = TRUE
-      UNION ALL
-      SELECT 'professional' AS entity_type, slug FROM professional_profiles 
-      WHERE (slug = $1 OR id = $2) AND COALESCE(is_active, TRUE) = TRUE
+      SELECT entity_type, slug, exact_match
+      FROM (
+        SELECT 'business' AS entity_type, slug, (LOWER(slug) = LOWER($1)) AS exact_match, 1 AS prio
+        FROM business_profiles 
+        WHERE (LOWER(slug) = LOWER($1) OR ($2 > 0 AND institution_profile_id = $2)) AND COALESCE(is_active, TRUE) = TRUE
+        UNION ALL
+        SELECT 'professional' AS entity_type, slug, (LOWER(slug) = LOWER($1)) AS exact_match, 2 AS prio
+        FROM professional_profiles 
+        WHERE (LOWER(slug) = LOWER($1) OR ($2 > 0 AND institution_profile_id = $2)) AND COALESCE(is_active, TRUE) = TRUE
+      ) matched
+      ORDER BY exact_match DESC, prio ASC
       LIMIT 1
       `,
       [idOrSlug, instIdNum || -1]

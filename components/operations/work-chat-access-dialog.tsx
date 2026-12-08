@@ -9,14 +9,19 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
+  Clock,
   ExternalLink,
   Globe,
+  History,
+  KeyRound,
   Link2,
   Loader2,
   Lock,
   RefreshCw,
   ShieldCheck,
+  UserCheck,
   UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import { EmailSettingsPanel } from "@/components/settings/email-settings-panel";
@@ -142,6 +147,22 @@ function formatRoleLabel(role?: string | null): string {
   return "Editor";
 }
 
+function formatAccessTimestamp(value?: string | null): string {
+  if (!value) return "";
+  try {
+    const dt = new Date(value);
+    if (Number.isNaN(dt.getTime())) return "";
+    return dt.toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
 export function WorkChatAccessDialog({
   open,
   onOpenChange,
@@ -173,6 +194,7 @@ export function WorkChatAccessDialog({
   const [notifyPeople, setNotifyPeople] = useState(true);
   const [inviteMessage, setInviteMessage] = useState("");
   const [sendingInvites, setSendingInvites] = useState(false);
+  const [activityFilter, setActivityFilter] = useState<"all" | "pending" | "history">("all");
 
   const loadSettings = useCallback(async () => {
     if (!open || !accessToken || !taskId) return;
@@ -477,33 +499,140 @@ export function WorkChatAccessDialog({
     return filtered.filter((i) => i.email.toLowerCase().includes(q));
   }, [invites, teamEmailSet, peopleQuery]);
 
+  const pendingRequests = useMemo(
+    () => requests.filter((r) => r.status === "pending"),
+    [requests],
+  );
+
+  const historyItems = useMemo(() => {
+    const items: Array<{
+      key: string;
+      kind: "request" | "invite";
+      name: string;
+      email: string;
+      status: "approved" | "rejected" | "invited" | "accepted" | "revoked";
+      roleLabel: string;
+      subtitle: string;
+      timestamp: string;
+      userId?: number | null;
+      via?: string;
+    }> = [];
+
+    for (const req of requests) {
+      if (req.status === "pending") continue;
+      items.push({
+        key: `hist-req-${req.id}`,
+        kind: "request",
+        name: req.user_name || req.user_email || `User #${req.user_id}`,
+        email: req.user_email || "",
+        status: req.status,
+        roleLabel: formatRoleLabel(req.chat_role),
+        subtitle:
+          req.request_note ||
+          (req.access_via === "invite" ? "Invited via email" : req.user_role || "Link access request"),
+        timestamp: req.reviewed_at || req.created_at,
+        userId: req.user_id,
+        via: req.access_via,
+      });
+    }
+
+    for (const inv of invites) {
+      items.push({
+        key: `hist-inv-${inv.id}`,
+        kind: "invite",
+        name: inv.email,
+        email: inv.email,
+        status: inv.status,
+        roleLabel: formatRoleLabel(inv.chat_role),
+        subtitle: inv.message ? `"${inv.message}"` : "Email invitation",
+        timestamp: inv.accepted_at || inv.updated_at || inv.created_at,
+        userId: inv.user_id,
+        via: "email_invite",
+      });
+    }
+
+    items.sort((a, b) => {
+      const ta = new Date(a.timestamp || 0).getTime();
+      const tb = new Date(b.timestamp || 0).getTime();
+      return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+    });
+
+    const q = peopleQuery.trim().toLowerCase();
+    if (!q || q.includes("@")) return items;
+    return items.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.email.toLowerCase().includes(q) ||
+        item.status.toLowerCase().includes(q),
+    );
+  }, [requests, invites, peopleQuery]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[540px] p-0 gap-0 overflow-hidden rounded-2xl shadow-2xl">
+      <DialogContent
+        className={cn(
+          "max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl shadow-2xl border",
+          inviteComposeMode || emailSetupNeeded
+            ? "sm:max-w-[560px]"
+            : "sm:max-w-[920px] w-[calc(100vw-2rem)]",
+        )}
+      >
         {/* Header */}
-        <DialogHeader className="px-6 pt-5 pb-3">
-          <DialogTitle className="flex items-center gap-2 text-lg font-semibold text-foreground truncate pr-6">
-            {inviteComposeMode && (
+        <DialogHeader className="px-6 py-4 border-b bg-card shrink-0">
+          <DialogTitle className="flex items-center justify-between gap-3 text-base sm:text-lg font-semibold text-foreground pr-7">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {inviteComposeMode ? (
+                <button
+                  type="button"
+                  onClick={() => setInviteComposeMode(false)}
+                  className="p-1.5 -ml-1.5 rounded-full hover:bg-muted cursor-pointer shrink-0"
+                  aria-label="Back to Share overview"
+                >
+                  <ArrowLeft className="size-4" />
+                </button>
+              ) : (
+                <span className="size-8 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
+                  <KeyRound className="size-4" />
+                </span>
+              )}
+              <div className="min-w-0">
+                <div className="truncate font-bold">Share &lsquo;{taskTitle}&rsquo;</div>
+                {!inviteComposeMode && !emailSetupNeeded && (
+                  <div className="text-[11px] font-normal text-muted-foreground flex items-center gap-2 flex-wrap">
+                    <span>
+                      {filteredTeam.length + externalRequests.length + filteredInvites.length} with access
+                    </span>
+                    <span>•</span>
+                    <span className={pendingRequests.length > 0 ? "text-amber-600 font-semibold" : ""}>
+                      {pendingRequests.length} pending request{pendingRequests.length === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {!inviteComposeMode && !emailSetupNeeded && shareUrl && (
               <button
                 type="button"
-                onClick={() => setInviteComposeMode(false)}
-                className="p-1 -ml-1.5 rounded-full hover:bg-muted cursor-pointer"
-                aria-label="Back to Share overview"
+                disabled={saving}
+                onClick={() => void regenerateLink()}
+                title="Reset share link"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/80 bg-muted/40 hover:bg-muted text-[11px] font-medium text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
               >
-                <ArrowLeft className="size-4" />
+                <RefreshCw className="size-3" />
+                <span>Reset link</span>
               </button>
             )}
-            <span className="truncate">Share &lsquo;{taskTitle}&rsquo;</span>
           </DialogTitle>
         </DialogHeader>
 
         {loading ? (
-          <div className="py-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <div className="py-16 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
             <span>Loading access settings...</span>
           </div>
         ) : emailSetupNeeded ? (
-          <div className="px-6 pb-5 space-y-4">
+          <div className="px-6 py-5 space-y-4 overflow-y-auto flex-1 min-h-0">
             <div className="rounded-xl border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 dark:border-amber-800 p-3.5 text-xs space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
@@ -552,8 +681,8 @@ export function WorkChatAccessDialog({
             </div>
           </div>
         ) : inviteComposeMode ? (
-          /* Google Drive Compose Invite View (Add button click) */
-          <div className="px-6 pb-5 space-y-4">
+          /* Compose Invite View (Add button click) */
+          <div className="px-6 py-5 space-y-4 overflow-y-auto flex-1 min-h-0">
             <div className="flex items-start gap-2.5">
               <div className="flex-1 min-w-0 min-h-11 rounded-md border border-input bg-background px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-600">
                 {pendingEmails.map((em) => (
@@ -685,187 +814,165 @@ export function WorkChatAccessDialog({
             </div>
           </div>
         ) : (
-          <>
-            <div className="px-6 space-y-4 pb-4">
-              {/* Top Add / Filter Input */}
-              <form onSubmit={handleEnterInviteCompose} className="flex items-center gap-2">
-                <Input
-                  value={peopleQuery}
-                  onChange={(e) => setPeopleQuery(e.target.value)}
-                  placeholder="Add people by email or search access..."
-                  className="h-10 rounded-md text-sm"
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  className="h-10 px-4 shrink-0 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
-                >
-                  <UserPlus className="size-3.5 mr-1.5" />
-                  <span>Add</span>
-                </Button>
-              </form>
+          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+            <div className="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0 overflow-y-auto md:overflow-hidden">
+              {/* LEFT COLUMN: Add People, People with Access, General Access */}
+              <div className="md:col-span-6 lg:col-span-7 flex flex-col min-h-0 p-5 sm:px-6 space-y-4 md:overflow-y-auto">
+                {/* Top Add / Filter Input */}
+                <form onSubmit={handleEnterInviteCompose} className="flex items-center gap-2 shrink-0">
+                  <Input
+                    value={peopleQuery}
+                    onChange={(e) => setPeopleQuery(e.target.value)}
+                    placeholder="Add people by email or search access..."
+                    className="h-10 rounded-xl text-sm"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="h-10 px-4 rounded-xl shrink-0 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer font-semibold"
+                  >
+                    <UserPlus className="size-3.5 mr-1.5" />
+                    <span>Add</span>
+                  </Button>
+                </form>
 
-              {/* People with access */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-foreground">People with access</span>
-                  {shareUrl && (
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void regenerateLink()}
-                      title="Reset share link"
-                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
-                    >
-                      <RefreshCw className="size-3" />
-                      <span>Reset link</span>
-                    </button>
-                  )}
-                </div>
+                {/* People with access */}
+                <div className="space-y-2 flex-1 min-h-0 flex flex-col">
+                  <div className="flex items-center justify-between shrink-0">
+                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                      <Users className="size-3.5 text-primary" />
+                      <span>People with access</span>
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {filteredTeam.length + externalRequests.filter((r) => r.status === "approved").length + filteredInvites.length} active
+                    </span>
+                  </div>
 
-                <div className="max-h-56 overflow-y-auto -mx-2 px-2 divide-y divide-border/40">
-                  {filteredInvites.map((inv) => (
-                    <div
-                      key={`inv-${inv.id}`}
-                      className="flex items-center justify-between gap-3 py-2.5"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={cn(
-                            "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
-                            getAvatarTone(inv.email),
-                          )}
-                        >
-                          {getInitial(inv.email)}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-foreground truncate flex items-center gap-1.5">
-                            <span className="truncate">{inv.email}</span>
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                "text-[10px] h-4 px-1.5",
-                                inv.status === "accepted"
-                                  ? "border-emerald-500/40 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30"
-                                  : "border-amber-500/40 text-amber-700 bg-amber-50 dark:bg-amber-950/30",
-                              )}
-                            >
-                              {inv.status === "accepted" ? "Accepted" : "Invited"}
-                            </Badge>
-                          </div>
-                          {inv.message && (
-                            <div className="text-xs text-muted-foreground truncate">
-                              &ldquo;{inv.message}&rdquo;
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            disabled={saving}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-muted-foreground hover:bg-muted/80 hover:text-foreground shrink-0 cursor-pointer"
-                          >
-                            <span>{formatRoleLabel(inv.chat_role)}</span>
-                            <ChevronDown className="size-3.5" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-44">
-                          {SHARE_ROLE_OPTIONS.map((opt) => (
-                            <DropdownMenuItem
-                              key={opt.value}
-                              onClick={() =>
-                                void updateParticipantRole({
-                                  email: inv.email,
-                                  userId: inv.user_id,
-                                  chatRole: opt.value,
-                                })
-                              }
-                              className="justify-between cursor-pointer text-xs"
-                            >
-                              <span>{opt.label}</span>
-                              {inv.chat_role === opt.value && <Check className="size-3.5 text-blue-600" />}
-                            </DropdownMenuItem>
-                          ))}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onClick={() =>
-                              void updateParticipantRole({
-                                email: inv.email,
-                                userId: inv.user_id,
-                                revoke: true,
-                              })
-                            }
-                            className="text-rose-600 focus:text-rose-600 cursor-pointer text-xs"
-                          >
-                            Remove access
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  ))}
-
-                  {externalRequests.map((req) => {
-                    const displayName = req.user_name || req.user_email || `User #${req.user_id}`;
-                    return (
+                  <div className="flex-1 min-h-[140px] max-h-[290px] overflow-y-auto pr-1 divide-y divide-border/40">
+                    {filteredInvites.map((inv) => (
                       <div
-                        key={`req-${req.id}`}
+                        key={`inv-${inv.id}`}
                         className="flex items-center justify-between gap-3 py-2.5"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <div
                             className={cn(
                               "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
-                              getAvatarTone(displayName),
+                              getAvatarTone(inv.email),
                             )}
                           >
-                            {getInitial(displayName)}
+                            {getInitial(inv.email)}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-sm font-medium text-foreground truncate">
-                              {displayName}
+                            <div className="text-sm font-medium text-foreground truncate flex items-center gap-1.5">
+                              <span className="truncate">{inv.email}</span>
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "text-[10px] h-4 px-1.5 shrink-0",
+                                  inv.status === "accepted"
+                                    ? "border-emerald-500/40 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30"
+                                    : "border-amber-500/40 text-amber-700 bg-amber-50 dark:bg-amber-950/30",
+                                )}
+                              >
+                                {inv.status === "accepted" ? "Accepted" : "Invited"}
+                              </Badge>
                             </div>
-                            <div className="text-xs text-muted-foreground truncate">
-                              {req.user_email}
-                              {req.request_note ? ` · "${req.request_note}"` : ""}
-                            </div>
+                            {inv.message && (
+                              <div className="text-xs text-muted-foreground truncate">
+                                &ldquo;{inv.message}&rdquo;
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {req.status === "pending" ? (
-                            <>
-                              <Button
-                                type="button"
-                                size="sm"
-                                className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                                disabled={saving}
-                                onClick={() => void reviewUser(req.user_id, "approved")}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted/80 hover:text-foreground shrink-0 cursor-pointer"
+                            >
+                              <span>{formatRoleLabel(inv.chat_role)}</span>
+                              <ChevronDown className="size-3.5" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-44">
+                            {SHARE_ROLE_OPTIONS.map((opt) => (
+                              <DropdownMenuItem
+                                key={opt.value}
+                                onClick={() =>
+                                  void updateParticipantRole({
+                                    email: inv.email,
+                                    userId: inv.user_id,
+                                    chatRole: opt.value,
+                                  })
+                                }
+                                className="justify-between cursor-pointer text-xs"
                               >
-                                <Check className="size-3.5 mr-1" />
-                                Approve
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 w-7 p-0 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                disabled={saving}
-                                onClick={() => void reviewUser(req.user_id, "rejected")}
-                                title="Decline"
+                                <span>{opt.label}</span>
+                                {inv.chat_role === opt.value && <Check className="size-3.5 text-blue-600" />}
+                              </DropdownMenuItem>
+                            ))}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void updateParticipantRole({
+                                  email: inv.email,
+                                  userId: inv.user_id,
+                                  revoke: true,
+                                })
+                              }
+                              className="text-rose-600 focus:text-rose-600 cursor-pointer text-xs"
+                            >
+                              Remove access
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    ))}
+
+                    {externalRequests
+                      .filter((req) => req.status === "approved")
+                      .map((req) => {
+                        const displayName = req.user_name || req.user_email || `User #${req.user_id}`;
+                        return (
+                          <div
+                            key={`req-${req.id}`}
+                            className="flex items-center justify-between gap-3 py-2.5"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className={cn(
+                                  "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
+                                  getAvatarTone(displayName),
+                                )}
                               >
-                                <X className="size-3.5" />
-                              </Button>
-                            </>
-                          ) : (
+                                {getInitial(displayName)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-foreground truncate flex items-center gap-1.5">
+                                  <span className="truncate">{displayName}</span>
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[10px] h-4 px-1.5 border-emerald-500/40 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 shrink-0"
+                                  >
+                                    Approved
+                                  </Badge>
+                                </div>
+                                <div className="text-xs text-muted-foreground truncate">
+                                  {req.user_email}
+                                  {req.request_note ? ` · "${req.request_note}"` : ""}
+                                </div>
+                              </div>
+                            </div>
+
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <button
                                   type="button"
                                   disabled={saving}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-muted-foreground hover:bg-muted/80 hover:text-foreground cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted/80 hover:text-foreground shrink-0 cursor-pointer"
                                 >
                                   <span>{formatRoleLabel(req.chat_role)}</span>
                                   <ChevronDown className="size-3.5" />
@@ -899,117 +1006,325 @@ export function WorkChatAccessDialog({
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {filteredTeam.map((member) => (
-                    <div
-                      key={`team-${member.id}`}
-                      className="flex items-center justify-between gap-3 py-2.5"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={cn(
-                            "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
-                            getAvatarTone(member.name),
-                          )}
-                        >
-                          {getInitial(member.name)}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-foreground truncate">
-                            {member.name}
                           </div>
-                          {member.email && (
-                            <div className="text-xs text-muted-foreground truncate">
-                              {member.email}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <Badge
-                        variant="secondary"
-                        className="text-[11px] font-medium text-muted-foreground bg-transparent border-0 shrink-0"
-                      >
-                        {member.role}
-                      </Badge>
-                    </div>
-                  ))}
+                        );
+                      })}
 
-                  {filteredTeam.length === 0 &&
-                    externalRequests.length === 0 &&
-                    filteredInvites.length === 0 && (
-                      <div className="py-5 text-center text-xs text-muted-foreground">
-                        No matching people with access yet.
+                    {filteredTeam.map((member) => (
+                      <div
+                        key={`team-${member.id}`}
+                        className="flex items-center justify-between gap-3 py-2.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={cn(
+                              "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
+                              getAvatarTone(member.name),
+                            )}
+                          >
+                            {getInitial(member.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-foreground truncate">
+                              {member.name}
+                            </div>
+                            {member.email && (
+                              <div className="text-xs text-muted-foreground truncate">
+                                {member.email}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <Badge
+                          variant="secondary"
+                          className="text-[11px] font-medium text-muted-foreground bg-muted/60 shrink-0"
+                        >
+                          {member.role}
+                        </Badge>
                       </div>
-                    )}
+                    ))}
+
+                    {filteredTeam.length === 0 &&
+                      externalRequests.filter((r) => r.status === "approved").length === 0 &&
+                      filteredInvites.length === 0 && (
+                        <div className="py-6 text-center text-xs text-muted-foreground">
+                          No matching people with access yet.
+                        </div>
+                      )}
+                  </div>
+                </div>
+
+                {/* General access */}
+                <div className="space-y-2 pt-1 shrink-0">
+                  <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    General access
+                  </div>
+                  <div className="rounded-xl border border-border/70 bg-muted/40 px-3.5 py-3 flex items-center gap-3">
+                    <div
+                      className={cn(
+                        "size-9 rounded-full flex items-center justify-center shrink-0",
+                        activeModeMeta.iconBg,
+                      )}
+                    >
+                      <ActiveModeIcon className="size-4" />
+                    </div>
+
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 -ml-2 rounded-md text-sm font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <span>{activeModeMeta.title}</span>
+                            <ChevronDown className="size-4 text-muted-foreground" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-64 p-1.5 rounded-xl shadow-lg">
+                          {MODE_OPTIONS.map((opt) => {
+                            const selected = accessMode === opt.value;
+                            return (
+                              <DropdownMenuItem
+                                key={opt.value}
+                                onClick={() => void updateMode(opt.value)}
+                                className="flex items-start gap-2.5 py-2 px-2.5 rounded-lg cursor-pointer"
+                              >
+                                <span className="w-4 pt-0.5 shrink-0 text-primary">
+                                  {selected && <Check className="size-4" />}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-sm font-medium leading-tight">
+                                    {opt.title}
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                                    {opt.desc}
+                                  </div>
+                                </div>
+                              </DropdownMenuItem>
+                            );
+                          })}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+
+                      <p className="text-xs text-muted-foreground leading-snug">
+                        {activeModeMeta.desc}
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* General access (Google Drive style dropdown) */}
-              <div className="space-y-2 pt-1">
-                <div className="text-sm font-medium text-foreground">General access</div>
-                <div className="rounded-xl bg-muted/50 px-3.5 py-3 flex items-center gap-3">
-                  <div
-                    className={cn(
-                      "size-9 rounded-full flex items-center justify-center shrink-0",
-                      activeModeMeta.iconBg,
-                    )}
-                  >
-                    <ActiveModeIcon className="size-4" />
+              {/* RIGHT COLUMN: Access Requests & History */}
+              <div className="md:col-span-6 lg:col-span-5 border-t md:border-t-0 md:border-l border-border bg-muted/20 flex flex-col min-h-0 p-5 space-y-4 md:overflow-y-auto">
+                <div className="flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <History className="size-4 text-rose-600 shrink-0" />
+                    <span className="text-sm font-bold text-foreground">
+                      Access Requests &amp; History
+                    </span>
                   </div>
 
-                  <div className="flex-1 min-w-0 space-y-0.5">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 -ml-2 rounded-md text-sm font-medium text-foreground bg-muted/80 hover:bg-muted transition-colors cursor-pointer disabled:opacity-60"
-                        >
-                          <span>{activeModeMeta.title}</span>
-                          <ChevronDown className="size-4 text-muted-foreground" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-60 p-1.5 rounded-xl shadow-lg">
-                        {MODE_OPTIONS.map((opt) => {
-                          const selected = accessMode === opt.value;
-                          return (
-                            <DropdownMenuItem
-                              key={opt.value}
-                              onClick={() => void updateMode(opt.value)}
-                              className="flex items-start gap-2.5 py-2 px-2.5 rounded-lg cursor-pointer"
-                            >
-                              <span className="w-4 pt-0.5 shrink-0 text-primary">
-                                {selected && <Check className="size-4" />}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-sm font-medium leading-tight">
-                                  {opt.title}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground leading-snug mt-0.5">
-                                  {opt.desc}
-                                </div>
-                              </div>
-                            </DropdownMenuItem>
-                          );
-                        })}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-
-                    <p className="text-xs text-muted-foreground leading-snug">
-                      {activeModeMeta.desc}
-                    </p>
+                  <div className="inline-flex items-center rounded-lg border bg-background p-0.5 text-[11px] font-semibold">
+                    {(["all", "pending", "history"] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setActivityFilter(tab)}
+                        className={cn(
+                          "px-2 py-1 rounded-md capitalize transition-colors cursor-pointer",
+                          activityFilter === tab
+                            ? "bg-primary text-primary-foreground shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {tab === "pending"
+                          ? `Pending (${pendingRequests.length})`
+                          : tab === "history"
+                            ? `History (${historyItems.length})`
+                            : "All"}
+                      </button>
+                    ))}
                   </div>
                 </div>
+
+                {/* Pending Requests */}
+                {(activityFilter === "all" || activityFilter === "pending") && (
+                  <div className="space-y-2 shrink-0">
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      <span className="flex items-center gap-1.5">
+                        <UserCheck className="size-3.5 text-amber-600" />
+                        <span>Pending Requests ({pendingRequests.length})</span>
+                      </span>
+                    </div>
+
+                    {pendingRequests.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-border bg-background/60 px-3.5 py-4 text-center text-xs text-muted-foreground">
+                        No pending access requests right now.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {pendingRequests.map((req) => {
+                          const displayName = req.user_name || req.user_email || `User #${req.user_id}`;
+                          return (
+                            <div
+                              key={`pending-${req.id}`}
+                              className="rounded-xl border border-amber-300/60 bg-background p-3 shadow-2xs space-y-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div
+                                    className={cn(
+                                      "size-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0",
+                                      getAvatarTone(displayName),
+                                    )}
+                                  >
+                                    {getInitial(displayName)}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-foreground truncate">
+                                      {displayName}
+                                    </div>
+                                    <div className="text-[11px] text-muted-foreground truncate">
+                                      {req.user_email || req.user_role}
+                                    </div>
+                                  </div>
+                                </div>
+                                <Badge className="text-[9px] bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 shrink-0">
+                                  Pending
+                                </Badge>
+                              </div>
+
+                              {req.request_note && (
+                                <p className="text-[11px] text-muted-foreground bg-muted/40 rounded-lg px-2.5 py-1.5 italic">
+                                  &ldquo;{req.request_note}&rdquo;
+                                </p>
+                              )}
+
+                              <div className="flex items-center justify-between gap-2 pt-0.5">
+                                <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                                  <Clock className="size-3" />
+                                  <span>{formatAccessTimestamp(req.created_at) || "Just now"}</span>
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 px-2.5 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50 cursor-pointer"
+                                    disabled={saving}
+                                    onClick={() => void reviewUser(req.user_id, "rejected")}
+                                  >
+                                    Decline
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-7 px-2.5 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                                    disabled={saving}
+                                    onClick={() => void reviewUser(req.user_id, "approved")}
+                                  >
+                                    <Check className="size-3 mr-1" />
+                                    Approve
+                                  </Button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* History List */}
+                {(activityFilter === "all" || activityFilter === "history") && (
+                  <div className="space-y-2 flex-1 min-h-0 flex flex-col">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
+                      Access History ({historyItems.length})
+                    </div>
+
+                    {historyItems.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-border bg-background/60 px-3.5 py-5 text-center text-xs text-muted-foreground">
+                        Approved, rejected, and invite activity will appear here.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 flex-1 overflow-y-auto pr-0.5 max-h-[300px]">
+                        {historyItems.map((item) => (
+                          <div
+                            key={item.key}
+                            className="rounded-xl border border-border/70 bg-background px-3 py-2.5 flex items-center justify-between gap-2.5"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={cn(
+                                  "size-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0",
+                                  getAvatarTone(item.name),
+                                )}
+                              >
+                                {getInitial(item.name)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-foreground truncate">
+                                  {item.name}
+                                </div>
+                                <div className="text-[10px] text-muted-foreground truncate">
+                                  {item.roleLabel} · {item.subtitle}
+                                </div>
+                                {item.timestamp && (
+                                  <div className="text-[10px] text-muted-foreground/80 flex items-center gap-1 mt-0.5">
+                                    <Clock className="size-2.5" />
+                                    <span>{formatAccessTimestamp(item.timestamp)}</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              <Badge
+                                variant={
+                                  item.status === "rejected" || item.status === "revoked"
+                                    ? "destructive"
+                                    : "outline"
+                                }
+                                className={cn(
+                                  "text-[9px] px-1.5 py-0 uppercase",
+                                  (item.status === "approved" || item.status === "accepted") &&
+                                    "border-emerald-500/40 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30",
+                                  item.status === "invited" &&
+                                    "border-amber-500/40 text-amber-700 bg-amber-50 dark:bg-amber-950/30",
+                                )}
+                              >
+                                {item.status}
+                              </Badge>
+
+                              {item.kind === "request" && item.userId && (
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() =>
+                                    void reviewUser(
+                                      item.userId!,
+                                      item.status === "rejected" ? "approved" : "rejected",
+                                    )
+                                  }
+                                  className="text-[10px] font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50"
+                                >
+                                  {item.status === "rejected" ? "Approve again" : "Revoke"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Footer */}
-            <div className="px-6 py-4 border-t bg-background flex items-center justify-between gap-3">
+            <div className="px-6 py-3.5 border-t bg-card flex items-center justify-between gap-3 shrink-0">
               <Button
                 type="button"
                 variant="outline"
@@ -1029,7 +1344,7 @@ export function WorkChatAccessDialog({
                 Done
               </Button>
             </div>
-          </>
+          </div>
         )}
       </DialogContent>
     </Dialog>

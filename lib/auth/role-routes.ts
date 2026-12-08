@@ -304,6 +304,9 @@ export function toRoleRoutePath(pathname: string, user: RoleRouteUser) {
 
   if (base === "/customer") {
     if (canonical === "/admin") return "/customer";
+    if (canonical === "/admin/company" || canonical.startsWith("/admin/company/") || canonical.startsWith("/admin/company?")) {
+      return `/workspace${canonical.slice("/admin".length)}`;
+    }
     if (canonical.startsWith("/admin/")) return `/customer${canonical.slice("/admin".length)}`;
     return canonical;
   }

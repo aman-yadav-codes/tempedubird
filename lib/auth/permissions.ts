@@ -788,7 +788,9 @@ export function isAdminPathVisibleForRole(
       normalized === "/admin/work-chat" ||
       normalized.startsWith("/admin/work-chat/") ||
       normalized === "/admin/operations/work-chat" ||
-      normalized.startsWith("/admin/operations/work-chat/")
+      normalized.startsWith("/admin/operations/work-chat/") ||
+      normalized === "/admin/company" ||
+      normalized.startsWith("/admin/company/")
     );
   }
   if (isClientUser(user)) {
@@ -824,7 +826,9 @@ export function isAdminPathVisibleForRole(
       normalized === "/admin/work-chat" ||
       normalized.startsWith("/admin/work-chat/") ||
       normalized === "/admin/operations/work-chat" ||
-      normalized.startsWith("/admin/operations/work-chat/")
+      normalized.startsWith("/admin/operations/work-chat/") ||
+      normalized === "/admin/company" ||
+      normalized.startsWith("/admin/company/")
     );
   }
   if (normalized === "/admin/my-profile" || normalized.startsWith("/admin/my-profile/")) {
@@ -1582,6 +1586,7 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/catalog/services")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/catalog/pricing")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/institutions/create-business")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/admin/company")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/customers")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/business-owners")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/professionals")) return AUTHENTICATED_LOOKUP_PERMISSION;
@@ -1663,6 +1668,8 @@ export function hasAdminPagePermission(
     permissions?: string[];
     memberships?: InstitutionMembership[];
     is_super_admin?: boolean;
+    has_business_profile?: boolean;
+    has_professional_profile?: boolean;
   } | null | undefined,
   pathname: string
 ) {
@@ -1797,14 +1804,25 @@ export function hasAdminPagePermission(
   }
 
   if (normalized === "/admin/company" || normalized.startsWith("/admin/company")) {
-    return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || hasPermission(user, getPageViewPermission(normalized));
+    return (
+      isPlatformAdminUser(user) ||
+      isInstitutionAdminUser(user) ||
+      isCustomerUser(user) ||
+      hasPermission(user, getPageViewPermission(normalized))
+    );
   }
 
   if (normalized === "/admin/analytics" || normalized.startsWith("/admin/analytics")) {
     if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
       return true;
     }
-    return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || hasPermission(user, getPageViewPermission(normalized));
+    return (
+      isPlatformAdminUser(user) ||
+      isInstitutionAdminUser(user) ||
+      Boolean(user?.has_business_profile) ||
+      Boolean(user?.has_professional_profile) ||
+      hasPermission(user, getPageViewPermission(normalized))
+    );
   }
 
   if (normalized === "/admin/content/blog" || normalized.startsWith("/admin/content/blog/")) {
@@ -1822,7 +1840,15 @@ export function hasAdminPagePermission(
     if (isBusinessDeployment() && !isStudentUser(user) && !isParentUser(user) && !isCustomerUser(user)) {
       return true;
     }
-    return isPlatformAdminUser(user) || isInstitutionAdminUser(user) || Boolean(user?.role_codes?.includes("business_owner")) || hasPermission(user, getPageViewPermission(normalized)) || Boolean(user?.permissions?.some(p => p.startsWith("marketing.")));
+    return (
+      isPlatformAdminUser(user) ||
+      isInstitutionAdminUser(user) ||
+      Boolean(user?.has_business_profile) ||
+      Boolean(user?.has_professional_profile) ||
+      Boolean(user?.role_codes?.includes("business_owner")) ||
+      hasPermission(user, getPageViewPermission(normalized)) ||
+      Boolean(user?.permissions?.some(p => p.startsWith("marketing.")))
+    );
   }
 
   if (
@@ -1839,6 +1865,8 @@ export function hasAdminPagePermission(
     return (
       isPlatformAdminUser(user) ||
       isInstitutionAdminUser(user) ||
+      Boolean(user?.has_business_profile) ||
+      Boolean(user?.has_professional_profile) ||
       Boolean(user?.role_codes?.includes("business_owner")) ||
       Boolean(user?.permissions?.some(p => p.startsWith("marketing.")))
     );

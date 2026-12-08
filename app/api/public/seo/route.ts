@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { ensurePageSeoTable, DEFAULT_PLATFORM_SEO_PAGES, type PageSeoRecord } from "@/lib/seo/metadata";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 export async function GET(req: Request) {
   try {
@@ -8,10 +9,51 @@ export async function GET(req: Request) {
 
     const url = new URL(req.url);
     const path = url.searchParams.get("path") || "/";
-    const instIdParam = url.searchParams.get("institution_id");
-    const institutionId = instIdParam && !isNaN(Number(instIdParam)) ? Number(instIdParam) : null;
+    const instIdParam = url.searchParams.get("institution_id") || url.searchParams.get("institutionId");
+    const bizIdParam = url.searchParams.get("business_id") || url.searchParams.get("businessId");
+    const explicitBusinessId = bizIdParam && !isNaN(Number(bizIdParam)) ? Number(bizIdParam) : null;
+    const explicitInstitutionId = instIdParam && !isNaN(Number(instIdParam)) ? Number(instIdParam) : null;
+
+    const scope = await resolveBusinessScopeContext(db, {
+      explicitBusinessId,
+      explicitInstitutionId,
+    });
+    const scopeIds = scope.scopeIds;
+    const institutionId = explicitInstitutionId ?? explicitBusinessId ?? scope.businessId ?? null;
 
     const cleanPath = path.split("?")[0].replace(/\/+$/, "") || "/";
+
+    // Check seo_meta_tags (populated by Page Creation with SEO Tags / Links) first
+    try {
+      const tagRes = await db.query(
+        scopeIds.length > 0
+          ? `SELECT * FROM seo_meta_tags
+             WHERE COALESCE(is_active, TRUE) = TRUE
+               AND (page_path = $1 OR route_path = $1)
+               AND (business_id = ANY($2::int[]) OR business_id IS NULL)
+             ORDER BY CASE WHEN business_id = ANY($2::int[]) THEN 0 ELSE 1 END ASC, id ASC
+             LIMIT 1`
+          : `SELECT * FROM seo_meta_tags
+             WHERE COALESCE(is_active, TRUE) = TRUE
+               AND (page_path = $1 OR route_path = $1)
+               AND business_id IS NULL
+             ORDER BY id ASC
+             LIMIT 1`,
+        scopeIds.length > 0 ? [cleanPath, scopeIds] : [cleanPath]
+      );
+      if (tagRes.rows[0]) {
+        const tag = tagRes.rows[0];
+        return NextResponse.json({
+          data: {
+            ...tag,
+            meta_keywords: Array.isArray(tag.keywords) ? tag.keywords.join(", ") : tag.keywords || "",
+            robots: tag.robots_directive || "index, follow",
+          },
+        });
+      }
+    } catch {
+      // Optional table fallback to page_seo_metadata
+    }
 
     let res = await db.query<PageSeoRecord>(
       `

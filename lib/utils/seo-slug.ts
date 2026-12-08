@@ -57,10 +57,9 @@ export function extractIdFromSlug(param: string | number | undefined): { id: num
     };
   }
 
-  // 4. Fallback parseInt if str starts with digits
-  const numeric = parseInt(cleanStr, 10);
+  // 4. Non-delimited alphanumeric strings (e.g. "143gb", "24x7-fitness") have no standalone numeric ID
   return {
-    id: isNaN(numeric) ? 0 : numeric,
+    id: 0,
     slug: cleanStr,
   };
 }

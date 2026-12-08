@@ -47,6 +47,7 @@ export interface PortalBannerAdProps {
   section: AdListingSection;
   placement: "top" | "middle" | "right_sidebar";
   pageKind?: "listing" | "detail" | "all";
+  businessId?: number | null;
   city?: string | null;
   area?: string | null;
   lat?: number | null;
@@ -83,6 +84,7 @@ export function PortalBannerAd({
   section,
   placement,
   pageKind = "all",
+  businessId,
   city,
   area,
   lat,
@@ -116,6 +118,7 @@ export function PortalBannerAd({
           pageKind,
           t: String(Date.now()),
         });
+        if (businessId && businessId > 0) params.set("businessId", String(businessId));
         if (effectiveCity) params.set("city", effectiveCity);
         if (effectiveArea) params.set("area", effectiveArea);
         if (lat !== undefined && lat !== null && Number.isFinite(lat)) params.set("lat", String(lat));
@@ -173,6 +176,7 @@ export function PortalBannerAd({
     section,
     placement,
     pageKind,
+    businessId,
     effectiveCity,
     effectiveArea,
     lat,

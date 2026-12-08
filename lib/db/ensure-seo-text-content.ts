@@ -59,13 +59,18 @@ export async function ensureSeoLinkStatesTable() {
   ensuredLinkStates = true;
 }
 
-export async function getInactiveSeoUrls(): Promise<string[]> {
+export async function getInactiveSeoUrls(explicitBusinessId?: number | null): Promise<string[]> {
   await ensureSeoLinkStatesTable();
   const cfg = getFrontendConfig();
-  const bizScope = cfg.mode === "business" && cfg.businessId ? cfg.businessId : 0;
+  const resolvedId =
+    explicitBusinessId && Number.isInteger(explicitBusinessId) && explicitBusinessId > 0
+      ? explicitBusinessId
+      : cfg.mode === "business" && (cfg.businessId ?? cfg.institutionId)
+        ? Number(cfg.businessId ?? cfg.institutionId)
+        : 0;
   const res = await db.query(
     `SELECT normalized_url FROM seo_link_states WHERE business_id = $1 AND is_active = FALSE`,
-    [bizScope]
+    [resolvedId]
   );
   return res.rows.map((r) => String(r.normalized_url || "").toLowerCase()).filter(Boolean);
 }
@@ -112,7 +117,10 @@ export function normalizeSeoPageUrl(rawUrl: string): string {
   }
 }
 
-export async function findSeoTextContentForUrl(rawPageUrl: string) {
+export async function findSeoTextContentForUrl(
+  rawPageUrl: string,
+  explicitBusinessIds?: number | number[] | null
+) {
   await ensureSeoTextContentTable();
   const normalized = normalizeSeoPageUrl(rawPageUrl);
   if (!normalized) return null;
@@ -149,16 +157,30 @@ export async function findSeoTextContentForUrl(rawPageUrl: string) {
   }
 
   const cfg = getFrontendConfig();
-  const bizId = cfg.mode === "business" && cfg.businessId ? cfg.businessId : null;
+  const envBizId =
+    cfg.mode === "business" && (cfg.businessId ?? cfg.institutionId)
+      ? Number(cfg.businessId ?? cfg.institutionId)
+      : null;
+
+  const scopedIds = (
+    Array.isArray(explicitBusinessIds)
+      ? explicitBusinessIds
+      : explicitBusinessIds
+        ? [explicitBusinessIds]
+        : envBizId
+          ? [envBizId]
+          : []
+  ).filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0);
 
   const res = await db.query(
-    bizId
+    scopedIds.length > 0
       ? `SELECT id, page_url, normalized_url, heading, content
          FROM seo_page_text_contents
          WHERE COALESCE(is_active, TRUE) = TRUE
-           AND business_id = $2
+           AND business_id = ANY($2::int[])
            AND normalized_url = ANY($1::text[])
-         ORDER BY array_position($1::text[], normalized_url) ASC
+         ORDER BY array_position($1::text[], normalized_url) ASC,
+                  array_position($2::int[], business_id) ASC
          LIMIT 1`
       : `SELECT id, page_url, normalized_url, heading, content
          FROM seo_page_text_contents
@@ -167,7 +189,7 @@ export async function findSeoTextContentForUrl(rawPageUrl: string) {
            AND normalized_url = ANY($1::text[])
          ORDER BY array_position($1::text[], normalized_url) ASC
          LIMIT 1`,
-    bizId ? [candidates, bizId] : [candidates]
+    scopedIds.length > 0 ? [candidates, scopedIds] : [candidates]
   );
 
   return res.rows[0] || null;

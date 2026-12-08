@@ -18,9 +18,23 @@ export async function GET(req: Request) {
 
     if (targetId && Number.isInteger(targetId) && targetId > 0) {
       // 1. Check business_profiles
+      const bizOrder = paramBizId
+        ? `(bp.id = $1) DESC, (bp.institution_profile_id = $1) DESC`
+        : `(bp.institution_profile_id = $1) DESC, (bp.id = $1) DESC`;
       const bizCheck = await db.query(
-        `SELECT slug, id FROM business_profiles WHERE (id = $1 OR institution_profile_id = $1) AND COALESCE(is_active, TRUE) = TRUE ORDER BY (id = $1) DESC LIMIT 1`,
-        [targetId]
+        `SELECT bp.slug, bp.id
+         FROM business_profiles bp
+         LEFT JOIN institution_profiles ip ON ip.id = $1
+         WHERE COALESCE(bp.is_active, TRUE) = TRUE
+           AND (
+             bp.institution_profile_id = $1
+             OR ($2::boolean AND bp.id = $1)
+             OR (ip.id IS NOT NULL AND NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(bp.slug) = LOWER(ip.slug))
+             OR (ip.id IS NOT NULL AND bp.user_id = ip.created_by AND LOWER(TRIM(bp.name)) = LOWER(TRIM(ip.name)))
+           )
+         ORDER BY ${bizOrder}, bp.id DESC
+         LIMIT 1`,
+        [targetId, Boolean(paramBizId)]
       );
       if (bizCheck.rows.length > 0) {
         targetUrl = `/business/${bizCheck.rows[0].slug || bizCheck.rows[0].id}`;
@@ -28,9 +42,23 @@ export async function GET(req: Request) {
 
       // 2. Check professional_profiles
       if (!targetUrl) {
+        const profOrder = paramBizId
+          ? `(pp.id = $1) DESC, (pp.institution_profile_id = $1) DESC`
+          : `(pp.institution_profile_id = $1) DESC, (pp.id = $1) DESC`;
         const profCheck = await db.query(
-          `SELECT slug, id FROM professional_profiles WHERE (id = $1 OR institution_profile_id = $1) AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
-          [targetId]
+          `SELECT pp.slug, pp.id
+           FROM professional_profiles pp
+           LEFT JOIN institution_profiles ip ON ip.id = $1
+           WHERE COALESCE(pp.is_active, TRUE) = TRUE
+             AND (
+               pp.institution_profile_id = $1
+               OR ($2::boolean AND pp.id = $1)
+               OR (ip.id IS NOT NULL AND NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(pp.slug) = LOWER(ip.slug))
+               OR (ip.id IS NOT NULL AND pp.user_id = ip.created_by AND LOWER(TRIM(pp.name)) = LOWER(TRIM(ip.name)))
+             )
+           ORDER BY ${profOrder}, pp.id DESC
+           LIMIT 1`,
+          [targetId, Boolean(paramBizId)]
         );
         if (profCheck.rows.length > 0) {
           targetUrl = `/professional/${profCheck.rows[0].slug || profCheck.rows[0].id}`;

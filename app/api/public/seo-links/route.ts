@@ -3,6 +3,8 @@ import { db } from "@/lib/db/db";
 import { CATALOG_AVAILABLE_COUNTRIES } from "@/lib/config/country-config";
 import { slugify } from "@/lib/utils/seo-slug";
 import { findSeoTextContentForUrl, getInactiveSeoUrls } from "@/lib/db/ensure-seo-text-content";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+import { getBusinessSeoPreferenceMap } from "@/lib/db/business-seo-preferences";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -94,11 +96,28 @@ export async function GET(req: NextRequest) {
     const countryCode = (searchParams.get("country") || "IN").trim().toUpperCase();
     const activeCity = (searchParams.get("city") || "").trim();
     const pageUrl = (searchParams.get("pageUrl") || "").trim();
+    const rawBizId = searchParams.get("businessId") || searchParams.get("business_id");
+    const rawInstId = searchParams.get("institutionId") || searchParams.get("institution_id");
+    const explicitBusinessId = rawBizId && /^\d+$/.test(rawBizId) ? Number(rawBizId) : null;
+    const explicitInstitutionId = rawInstId && /^\d+$/.test(rawInstId) ? Number(rawInstId) : null;
+
+    const scope = await resolveBusinessScopeContext(db, {
+      explicitBusinessId,
+      explicitInstitutionId,
+    });
+    const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
+
+    const [catPrefMap, locPrefMap] = isScopedBusiness
+      ? await Promise.all([
+          getBusinessSeoPreferenceMap(scope.scopeIds, scope.businessId, "category"),
+          getBusinessSeoPreferenceMap(scope.scopeIds, scope.businessId, "location"),
+        ])
+      : [new Map<number, boolean>(), new Map<number, boolean>()];
 
     const seoCatCondition = [
       "COALESCE(is_deleted, FALSE) = FALSE",
       "COALESCE(is_active, TRUE) = TRUE",
-      "COALESCE(is_seo_active, TRUE) = TRUE",
+      ...(isScopedBusiness ? [] : ["COALESCE(is_seo_active, TRUE) = TRUE"]),
       "NULLIF(TRIM(slug), '') IS NOT NULL",
     ];
 
@@ -162,7 +181,7 @@ export async function GET(req: NextRequest) {
       }
 
       const rootRes = await db.query(`
-        SELECT id, name, slug, parent_id, category_type
+        SELECT id, name, slug, parent_id, category_type, COALESCE(is_seo_active, TRUE) AS is_seo_active
         FROM categories
         WHERE ${rootConds.join(" AND ")}
         ORDER BY name ASC
@@ -174,6 +193,7 @@ export async function GET(req: NextRequest) {
         slug: string;
         parent_id: number | null;
         category_type: string;
+        is_seo_active?: boolean;
       }> = [];
 
       if (activeCategory) {
@@ -183,7 +203,7 @@ export async function GET(req: NextRequest) {
             : activeCategory.id;
         const subConds = [...catFilters, `parent_id = $1`];
         const subRes = await db.query(
-          `SELECT id, name, slug, parent_id, category_type
+          `SELECT id, name, slug, parent_id, category_type, COALESCE(is_seo_active, TRUE) AS is_seo_active
            FROM categories
            WHERE ${subConds.join(" AND ")}
            ORDER BY name ASC`,
@@ -201,7 +221,15 @@ export async function GET(req: NextRequest) {
         category_type: string;
       }> = [];
 
+      const isAllowedByBizPref = (item: { id: number; is_seo_active?: boolean }) => {
+        if (!isScopedBusiness) return true;
+        return catPrefMap.has(Number(item.id))
+          ? catPrefMap.get(Number(item.id))!
+          : item.is_seo_active !== false;
+      };
+
       for (const item of [...relatedSubcategories, ...rootRes.rows]) {
+        if (!isAllowedByBizPref(item as { id: number; is_seo_active?: boolean })) continue;
         const slugKey = String(item.slug || "").trim().toLowerCase();
         if (!slugKey || seenSlugs.has(slugKey)) continue;
         seenSlugs.add(slugKey);
@@ -209,14 +237,18 @@ export async function GET(req: NextRequest) {
       }
 
       return {
-        activeCategory,
+        activeCategory:
+          activeCategory && isAllowedByBizPref(activeCategory as { id: number; is_seo_active?: boolean })
+            ? activeCategory
+            : null,
         categories: mergedCategories,
       };
     });
 
     // 2. Resolve SEO-active locations for the selected country
     const locationPayload = await runWithSeoColumnFallback(async (withSeoFlag) => {
-      const locSeoClause = withSeoFlag ? `AND COALESCE(is_seo_active, TRUE) = TRUE` : "";
+      const locSeoClause =
+        withSeoFlag && !isScopedBusiness ? `AND COALESCE(is_seo_active, TRUE) = TRUE` : "";
       const locBaseWhere = `COALESCE(is_deleted, FALSE) = FALSE AND COALESCE(is_active, TRUE) = TRUE ${locSeoClause}`;
 
       const aliases = getCountryAliases(countryCode);
@@ -237,24 +269,25 @@ export async function GET(req: NextRequest) {
         slug: string;
         type: string;
         parent_id: number | null;
+        is_seo_active?: boolean;
       }> = [];
 
       if (countryMatchRes.rows.length > 0) {
         const countryRow = countryMatchRes.rows[0];
         const treeRes = await db.query(
           `WITH RECURSIVE country_tree AS (
-             SELECT id, name, slug, type, parent_id
+             SELECT id, name, slug, type, parent_id, COALESCE(is_seo_active, TRUE) AS is_seo_active
              FROM locations
              WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE
              UNION ALL
-             SELECT l.id, l.name, l.slug, l.type, l.parent_id
+             SELECT l.id, l.name, l.slug, l.type, l.parent_id, COALESCE(l.is_seo_active, TRUE) AS is_seo_active
              FROM locations l
              JOIN country_tree ct ON l.parent_id = ct.id
              WHERE COALESCE(l.is_deleted, FALSE) = FALSE
                AND COALESCE(l.is_active, TRUE) = TRUE
-               ${withSeoFlag ? "AND COALESCE(l.is_seo_active, TRUE) = TRUE" : ""}
+               ${withSeoFlag && !isScopedBusiness ? "AND COALESCE(l.is_seo_active, TRUE) = TRUE" : ""}
            )
-           SELECT id, name, slug, type, parent_id
+           SELECT id, name, slug, type, parent_id, is_seo_active
            FROM country_tree
            WHERE type IN ('state', 'city', 'area')
            ORDER BY
@@ -309,6 +342,12 @@ export async function GET(req: NextRequest) {
         : null;
 
       for (const r of rows) {
+        if (isScopedBusiness && r.id > 0) {
+          const locAllowed = locPrefMap.has(Number(r.id))
+            ? locPrefMap.get(Number(r.id))!
+            : r.is_seo_active !== false;
+          if (!locAllowed) continue;
+        }
         const cleanSlug = (r.slug || slugify(r.name) || "").trim().toLowerCase();
         if (!cleanSlug || seenLocSlugs.has(cleanSlug)) continue;
         seenLocSlugs.add(cleanSlug);
@@ -348,8 +387,10 @@ export async function GET(req: NextRequest) {
     });
 
     const [textContent, inactiveUrls] = await Promise.all([
-      pageUrl ? findSeoTextContentForUrl(pageUrl).catch(() => null) : Promise.resolve(null),
-      getInactiveSeoUrls().catch(() => [] as string[]),
+      pageUrl
+        ? findSeoTextContentForUrl(pageUrl, isScopedBusiness ? scope.scopeIds : null).catch(() => null)
+        : Promise.resolve(null),
+      getInactiveSeoUrls(isScopedBusiness ? scope.businessId : null).catch(() => [] as string[]),
     ]);
 
     return NextResponse.json(

@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
 import { db } from "@/lib/db/db";
+import {
+  resolveSeoMetadata,
+  type SeoConfigTemplate,
+  type SeoContextData,
+} from "@/lib/seo/metadata-resolver";
 
 export type PageSeoRecord = {
   id: number;
@@ -272,6 +277,117 @@ export const DEFAULT_PLATFORM_SEO_PAGES: Array<Omit<PageSeoRecord, "id" | "creat
   },
 ];
 
+export async function resolveScopedSeoMetaTags(options: {
+  candidatePaths: string[];
+  scopeIds?: number[] | null;
+  context?: SeoContextData;
+  fallback?: Metadata;
+}): Promise<Metadata | null> {
+  try {
+    const cleanPaths = Array.from(
+      new Set(
+        options.candidatePaths
+          .map((p) => String(p || "").split("?")[0].replace(/\/+$/, "") || "/")
+          .filter(Boolean)
+      )
+    );
+    if (cleanPaths.length === 0) return null;
+
+    const cleanScopeIds = Array.from(
+      new Set(
+        (options.scopeIds ?? []).filter(
+          (id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0
+        )
+      )
+    );
+
+    const hasScope = cleanScopeIds.length > 0;
+    const tagRes = await db.query<SeoConfigTemplate & { business_id?: number | null; og_site_name?: string }>(
+      hasScope
+        ? `SELECT *
+           FROM seo_meta_tags
+           WHERE COALESCE(is_active, TRUE) = TRUE
+             AND (page_path = ANY($1::text[]) OR route_path = ANY($1::text[]))
+             AND (business_id = ANY($2::int[]) OR business_id IS NULL)
+           ORDER BY
+             CASE WHEN business_id = ANY($2::int[]) THEN 0 ELSE 1 END ASC,
+             array_position($1::text[], page_path) ASC NULLS LAST,
+             id ASC
+           LIMIT 1`
+        : `SELECT *
+           FROM seo_meta_tags
+           WHERE COALESCE(is_active, TRUE) = TRUE
+             AND (page_path = ANY($1::text[]) OR route_path = ANY($1::text[]))
+             AND business_id IS NULL
+           ORDER BY array_position($1::text[], page_path) ASC NULLS LAST, id ASC
+           LIMIT 1`,
+      hasScope ? [cleanPaths, cleanScopeIds] : [cleanPaths]
+    );
+
+    const row = tagRes.rows[0];
+    if (!row) return null;
+
+    let siteName = options.context?.site_name;
+    let defaultOgImage = options.context?.thumbnail;
+    if (hasScope) {
+      const globalRes = await db.query<{ site_name?: string | null; default_og_image?: string | null }>(
+        `SELECT site_name, default_og_image
+         FROM seo_global_settings
+         WHERE business_id = ANY($1::int[])
+         ORDER BY array_position($1::int[], business_id) ASC
+         LIMIT 1`,
+        [cleanScopeIds]
+      ).catch(() => ({ rows: [] as Array<{ site_name?: string | null; default_og_image?: string | null }> }));
+      if (globalRes.rows[0]?.site_name && !siteName) {
+        siteName = globalRes.rows[0].site_name;
+      }
+      if (globalRes.rows[0]?.default_og_image && !defaultOgImage) {
+        defaultOgImage = globalRes.rows[0].default_og_image;
+      }
+    }
+
+    const resolved = resolveSeoMetadata(row, {
+      ...options.context,
+      ...(siteName ? { site_name: siteName } : {}),
+      ...(defaultOgImage ? { thumbnail: defaultOgImage } : {}),
+    });
+
+    const robotsParts = (resolved.robots || "index, follow").toLowerCase();
+    const indexAllowed = !robotsParts.includes("noindex");
+    const followAllowed = !robotsParts.includes("nofollow");
+
+    return {
+      title: resolved.title || options.fallback?.title,
+      description: resolved.description || options.fallback?.description,
+      keywords: resolved.keywords.length > 0 ? resolved.keywords : options.fallback?.keywords,
+      alternates: resolved.canonicalUrl
+        ? { canonical: resolved.canonicalUrl }
+        : options.fallback?.alternates,
+      openGraph: {
+        title: resolved.openGraph.title || resolved.title,
+        description: resolved.openGraph.description || resolved.description,
+        url: resolved.openGraph.url || undefined,
+        images:
+          resolved.openGraph.images.length > 0
+            ? resolved.openGraph.images
+            : (options.fallback?.openGraph as { images?: Array<{ url: string }> } | undefined)?.images,
+      },
+      twitter: {
+        card: (resolved.twitter.card as "summary_large_image" | "summary") || "summary_large_image",
+        title: resolved.twitter.title,
+        description: resolved.twitter.description,
+        images: resolved.twitter.images.length > 0 ? resolved.twitter.images : undefined,
+      },
+      robots: {
+        index: indexAllowed,
+        follow: followAllowed,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function resolvePageMetadata(
   pathname: string,
   institutionId?: number | null,
@@ -282,6 +398,31 @@ export async function resolvePageMetadata(
 
     // 1. Clean path
     const cleanPath = pathname.split("?")[0].replace(/\/+$/, "") || "/";
+
+    // 1b. Prefer business/platform seo_meta_tags saved via Marketing > SEO Tags or SEO Links
+    const scopedSeoTagsMeta = await resolveScopedSeoMetaTags({
+      candidatePaths: [cleanPath],
+      scopeIds: institutionId ? [institutionId] : null,
+      fallback,
+    });
+    if (scopedSeoTagsMeta) {
+      if (institutionId) {
+        try {
+          const pciFav = await db.query(
+            `SELECT favicon_url FROM platform_company_info WHERE (business_id = $1 OR institution_id = $1) AND favicon_url IS NOT NULL AND favicon_url <> '' LIMIT 1`,
+            [institutionId]
+          );
+          if (pciFav.rows[0]?.favicon_url) {
+            scopedSeoTagsMeta.icons = {
+              icon: pciFav.rows[0].favicon_url,
+              shortcut: pciFav.rows[0].favicon_url,
+              apple: pciFav.rows[0].favicon_url,
+            };
+          }
+        } catch {}
+      }
+      return scopedSeoTagsMeta;
+    }
 
     // 2. Query page seo (prioritize institution-specific if available, fallback to platform global)
     let query = `

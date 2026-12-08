@@ -8,6 +8,7 @@ import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { getInstitutionTenantByHost } from "@/lib/tenancy/institution-domain";
 import { db } from "@/lib/db/db";
 import { resolvePageMetadata } from "@/lib/seo/metadata";
+import { findSeoTextContentForUrl } from "@/lib/db/ensure-seo-text-content";
 import { fetchBusinessFullData } from "@/app/(public)/business/[id]/page";
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
 
@@ -34,7 +35,10 @@ export async function generateMetadata(): Promise<Metadata> {
   } catch {
     tenant = null;
   }
-  return resolvePageMetadata("/", tenant?.institution_id ?? config.institutionId ?? undefined);
+  return resolvePageMetadata(
+    "/",
+    tenant?.institution_id ?? config.businessId ?? config.institutionId ?? undefined
+  );
 }
 
 export default async function HomePage() {
@@ -80,6 +84,13 @@ export default async function HomePage() {
       category_name: "Education & Coaching Institute",
     };
 
+    const seoTextContent = await findSeoTextContentForUrl(
+      "/",
+      [Number(targetBizId), business.id, business.institution_profile_id].filter(
+        (v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0
+      )
+    ).catch(() => null);
+
     return (
       <PublicBusinessProfileClient
         business={business}
@@ -94,6 +105,7 @@ export default async function HomePage() {
         paymentMethods={data?.paymentMethods || []}
         faqs={data?.faqs || []}
         isHomePage={true}
+        seoTextContent={seoTextContent}
       />
     );
   }

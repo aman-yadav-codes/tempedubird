@@ -1,16 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { isStaffUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
-import { CreateBusinessProfileDialog } from "./create-business-profile-dialog";
 
 export function AddBusinessProfileButton() {
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
   const pathname = usePathname();
   const { user, accessToken } = useAuthStore();
   const { activeInstitution, institutions } = useActiveInstitution();
@@ -79,7 +78,7 @@ export function AddBusinessProfileButton() {
         type="button"
         variant={hasNoInstitution ? "default" : "outline"}
         size="sm"
-        onClick={() => setOpen(true)}
+        onClick={() => router.push("/workspace/company?tab=contact-branches")}
         className={`h-8 gap-1.5 text-xs font-semibold cursor-pointer shadow-2xs transition-all ${hasNoInstitution
             ? "bg-primary text-primary-foreground hover:bg-primary/90 animate-pulse sm:animate-none"
             : "border-dashed border-primary/40 text-primary hover:bg-primary/10 hover:border-primary"
@@ -92,11 +91,6 @@ export function AddBusinessProfileButton() {
         </span>
         <span className="md:hidden">Add Business</span>
       </Button>
-
-      <CreateBusinessProfileDialog
-        open={open}
-        onOpenChange={setOpen}
-      />
     </>
   );
 }

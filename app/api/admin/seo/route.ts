@@ -197,7 +197,7 @@ export async function GET(req: Request) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const isScopedBusiness = Boolean(scope.isBusinessMode && scope.businessId);
     const scopedBusinessId = isScopedBusiness ? scope.businessId! : null;
 
@@ -305,6 +305,13 @@ export async function GET(req: Request) {
     };
 
     return NextResponse.json({ 
+      isBusinessMode: isScopedBusiness,
+      businessId: scope.businessId,
+      businessName: scope.businessName,
+      businessSlug: scope.businessSlug,
+      storefrontPath: scope.businessSlug
+        ? `/business/${scope.businessSlug}`
+        : (scope.institutionSlug ? `/institutes/${scope.institutionSlug}` : null),
       tags: tagsRes.rows,
       global_settings: globalSettings,
       counts: {
@@ -324,7 +331,7 @@ export async function POST(req: Request) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
     const body = await req.json();
 
@@ -487,7 +494,7 @@ export async function PATCH(req: Request) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
     const body = await req.json();
     const { id, is_active, toggle_index, toggle_follow, robots_directive } = body;
@@ -557,7 +564,7 @@ export async function DELETE(req: Request) {
   try {
     await requireBusinessOrPlatformAdmin(req);
     await ensureSeoTables();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedBusinessId = scope.isBusinessMode && scope.businessId ? scope.businessId : null;
     const url = new URL(req.url);
     const id = url.searchParams.get("id");

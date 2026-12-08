@@ -220,7 +220,8 @@ export function UnifiedDashboardView({
     }
   }, [contexts, selectedContextId]);
 
-    const [businessProfile, setBusinessProfile] = useState<any>(null);
+  const { activeInstitution, activeInstitutionId } = useActiveInstitution();
+  const [businessProfile, setBusinessProfile] = useState<any>(null);
   const [professionalProfile, setProfessionalProfile] = useState<any>(null);
   const [loadingProfiles, setLoadingProfiles] = useState(true);
 
@@ -228,9 +229,10 @@ export function UnifiedDashboardView({
     let isMounted = true;
     async function loadProfiles() {
       try {
+        const scopeQuery = activeInstitutionId ? `?institutionId=${activeInstitutionId}` : "";
         const [bizRes, proRes] = await Promise.allSettled([
-          fetch("/api/business/profile", { cache: "no-store" }),
-          fetch("/api/professional/profile", { cache: "no-store" }),
+          fetch(`/api/business/profile${scopeQuery}`, { cache: "no-store" }),
+          fetch(`/api/professional/profile${scopeQuery}`, { cache: "no-store" }),
         ]);
 
         if (bizRes.status === "fulfilled" && bizRes.value.ok) {
@@ -257,9 +259,8 @@ export function UnifiedDashboardView({
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [activeInstitutionId]);
 
-  const { activeInstitution } = useActiveInstitution();
   const activeContext = contexts.find((c) => c.id === selectedContextId) || contexts[0];
   const currentInstId = activeInstitution?.id || (typeof activeContext?.id === 'number' ? activeContext.id : null);
 
@@ -392,7 +393,7 @@ export function UnifiedDashboardView({
                 className="font-bold text-xs gap-1.5 bg-primary text-white hover:bg-primary/90 shadow-xs cursor-pointer"
               >
                 <a
-                  href={businessProfile.slug ? `/institutes/${businessProfile.slug}` : `/institutes/${businessProfile.id}`}
+                  href={businessStorefrontUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

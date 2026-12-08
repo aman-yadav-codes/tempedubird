@@ -390,7 +390,6 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [accessDialogOpen, setAccessDialogOpen] = useState(false);
   const [requestingChatAccess, setRequestingChatAccess] = useState(false);
   const [panelAccessRequests, setPanelAccessRequests] = useState<WorkChatAccessRequestRow[]>([]);
-  const [reviewingRequestUserId, setReviewingRequestUserId] = useState<number | null>(null);
   const prevParticipationByTaskRef = useRef<Map<number, boolean>>(new Map());
 
   const [showAddSubTask, setShowAddSubTask] = useState(false);
@@ -738,33 +737,6 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       }
     },
     [accessToken, authHeaders],
-  );
-
-  const handleReviewPanelRequest = useCallback(
-    async (taskId: number, targetUserId: number, status: "approved" | "rejected") => {
-      if (!accessToken) return;
-      setReviewingRequestUserId(targetUserId);
-      try {
-        const res = await fetch("/api/admin/operations/work-chat/access", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            ...authHeaders,
-          },
-          body: JSON.stringify({ taskId, action: "review_request", userId: targetUserId, status }),
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || "Failed to update request");
-        setPanelAccessRequests(Array.isArray(json.requests) ? json.requests : []);
-        toast.success(status === "approved" ? "Participant approved and notified!" : "Request declined");
-        await Promise.all([fetchMessagesForTask(taskId), fetchThreads()]);
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update request");
-      } finally {
-        setReviewingRequestUserId(null);
-      }
-    },
-    [accessToken, authHeaders, fetchMessagesForTask, fetchThreads],
   );
 
   useEffect(() => {
@@ -2859,11 +2831,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                         >
                           <KeyRound className="size-3.5" />
                           <span className="hidden sm:inline">Share &amp; Access</span>
-                          {Number(selectedTaskMeta.pending_requests_count || 0) > 0 && (
-                            <span className="ml-0.5 bg-rose-600 text-white text-[9px] px-1.5 rounded-full">
-                              {selectedTaskMeta.pending_requests_count}
-                            </span>
-                          )}
+                          {(() => {
+                            const pendingCount =
+                              panelAccessRequests.filter((r) => r.status === "pending").length ||
+                              Number(selectedTaskMeta.pending_requests_count || 0);
+                            return pendingCount > 0 ? (
+                              <span className="ml-0.5 bg-rose-600 text-white text-[9px] px-1.5 rounded-full">
+                                {pendingCount}
+                              </span>
+                            ) : null;
+                          })()}
                         </button>
                       )}
                       <button
@@ -3731,7 +3708,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                   )}
                 </section>
 
-                {/* RIGHT COLUMN (Full Height): Access Requests, Task Board + Tasks & Deliverables */}
+                {/* RIGHT COLUMN (Full Height): Task Board + Tasks & Deliverables */}
                 {selectedTaskMeta?.can_participate !== false && (
                 <aside
                   className={cn(
@@ -3773,69 +3750,6 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       <ExternalLink className="size-3.5" />
                     </Link>
                   </div>
-
-                  {selectedTaskMeta?.can_manage_chat_access && panelAccessRequests.length > 0 && (
-                    <div className="px-3 py-2.5 border-b border-border bg-amber-50/40 dark:bg-amber-950/20 space-y-2 shrink-0 max-h-56 overflow-y-auto">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-extrabold text-foreground flex items-center gap-1.5">
-                          <UserCheck className="size-3.5 text-rose-600 shrink-0" />
-                          <span>Access Requests &amp; Users ({panelAccessRequests.length})</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setAccessDialogOpen(true)}
-                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
-                        >
-                          Manage
-                        </button>
-                      </div>
-                      <div className="space-y-1.5">
-                        {panelAccessRequests.map((req) => (
-                          <div
-                            key={req.id}
-                            className="flex items-center justify-between gap-1.5 p-2 rounded-lg border bg-card text-[11px]"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-bold truncate">{req.user_name || req.user_email}</div>
-                              <div className="text-[10px] text-muted-foreground truncate capitalize">
-                                {req.user_role || "user"} · {req.status}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {req.status === "pending" ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={reviewingRequestUserId === req.user_id}
-                                    onClick={() => selectedTaskId && void handleReviewPanelRequest(selectedTaskId, req.user_id, "approved")}
-                                    className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
-                                  >
-                                    Approve
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={reviewingRequestUserId === req.user_id}
-                                    onClick={() => selectedTaskId && void handleReviewPanelRequest(selectedTaskId, req.user_id, "rejected")}
-                                    className="p-1 rounded border text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-50"
-                                    title="Reject"
-                                  >
-                                    <X className="size-3" />
-                                  </button>
-                                </>
-                              ) : (
-                                <Badge
-                                  variant={req.status === "approved" ? "default" : "destructive"}
-                                  className="text-[9px] px-1.5 py-0 uppercase"
-                                >
-                                  {req.status}
-                                </Badge>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
 
                   <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between gap-2 bg-card shrink-0">
                     <div className="min-w-0">

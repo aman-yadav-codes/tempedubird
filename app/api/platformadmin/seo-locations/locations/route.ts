@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { resolveBusinessScopeContext, type BusinessScopeContext } from "@/lib/tenancy/business-scope";
+import {
+  getBusinessSeoPreferenceMap,
+  upsertBusinessSeoPreferences,
+} from "@/lib/db/business-seo-preferences";
 
 export const dynamic = "force-dynamic";
 
@@ -60,17 +64,19 @@ export async function GET(req: NextRequest) {
     const parentId = parentIdParam && /^\d+$/.test(parentIdParam) ? Number(parentIdParam) : null;
     const search = searchParams.get("search")?.trim() || "";
 
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
+    const isBusinessMode = Boolean(scope.isBusinessMode && scope.businessId);
     const scopedLocationIds = await resolveScopedLocationIds(scope);
+    const prefMap = isBusinessMode
+      ? await getBusinessSeoPreferenceMap(scope.scopeIds, scope.businessId, "location")
+      : new Map<number, boolean>();
 
     // 1. Overall Summary Stats for Locations
     const summaryRes = await db.query(
       scopedLocationIds !== null
-        ? `SELECT 
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
-            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
-          FROM locations`
+        ? `SELECT id, COALESCE(is_seo_active, TRUE) AS is_seo_active
+           FROM locations
+           WHERE is_deleted = FALSE AND id = ANY($1::int[])`
         : `SELECT 
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
@@ -79,11 +85,29 @@ export async function GET(req: NextRequest) {
       scopedLocationIds !== null ? [scopedLocationIds] : []
     );
 
-    const summary = {
-      seoActive: Number(summaryRes.rows[0]?.active_count || 0),
-      inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
-      total: Number(summaryRes.rows[0]?.total_count || 0),
-    };
+    const summary =
+      scopedLocationIds !== null
+        ? (() => {
+            let active = 0;
+            let inactive = 0;
+            for (const row of summaryRes.rows as Array<{ id: number; is_seo_active: boolean }>) {
+              const eff = prefMap.has(Number(row.id))
+                ? prefMap.get(Number(row.id))!
+                : row.is_seo_active !== false;
+              if (eff) active += 1;
+              else inactive += 1;
+            }
+            return {
+              seoActive: active,
+              inactive,
+              total: summaryRes.rows.length,
+            };
+          })()
+        : {
+            seoActive: Number(summaryRes.rows[0]?.active_count || 0),
+            inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
+            total: Number(summaryRes.rows[0]?.total_count || 0),
+          };
 
     // 2. Build Breadcrumbs Hierarchy
     const breadcrumbs: Array<{ id: number | null; name: string; type: string; slug?: string }> = [
@@ -178,14 +202,22 @@ export async function GET(req: NextRequest) {
     `;
 
     const locRes = await db.query(locationsQuery, params);
+    const locations = isBusinessMode
+      ? locRes.rows.map((loc: any) => ({
+          ...loc,
+          is_seo_active: prefMap.has(Number(loc.id))
+            ? prefMap.get(Number(loc.id))!
+            : loc.is_seo_active,
+        }))
+      : locRes.rows;
 
     return NextResponse.json({
       success: true,
       summary,
       breadcrumbs,
       currentParent,
-      locations: locRes.rows,
-      totalCount: locRes.rows.length,
+      locations,
+      totalCount: locations.length,
     });
   } catch (err: any) {
     console.error("[SEO Locations GET] error:", err);
@@ -197,7 +229,7 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await requireBusinessOrPlatformAdmin(req);
+    const user = await requireBusinessOrPlatformAdmin(req);
     const body = await req.json();
     const { id, is_seo_active, cascade } = body;
 
@@ -210,7 +242,8 @@ export async function PATCH(req: NextRequest) {
 
     const numId = Number(id);
 
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
+    const isBusinessMode = Boolean(scope.isBusinessMode && scope.businessId);
     const scopedLocationIds = await resolveScopedLocationIds(scope);
     if (scopedLocationIds !== null && !scopedLocationIds.includes(numId)) {
       return NextResponse.json(
@@ -219,52 +252,86 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    // Update location
-    const updateRes = await db.query(
-      `
-      UPDATE locations
-      SET 
-        is_seo_active = $1,
-        is_active = $1,
-        updated_at = NOW()
-      WHERE id = $2
-      RETURNING id, name, slug, type, parent_id, is_active, is_seo_active
-    `,
-      [is_seo_active, numId]
-    );
-
-    if (updateRes.rows.length === 0) {
-      return NextResponse.json({ error: "Location not found." }, { status: 404 });
-    }
-
-    const updated = updateRes.rows[0];
-
-    // Cascade to children if requested
+    let updated: any;
     let childrenUpdated = 0;
-    if (cascade) {
-      const cascadeRes = await db.query(
+
+    if (isBusinessMode && scope.businessId) {
+      const locRes = await db.query(
+        `SELECT id, name, slug, type, parent_id, COALESCE(is_active, TRUE) AS is_active, COALESCE(is_seo_active, TRUE) AS is_seo_active
+         FROM locations WHERE id = $1 AND is_deleted = FALSE LIMIT 1`,
+        [numId]
+      );
+      if (locRes.rows.length === 0) {
+        return NextResponse.json({ error: "Location not found." }, { status: 404 });
+      }
+      updated = { ...locRes.rows[0], is_seo_active };
+
+      const targetIds = [numId];
+      if (cascade) {
+        const childRes = await db.query<{ id: number }>(
+          scopedLocationIds !== null
+            ? `SELECT id FROM locations WHERE parent_id = $1 AND is_deleted = FALSE AND id = ANY($2::int[])`
+            : `SELECT id FROM locations WHERE parent_id = $1 AND is_deleted = FALSE`,
+          scopedLocationIds !== null ? [numId, scopedLocationIds] : [numId]
+        );
+        for (const r of childRes.rows) {
+          targetIds.push(Number(r.id));
+        }
+        childrenUpdated = childRes.rows.length;
+      }
+
+      await upsertBusinessSeoPreferences({
+        businessId: scope.businessId,
+        entityType: "location",
+        entityIds: targetIds,
+        isSeoActive: is_seo_active,
+        updatedBy: user?.id ?? null,
+      });
+    } else {
+      // Update global location (Platform Admin)
+      const updateRes = await db.query(
         `
         UPDATE locations
         SET 
           is_seo_active = $1,
           is_active = $1,
           updated_at = NOW()
-        WHERE parent_id = $2
-        RETURNING id
+        WHERE id = $2
+        RETURNING id, name, slug, type, parent_id, is_active, is_seo_active
       `,
         [is_seo_active, numId]
       );
-      childrenUpdated = cascadeRes.rowCount || 0;
+
+      if (updateRes.rows.length === 0) {
+        return NextResponse.json({ error: "Location not found." }, { status: 404 });
+      }
+
+      updated = updateRes.rows[0];
+
+      // Cascade to children if requested
+      if (cascade) {
+        const cascadeRes = await db.query(
+          `
+          UPDATE locations
+          SET 
+            is_seo_active = $1,
+            is_active = $1,
+            updated_at = NOW()
+          WHERE parent_id = $2
+          RETURNING id
+        `,
+          [is_seo_active, numId]
+        );
+        childrenUpdated = cascadeRes.rowCount || 0;
+      }
     }
 
     // Refresh summary
     const summaryRes = await db.query(
       scopedLocationIds !== null
-        ? `SELECT 
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
-            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
-          FROM locations`
+        ? `SELECT id, COALESCE(is_seo_active, TRUE) AS is_seo_active
+           FROM locations
+           WHERE is_deleted = FALSE AND id = ANY($1::int[])`
         : `SELECT 
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
@@ -273,11 +340,28 @@ export async function PATCH(req: NextRequest) {
       scopedLocationIds !== null ? [scopedLocationIds] : []
     );
 
-    const summary = {
-      seoActive: Number(summaryRes.rows[0]?.active_count || 0),
-      inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
-      total: Number(summaryRes.rows[0]?.total_count || 0),
-    };
+    const summary =
+      scopedLocationIds !== null
+        ? await (async () => {
+            const prefMap = isBusinessMode
+              ? await getBusinessSeoPreferenceMap(scope.scopeIds, scope.businessId, "location")
+              : new Map<number, boolean>();
+            let active = 0;
+            let inactive = 0;
+            for (const row of summaryRes.rows as Array<{ id: number; is_seo_active: boolean }>) {
+              const eff = prefMap.has(Number(row.id))
+                ? prefMap.get(Number(row.id))!
+                : row.is_seo_active !== false;
+              if (eff) active += 1;
+              else inactive += 1;
+            }
+            return { seoActive: active, inactive, total: summaryRes.rows.length };
+          })()
+        : {
+            seoActive: Number(summaryRes.rows[0]?.active_count || 0),
+            inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
+            total: Number(summaryRes.rows[0]?.total_count || 0),
+          };
 
     return NextResponse.json({
       success: true,

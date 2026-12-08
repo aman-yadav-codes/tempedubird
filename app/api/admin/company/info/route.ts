@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { isPlatformAdminUser, isInstitutionAdminUser, isStaffUser, isStudentUser, isParentUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { syncInstitutionAcademicYearsFromTemplates } from "@/lib/queries/academic-sessions";
 
 let companyInfoSchemaReady = false;
 let companyInfoSchemaPromise: Promise<void> | null = null;
@@ -150,6 +151,11 @@ async function resolveActiveBusinessId(req: Request, user?: any, body?: any): Pr
       [user.id]
     );
     if (userBiz.rows.length > 0) return userBiz.rows[0].id;
+    const profBiz = await db.query(
+      `SELECT COALESCE(institution_profile_id, id) as resolved_id FROM professional_profiles WHERE user_id = $1 ORDER BY id DESC LIMIT 1`,
+      [user.id]
+    );
+    if (profBiz.rows.length > 0) return profBiz.rows[0].resolved_id;
     const instBiz = await db.query(
       `SELECT COALESCE(bp.id, ip.id) as resolved_id FROM institution_memberships im
        JOIN institution_profiles ip ON ip.id = im.institution_id
@@ -455,6 +461,62 @@ export async function GET(req: Request) {
         established_year: "",
       };
 
+    // New accounts without a business receive a clean empty draft instead of platform defaults
+    if (!bpRow && !row && !activeBizId && user && !isPlatformAdminUser(user)) {
+      return NextResponse.json({
+        data: {
+          listing_type: "business",
+          banner_url: "",
+          gallery_images: [],
+          category_id: null,
+          subcategory_id: null,
+          subcategory_ids: [],
+          business_type: "",
+          experience_years: "",
+          skills: "",
+          qualifications: "",
+          company_name: "",
+          legal_name: "",
+          brand_name: "",
+          tagline: "",
+          logo_url: "",
+          favicon_url: "",
+          registration_no: "",
+          cin_number: "",
+          gstin: "",
+          certified_or_affiliated_with: "",
+          support_email: user.email || "",
+          support_phone: user.phone || "",
+          phone: user.phone || "",
+          whatsapp: "",
+          helpline_toll_free: "",
+          website_url: "",
+          address_street: "",
+          headquarters_address: "",
+          city: "",
+          address_city: "",
+          state: "",
+          address_state: "",
+          pincode: "",
+          address_pincode: "",
+          about: "",
+          about_text: "",
+          founder_name: user.full_name || "",
+          founder_title: "",
+          founder_image_url: "",
+          founder_about: "",
+          mission: "",
+          vision: "",
+          goal: "",
+          established_year: "",
+        },
+        businessCategories: bizCatsRes.rows,
+        professionalCategories: profCatsRes.rows,
+        categories: bizCatsRes.rows,
+        subcategories: initialSubcategories,
+      });
+    }
+
     if (activeBizId) {
       try {
         if (company.listing_type === "professional") {
@@ -546,12 +608,18 @@ export async function PUT(req: Request) {
   try {
     await ensureCompanyInfoSchema();
     const user = await getAuthenticatedUser(req);
-    if (!isPlatformAdminUser(user) && !isInstitutionAdminUser(user)) {
+    const canSelfOnboard =
+      Boolean(user?.id) &&
+      !isStaffUser(user) &&
+      !isStudentUser(user) &&
+      !isParentUser(user);
+    if (!isPlatformAdminUser(user) && !isInstitutionAdminUser(user) && !canSelfOnboard) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
     }
 
     const body = await req.json();
-    const activeBizId = await resolveActiveBusinessId(req, user, body);
+    let activeBizId = await resolveActiveBusinessId(req, user, body);
+    let createdInstitutionId: number | null = null;
     const {
       company_name,
       brand_name,
@@ -658,6 +726,140 @@ export async function PUT(req: Request) {
     }
 
     let updatedRow = null;
+
+    if (!activeBizId && !isPlatformAdminUser(user) && user?.id) {
+      const cleanProfileName = String(brand_name || company_name || "").trim();
+      if (!cleanProfileName) {
+        return NextResponse.json(
+          { error: "Please enter your Brand / Business Name in the Identity section before saving." },
+          { status: 400 }
+        );
+      }
+
+      // Create the user's new institution + memberships + roles so all Details Information sections persist cleanly
+      let institutionTypeId: number | null = null;
+      if (finalCatId) {
+        const catRes = await db.query<{ name: string; slug: string }>(
+          `SELECT name, slug FROM categories WHERE id = $1 LIMIT 1`,
+          [finalCatId]
+        );
+        if (catRes.rows[0]) {
+          const catNorm = `${catRes.rows[0].name} ${catRes.rows[0].slug}`.toLowerCase();
+          const allTypesRes = await db.query<{ id: number; name: string; slug: string }>(
+            `SELECT id, name, slug FROM institution_types WHERE COALESCE(is_deleted, false) = false ORDER BY id ASC`
+          );
+          const allTypes = allTypesRes.rows;
+          const matchByWord = allTypes.find((t) => catNorm.includes(t.name.toLowerCase()) || t.slug.includes(catRes.rows[0].slug));
+          institutionTypeId = matchByWord?.id || allTypes[0]?.id || null;
+          if (!finalBusinessType && matchByWord?.name) {
+            finalBusinessType = matchByWord.name;
+          }
+        }
+      }
+      if (!institutionTypeId) {
+        const typeRes = await db.query<{ id: number }>(
+          `SELECT id FROM institution_types WHERE COALESCE(is_deleted, false) = false ORDER BY id ASC LIMIT 1`
+        );
+        institutionTypeId = typeRes.rows[0]?.id || null;
+        if (!institutionTypeId) {
+          const newType = await db.query<{ id: number }>(
+            `INSERT INTO institution_types (name, slug, is_active, created_at, updated_at)
+             VALUES ('Business', 'business', true, NOW(), NOW()) RETURNING id`
+          );
+          institutionTypeId = newType.rows[0]?.id || null;
+        }
+      }
+
+      const baseSlug =
+        cleanProfileName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "business";
+      let uniqueSlug = baseSlug;
+      let slugIdx = 1;
+      while (true) {
+        const chk = await db.query(
+          `SELECT 1 FROM institution_profiles WHERE slug = $1 UNION SELECT 1 FROM business_profiles WHERE slug = $1 LIMIT 1`,
+          [uniqueSlug]
+        );
+        if (chk.rows.length === 0) break;
+        uniqueSlug = `${baseSlug}-${slugIdx++}`;
+      }
+
+      const instInsert = await db.query<{ id: number }>(
+        `INSERT INTO institution_profiles (
+           name, slug, institution_type_id, phone, email, website, about, established_year,
+           is_active, is_marketplace_enabled, is_deleted, created_by, updated_by, created_at, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, true, false, $9, $9, NOW(), NOW())
+         RETURNING id`,
+        [
+          cleanProfileName,
+          uniqueSlug,
+          institutionTypeId,
+          finalPhone || user.phone || null,
+          support_email || user.email || null,
+          website_url || null,
+          finalAbout,
+          finalEstablishedYear,
+          user.id,
+        ]
+      );
+      const newInstId = instInsert.rows[0]?.id;
+      if (!newInstId) {
+        throw new Error("Failed to initialize institution profile");
+      }
+
+      createdInstitutionId = newInstId;
+      activeBizId = newInstId;
+
+      await syncInstitutionAcademicYearsFromTemplates(db, [newInstId], user.id).catch(() => {});
+
+      try {
+        const pkgRes = await db.query<{ id: number }>(
+          `SELECT id FROM sales_packages WHERE COALESCE(is_deleted, FALSE) = FALSE ORDER BY id ASC LIMIT 1`
+        );
+        const packageId = pkgRes.rows[0]?.id || 1;
+        await db.query(
+          `INSERT INTO institution_subscriptions (
+             institution_id, package_id, status, starts_at, expires_at, storage_limit_gb,
+             price, price_unit, validity_count, validity_unit, created_by, updated_by
+           ) VALUES ($1, $2, 'active', CURRENT_DATE, CURRENT_DATE + INTERVAL '1 year', 500, 0, 'year', 1, 'year', $3, $3)
+           ON CONFLICT DO NOTHING`,
+          [newInstId, packageId, user.id]
+        );
+      } catch {}
+
+      const adminRoleRes = await db.query<{ id: number }>(
+        `SELECT id FROM roles WHERE code = 'institution_admin' AND COALESCE(is_deleted, false) = false LIMIT 1`
+      );
+      const adminRoleId = adminRoleRes.rows[0]?.id || 7;
+      await db.query(
+        `INSERT INTO institution_memberships (institution_id, user_id, role_id, is_active, status, join_date, is_current)
+         VALUES ($1, $2, $3, true, 'ACTIVE', CURRENT_TIMESTAMP, true)
+         ON CONFLICT (institution_id, user_id)
+         DO UPDATE SET role_id = EXCLUDED.role_id, is_active = true, status = 'ACTIVE', is_current = true, is_deleted = false, updated_at = NOW()`,
+        [newInstId, user.id, adminRoleId]
+      );
+
+      await db
+        .query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [user.id, adminRoleId])
+        .catch(() => {});
+
+      const specCode = finalListingType === "professional" ? "professional_provider" : "business_owner";
+      const specRoleRes = await db.query<{ id: number }>(
+        `SELECT id FROM roles WHERE code = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`,
+        [specCode]
+      );
+      if (specRoleRes.rows[0]?.id) {
+        await db
+          .query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [user.id, specRoleRes.rows[0].id])
+          .catch(() => {});
+      }
+
+      await db
+        .query(`UPDATE user_profiles SET under_institution_id = $1, updated_at = NOW() WHERE user_id = $2`, [newInstId, user.id])
+        .catch(() => {});
+    }
 
     if (activeBizId) {
       // Find associated institution_id
@@ -1446,7 +1648,11 @@ export async function PUT(req: Request) {
 
     return NextResponse.json({
       data,
-      message: "Company profile and brand information updated successfully",
+      created: Boolean(createdInstitutionId),
+      createdInstitutionId,
+      message: createdInstitutionId
+        ? "Business / Professional profile created successfully"
+        : "Company profile and brand information updated successfully",
     });
   } catch (error: any) {
     console.error("[Company Info PUT] Error:", error);

@@ -813,7 +813,7 @@ export function CreateBusinessProfileDialog({
         onSuccess(created);
       } else {
         setTimeout(() => {
-          window.location.href = "/workspace";
+          window.location.href = "/workspace/company?tab=contact-branches";
         }, 300);
       }
     } catch (err: unknown) {
