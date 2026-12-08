@@ -1894,7 +1894,7 @@ export function AppSidebar() {
                                                             <>
                                                                 <DropdownMenuSeparator />
                                                                 <DropdownMenuItem
-                                                                    onClick={() => setCreateBusinessOpen(true)}
+                                                                    onClick={() => router.push("/workspace/company?tab=contact-branches")}
                                                                     className="gap-2 p-2 text-primary font-medium cursor-pointer"
                                                                 >
                                                                     <Plus className="size-4" />

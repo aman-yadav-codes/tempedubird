@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 
 import {
   ACTIVE_CHILD_QUERY_PARAM,
@@ -27,6 +27,11 @@ const INSTITUTION_SCOPED_ADMIN_API_PREFIXES = [
   "/api/admin/finance",
   "/api/admin/sales",
   "/api/admin/marketing",
+  "/api/admin/seo",
+  "/api/admin/analytics",
+  "/api/platformadmin/seo-locations",
+  "/api/platformadmin/seo-links",
+  "/api/platformadmin/seo-text-content",
   "/api/admin/attendance",
   "/api/admin/operations",
   "/api/admin/company",
@@ -122,7 +127,7 @@ function toScopedInput(input: RequestInfo | URL, url: URL) {
 export function AdminFetchScope() {
   const { activeInstitutionId } = useActiveInstitution();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const originalFetch = window.fetch.bind(window);
 
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
@@ -148,13 +153,27 @@ export function AdminFetchScope() {
       }
 
       const isMarketplace = url.searchParams.get("view") === "marketplace";
-      const isAdminApi = url.pathname.startsWith("/api/admin/") && url.pathname !== "/api/admin/institutions/options";
+      const isPlatformAdminPath =
+        typeof window !== "undefined" && window.location.pathname.startsWith("/platformadmin");
+      const isWorkspacePath =
+        typeof window !== "undefined" && window.location.pathname.startsWith("/workspace");
+      const isScopedSeoApi =
+        url.pathname.startsWith("/api/platformadmin/seo-locations") ||
+        url.pathname.startsWith("/api/platformadmin/seo-links") ||
+        url.pathname.startsWith("/api/platformadmin/seo-text-content");
+      const isAdminApi =
+        ((url.pathname.startsWith("/api/admin/") && url.pathname !== "/api/admin/institutions/options") ||
+          isScopedSeoApi) &&
+        !isPlatformAdminPath;
 
       if (isAdminApi && !isMarketplace && activeInstitutionId) {
         const headers = new Headers(nextInput instanceof Request ? nextInput.headers : undefined);
         new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
         if (!headers.has("x-institution-id")) {
           headers.set("x-institution-id", String(activeInstitutionId));
+        }
+        if (isWorkspacePath && !headers.has("x-workspace-scope")) {
+          headers.set("x-workspace-scope", "1");
         }
 
         const enrollmentId = getStoredActiveStudentEnrollmentId();

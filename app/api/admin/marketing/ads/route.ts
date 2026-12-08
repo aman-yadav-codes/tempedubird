@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     await ensureBusinessAdPreferencesTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
 
@@ -222,7 +222,7 @@ export async function POST(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     await ensureBusinessAdPreferencesTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
 
@@ -386,7 +386,7 @@ export async function PATCH(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     await ensureBusinessAdPreferencesTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
 
@@ -449,7 +449,7 @@ export async function PUT(req: NextRequest) {
   try {
     await ensureFeatureSchema();
     await ensureBusinessAdPreferencesTable();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
 
@@ -642,7 +642,7 @@ export async function PUT(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     await ensureFeatureSchema();
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const authError = await authorizeAdsRequest(req, scope);
     if (authError) return authError;
 

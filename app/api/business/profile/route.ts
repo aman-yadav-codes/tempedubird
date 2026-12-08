@@ -11,6 +11,7 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url);
     const businessId = searchParams.get("businessId");
+    const institutionId = searchParams.get("institutionId") || searchParams.get("institution_id");
 
     let query = `
       SELECT 
@@ -29,11 +30,17 @@ export async function GET(req: Request) {
     `;
     const params: any[] = [user.id];
 
-    if (businessId) {
-      query += ` AND bp.id = $2`;
+    if (businessId && /^\d+$/.test(businessId)) {
       params.push(Number(businessId));
+      query += ` AND bp.id = $${params.length}`;
+      query += ` ORDER BY bp.id DESC`;
+    } else if (institutionId && /^\d+$/.test(institutionId)) {
+      params.push(Number(institutionId));
+      const idx = params.length;
+      query += ` ORDER BY (bp.institution_profile_id = $${idx}) DESC, (bp.id = $${idx}) DESC, bp.id DESC`;
+    } else {
+      query += ` ORDER BY bp.id DESC`;
     }
-    query += ` ORDER BY bp.id DESC`;
 
     const res = await db.query(query, params);
 

@@ -504,11 +504,13 @@ export function MyRolesProfilesView() {
                   </>
                 ) : (
                   <Button
+                    asChild
                     size="sm"
-                    onClick={() => openForm("business")}
                     className="w-full text-xs font-semibold gap-1.5 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
                   >
-                    <Plus className="size-3.5" /> Add Business Profile
+                    <Link href="/workspace/company?tab=contact-branches">
+                      <Plus className="size-3.5" /> Add Business Profile
+                    </Link>
                   </Button>
                 )}
               </CardFooter>
@@ -609,11 +611,13 @@ export function MyRolesProfilesView() {
                   </>
                 ) : (
                   <Button
+                    asChild
                     size="sm"
-                    onClick={() => openForm("professional")}
                     className="w-full text-xs font-semibold gap-1.5 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
                   >
-                    <Plus className="size-3.5" /> Add Professional Profile
+                    <Link href="/workspace/company?tab=contact-branches&listing_type=professional">
+                      <Plus className="size-3.5" /> Add Professional Profile
+                    </Link>
                   </Button>
                 )}
               </CardFooter>

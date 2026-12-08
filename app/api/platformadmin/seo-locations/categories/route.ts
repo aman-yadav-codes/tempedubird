@@ -3,6 +3,10 @@ import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import {
+  getBusinessSeoPreferenceMap,
+  upsertBusinessSeoPreferences,
+} from "@/lib/db/business-seo-preferences";
+import {
   normalizeCategoryType,
   resolveBusinessAllowedListingTypes,
   resolveScopedCategoryIdsForBusiness,
@@ -19,10 +23,13 @@ export async function GET(req: NextRequest) {
     const listingTypeParam = searchParams.get("listing_type") || searchParams.get("vertical") || "product";
     const search = searchParams.get("search")?.trim() || "";
 
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const isBusinessMode = Boolean(scope.isBusinessMode && scope.businessId);
     const scopedCategoryIds = await resolveScopedCategoryIdsForBusiness(db, scope);
     const allowedListingTypes = await resolveBusinessAllowedListingTypes(db, scope, scopedCategoryIds);
+    const prefMap = isBusinessMode
+      ? await getBusinessSeoPreferenceMap(scope.scopeIds, scope.businessId, "category")
+      : new Map<number, boolean>();
 
     // Normalize listing type / vertical
     const lt = normalizeCategoryType(listingTypeParam);
@@ -30,11 +37,9 @@ export async function GET(req: NextRequest) {
     // 1. Overall Summary Stats for Categories
     const summaryRes = await db.query(
       scopedCategoryIds !== null
-        ? `SELECT 
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
-            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
-          FROM categories`
+        ? `SELECT id, COALESCE(is_seo_active, TRUE) AS is_seo_active
+           FROM categories
+           WHERE is_deleted = FALSE AND id = ANY($1::int[])`
         : `SELECT 
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
@@ -43,11 +48,29 @@ export async function GET(req: NextRequest) {
       scopedCategoryIds !== null ? [scopedCategoryIds] : []
     );
 
-    const summary = {
-      seoActive: Number(summaryRes.rows[0]?.active_count || 0),
-      inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
-      total: Number(summaryRes.rows[0]?.total_count || 0),
-    };
+    const summary =
+      scopedCategoryIds !== null
+        ? (() => {
+            let active = 0;
+            let inactive = 0;
+            for (const row of summaryRes.rows as Array<{ id: number; is_seo_active: boolean }>) {
+              const eff = prefMap.has(Number(row.id))
+                ? prefMap.get(Number(row.id))!
+                : row.is_seo_active !== false;
+              if (eff) active += 1;
+              else inactive += 1;
+            }
+            return {
+              seoActive: active,
+              inactive,
+              total: summaryRes.rows.length,
+            };
+          })()
+        : {
+            seoActive: Number(summaryRes.rows[0]?.active_count || 0),
+            inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
+            total: Number(summaryRes.rows[0]?.total_count || 0),
+          };
 
     if (allowedListingTypes !== null && !allowedListingTypes.includes(lt)) {
       return NextResponse.json({
@@ -220,9 +243,18 @@ export async function GET(req: NextRequest) {
         subcategoriesByParent.get(pId)!.push(sub);
       }
 
-      // Attach subcategories and counters
+      // Attach subcategories and counters (respecting per-business preferences when scoped)
       for (const cat of rootCategories) {
-        const subs = subcategoriesByParent.get(cat.id) || [];
+        if (isBusinessMode && prefMap.has(Number(cat.id))) {
+          cat.is_seo_active = prefMap.get(Number(cat.id))!;
+        }
+        const subs = (subcategoriesByParent.get(cat.id) || []).map((s: any) => ({
+          ...s,
+          is_seo_active:
+            isBusinessMode && prefMap.has(Number(s.id))
+              ? prefMap.get(Number(s.id))!
+              : s.is_seo_active,
+        }));
         cat.subcategories = subs;
         cat.subcategoriesCount = subs.length;
         cat.activeSubcategoriesCount = subs.filter(
@@ -262,7 +294,7 @@ export async function PATCH(req: NextRequest) {
 
     const numId = Number(id);
 
-    const scope = await resolveBusinessScopeContext(db);
+    const scope = await resolveBusinessScopeContext(db, { req });
     const scopedCategoryIds = await resolveScopedCategoryIdsForBusiness(db, scope);
     if (scopedCategoryIds !== null && !scopedCategoryIds.includes(numId)) {
       return NextResponse.json(
@@ -271,52 +303,87 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    // Update the target category
-    const updateRes = await db.query(
-      `
-      UPDATE categories
-      SET 
-        is_seo_active = $1,
-        is_active = $1,
-        updated_at = NOW()
-      WHERE id = $2
-      RETURNING id, name, slug, parent_id, is_active, is_seo_active
-    `,
-      [is_seo_active, numId]
-    );
-
-    if (updateRes.rows.length === 0) {
-      return NextResponse.json({ error: "Category not found." }, { status: 404 });
-    }
-
-    const updated = updateRes.rows[0];
-
-    // Cascade to children if requested
+    const isBusinessMode = Boolean(scope.isBusinessMode && scope.businessId);
+    let updated: any;
     let childrenUpdated = 0;
-    if (cascade && !updated.parent_id) {
-      const cascadeRes = await db.query(
+
+    if (isBusinessMode && scope.businessId) {
+      const catRes = await db.query(
+        `SELECT id, name, slug, parent_id, COALESCE(is_active, TRUE) AS is_active, COALESCE(is_seo_active, TRUE) AS is_seo_active
+         FROM categories WHERE id = $1 AND is_deleted = FALSE LIMIT 1`,
+        [numId]
+      );
+      if (catRes.rows.length === 0) {
+        return NextResponse.json({ error: "Category not found." }, { status: 404 });
+      }
+      updated = { ...catRes.rows[0], is_seo_active };
+
+      const targetIds = [numId];
+      if (cascade && !catRes.rows[0].parent_id) {
+        const childRes = await db.query<{ id: number }>(
+          scopedCategoryIds !== null
+            ? `SELECT id FROM categories WHERE parent_id = $1 AND is_deleted = FALSE AND id = ANY($2::int[])`
+            : `SELECT id FROM categories WHERE parent_id = $1 AND is_deleted = FALSE`,
+          scopedCategoryIds !== null ? [numId, scopedCategoryIds] : [numId]
+        );
+        for (const r of childRes.rows) {
+          targetIds.push(Number(r.id));
+        }
+        childrenUpdated = childRes.rows.length;
+      }
+
+      await upsertBusinessSeoPreferences({
+        businessId: scope.businessId,
+        entityType: "category",
+        entityIds: targetIds,
+        isSeoActive: is_seo_active,
+        updatedBy: user?.id ?? null,
+      });
+    } else {
+      // Update the target global category (Platform Admin)
+      const updateRes = await db.query(
         `
         UPDATE categories
         SET 
           is_seo_active = $1,
           is_active = $1,
           updated_at = NOW()
-        WHERE parent_id = $2
-        RETURNING id
+        WHERE id = $2
+        RETURNING id, name, slug, parent_id, is_active, is_seo_active
       `,
         [is_seo_active, numId]
       );
-      childrenUpdated = cascadeRes.rowCount || 0;
+
+      if (updateRes.rows.length === 0) {
+        return NextResponse.json({ error: "Category not found." }, { status: 404 });
+      }
+
+      updated = updateRes.rows[0];
+
+      // Cascade to children if requested
+      if (cascade && !updated.parent_id) {
+        const cascadeRes = await db.query(
+          `
+          UPDATE categories
+          SET 
+            is_seo_active = $1,
+            is_active = $1,
+            updated_at = NOW()
+          WHERE parent_id = $2
+          RETURNING id
+        `,
+          [is_seo_active, numId]
+        );
+        childrenUpdated = cascadeRes.rowCount || 0;
+      }
     }
 
     // Refresh summary stats
     const summaryRes = await db.query(
       scopedCategoryIds !== null
-        ? `SELECT 
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE AND id = ANY($1::int[])) AS active_count,
-            COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE AND id = ANY($1::int[])) AS inactive_count,
-            COUNT(*) FILTER (WHERE is_deleted = FALSE AND id = ANY($1::int[])) AS total_count
-          FROM categories`
+        ? `SELECT id, COALESCE(is_seo_active, TRUE) AS is_seo_active
+           FROM categories
+           WHERE is_deleted = FALSE AND id = ANY($1::int[])`
         : `SELECT 
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = TRUE AND is_deleted = FALSE) AS active_count,
             COUNT(*) FILTER (WHERE COALESCE(is_seo_active, TRUE) = FALSE AND is_deleted = FALSE) AS inactive_count,
@@ -325,11 +392,28 @@ export async function PATCH(req: NextRequest) {
       scopedCategoryIds !== null ? [scopedCategoryIds] : []
     );
 
-    const summary = {
-      seoActive: Number(summaryRes.rows[0]?.active_count || 0),
-      inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
-      total: Number(summaryRes.rows[0]?.total_count || 0),
-    };
+    const summary =
+      scopedCategoryIds !== null
+        ? await (async () => {
+            const prefMap = isBusinessMode
+              ? await getBusinessSeoPreferenceMap(scope.scopeIds, scope.businessId, "category")
+              : new Map<number, boolean>();
+            let active = 0;
+            let inactive = 0;
+            for (const row of summaryRes.rows as Array<{ id: number; is_seo_active: boolean }>) {
+              const eff = prefMap.has(Number(row.id))
+                ? prefMap.get(Number(row.id))!
+                : row.is_seo_active !== false;
+              if (eff) active += 1;
+              else inactive += 1;
+            }
+            return { seoActive: active, inactive, total: summaryRes.rows.length };
+          })()
+        : {
+            seoActive: Number(summaryRes.rows[0]?.active_count || 0),
+            inactive: Number(summaryRes.rows[0]?.inactive_count || 0),
+            total: Number(summaryRes.rows[0]?.total_count || 0),
+          };
 
     return NextResponse.json({
       success: true,

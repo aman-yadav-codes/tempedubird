@@ -35,8 +35,24 @@ export async function GET(req: Request) {
             ip.slug,
             ip.logo_url,
             it.name as type_name,
-            (SELECT bp.slug FROM business_profiles bp WHERE (bp.institution_profile_id = ip.id OR bp.id = ip.id) AND COALESCE(bp.is_active, TRUE) = TRUE LIMIT 1) as business_slug,
-            (SELECT pp.slug FROM professional_profiles pp WHERE (pp.institution_profile_id = ip.id OR pp.id = ip.id) AND COALESCE(pp.is_active, TRUE) = TRUE LIMIT 1) as professional_slug
+            (SELECT bp.slug FROM business_profiles bp
+             WHERE COALESCE(bp.is_active, TRUE) = TRUE
+               AND (
+                 bp.institution_profile_id = ip.id
+                 OR (NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(bp.slug) = LOWER(ip.slug))
+                 OR (bp.user_id = ip.created_by AND LOWER(TRIM(bp.name)) = LOWER(TRIM(ip.name)))
+               )
+             ORDER BY (bp.institution_profile_id = ip.id) DESC, (LOWER(bp.slug) = LOWER(ip.slug)) DESC, bp.id DESC
+             LIMIT 1) as business_slug,
+            (SELECT pp.slug FROM professional_profiles pp
+             WHERE COALESCE(pp.is_active, TRUE) = TRUE
+               AND (
+                 pp.institution_profile_id = ip.id
+                 OR (NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(pp.slug) = LOWER(ip.slug))
+                 OR (pp.user_id = ip.created_by AND LOWER(TRIM(pp.name)) = LOWER(TRIM(ip.name)))
+               )
+             ORDER BY (pp.institution_profile_id = ip.id) DESC, (LOWER(pp.slug) = LOWER(ip.slug)) DESC, pp.id DESC
+             LIMIT 1) as professional_slug
           FROM institution_profiles ip
           LEFT JOIN institution_types it ON it.id = ip.institution_type_id
           WHERE COALESCE(ip.is_active, TRUE) = TRUE
@@ -62,8 +78,24 @@ export async function GET(req: Request) {
             ip.slug,
             ip.logo_url,
             it.name as type_name,
-            (SELECT bp.slug FROM business_profiles bp WHERE (bp.institution_profile_id = ip.id OR bp.id = ip.id) AND COALESCE(bp.is_active, TRUE) = TRUE LIMIT 1) as business_slug,
-            (SELECT pp.slug FROM professional_profiles pp WHERE (pp.institution_profile_id = ip.id OR pp.id = ip.id) AND COALESCE(pp.is_active, TRUE) = TRUE LIMIT 1) as professional_slug
+            (SELECT bp.slug FROM business_profiles bp
+             WHERE COALESCE(bp.is_active, TRUE) = TRUE
+               AND (
+                 bp.institution_profile_id = ip.id
+                 OR (NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(bp.slug) = LOWER(ip.slug))
+                 OR (bp.user_id = ip.created_by AND LOWER(TRIM(bp.name)) = LOWER(TRIM(ip.name)))
+               )
+             ORDER BY (bp.institution_profile_id = ip.id) DESC, (LOWER(bp.slug) = LOWER(ip.slug)) DESC, bp.id DESC
+             LIMIT 1) as business_slug,
+            (SELECT pp.slug FROM professional_profiles pp
+             WHERE COALESCE(pp.is_active, TRUE) = TRUE
+               AND (
+                 pp.institution_profile_id = ip.id
+                 OR (NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(pp.slug) = LOWER(ip.slug))
+                 OR (pp.user_id = ip.created_by AND LOWER(TRIM(pp.name)) = LOWER(TRIM(ip.name)))
+               )
+             ORDER BY (pp.institution_profile_id = ip.id) DESC, (LOWER(pp.slug) = LOWER(ip.slug)) DESC, pp.id DESC
+             LIMIT 1) as professional_slug
           FROM institution_profiles ip
           LEFT JOIN institution_types it ON it.id = ip.institution_type_id
           WHERE COALESCE(ip.is_active, TRUE) = TRUE
@@ -89,8 +121,24 @@ export async function GET(req: Request) {
           ip.slug,
           ip.logo_url,
           it.name as type_name,
-          (SELECT bp.slug FROM business_profiles bp WHERE (bp.institution_profile_id = ip.id OR bp.id = ip.id) AND COALESCE(bp.is_active, TRUE) = TRUE LIMIT 1) as business_slug,
-          (SELECT pp.slug FROM professional_profiles pp WHERE (pp.institution_profile_id = ip.id OR pp.id = ip.id) AND COALESCE(pp.is_active, TRUE) = TRUE LIMIT 1) as professional_slug
+          (SELECT bp.slug FROM business_profiles bp
+           WHERE COALESCE(bp.is_active, TRUE) = TRUE
+             AND (
+               bp.institution_profile_id = ip.id
+               OR (NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(bp.slug) = LOWER(ip.slug))
+               OR (bp.user_id = ip.created_by AND LOWER(TRIM(bp.name)) = LOWER(TRIM(ip.name)))
+             )
+           ORDER BY (bp.institution_profile_id = ip.id) DESC, (LOWER(bp.slug) = LOWER(ip.slug)) DESC, bp.id DESC
+           LIMIT 1) as business_slug,
+          (SELECT pp.slug FROM professional_profiles pp
+           WHERE COALESCE(pp.is_active, TRUE) = TRUE
+             AND (
+               pp.institution_profile_id = ip.id
+               OR (NULLIF(TRIM(ip.slug), '') IS NOT NULL AND LOWER(pp.slug) = LOWER(pp.slug))
+               OR (pp.user_id = ip.created_by AND LOWER(TRIM(pp.name)) = LOWER(TRIM(ip.name)))
+             )
+           ORDER BY (pp.institution_profile_id = ip.id) DESC, (LOWER(pp.slug) = LOWER(ip.slug)) DESC, pp.id DESC
+           LIMIT 1) as professional_slug
         FROM institution_profiles ip
         LEFT JOIN institution_types it ON it.id = ip.institution_type_id
         WHERE COALESCE(ip.is_active, TRUE) = TRUE

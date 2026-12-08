@@ -6,6 +6,9 @@ import { extractIdFromSlug, buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
 import { filterListingsByBusinessCategory } from "@/lib/utils/business-vertical-filter";
 import { getAllCompanyFaqs, getCompanyPaymentMethods } from "@/lib/queries/company";
+import { resolveScopedSeoMetaTags } from "@/lib/seo/metadata";
+import { findSeoTextContentForUrl } from "@/lib/db/ensure-seo-text-content";
+import { fetchBusinessTeamMembers } from "@/lib/queries/business-team";
 
 export const dynamic = "force-dynamic";
 
@@ -29,10 +32,10 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         bp.*,
         c.name AS category_name,
         sc.name AS subcategory_name,
-        COALESCE(bp.founder_name, ip.founder_name) AS owner_name,
-        COALESCE(bp.founder_title, ip.founder_title) AS owner_designation,
-        COALESCE(bp.founder_image_url, ip.founder_image_url) AS owner_image_url,
-        COALESCE(bp.founder_image_url, ip.founder_image_url) AS founder_image_url,
+        COALESCE(bp.founder_name, ip.founder_name, u.full_name) AS owner_name,
+        COALESCE(bp.founder_title, ip.founder_title, 'Founder & Business Owner') AS owner_designation,
+        COALESCE(bp.founder_image_url, ip.founder_image_url, u.avatar_url) AS owner_image_url,
+        COALESCE(bp.founder_image_url, ip.founder_image_url, u.avatar_url) AS founder_image_url,
         COALESCE(bp.phone, ip.phone, u.phone) AS owner_phone,
         COALESCE(bp.whatsapp, bp.phone, ip.phone, u.phone) AS owner_whatsapp,
         COALESCE(bp.email, ip.email, u.email) AS owner_email,
@@ -50,9 +53,12 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         ip.id = bp.institution_profile_id
       )
       LEFT JOIN users u ON u.id = bp.user_id
-      WHERE (bp.slug = $1 OR bp.id = $2 OR bp.institution_profile_id = $2 OR $1 ILIKE '%' || bp.slug || '%')
+      WHERE (
+        LOWER(bp.slug) = LOWER($1)
+        OR ($2 > 0 AND (bp.id = $2 OR bp.institution_profile_id = $2))
+      )
         AND COALESCE(bp.is_active, TRUE) = TRUE
-      ORDER BY (bp.institution_profile_id = $2) DESC, (bp.id = $2) DESC
+      ORDER BY (LOWER(bp.slug) = LOWER($1)) DESC, (bp.id = $2) DESC, (bp.institution_profile_id = $2) DESC
       LIMIT 1`,
       [idOrSlug, numId || -1]
     );
@@ -174,57 +180,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         [bizId, instId, userId]
       ),
 
-      // Team: Associated Professionals & Institution Staff Members
-      db.query(
-        `SELECT * FROM (
-          -- 1. Registered Professional Profiles
-          SELECT
-            pp.id::text AS id,
-            pp.name,
-            COALESCE(pp.slug, 'prof-' || pp.id) AS slug,
-            COALESCE(pp.designation, pp.profession_type, 'Professional Specialist') AS designation,
-            COALESCE(pp.profession_type, 'Professional') AS profession_type,
-            pp.avatar_url,
-            COALESCE(pp.experience_years::text, '') AS experience_years,
-            COALESCE(pp.city, '') AS city,
-            COALESCE(pp.state, '') AS state,
-            pp.branch_id,
-            pp.branch_name,
-            'professional' AS member_type,
-            1 AS sort_order
-          FROM professional_profiles pp
-          WHERE (pp.business_profile_id = $1 OR (pp.institution_profile_id IS NOT NULL AND pp.institution_profile_id = $2))
-            AND COALESCE(pp.is_active, TRUE) = TRUE
-
-          UNION ALL
-
-          -- 2. Staff Members & Faculty from Institution / Business
-          SELECT DISTINCT ON (u.id)
-            ('staff-' || u.id) AS id,
-            COALESCE(NULLIF(TRIM(u.full_name), ''), u.email) AS name,
-            COALESCE(u.id::text, '') AS slug,
-            COALESCE(d.name, up.designation, r.name, up.department, 'Staff Member') AS designation,
-            COALESCE(r.name, up.department, 'Team Member') AS profession_type,
-            COALESCE(up.avatar_url, u.avatar_url) AS avatar_url,
-            COALESCE(up.experience_years::text, '') AS experience_years,
-            '' AS city,
-            '' AS state,
-            NULL::text AS branch_id,
-            NULL::text AS branch_name,
-            'staff' AS member_type,
-            2 AS sort_order
-          FROM users u
-          JOIN institution_memberships im ON im.user_id = u.id AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
-          JOIN roles r ON r.id = im.role_id
-          LEFT JOIN user_profiles up ON up.user_id = u.id
-          LEFT JOIN designations d ON d.id = up.designation_id
-          WHERE (im.institution_id = $2 OR ($2::int = -1 AND u.id = $3))
-            AND COALESCE(u.is_deleted, FALSE) = FALSE
-            AND r.code NOT IN ('student', 'guardian', 'parent')
-        ) team
-        ORDER BY sort_order ASC, name ASC`,
-        [bizId, instId, userId]
-      ),
+      // Team resolved dynamically via fetchBusinessTeamMembers below
+      Promise.resolve({ rows: [] as any[] }),
 
       // Reviews: Platform Reviews
       db.query(
@@ -529,10 +486,12 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       image_url: r.image_url || r.featured_image || null,
     }));
 
+    const resolvedTeamMembers = await fetchBusinessTeamMembers(business, bizId, instId, userId);
+
     const filteredBundle = filterListingsByBusinessCategory(business, {
       products: productsSettled.status === "fulfilled" ? productsSettled.value.rows : [],
       services: resolvedServices,
-      professionals: professionalsSettled.status === "fulfilled" ? professionalsSettled.value.rows : [],
+      professionals: resolvedTeamMembers,
       courses: coursesSettled.status === "fulfilled" ? coursesSettled.value.rows : [],
       jobs: jobsSettled.status === "fulfilled" ? jobsSettled.value.rows : [],
       packages: packagesSettled.status === "fulfilled" ? packagesSettled.value.rows : [],
@@ -580,8 +539,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const b = data.business;
   const title = `${b.name} - ${b.category_name || b.business_type || "Business Profile"}`;
   const description = b.about?.slice(0, 160) || `Explore products and services from ${b.name}.`;
-
-  return {
+  const fallbackMeta: Metadata = {
     title,
     description,
     openGraph: {
@@ -590,6 +548,36 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       images: b.banner_url || b.logo_url ? [{ url: b.banner_url || b.logo_url }] : [],
     },
   };
+
+  const scopeIds = [b.id, b.institution_profile_id].filter(
+    (v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0
+  );
+  const candidatePaths = [
+    b.slug ? `/business/${b.slug}` : "",
+    `/business/${resolvedParams.id}`,
+    "/business/[slug]",
+  ].filter(Boolean);
+
+  const resolvedSeo = await resolveScopedSeoMetaTags({
+    candidatePaths,
+    scopeIds,
+    context: {
+      site_name: b.name,
+      institution_name: b.name,
+      city: b.city || undefined,
+      area: b.locality || undefined,
+      state: b.state || undefined,
+      country: b.country_code || undefined,
+      category: b.category_name || b.business_type || undefined,
+      thumbnail: b.banner_url || b.logo_url || undefined,
+      institution_banner: b.banner_url || undefined,
+      slug: b.slug || resolvedParams.id,
+      id: b.id,
+    },
+    fallback: fallbackMeta,
+  });
+
+  return resolvedSeo || fallbackMeta;
 }
 
 export default async function BusinessProfilePage({ params }: Props) {
@@ -610,6 +598,16 @@ export default async function BusinessProfilePage({ params }: Props) {
     redirect(canonicalSeoUrl);
   }
 
+  const bizScopeIds = [data.business.id, data.business.institution_profile_id].filter(
+    (v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0
+  );
+  const storefrontPath = data.business.slug
+    ? `/business/${data.business.slug}`
+    : `/business/${resolvedParams.id}`;
+  const seoTextContent =
+    (await findSeoTextContentForUrl(storefrontPath, bizScopeIds).catch(() => null)) ||
+    (await findSeoTextContentForUrl("/", bizScopeIds).catch(() => null));
+
   return (
     <Suspense fallback={<div className="min-h-screen bg-background animate-pulse" />}>
       <PublicBusinessProfileClient
@@ -629,6 +627,7 @@ export default async function BusinessProfilePage({ params }: Props) {
         branches={(data as any).branches || []}
         paymentMethods={(data as any).paymentMethods || []}
         faqs={(data as any).faqs || []}
+        seoTextContent={seoTextContent}
       />
     </Suspense>
   );

@@ -121,6 +121,7 @@ interface BusinessProfileClientProps {
   paymentMethods?: any[];
   faqs?: any[];
   isHomePage?: boolean;
+  seoTextContent?: { id?: number; heading?: string | null; content: string } | null;
 }
 
 export function PublicBusinessProfileClient({
@@ -141,6 +142,7 @@ export function PublicBusinessProfileClient({
   paymentMethods = [],
   faqs = [],
   isHomePage = false,
+  seoTextContent = null,
 }: BusinessProfileClientProps) {
   const { user } = useAuthStore();
   const isOwner = useMemo(() => isUserStoreOwner(user, business), [user, business]);
@@ -1555,6 +1557,7 @@ export function PublicBusinessProfileClient({
               section="business"
               placement="top"
               pageKind="detail"
+              businessId={business.id}
               city={business.city || null}
               area={business.locality || null}
               businessCategoryId={business.category_id || null}
@@ -2253,11 +2256,107 @@ export function PublicBusinessProfileClient({
                     businessName={business.name}
                   />
 
+                  {/* Leadership & Team Members Preview on Overview */}
+                  {professionals.length > 0 && (
+                    <Card className="rounded-2xl border shadow-xs">
+                      <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
+                        <div>
+                          <CardTitle className="text-base font-bold flex items-center gap-2">
+                            <Users className="size-4 text-primary" />
+                            <span>Our Team &amp; Leadership</span>
+                          </CardTitle>
+                          <CardDescription className="text-xs">
+                            Business owner, leadership, and staff associated with {business.name}
+                          </CardDescription>
+                        </div>
+                        {!isHomePage && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setActiveTab("team")}
+                            className="text-xs font-bold text-primary gap-1 cursor-pointer shrink-0"
+                          >
+                            View All ({professionals.length})
+                            <ChevronRight className="size-3.5" />
+                          </Button>
+                        )}
+                      </CardHeader>
+                      <CardContent>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          {professionals.slice(0, 6).map((prof) => {
+                            const isOwnerMember = Boolean(prof.is_owner || prof.member_type === "owner");
+                            const isProfessionalProfile = prof.member_type === "professional" && Boolean(prof.slug);
+                            const profUrl = isProfessionalProfile ? `/professional/${prof.slug}` : null;
+                            const cardInner = (
+                              <div
+                                className={cn(
+                                  "flex items-center gap-3 p-3 rounded-xl border transition-all bg-card",
+                                  isOwnerMember && "border-amber-300/70 bg-amber-50/30 dark:bg-amber-950/10",
+                                  profUrl && "hover:border-primary/40 hover:shadow-xs",
+                                )}
+                              >
+                                <div
+                                  className={cn(
+                                    "relative size-11 rounded-full overflow-hidden border flex items-center justify-center font-bold text-xs shrink-0",
+                                    isOwnerMember
+                                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                                      : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+                                  )}
+                                >
+                                  {prof.avatar_url ? (
+                                    <Image
+                                      src={prof.avatar_url}
+                                      alt={prof.name}
+                                      fill
+                                      unoptimized
+                                      sizes="44px"
+                                      className="object-cover"
+                                    />
+                                  ) : (
+                                    <span>{(prof.name || "ST").slice(0, 2).toUpperCase()}</span>
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <h4 className="text-xs sm:text-sm font-bold text-foreground truncate">
+                                      {prof.name}
+                                    </h4>
+                                    <Badge
+                                      variant={isOwnerMember ? "default" : "outline"}
+                                      className={cn(
+                                        "text-[9px] font-semibold px-1.5 py-0 h-4 shrink-0",
+                                        isOwnerMember && "bg-amber-600 hover:bg-amber-600 text-white",
+                                      )}
+                                    >
+                                      {isOwnerMember ? "Owner" : prof.profession_type || "Staff"}
+                                    </Badge>
+                                  </div>
+                                  <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                                    {prof.designation || prof.profession_type || "Team Member"}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                            return profUrl ? (
+                              <Link key={prof.id} href={profUrl} className="block cursor-pointer">
+                                {cardInner}
+                              </Link>
+                            ) : (
+                              <div key={prof.id}>{cardInner}</div>
+                            );
+                          })}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )}
+
                   {!isHomePage && (
                     <PortalBannerAd
                       section="business"
                       placement="middle"
                       pageKind="detail"
+                      businessId={business.id}
                       city={business.city || null}
                       area={business.locality || null}
                       businessCategoryId={business.category_id || null}
@@ -2542,6 +2641,7 @@ export function PublicBusinessProfileClient({
                       section="business"
                       placement="right_sidebar"
                       pageKind="detail"
+                      businessId={business.id}
                       city={activeBranch?.city || business.city || null}
                       area={activeBranch?.locality || business.locality || null}
                       businessCategoryId={business.category_id || null}
@@ -2557,6 +2657,18 @@ export function PublicBusinessProfileClient({
                 <div id="all-branches-section">
                   {renderBranchesSection()}
                 </div>
+              )}
+              {seoTextContent?.content && (
+                <section className="rounded-2xl border border-border/70 bg-card p-6 sm:p-8 shadow-2xs space-y-3">
+                  {seoTextContent.heading && (
+                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">
+                      {seoTextContent.heading}
+                    </h2>
+                  )}
+                  <div className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
+                    {seoTextContent.content}
+                  </div>
+                </section>
               )}
             </TabsContent>
 
@@ -4237,25 +4349,56 @@ export function PublicBusinessProfileClient({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
                   {professionals.map((prof) => {
-                    const profUrl = prof.slug ? `/professional/${prof.slug}` : `/professionals/${prof.id}`;
+                    const isProfessionalProfile = prof.member_type === "professional" && Boolean(prof.slug);
+                    const isOwnerMember = Boolean(prof.is_owner || prof.member_type === "owner");
+                    const profUrl = isProfessionalProfile ? `/professional/${prof.slug}` : null;
                     return (
-                    <Card key={prof.id} className="rounded-2xl border shadow-xs hover:shadow-md transition-all overflow-hidden p-5 flex flex-col justify-between">
+                    <Card
+                      key={prof.id}
+                      className={cn(
+                        "rounded-2xl border shadow-xs hover:shadow-md transition-all overflow-hidden p-5 flex flex-col justify-between",
+                        isOwnerMember && "border-amber-300/70 bg-amber-50/30 dark:bg-amber-950/10"
+                      )}
+                    >
                       <div className="flex items-start gap-4">
-                        <Link href={profUrl} className="block cursor-pointer shrink-0">
-                          <div className="relative size-14 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 overflow-hidden border flex items-center justify-center font-bold">
+                        {profUrl ? (
+                          <Link href={profUrl} className="block cursor-pointer shrink-0">
+                            <div className="relative size-14 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 overflow-hidden border flex items-center justify-center font-bold">
+                              {prof.avatar_url ? (
+                                <Image src={prof.avatar_url} alt={prof.name} fill sizes="56px" className="object-cover" />
+                              ) : (
+                                <span>{(prof.name || "ST").slice(0, 2).toUpperCase()}</span>
+                              )}
+                            </div>
+                          </Link>
+                        ) : (
+                          <div
+                            className={cn(
+                              "relative size-14 rounded-full overflow-hidden border flex items-center justify-center font-bold shrink-0",
+                              isOwnerMember
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                            )}
+                          >
                             {prof.avatar_url ? (
                               <Image src={prof.avatar_url} alt={prof.name} fill sizes="56px" className="object-cover" />
                             ) : (
                               <span>{(prof.name || "ST").slice(0, 2).toUpperCase()}</span>
                             )}
                           </div>
-                        </Link>
+                        )}
                         <div className="min-w-0 flex-1">
-                          <Link href={profUrl} className="block cursor-pointer">
-                            <h4 className="text-sm font-bold text-foreground hover:text-primary transition-colors truncate">
+                          {profUrl ? (
+                            <Link href={profUrl} className="block cursor-pointer">
+                              <h4 className="text-sm font-bold text-foreground hover:text-primary transition-colors truncate">
+                                {prof.name}
+                              </h4>
+                            </Link>
+                          ) : (
+                            <h4 className="text-sm font-bold text-foreground truncate">
                               {prof.name}
                             </h4>
-                          </Link>
+                          )}
                           {prof.branch_name && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary mt-0.5">
                               <MapPin className="size-2.5 shrink-0" />
@@ -4266,8 +4409,14 @@ export function PublicBusinessProfileClient({
                             {prof.designation || prof.profession_type || "Staff Specialist"}
                           </p>
                           <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                            <Badge variant="outline" className="text-[10px] font-semibold px-1.5 py-0">
-                              {prof.profession_type || "Staff"}
+                            <Badge
+                              variant={isOwnerMember ? "default" : "outline"}
+                              className={cn(
+                                "text-[10px] font-semibold px-1.5 py-0",
+                                isOwnerMember && "bg-amber-600 hover:bg-amber-600 text-white"
+                              )}
+                            >
+                              {isOwnerMember ? "Owner & Founder" : prof.profession_type || "Staff"}
                             </Badge>
                             {prof.experience_years ? (
                               <span className="text-[10px] text-muted-foreground">
@@ -4280,11 +4429,17 @@ export function PublicBusinessProfileClient({
 
                       <div className="pt-4 mt-3 border-t flex items-center justify-between">
                         <span className="text-xs text-muted-foreground truncate">{prof.city || business.city || "Headquarters"}</span>
-                        <Link href={profUrl}>
-                          <Button size="sm" variant="outline" className="text-xs h-7 px-2.5 font-bold cursor-pointer">
-                            View Profile
-                          </Button>
-                        </Link>
+                        {profUrl ? (
+                          <Link href={profUrl}>
+                            <Button size="sm" variant="outline" className="text-xs h-7 px-2.5 font-bold cursor-pointer">
+                              View Profile
+                            </Button>
+                          </Link>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-muted-foreground">
+                            {isOwnerMember ? "Leadership" : "Team Member"}
+                          </span>
+                        )}
                       </div>
                     </Card>
                     );

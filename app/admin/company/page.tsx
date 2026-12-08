@@ -71,7 +71,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isInstitutionAdminUser, isPlatformAdminUser, isStaffUser, isStudentUser, isParentUser } from "@/lib/auth/permissions";
+import { setStoredActiveInstitutionId } from "@/lib/auth/active-institution";
 
 type CompanyPageData = {
   id: number;
@@ -165,16 +166,18 @@ export default function AdminCompanyPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { user, accessToken } = useAuthStore();
+  const { user, accessToken, setAuth } = useAuthStore();
   const { activeInstitutionId, defaultEnvInstitutionId } = useActiveInstitution();
   const effectiveInstId = useMemo(() => {
     return activeInstitutionId || defaultEnvInstitutionId || (typeof window !== "undefined" ? (localStorage.getItem("edubird.activeInstitutionId") || localStorage.getItem("active_institution_id") || "") : "");
   }, [activeInstitutionId, defaultEnvInstitutionId]);
   const isPlatformAdmin = isPlatformAdminUser(user);
   const isInstAdmin = isInstitutionAdminUser(user);
-  const canAccessCompany = isPlatformAdmin || isInstAdmin;
+  const canCreateProfileFromIdentity = Boolean(user && !isStaffUser(user) && !isStudentUser(user) && !isParentUser(user));
+  const canAccessCompany = isPlatformAdmin || isInstAdmin || canCreateProfileFromIdentity;
 
   const rawTab = searchParams.get("tab");
+  const urlListingType = searchParams.get("listing_type");
   const tabFromUrl = rawTab || "contact-branches";
   const [activeTab, setActiveTab] = useState<string>(tabFromUrl);
 
@@ -354,15 +357,15 @@ export default function AdminCompanyPage() {
   );
 
   const [companyInfo, setCompanyInfo] = useState({
-    company_name: "EduBird Technologies Private Limited",
-    legal_name: "EduBird Technologies Private Limited",
-    brand_name: "EduBird Platform",
+    company_name: "",
+    legal_name: "",
+    brand_name: "",
     logo_url: "",
     favicon_url: "",
     banner_url: "",
     gallery_images: [] as string[],
-    tagline: "Empowering Next-Generation Business & Growth",
-    listing_type: "business",
+    tagline: "",
+    listing_type: urlListingType === "professional" ? "professional" : "business",
     category_id: null as number | null,
     subcategory_id: null as number | null,
     subcategory_ids: [] as number[],
@@ -385,10 +388,10 @@ export default function AdminCompanyPage() {
     registration_no: "",
     phone: "",
     whatsapp: "",
-    support_email: "support@edubird.com",
-    support_phone: "+91 98765 43210",
-    helpline_toll_free: "1800 123 4567",
-    website_url: "https://edubird.com",
+    support_email: "",
+    support_phone: "",
+    helpline_toll_free: "",
+    website_url: "",
     address_street: "",
     address_city: "",
     address_state: "",
@@ -718,7 +721,7 @@ export default function AdminCompanyPage() {
             opening_hours: parsedHours,
             subcategory_ids: sIds,
             subcategory_id: sIds[0] || json.data.subcategory_id || null,
-            listing_type: json.data.listing_type || "business",
+            listing_type: urlListingType === "professional" && !json.data.brand_name ? "professional" : (json.data.listing_type || "business"),
           }));
         }
       }
@@ -727,7 +730,7 @@ export default function AdminCompanyPage() {
     } finally {
       setLoadingCompanyInfo(false);
     }
-  }, [authHeader, DEFAULT_OPENING_HOURS]);
+  }, [authHeader, DEFAULT_OPENING_HOURS, effectiveInstId, urlListingType]);
 
   const handleDayTimeChange = (dayKey: string, field: "open" | "close", val: string) => {
     setCompanyInfo((prev) => {
@@ -805,6 +808,24 @@ export default function AdminCompanyPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to update company info");
+      if (json.createdInstitutionId) {
+        const createdId = Number(json.createdInstitutionId);
+        setStoredActiveInstitutionId(createdId, {
+          id: createdId,
+          name: json.data?.brand_name || companyInfo.brand_name || companyInfo.company_name || "My Workspace",
+          roleName: companyInfo.listing_type === "professional" ? "Professional Provider" : "Business Owner",
+        });
+        if (accessToken) {
+          const meRes = await fetch("/api/auth/me", {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            cache: "no-store",
+          }).catch(() => null);
+          const meJson = meRes && meRes.ok ? await meRes.json().catch(() => null) : null;
+          if (meJson?.user) {
+            setAuth(meJson.user, accessToken);
+          }
+        }
+      }
       toast.success(
         companyInfo.listing_type === "professional"
           ? "Professional profile & working hours updated successfully!"

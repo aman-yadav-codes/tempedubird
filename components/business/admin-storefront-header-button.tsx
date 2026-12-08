@@ -25,23 +25,25 @@ export function AdminStorefrontHeaderButton({
   const instId = activeInstitution?.id;
 
   const [directUrl, setDirectUrl] = useState<string>(() => {
-    if (activeInstitution?.storefrontUrl) return activeInstitution.storefrontUrl;
+    const initial = activeInstitution?.storefrontUrl;
+    if (initial && !initial.startsWith("/institutes/")) return initial;
     if (typeof window !== "undefined" && instId) {
       try {
         const cached = localStorage.getItem(`edubird.storefrontUrl.${instId}`);
-        if (cached) return cached;
+        if (cached && !cached.startsWith("/institutes/")) return cached;
       } catch {}
     }
-    return "";
+    return initial || "";
   });
 
-  // Keep in sync with activeInstitution
+  // Keep in sync with activeInstitution & refresh resolved URL whenever instId changes
   useEffect(() => {
-    if (activeInstitution?.storefrontUrl) {
-      setDirectUrl(activeInstitution.storefrontUrl);
+    const instUrl = activeInstitution?.storefrontUrl;
+    if (instUrl && !instUrl.startsWith("/institutes/")) {
+      setDirectUrl(instUrl);
       if (instId) {
         try {
-          localStorage.setItem(`edubird.storefrontUrl.${instId}`, activeInstitution.storefrontUrl);
+          localStorage.setItem(`edubird.storefrontUrl.${instId}`, instUrl);
         } catch {}
       }
       return;
@@ -50,7 +52,7 @@ export function AdminStorefrontHeaderButton({
     if (!instId) return;
 
     let cancelled = false;
-    fetch(`/api/public/storefront/resolve?institutionId=${instId}`)
+    fetch(`/api/public/storefront/resolve?institutionId=${instId}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (!cancelled && data?.url) {
@@ -116,10 +118,10 @@ export function AdminStorefrontHeaderButton({
     return (
       <Button
         size="sm"
-        variant="outline"
+        variant="secondary"
         asChild
         className={cn(
-          "w-full justify-between h-9 px-3 text-xs font-semibold border-primary/40 bg-primary/5 text-primary hover:bg-primary/15 hover:text-primary transition-colors cursor-pointer rounded-xl shadow-2xs",
+          "w-full justify-between h-9 px-3 text-xs font-bold bg-white text-slate-900 hover:bg-slate-100 shadow-sm border border-slate-200/90 transition-colors cursor-pointer rounded-xl",
           className
         )}
         title="Open Live Public Store Front"
@@ -133,9 +135,9 @@ export function AdminStorefrontHeaderButton({
         >
           <span className="flex items-center gap-2">
             <Store className="size-4 text-primary shrink-0" />
-            <span className="font-semibold">Store Front</span>
+            <span className="font-bold text-slate-900">Store Front</span>
           </span>
-          <ExternalLink className="size-3.5 opacity-70 shrink-0" />
+          <ExternalLink className="size-3.5 text-muted-foreground shrink-0" />
         </a>
       </Button>
     );
