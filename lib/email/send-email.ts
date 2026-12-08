@@ -71,6 +71,12 @@ export async function ensureEmailSettingsTable(): Promise<void> {
   await emailSettingsTableReady;
 }
 
+function resolveSmtpSecure(port: number, requestedSecure: boolean): boolean {
+  if (port === 465) return true;
+  if (port === 587 || port === 25 || port === 2525) return false;
+  return requestedSecure;
+}
+
 function getEnvSmtpConfig() {
   const gmailUser = (process.env.GMAIL_USER || "").trim();
   const gmailPass = (process.env.GMAIL_APP_PASSWORD || "").trim();
@@ -81,7 +87,7 @@ function getEnvSmtpConfig() {
   const portRaw = process.env.SMTP_PORT || process.env.MAIL_PORT || (gmailUser && gmailPass ? "465" : "587");
   const port = Number(portRaw) || 587;
   const secureEnv = (process.env.SMTP_SECURE || process.env.MAIL_SECURE || "").trim().toLowerCase();
-  const secure = secureEnv === "true" || port === 465;
+  const secure = resolveSmtpSecure(port, secureEnv === "true");
   const from = (
     process.env.SMTP_FROM ||
     process.env.MAIL_FROM ||
@@ -155,9 +161,13 @@ export async function saveEmailSettings(input: {
     provider === "gmail"
       ? "smtp.gmail.com"
       : (input.smtpHost ?? existing?.smtp_host ?? "").trim();
-  const smtpPort = Number(input.smtpPort || existing?.smtp_port || (provider === "gmail" ? 465 : 587)) || 587;
-  const smtpSecure =
+  const smtpPort =
+    provider === "gmail" && !input.smtpPort
+      ? 465
+      : Number(input.smtpPort || existing?.smtp_port || 587) || 587;
+  const rawSecure =
     input.smtpSecure !== undefined ? Boolean(input.smtpSecure) : (provider === "gmail" || smtpPort === 465);
+  const smtpSecure = resolveSmtpSecure(smtpPort, rawSecure);
   const smtpUser = (input.smtpUser ?? existing?.smtp_user ?? "").trim();
   const smtpPass = input.smtpPass && input.smtpPass.trim() ? input.smtpPass.trim() : (existing?.smtp_pass ?? "");
   const resendApiKey =
@@ -224,10 +234,14 @@ export async function sendTransactionalEmail(
       resendApiKey = dbConfig.resend_api_key.trim();
       resendFrom = formattedFrom || "EduBird <onboarding@resend.dev>";
     } else {
+      const effectivePort =
+        dbConfig.provider === "gmail" && Number(dbConfig.smtp_port) === 587 && dbConfig.smtp_secure
+          ? 465
+          : Number(dbConfig.smtp_port) || 587;
       smtp = {
         host: dbConfig.provider === "gmail" ? "smtp.gmail.com" : dbConfig.smtp_host.trim(),
-        port: Number(dbConfig.smtp_port) || 587,
-        secure: Boolean(dbConfig.smtp_secure || Number(dbConfig.smtp_port) === 465),
+        port: effectivePort,
+        secure: resolveSmtpSecure(effectivePort, Boolean(dbConfig.smtp_secure)),
         user: dbConfig.smtp_user.trim(),
         pass: dbConfig.smtp_pass,
         from: formattedFrom || dbConfig.smtp_user.trim(),
@@ -246,27 +260,47 @@ export async function sendTransactionalEmail(
   }
 
   if (smtp) {
-    try {
+    const attemptSmtpSend = async (useSecure: boolean) => {
       const transporter = nodemailer.createTransport({
-        host: smtp.host,
-        port: smtp.port,
-        secure: smtp.secure,
+        host: smtp!.host,
+        port: smtp!.port,
+        secure: useSecure,
         auth: {
-          user: smtp.user,
-          pass: smtp.pass,
+          user: smtp!.user,
+          pass: smtp!.pass,
         },
+        ...(useSecure ? {} : { tls: { minVersion: "TLSv1.2" as const } }),
       });
 
       await transporter.sendMail({
-        from: smtp.from,
+        from: smtp!.from,
         to: input.to,
         subject: input.subject,
         text: input.text,
         html: input.html,
       });
+    };
 
+    try {
+      await attemptSmtpSend(smtp.secure);
       return { ok: true, provider: "smtp" };
     } catch (err) {
+      const firstMsg = err instanceof Error ? err.message : String(err || "");
+      const isTlsProtocolMismatch =
+        /wrong version number|EPROTO|SSL routines|tls_validate_record_header/i.test(firstMsg);
+      if (isTlsProtocolMismatch) {
+        try {
+          await attemptSmtpSend(!smtp.secure);
+          return { ok: true, provider: "smtp" };
+        } catch (retryErr) {
+          const retryMessage = retryErr instanceof Error ? retryErr.message : "SMTP delivery failed";
+          return {
+            ok: false,
+            error: `Failed to send email via SMTP: ${retryMessage}`,
+            status: 502,
+          };
+        }
+      }
       const message = err instanceof Error ? err.message : "SMTP delivery failed";
       return {
         ok: false,

@@ -271,7 +271,11 @@ export function EmailSettingsPanel({
                     onChange={(e) => {
                       const val = e.target.value;
                       setSmtpPort(val);
-                      if (val === "465") setSmtpSecure(true);
+                      if (val === "465") {
+                        setSmtpSecure(true);
+                      } else if (val === "587" || val === "25" || val === "2525") {
+                        setSmtpSecure(false);
+                      }
                     }}
                     placeholder="587"
                     className="h-9 text-xs"
@@ -283,7 +287,12 @@ export function EmailSettingsPanel({
                     <input
                       type="checkbox"
                       checked={smtpSecure}
-                      onChange={(e) => setSmtpSecure(e.target.checked)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSmtpSecure(checked);
+                        if (checked && smtpPort === "587") setSmtpPort("465");
+                        if (!checked && smtpPort === "465") setSmtpPort("587");
+                      }}
                       className="accent-primary"
                     />
                     <span>SSL (465)</span>
