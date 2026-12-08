@@ -533,6 +533,7 @@ export async function GET(req: Request) {
                OR elem::text LIKE '%"id":' || $${uidParam} || '%'
                OR elem::text LIKE '%"id": ' || $${uidParam} || '%'
                OR elem::text LIKE '%"user_id":' || $${uidParam} || '%'
+               OR elem->>'started_by_id' = $${uidParam}
                OR elem->>'assigned_staff_ids' LIKE '%' || $${uidParam} || '%'
           )
           OR EXISTS (
@@ -553,6 +554,7 @@ export async function GET(req: Request) {
                OR elem::text LIKE '%"id":' || $${empParam} || '%'
                OR elem::text LIKE '%"id": ' || $${empParam} || '%'
                OR elem::text LIKE '%"user_id":' || $${empParam} || '%'
+               OR elem->>'started_by_id' = $${empParam}
                OR elem->>'assigned_staff_ids' LIKE '%' || $${empParam} || '%'
           )
           OR EXISTS (
@@ -850,6 +852,7 @@ export async function GET(req: Request) {
         (currentUserEmailLower && e?.email && String(e.email).toLowerCase().trim() === currentUserEmailLower)
       )) return true;
       if (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => {
+        if (st?.started_by_id && String(st.started_by_id) === currentUserIdStr) return true;
         if (st?.assigned_employee_id && String(st.assigned_employee_id) === currentUserIdStr) return true;
         if (currentUserEmailLower && st?.assigned_employee_email && String(st.assigned_employee_email).toLowerCase().trim() === currentUserEmailLower) return true;
         if (Array.isArray(st?.assigned_employees) && st.assigned_employees.some((e: any) =>
@@ -1027,8 +1030,35 @@ export async function GET(req: Request) {
       ));
       const canSeePrice = isUserPlatformAdmin || isTaskLeader;
       const rawSubs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
+      const getSubTs = (st: any): number => {
+        if (st?.created_at) {
+          const parsed = Date.parse(String(st.created_at));
+          if (Number.isFinite(parsed)) return parsed;
+        }
+        const m = String(st?.id || "").match(/^(?:sub|st|task)_(\d{13})(?:_|$)/);
+        if (m) return Number(m[1]) || 0;
+        return 0;
+      };
+      const sortUploadsNewestFirst = (st: any) => {
+        if (!Array.isArray(st?.uploads) || st.uploads.length <= 1) return st;
+        const sortedUploads = [...st.uploads].sort((a: any, b: any) => {
+          const ta = Date.parse(String(a?.uploaded_at || ""));
+          const tb = Date.parse(String(b?.uploaded_at || ""));
+          if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+          return 0;
+        });
+        return { ...st, uploads: sortedUploads };
+      };
+      const orderedSubs = [...rawSubs]
+        .map(sortUploadsNewestFirst)
+        .sort((a: any, b: any) => {
+          const ta = getSubTs(a);
+          const tb = getSubTs(b);
+          if (ta !== tb) return tb - ta;
+          return 0;
+        });
       const visibleSubs = canViewTasks
-        ? (canSeePrice ? rawSubs : rawSubs.map((st: any) => ({ ...st, price: null })))
+        ? (canSeePrice ? orderedSubs : orderedSubs.map((st: any) => ({ ...st, price: null })))
         : [];
       return {
         ...t,

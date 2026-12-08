@@ -3198,11 +3198,13 @@ export const removeUserFromInstitutions = async (
   }
 };
 
-// get by email
+// get by email or phone
 export const getUserByEmailQuery = async (db: Queryable, emailOrPhone?: string | null) => {
   if (!emailOrPhone) return null;
   const cleanInput = String(emailOrPhone).trim();
   if (!cleanInput) return null;
+  const phoneDigits = !cleanInput.includes("@") ? cleanInput.replace(/\D/g, "") : "";
+  const normalizedPhoneDigits = phoneDigits.length >= 6 ? phoneDigits : "";
   const res = await db.query<UserRecordRow>(
     `
       SELECT
@@ -3213,12 +3215,16 @@ export const getUserByEmailQuery = async (db: Queryable, emailOrPhone?: string |
         password,
         is_active
       FROM users
-      WHERE (lower(email) = lower($1) OR phone = $1)
+      WHERE (
+        lower(email) = lower($1)
+        OR phone = $1
+        OR ($2 <> '' AND REGEXP_REPLACE(COALESCE(phone, ''), '\D', '', 'g') = $2)
+      )
         AND COALESCE(is_deleted, FALSE) = FALSE
       ORDER BY is_active DESC, id DESC
       LIMIT 1
     `,
-    [cleanInput]
+    [cleanInput, normalizedPhoneDigits]
   );
   return res.rows[0] || null;
 };
@@ -3227,6 +3233,8 @@ export const getUserByPhoneQuery = async (db: Queryable, phone?: string | null) 
   if (!phone) return null;
   const cleanPhone = String(phone).trim();
   if (!cleanPhone) return null;
+  const digits = cleanPhone.replace(/\D/g, "");
+  const normalizedDigits = digits.length >= 6 ? digits : "";
   const res = await db.query<UserRecordRow & { role_names?: string[]; primary_role?: string; avatar_url?: string }>(
     `
       SELECT
@@ -3240,13 +3248,16 @@ export const getUserByPhoneQuery = async (db: Queryable, phone?: string | null) 
       FROM users u
       LEFT JOIN user_roles ur ON ur.user_id = u.id
       LEFT JOIN roles r ON r.id = ur.role_id
-      WHERE u.phone = $1
+      WHERE (
+        u.phone = $1
+        OR ($2 <> '' AND REGEXP_REPLACE(COALESCE(u.phone, ''), '\D', '', 'g') = $2)
+      )
         AND COALESCE(u.is_deleted, FALSE) = FALSE
       GROUP BY u.id, u.full_name, u.email, u.phone, u.avatar_url, u.is_active
       ORDER BY u.is_active DESC, u.id DESC
       LIMIT 1
     `,
-    [cleanPhone]
+    [cleanPhone, normalizedDigits]
   );
   return res.rows[0] || null;
 };
@@ -3255,16 +3266,22 @@ export const resetUserPasswordQuery = async (db: Queryable, identifier?: string 
   if (!identifier) return null;
   const cleanInput = String(identifier).trim();
   if (!cleanInput) return null;
+  const phoneDigits = !cleanInput.includes("@") ? cleanInput.replace(/\D/g, "") : "";
+  const normalizedPhoneDigits = phoneDigits.length >= 6 ? phoneDigits : "";
   const res = await db.query<{ id: number; full_name: string; email: string | null; phone: string | null }>(
     `
       UPDATE users
       SET password = $2,
           updated_at = CURRENT_TIMESTAMP
-      WHERE (LOWER(email) = LOWER($1) OR phone = $1)
+      WHERE (
+        LOWER(email) = LOWER($1)
+        OR phone = $1
+        OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(phone, ''), '\D', '', 'g') = $3)
+      )
         AND COALESCE(is_deleted, FALSE) = FALSE
       RETURNING id, full_name, email, phone
     `,
-    [cleanInput, hashedPassword]
+    [cleanInput, hashedPassword, normalizedPhoneDigits]
   );
   return res.rows[0] || null;
 };

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Loader2,
+  Mail,
   PauseCircle,
   PlayCircle,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   Settings,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +28,7 @@ import {
 import { DataTable } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
 import { InstitutionGeneralSettings } from "@/components/settings/institution-general-settings";
+import { EmailSettingsPanel } from "@/components/settings/email-settings-panel";
 import {
   Sheet,
   SheetContent,
@@ -36,7 +39,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 
-type SettingsTab = "general" | "cron" | "socket";
+type SettingsTab = "general" | "email" | "cron" | "socket";
 
 type CronJobStatus = "active" | "completed" | "failed" | "cancelled";
 
@@ -442,7 +445,31 @@ function CronStatusBadge({ status }: { status: CronJobStatus }) {
 
 export default function SettingsPage() {
   const { accessToken, user } = useAuthStore();
-  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    const t = searchParams.get("tab");
+    if (t === "email" || t === "cron" || t === "socket") return t;
+    return "general";
+  });
+  useEffect(() => {
+    const t = searchParams.get("tab");
+    if (t === "email" || t === "cron" || t === "socket" || t === "general") {
+      setActiveTab(t);
+    } else if (!t) {
+      setActiveTab("general");
+    }
+  }, [searchParams]);
+
+  const handleTabSelect = useCallback(
+    (tab: SettingsTab) => {
+      setActiveTab(tab);
+      const nextUrl = tab === "general" ? pathname || "/workspace/settings" : `${pathname || "/workspace/settings"}?tab=${tab}`;
+      router.replace(nextUrl, { scroll: false });
+    },
+    [pathname, router],
+  );
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [selectedJob, setSelectedJob] = useState<CronJob | null>(null);
   const [loadingJobs, setLoadingJobs] = useState(false);
@@ -777,15 +804,23 @@ export default function SettingsPage() {
         <Button
           type="button"
           variant={activeTab === "general" ? "default" : "outline"}
-          onClick={() => setActiveTab("general")}
+          onClick={() => handleTabSelect("general")}
         >
           <Settings className="size-4" />
           General
         </Button>
         <Button
           type="button"
+          variant={activeTab === "email" ? "default" : "outline"}
+          onClick={() => handleTabSelect("email")}
+        >
+          <Mail className="size-4" />
+          Email / SMTP
+        </Button>
+        <Button
+          type="button"
           variant={activeTab === "cron" ? "default" : "outline"}
-          onClick={() => setActiveTab("cron")}
+          onClick={() => handleTabSelect("cron")}
           className={isPlatformAdmin ? "" : "hidden"}
         >
           <CalendarClock className="size-4" />
@@ -794,7 +829,7 @@ export default function SettingsPage() {
         <Button
           type="button"
           variant={activeTab === "socket" ? "default" : "outline"}
-          onClick={() => setActiveTab("socket")}
+          onClick={() => handleTabSelect("socket")}
           className={isPlatformAdmin ? "" : "hidden"}
         >
           <Server className="size-4" />
@@ -804,6 +839,8 @@ export default function SettingsPage() {
 
       {activeTab === "general" ? (
         <InstitutionGeneralSettings />
+      ) : activeTab === "email" ? (
+        <EmailSettingsPanel />
       ) : activeTab === "cron" ? (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">

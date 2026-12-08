@@ -1,31 +1,50 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
+  ArrowLeft,
   Check,
-  Copy,
+  ChevronDown,
+  ExternalLink,
   Globe,
-  KeyRound,
+  Link2,
   Loader2,
   Lock,
   RefreshCw,
   ShieldCheck,
-  UserCheck,
+  UserPlus,
   X,
 } from "lucide-react";
+import { EmailSettingsPanel } from "@/components/settings/email-settings-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useAuthStore } from "@/store";
-import type { WorkChatAccessMode, WorkChatAccessRequestRow } from "@/lib/db/work-chat";
+import { cn } from "@/lib/utils";
+import type {
+  WorkChatAccessMode,
+  WorkChatAccessRequestRow,
+  WorkChatInviteRow,
+  WorkChatShareRole,
+} from "@/lib/db/work-chat";
 
 interface WorkChatAccessDialogProps {
   open: boolean;
@@ -35,31 +54,93 @@ interface WorkChatAccessDialogProps {
   onAccessUpdated?: () => void;
 }
 
+interface TeamAccessMember {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+}
+
 const MODE_OPTIONS: Array<{
   value: WorkChatAccessMode;
   title: string;
   desc: string;
   icon: typeof Lock;
+  iconBg: string;
 }> = [
   {
     value: "assigned_only",
-    title: "Assigned Only",
-    desc: "Only assigned team members, clients, and business owners can view & chat.",
+    title: "Restricted",
+    desc: "Only people with access can open with the link",
     icon: Lock,
+    iconBg: "bg-muted text-foreground/80",
   },
   {
     value: "approval_required",
     title: "Approval Required",
-    desc: "Anyone (including customers) can request access via list or link; leader approval required.",
+    desc: "Anyone with the link can request access; approval required",
     icon: ShieldCheck,
+    iconBg: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
   },
   {
     value: "anyone_with_link",
-    title: "Anyone with Link",
-    desc: "Anyone opening the shareable link can view and participate directly without approval.",
+    title: "Anyone with the link",
+    desc: "Anyone with the link can view & chat without approval",
     icon: Globe,
+    iconBg: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
   },
 ];
+
+const SHARE_ROLE_OPTIONS: Array<{
+  value: WorkChatShareRole;
+  label: string;
+  desc: string;
+}> = [
+  {
+    value: "viewer",
+    label: "Viewer",
+    desc: "Can view chat messages only (read-only)",
+  },
+  {
+    value: "commenter",
+    label: "Commenter",
+    desc: "Can send chat messages & comments only (cannot edit tasks)",
+  },
+  {
+    value: "editor",
+    label: "Editor",
+    desc: "Full access to chat, add/edit tasks, and deliverables",
+  },
+];
+
+const AVATAR_TONES = [
+  "bg-blue-600 text-white",
+  "bg-rose-600 text-white",
+  "bg-emerald-600 text-white",
+  "bg-amber-600 text-white",
+  "bg-indigo-600 text-white",
+  "bg-teal-600 text-white",
+];
+
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
+function getInitial(name: string): string {
+  const clean = name.trim();
+  return clean ? clean[0].toUpperCase() : "U";
+}
+
+function formatRoleLabel(role?: string | null): string {
+  const norm = String(role || "").toLowerCase().trim();
+  if (norm === "viewer") return "Viewer";
+  if (norm === "commenter" || norm === "commentor") return "Commenter";
+  return "Editor";
+}
 
 export function WorkChatAccessDialog({
   open,
@@ -68,12 +149,30 @@ export function WorkChatAccessDialog({
   taskTitle,
   onAccessUpdated,
 }: WorkChatAccessDialogProps) {
+  const pathname = usePathname();
   const accessToken = useAuthStore((s) => s.accessToken);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [accessMode, setAccessMode] = useState<WorkChatAccessMode>("assigned_only");
   const [shareToken, setShareToken] = useState<string>("");
   const [requests, setRequests] = useState<WorkChatAccessRequestRow[]>([]);
+  const [invites, setInvites] = useState<WorkChatInviteRow[]>([]);
+  const [teamMembers, setTeamMembers] = useState<TeamAccessMember[]>([]);
+  const [emailConfigured, setEmailConfigured] = useState(true);
+  const [emailSetupNeeded, setEmailSetupNeeded] = useState<{
+    emails: string[];
+    role: WorkChatShareRole;
+    message: string;
+  } | null>(null);
+
+  const [peopleQuery, setPeopleQuery] = useState("");
+  const [inviteComposeMode, setInviteComposeMode] = useState(false);
+  const [pendingEmails, setPendingEmails] = useState<string[]>([]);
+  const [chipDraft, setChipDraft] = useState("");
+  const [inviteRole, setInviteRole] = useState<WorkChatShareRole>("editor");
+  const [notifyPeople, setNotifyPeople] = useState(true);
+  const [inviteMessage, setInviteMessage] = useState("");
+  const [sendingInvites, setSendingInvites] = useState(false);
 
   const loadSettings = useCallback(async () => {
     if (!open || !accessToken || !taskId) return;
@@ -86,7 +185,10 @@ export function WorkChatAccessDialog({
       if (!res.ok) throw new Error(json.error || "Failed to load access settings");
       setAccessMode(json.access_mode || "assigned_only");
       setShareToken(json.share_token || "");
-      setRequests(json.requests || []);
+      setRequests(Array.isArray(json.requests) ? json.requests : []);
+      setInvites(Array.isArray(json.invites) ? json.invites : []);
+      setTeamMembers(Array.isArray(json.team_members) ? json.team_members : []);
+      setEmailConfigured(json.email_configured !== false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load chat access");
     } finally {
@@ -95,8 +197,17 @@ export function WorkChatAccessDialog({
   }, [accessToken, open, taskId]);
 
   useEffect(() => {
-    void loadSettings();
-  }, [loadSettings]);
+    if (open) {
+      setInviteComposeMode(false);
+      setEmailSetupNeeded(null);
+      setPendingEmails([]);
+      setChipDraft("");
+      setInviteRole("editor");
+      setNotifyPeople(true);
+      setInviteMessage("");
+      void loadSettings();
+    }
+  }, [open, loadSettings]);
 
   const shareUrl =
     typeof window !== "undefined" && shareToken
@@ -105,7 +216,12 @@ export function WorkChatAccessDialog({
         ? `/chat/${shareToken}`
         : "";
 
+  const activeModeMeta =
+    MODE_OPTIONS.find((m) => m.value === accessMode) || MODE_OPTIONS[0];
+  const ActiveModeIcon = activeModeMeta.icon;
+
   const updateMode = async (nextMode: WorkChatAccessMode) => {
+    if (nextMode === accessMode) return;
     setSaving(true);
     try {
       const res = await fetch("/api/admin/operations/work-chat/access", {
@@ -120,7 +236,8 @@ export function WorkChatAccessDialog({
       if (!res.ok) throw new Error(json.error || "Failed to update access mode");
       setAccessMode(json.access_mode);
       if (json.share_token) setShareToken(json.share_token);
-      toast.success(`Chat access updated to "${nextMode.replace(/_/g, " ")}"`);
+      const label = MODE_OPTIONS.find((m) => m.value === nextMode)?.title || nextMode;
+      toast.success(`General access updated to "${label}"`);
       onAccessUpdated?.();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update mode");
@@ -143,9 +260,9 @@ export function WorkChatAccessDialog({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to regenerate link");
       setShareToken(json.share_token || "");
-      toast.success("Shareable chat link regenerated");
+      toast.success("Share link reset");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to regenerate link");
+      toast.error(err instanceof Error ? err.message : "Failed to reset link");
     } finally {
       setSaving(false);
     }
@@ -164,171 +281,755 @@ export function WorkChatAccessDialog({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to review request");
-      setRequests(json.requests || []);
-      toast.success(status === "approved" ? "Participant approved" : "Request rejected");
+      setRequests(Array.isArray(json.requests) ? json.requests : []);
+      toast.success(status === "approved" ? "Access granted" : "Access removed");
       onAccessUpdated?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update request");
+      toast.error(err instanceof Error ? err.message : "Failed to update access");
     } finally {
       setSaving(false);
     }
   };
 
-  const copyLink = async () => {
-    if (!shareUrl) return;
-    await navigator.clipboard.writeText(shareUrl);
-    toast.success("Chat share link copied to clipboard");
+  const updateParticipantRole = async (opts: {
+    userId?: number | null;
+    email?: string | null;
+    chatRole?: WorkChatShareRole;
+    revoke?: boolean;
+  }) => {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/operations/work-chat/access", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({ taskId, action: "update_role", ...opts }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to update role");
+      setRequests(Array.isArray(json.requests) ? json.requests : []);
+      setInvites(Array.isArray(json.invites) ? json.invites : []);
+      toast.success(opts.revoke ? "Access removed" : `Updated role to ${formatRoleLabel(opts.chatRole)}`);
+      onAccessUpdated?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update role");
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const parseEmails = (raw: string): string[] =>
+    raw
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+
+  const handleEnterInviteCompose = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const extracted = parseEmails(peopleQuery);
+    if (peopleQuery.trim() && extracted.length === 0) {
+      toast.error("Please enter a valid email address");
+      return;
+    }
+    setPendingEmails(Array.from(new Set(extracted)));
+    setChipDraft("");
+    setPeopleQuery("");
+    setInviteComposeMode(true);
+  };
+
+  const addChipFromDraft = () => {
+    const extracted = parseEmails(chipDraft);
+    if (extracted.length > 0) {
+      setPendingEmails((prev) => Array.from(new Set([...prev, ...extracted])));
+      setChipDraft("");
+    }
+  };
+
+  const sendInviteRequest = async (
+    emails: string[],
+    role: WorkChatShareRole,
+    notify: boolean,
+    msg: string,
+  ) => {
+    setSendingInvites(true);
+    try {
+      const res = await fetch("/api/admin/operations/work-chat/access", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({
+          taskId,
+          action: "send_invites",
+          emails,
+          chatRole: role,
+          notifyPeople: notify,
+          message: msg,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to send invitations");
+      setRequests(Array.isArray(json.requests) ? json.requests : []);
+      setInvites(Array.isArray(json.invites) ? json.invites : []);
+
+      const unconfigured = Array.isArray(json.emailResults)
+        ? json.emailResults.find((r: { notConfigured?: boolean }) => r.notConfigured)
+        : null;
+      const failedMail = Array.isArray(json.emailResults)
+        ? json.emailResults.find((r: { sent: boolean; error?: string }) => !r.sent)
+        : null;
+
+      if (unconfigured) {
+        setEmailConfigured(false);
+        setEmailSetupNeeded({ emails, role, message: msg });
+        toast.info("Please configure Email / SMTP below (also available in Settings) to send the invitation email.");
+        onAccessUpdated?.();
+        return;
+      }
+
+      if (failedMail) {
+        toast.warning(`Access saved, but email delivery failed: ${failedMail.error || "SMTP error"}`);
+      } else {
+        toast.success(
+          notify
+            ? `Invitation sent to ${emails.join(", ")} (${formatRoleLabel(role)})`
+            : `Added ${emails.join(", ")} (${formatRoleLabel(role)})`,
+        );
+      }
+      setInviteComposeMode(false);
+      setEmailSetupNeeded(null);
+      setPendingEmails([]);
+      setChipDraft("");
+      setInviteMessage("");
+      onAccessUpdated?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to send invite");
+    } finally {
+      setSendingInvites(false);
+    }
+  };
+
+  const handleSendInvites = async () => {
+    const draftEmails = parseEmails(chipDraft);
+    const allEmails = Array.from(new Set([...pendingEmails, ...draftEmails]));
+    if (allEmails.length === 0) {
+      toast.error("Enter at least one valid email address");
+      return;
+    }
+    if (notifyPeople && !emailConfigured) {
+      // Save access first, then prompt immediately for Email/SMTP details (mentioning Settings tab)
+      await sendInviteRequest(allEmails, inviteRole, true, inviteMessage.trim());
+      return;
+    }
+    await sendInviteRequest(allEmails, inviteRole, notifyPeople, inviteMessage.trim());
+  };
+
+  const copyLink = async () => {
+    if (!shareUrl) {
+      toast.error("Share link is unavailable");
+      return;
+    }
+    await navigator.clipboard.writeText(shareUrl);
+    toast.success("Link copied");
+  };
+
+  const teamIdSet = useMemo(() => new Set(teamMembers.map((m) => m.id)), [teamMembers]);
+  const teamEmailSet = useMemo(
+    () => new Set(teamMembers.map((m) => m.email.toLowerCase()).filter(Boolean)),
+    [teamMembers],
+  );
+
+  const filteredTeam = useMemo(() => {
+    const q = peopleQuery.trim().toLowerCase();
+    if (!q || q.includes("@")) return teamMembers;
+    return teamMembers.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        m.role.toLowerCase().includes(q),
+    );
+  }, [teamMembers, peopleQuery]);
+
+  const externalRequests = useMemo(() => {
+    const inviteEmails = new Set(invites.map((i) => i.email.toLowerCase()));
+    const filtered = requests.filter(
+      (r) =>
+        !teamIdSet.has(Number(r.user_id)) &&
+        r.status !== "rejected" &&
+        !inviteEmails.has((r.user_email || "").toLowerCase()),
+    );
+    const q = peopleQuery.trim().toLowerCase();
+    if (!q || q.includes("@")) return filtered;
+    return filtered.filter(
+      (r) =>
+        (r.user_name || "").toLowerCase().includes(q) ||
+        (r.user_email || "").toLowerCase().includes(q),
+    );
+  }, [requests, invites, teamIdSet, peopleQuery]);
+
+  const filteredInvites = useMemo(() => {
+    const filtered = invites.filter((i) => !teamEmailSet.has(i.email.toLowerCase()));
+    const q = peopleQuery.trim().toLowerCase();
+    if (!q || q.includes("@")) return filtered;
+    return filtered.filter((i) => i.email.toLowerCase().includes(q));
+  }, [invites, teamEmailSet, peopleQuery]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg max-h-[88vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <KeyRound className="size-4 text-rose-600" />
-            Chat Access &amp; Share Link
+      <DialogContent className="sm:max-w-[540px] p-0 gap-0 overflow-hidden rounded-2xl shadow-2xl">
+        {/* Header */}
+        <DialogHeader className="px-6 pt-5 pb-3">
+          <DialogTitle className="flex items-center gap-2 text-lg font-semibold text-foreground truncate pr-6">
+            {inviteComposeMode && (
+              <button
+                type="button"
+                onClick={() => setInviteComposeMode(false)}
+                className="p-1 -ml-1.5 rounded-full hover:bg-muted cursor-pointer"
+                aria-label="Back to Share overview"
+              >
+                <ArrowLeft className="size-4" />
+              </button>
+            )}
+            <span className="truncate">Share &lsquo;{taskTitle}&rsquo;</span>
           </DialogTitle>
-          <DialogDescription className="truncate">{taskTitle}</DialogDescription>
         </DialogHeader>
 
         {loading ? (
-          <div className="py-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <div className="py-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
-            <span>Loading access controls...</span>
+            <span>Loading access settings...</span>
           </div>
-        ) : (
-          <div className="space-y-4 py-1">
-            {/* Access Mode Selector */}
-            <div className="space-y-2">
-              <div className="text-xs font-bold text-foreground">Who can access &amp; participate?</div>
-              <div className="space-y-2">
-                {MODE_OPTIONS.map((opt) => {
-                  const Icon = opt.icon;
-                  const active = accessMode === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void updateMode(opt.value)}
-                      className={`w-full text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 cursor-pointer ${
-                        active
-                          ? "border-rose-500 bg-rose-50/70 dark:bg-rose-950/30"
-                          : "border-border hover:bg-muted/40"
-                      }`}
-                    >
-                      <Icon className={`size-4 mt-0.5 shrink-0 ${active ? "text-rose-600" : "text-muted-foreground"}`} />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold">{opt.title}</span>
-                          {active && <Badge className="bg-rose-600 text-white text-[10px] h-4">Active</Badge>}
-                        </div>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">{opt.desc}</p>
-                      </div>
-                    </button>
-                  );
-                })}
+        ) : emailSetupNeeded ? (
+          <div className="px-6 pb-5 space-y-4">
+            <div className="rounded-xl border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 dark:border-amber-800 p-3.5 text-xs space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  <span>SMTP / Email Setup Required</span>
+                </span>
+                <Link
+                  href={pathname?.startsWith("/workspace") ? "/workspace/settings?tab=email" : "/admin/settings?tab=email"}
+                  onClick={() => onOpenChange(false)}
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline shrink-0"
+                >
+                  <span>Settings → Email / SMTP</span>
+                  <ExternalLink className="size-3" />
+                </Link>
               </div>
+              <p className="text-amber-900/80 dark:text-amber-200/80 leading-relaxed">
+                Access was saved for <strong>{emailSetupNeeded.emails.join(", ")}</strong>, but no SMTP / Email credentials are configured yet. Enter your SMTP, Gmail App Password, or Resend API details below to send the invitation now — these settings are saved in the <strong>Settings → Email / SMTP</strong> tab.
+              </p>
             </div>
 
-            {/* Shareable Link */}
-            {shareUrl && (
-              <div className="space-y-1.5 p-3 rounded-xl border bg-muted/20">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold">Shareable Chat Link</span>
+            <EmailSettingsPanel
+              compact
+              onSaved={() => {
+                setEmailConfigured(true);
+                const pending = emailSetupNeeded;
+                setEmailSetupNeeded(null);
+                if (pending) {
+                  void sendInviteRequest(pending.emails, pending.role, true, pending.message);
+                }
+              }}
+            />
+
+            <div className="flex items-center justify-between pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setEmailSetupNeeded(null);
+                  setInviteComposeMode(false);
+                }}
+                className="text-xs text-muted-foreground cursor-pointer"
+              >
+                Skip Email &amp; Keep Access
+              </Button>
+            </div>
+          </div>
+        ) : inviteComposeMode ? (
+          /* Google Drive Compose Invite View (Add button click) */
+          <div className="px-6 pb-5 space-y-4">
+            <div className="flex items-start gap-2.5">
+              <div className="flex-1 min-w-0 min-h-11 rounded-md border border-input bg-background px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-600">
+                {pendingEmails.map((em) => (
+                  <span
+                    key={em}
+                    className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full border bg-muted/60 text-xs font-medium text-foreground"
+                  >
+                    <span
+                      className={cn(
+                        "size-5 rounded-full flex items-center justify-center text-[10px] font-bold",
+                        getAvatarTone(em),
+                      )}
+                    >
+                      {getInitial(em)}
+                    </span>
+                    <span className="truncate max-w-[190px]">{em}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingEmails((prev) => prev.filter((item) => item !== em))
+                      }
+                      className="text-muted-foreground hover:text-foreground cursor-pointer"
+                      aria-label={`Remove ${em}`}
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  value={chipDraft}
+                  onChange={(e) => setChipDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === ",") {
+                      e.preventDefault();
+                      addChipFromDraft();
+                    }
+                  }}
+                  onBlur={addChipFromDraft}
+                  placeholder={pendingEmails.length === 0 ? "Enter email address..." : "Add more emails..."}
+                  className="flex-1 min-w-[140px] bg-transparent text-sm outline-none h-7"
+                />
+              </div>
+
+              {/* Role Dropdown: Viewer / Commenter / Editor */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    disabled={saving}
-                    onClick={() => void regenerateLink()}
-                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                    className="h-11 px-3 rounded-md border border-input bg-background hover:bg-muted/50 inline-flex items-center gap-2 text-sm font-medium shrink-0 cursor-pointer"
                   >
-                    <RefreshCw className="size-3" />
-                    Reset Link
+                    <span>{formatRoleLabel(inviteRole)}</span>
+                    <ChevronDown className="size-4 text-muted-foreground" />
                   </button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input readOnly value={shareUrl} className="h-8 text-xs font-mono bg-background" />
-                  <Button type="button" size="sm" variant="outline" className="h-8 shrink-0" onClick={() => void copyLink()}>
-                    <Copy className="size-3.5 mr-1" />
-                    Copy
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {/* Approval Requests & Approved Users */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold flex items-center gap-1.5">
-                  <UserCheck className="size-3.5 text-rose-600" />
-                  Access Requests &amp; Approved Users ({requests.length})
-                </span>
-              </div>
-              {requests.length === 0 ? (
-                <div className="text-xs text-muted-foreground text-center py-5 border rounded-xl">
-                  No access requests or external participants yet.
-                </div>
-              ) : (
-                <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                  {requests.map((req) => (
-                    <div
-                      key={req.id}
-                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border bg-card text-xs"
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-60 p-1.5 rounded-xl shadow-lg">
+                  {SHARE_ROLE_OPTIONS.map((opt) => (
+                    <DropdownMenuItem
+                      key={opt.value}
+                      onClick={() => setInviteRole(opt.value)}
+                      className="flex items-start gap-2.5 py-2 px-2.5 rounded-lg cursor-pointer"
                     >
+                      <span className="w-4 pt-0.5 shrink-0 text-blue-600">
+                        {inviteRole === opt.value && <Check className="size-4" />}
+                      </span>
                       <div className="min-w-0">
-                        <div className="font-semibold truncate">{req.user_name || req.user_email}</div>
-                        <div className="text-[11px] text-muted-foreground truncate">
-                          {req.user_email} · <span className="capitalize">{req.user_role || "user"}</span>
-                          {req.request_note ? ` · "${req.request_note}"` : ""}
+                        <div className="text-sm font-medium">{opt.label}</div>
+                        <div className="text-[11px] text-muted-foreground leading-snug">
+                          {opt.desc}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {req.status === "pending" ? (
-                          <>
-                            <Button
-                              size="sm"
-                              className="h-7 px-2 bg-emerald-600 hover:bg-emerald-700 text-white"
-                              disabled={saving}
-                              onClick={() => void reviewUser(req.user_id, "approved")}
-                            >
-                              <Check className="size-3.5 mr-1" />
-                              Approve
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-red-600"
-                              disabled={saving}
-                              onClick={() => void reviewUser(req.user_id, "rejected")}
-                            >
-                              <X className="size-3.5" />
-                            </Button>
-                          </>
-                        ) : (
-                          <>
-                            <Badge variant={req.status === "approved" ? "default" : "destructive"} className="text-[10px] uppercase">
-                              {req.status}
-                            </Badge>
-                            {req.status === "approved" && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-[11px] text-red-600"
-                                disabled={saving}
-                                onClick={() => void reviewUser(req.user_id, "rejected")}
-                              >
-                                Revoke
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
+                    </DropdownMenuItem>
                   ))}
-                </div>
-              )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+
+            <label className="inline-flex items-center gap-2.5 text-sm font-medium text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={notifyPeople}
+                onChange={(e) => setNotifyPeople(e.target.checked)}
+                className="size-4 rounded border-input accent-blue-600 cursor-pointer"
+              />
+              <span>Notify people</span>
+            </label>
+
+            <Textarea
+              rows={4}
+              value={inviteMessage}
+              onChange={(e) => setInviteMessage(e.target.value)}
+              placeholder="Message"
+              className="resize-none rounded-md text-sm bg-background"
+            />
+
+            <div className="pt-1 flex items-center justify-between gap-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={!shareUrl}
+                onClick={() => void copyLink()}
+                title="Copy link"
+                className="rounded-full text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <Link2 className="size-4" />
+              </Button>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={sendingInvites}
+                  onClick={() => setInviteComposeMode(false)}
+                  className="rounded-full h-9 px-4 text-xs font-semibold text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30 cursor-pointer"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  disabled={sendingInvites}
+                  onClick={() => void handleSendInvites()}
+                  className="rounded-full h-9 px-6 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                >
+                  {sendingInvites && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
+                  <span>Send</span>
+                </Button>
+              </div>
             </div>
           </div>
+        ) : (
+          <>
+            <div className="px-6 space-y-4 pb-4">
+              {/* Top Add / Filter Input */}
+              <form onSubmit={handleEnterInviteCompose} className="flex items-center gap-2">
+                <Input
+                  value={peopleQuery}
+                  onChange={(e) => setPeopleQuery(e.target.value)}
+                  placeholder="Add people by email or search access..."
+                  className="h-10 rounded-md text-sm"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-10 px-4 shrink-0 bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                >
+                  <UserPlus className="size-3.5 mr-1.5" />
+                  <span>Add</span>
+                </Button>
+              </form>
+
+              {/* People with access */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-foreground">People with access</span>
+                  {shareUrl && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void regenerateLink()}
+                      title="Reset share link"
+                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      <RefreshCw className="size-3" />
+                      <span>Reset link</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-56 overflow-y-auto -mx-2 px-2 divide-y divide-border/40">
+                  {filteredInvites.map((inv) => (
+                    <div
+                      key={`inv-${inv.id}`}
+                      className="flex items-center justify-between gap-3 py-2.5"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={cn(
+                            "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
+                            getAvatarTone(inv.email),
+                          )}
+                        >
+                          {getInitial(inv.email)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-foreground truncate flex items-center gap-1.5">
+                            <span className="truncate">{inv.email}</span>
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "text-[10px] h-4 px-1.5",
+                                inv.status === "accepted"
+                                  ? "border-emerald-500/40 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30"
+                                  : "border-amber-500/40 text-amber-700 bg-amber-50 dark:bg-amber-950/30",
+                              )}
+                            >
+                              {inv.status === "accepted" ? "Accepted" : "Invited"}
+                            </Badge>
+                          </div>
+                          {inv.message && (
+                            <div className="text-xs text-muted-foreground truncate">
+                              &ldquo;{inv.message}&rdquo;
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-muted-foreground hover:bg-muted/80 hover:text-foreground shrink-0 cursor-pointer"
+                          >
+                            <span>{formatRoleLabel(inv.chat_role)}</span>
+                            <ChevronDown className="size-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          {SHARE_ROLE_OPTIONS.map((opt) => (
+                            <DropdownMenuItem
+                              key={opt.value}
+                              onClick={() =>
+                                void updateParticipantRole({
+                                  email: inv.email,
+                                  userId: inv.user_id,
+                                  chatRole: opt.value,
+                                })
+                              }
+                              className="justify-between cursor-pointer text-xs"
+                            >
+                              <span>{opt.label}</span>
+                              {inv.chat_role === opt.value && <Check className="size-3.5 text-blue-600" />}
+                            </DropdownMenuItem>
+                          ))}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={() =>
+                              void updateParticipantRole({
+                                email: inv.email,
+                                userId: inv.user_id,
+                                revoke: true,
+                              })
+                            }
+                            className="text-rose-600 focus:text-rose-600 cursor-pointer text-xs"
+                          >
+                            Remove access
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  ))}
+
+                  {externalRequests.map((req) => {
+                    const displayName = req.user_name || req.user_email || `User #${req.user_id}`;
+                    return (
+                      <div
+                        key={`req-${req.id}`}
+                        className="flex items-center justify-between gap-3 py-2.5"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={cn(
+                              "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
+                              getAvatarTone(displayName),
+                            )}
+                          >
+                            {getInitial(displayName)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-foreground truncate">
+                              {displayName}
+                            </div>
+                            <div className="text-xs text-muted-foreground truncate">
+                              {req.user_email}
+                              {req.request_note ? ` · "${req.request_note}"` : ""}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {req.status === "pending" ? (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                                disabled={saving}
+                                onClick={() => void reviewUser(req.user_id, "approved")}
+                              >
+                                <Check className="size-3.5 mr-1" />
+                                Approve
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 w-7 p-0 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                disabled={saving}
+                                onClick={() => void reviewUser(req.user_id, "rejected")}
+                                title="Decline"
+                              >
+                                <X className="size-3.5" />
+                              </Button>
+                            </>
+                          ) : (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-muted-foreground hover:bg-muted/80 hover:text-foreground cursor-pointer"
+                                >
+                                  <span>{formatRoleLabel(req.chat_role)}</span>
+                                  <ChevronDown className="size-3.5" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-44">
+                                {SHARE_ROLE_OPTIONS.map((opt) => (
+                                  <DropdownMenuItem
+                                    key={opt.value}
+                                    onClick={() =>
+                                      void updateParticipantRole({
+                                        userId: req.user_id,
+                                        email: req.user_email,
+                                        chatRole: opt.value,
+                                      })
+                                    }
+                                    className="justify-between cursor-pointer text-xs"
+                                  >
+                                    <span>{opt.label}</span>
+                                    {formatRoleLabel(req.chat_role) === opt.label && (
+                                      <Check className="size-3.5 text-blue-600" />
+                                    )}
+                                  </DropdownMenuItem>
+                                ))}
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onClick={() => void reviewUser(req.user_id, "rejected")}
+                                  className="text-rose-600 focus:text-rose-600 cursor-pointer text-xs"
+                                >
+                                  Remove access
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {filteredTeam.map((member) => (
+                    <div
+                      key={`team-${member.id}`}
+                      className="flex items-center justify-between gap-3 py-2.5"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={cn(
+                            "size-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0",
+                            getAvatarTone(member.name),
+                          )}
+                        >
+                          {getInitial(member.name)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-foreground truncate">
+                            {member.name}
+                          </div>
+                          {member.email && (
+                            <div className="text-xs text-muted-foreground truncate">
+                              {member.email}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <Badge
+                        variant="secondary"
+                        className="text-[11px] font-medium text-muted-foreground bg-transparent border-0 shrink-0"
+                      >
+                        {member.role}
+                      </Badge>
+                    </div>
+                  ))}
+
+                  {filteredTeam.length === 0 &&
+                    externalRequests.length === 0 &&
+                    filteredInvites.length === 0 && (
+                      <div className="py-5 text-center text-xs text-muted-foreground">
+                        No matching people with access yet.
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* General access (Google Drive style dropdown) */}
+              <div className="space-y-2 pt-1">
+                <div className="text-sm font-medium text-foreground">General access</div>
+                <div className="rounded-xl bg-muted/50 px-3.5 py-3 flex items-center gap-3">
+                  <div
+                    className={cn(
+                      "size-9 rounded-full flex items-center justify-center shrink-0",
+                      activeModeMeta.iconBg,
+                    )}
+                  >
+                    <ActiveModeIcon className="size-4" />
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 -ml-2 rounded-md text-sm font-medium text-foreground bg-muted/80 hover:bg-muted transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          <span>{activeModeMeta.title}</span>
+                          <ChevronDown className="size-4 text-muted-foreground" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-60 p-1.5 rounded-xl shadow-lg">
+                        {MODE_OPTIONS.map((opt) => {
+                          const selected = accessMode === opt.value;
+                          return (
+                            <DropdownMenuItem
+                              key={opt.value}
+                              onClick={() => void updateMode(opt.value)}
+                              className="flex items-start gap-2.5 py-2 px-2.5 rounded-lg cursor-pointer"
+                            >
+                              <span className="w-4 pt-0.5 shrink-0 text-primary">
+                                {selected && <Check className="size-4" />}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium leading-tight">
+                                  {opt.title}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                                  {opt.desc}
+                                </div>
+                              </div>
+                            </DropdownMenuItem>
+                          );
+                        })}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+
+                    <p className="text-xs text-muted-foreground leading-snug">
+                      {activeModeMeta.desc}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-4 border-t bg-background flex items-center justify-between gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!shareUrl || saving}
+                onClick={() => void copyLink()}
+                className="rounded-full h-9 px-4 text-xs font-semibold gap-1.5 border-primary/40 text-primary hover:bg-primary/5 cursor-pointer"
+              >
+                <Link2 className="size-4" />
+                <span>Copy link</span>
+              </Button>
+
+              <Button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                className="rounded-full h-9 px-6 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+              >
+                Done
+              </Button>
+            </div>
+          </>
         )}
       </DialogContent>
     </Dialog>

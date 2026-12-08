@@ -2845,7 +2845,7 @@ export default function OperationsTasksPage() {
                     return (
                       <div className="flex items-center gap-1.5 text-xs pt-1 flex-wrap">
                         <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
-                        <span className="text-muted-foreground text-[11px] font-medium">Client:</span>
+                        <span className="text-muted-foreground text-[11px] font-medium">Work for:</span>
                         {hasAssignedClients ? (
                           assignedClientsList.map((c) => (
                             <Badge key={c.id} variant="secondary" className="text-[11px] py-0 px-2 font-semibold gap-1">
@@ -2868,7 +2868,7 @@ export default function OperationsTasksPage() {
                           </Badge>
                         ))}
                         {!hasAssignedClients && !explicitClientName && !hasSharedClients && (
-                          <span className="text-muted-foreground italic text-xs">Client not assigned</span>
+                          <span className="text-muted-foreground italic text-xs">Not assigned</span>
                         )}
                       </div>
                     );

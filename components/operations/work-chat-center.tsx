@@ -28,6 +28,7 @@ import {
   PanelRightClose,
   Paperclip,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   Reply,
@@ -84,12 +85,17 @@ interface SelectedTaskMeta {
   sub_tasks?: WorkSubTaskItem[];
   team_members?: WorkTeamMember[];
   can_add_subtask?: boolean;
+  can_edit_subtasks?: boolean;
+  can_send_message?: boolean;
+  chat_role?: "viewer" | "commenter" | "editor" | null;
+  pending_invite_token?: string | null;
+  pending_invite_message?: string | null;
   can_manage_all_deliverables?: boolean;
   can_delete_work_subtasks?: boolean;
   can_manage_chat_access?: boolean;
   can_participate?: boolean;
   access_mode?: "assigned_only" | "approval_required" | "anyone_with_link";
-  approval_status?: "assigned" | "approved" | "pending" | "rejected" | "none";
+  approval_status?: "assigned" | "approved" | "pending" | "rejected" | "invited" | "none";
   pending_requests_count?: number;
 }
 
@@ -659,6 +665,32 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       }
     },
     [accessToken, authHeaders, removeDeletedWorkFromView, scrollToBottom],
+  );
+
+  const handleAcceptInvitation = useCallback(
+    async (taskId: number, inviteToken: string) => {
+      if (!accessToken || !inviteToken) return;
+      setRequestingChatAccess(true);
+      try {
+        const res = await fetch("/api/admin/operations/work-chat/access", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({ taskId, action: "accept_invite", inviteToken }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Failed to accept invitation");
+        toast.success(json.message || "Invitation accepted!");
+        await Promise.all([fetchThreads(), fetchMessagesForTask(taskId)]);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to accept invitation");
+      } finally {
+        setRequestingChatAccess(false);
+      }
+    },
+    [accessToken, authHeaders, fetchMessagesForTask, fetchThreads],
   );
 
   const handleRequestChatParticipation = useCallback(
@@ -2449,6 +2481,14 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       } else {
         toast.success("Task status updated");
       }
+
+      if (args.status) {
+        window.dispatchEvent(
+          new CustomEvent("task-status-updated", {
+            detail: { taskId: selectedTaskId, subtaskId: args.subTaskId, status: args.status },
+          }),
+        );
+      }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to update task");
     } finally {
@@ -2783,8 +2823,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                           <span className="truncate">
                             {[
                               selectedTaskMeta?.client_name && selectedTaskMeta.client_name !== "EduBird"
-                                ? `Client: ${selectedTaskMeta.client_name}`
-                                : "Client: Client not assigned",
+                                ? `Work for: ${selectedTaskMeta.client_name}`
+                                : "Work for: Not assigned",
                               selectedTaskMeta?.assigned_employee_name
                                 ? `Team: ${selectedTaskMeta.assigned_employee_name}`
                                 : null,
@@ -2797,6 +2837,19 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
+                      {selectedTaskMeta?.chat_role && selectedTaskMeta.chat_role !== "editor" && (
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[10px] font-bold uppercase px-2 py-0.5",
+                            selectedTaskMeta.chat_role === "viewer"
+                              ? "border-slate-300 bg-slate-100 text-slate-700"
+                              : "border-blue-300 bg-blue-50 text-blue-700",
+                          )}
+                        >
+                          {selectedTaskMeta.chat_role === "viewer" ? "Viewer (Read-only)" : "Commenter"}
+                        </Badge>
+                      )}
                       {selectedTaskMeta?.can_manage_chat_access && (
                         <button
                           type="button"
@@ -2839,7 +2892,32 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                   {/* Messages Feed */}
                   {selectedTaskMeta && selectedTaskMeta.can_participate === false ? (
                     <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3 bg-muted/10">
-                      {selectedTaskMeta.approval_status === "pending" ? (
+                      {selectedTaskMeta.approval_status === "invited" && selectedTaskMeta.pending_invite_token ? (
+                        <>
+                          <UserCheck className="size-10 text-blue-600" />
+                          <h4 className="text-sm font-bold text-foreground">
+                            You&apos;ve been invited ({selectedTaskMeta.chat_role || "editor"})
+                          </h4>
+                          <p className="text-xs text-muted-foreground max-w-sm">
+                            {selectedTaskMeta.pending_invite_message
+                              ? `"${selectedTaskMeta.pending_invite_message}"`
+                              : "Accept this invitation to access the work chat."}
+                          </p>
+                          <Button
+                            type="button"
+                            disabled={requestingChatAccess}
+                            onClick={() =>
+                              selectedTaskId &&
+                              selectedTaskMeta.pending_invite_token &&
+                              void handleAcceptInvitation(selectedTaskId, selectedTaskMeta.pending_invite_token)
+                            }
+                            className="bg-blue-600 hover:bg-blue-700 text-white"
+                          >
+                            {requestingChatAccess && <Loader2 className="size-4 mr-1.5 animate-spin" />}
+                            Accept Invitation &amp; Open Chat
+                          </Button>
+                        </>
+                      ) : selectedTaskMeta.approval_status === "pending" ? (
                         <>
                           <Clock className="size-10 text-amber-600" />
                           <h4 className="text-sm font-bold text-foreground">Approval Request Pending</h4>
@@ -3316,7 +3394,15 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       <div ref={messagesEndRef} />
                     </div>
 
-                  {/* Message Composer */}
+                  {/* Message Composer (hidden/locked for Viewer role) */}
+                  {selectedTaskMeta?.chat_role === "viewer" || selectedTaskMeta?.can_send_message === false ? (
+                    <div className="px-4 py-3 border-t border-border bg-muted/30 text-center text-xs text-muted-foreground flex items-center justify-center gap-2 shrink-0">
+                      <Lock className="size-3.5 text-muted-foreground" />
+                      <span>
+                        <strong>Viewer access (Read-only):</strong> You can read chat messages and view tasks, but cannot send messages or modify anything.
+                      </span>
+                    </div>
+                  ) : (
                   <form
                     onSubmit={handleSendMessage}
                     className="relative p-3 sm:p-4 border-t border-border bg-card space-y-2 shrink-0"
@@ -3640,6 +3726,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       </Button>
                     </div>
                   </form>
+                  )}
                   </>
                   )}
                 </section>
@@ -4096,47 +4183,117 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                             if (emp?.id && Number(emp.id) > 0) stAssignedIds.add(Number(emp.id));
                                           }
                                         }
+                                        const isReadOnlyTaskRole =
+                                          selectedTaskMeta?.chat_role === "viewer" ||
+                                          selectedTaskMeta?.chat_role === "commenter" ||
+                                          selectedTaskMeta?.can_edit_subtasks === false;
                                         const canStartInProgress =
-                                          st.status === "in_progress" ||
-                                          stAssignedIds.size === 0 ||
-                                          (Boolean(user?.id) && stAssignedIds.has(Number(user?.id)));
+                                          !isReadOnlyTaskRole &&
+                                          (st.status === "in_progress" ||
+                                            stAssignedIds.size === 0 ||
+                                            (Boolean(user?.id) && stAssignedIds.has(Number(user?.id))));
+                                        const isTaskRunning = st.status === "in_progress";
+                                        const isTaskTerminal =
+                                          st.status === "completed" || st.status === "cancelled";
+
+                                        if (isReadOnlyTaskRole) {
+                                          return (
+                                            <Badge
+                                              variant="outline"
+                                              className={cn("text-[10px] font-bold h-6 px-2", stStyle)}
+                                            >
+                                              {formatStatusLabel(st.status || "pending")}
+                                            </Badge>
+                                          );
+                                        }
 
                                         return (
-                                          <select
-                                            value={st.status || "pending"}
-                                            disabled={isTaskBusy}
-                                            onChange={(e) =>
-                                              void handleSubTaskMutation({
-                                                action: "update",
-                                                subTaskId: st.id,
-                                                status: e.target.value,
-                                              })
-                                            }
-                                            title="Update task status"
-                                            className={cn(
-                                              "h-6 text-[10px] font-bold rounded-md border px-1.5 outline-none cursor-pointer transition-colors",
-                                              stStyle,
-                                            )}
-                                          >
-                                            <option value="pending">Pending</option>
-                                            <option value="in_progress" disabled={!canStartInProgress}>
-                                              {canStartInProgress ? "In Progress" : "In Progress (Assignee only)"}
-                                            </option>
-                                            <option value="under_review">Under Review</option>
-                                            <option value="completed">Completed</option>
-                                            {(canSetAdminStatus || st.status === "recheck") && (
-                                              <option value="recheck">Needs Recheck</option>
-                                            )}
-                                            {(canSetAdminStatus || st.status === "rework") && (
-                                              <option value="rework">Rework</option>
-                                            )}
-                                            {(canSetAdminStatus || st.status === "on_hold") && (
-                                              <option value="on_hold">On Hold</option>
-                                            )}
-                                            {(canSetAdminStatus || st.status === "cancelled") && (
-                                              <option value="cancelled">Cancelled</option>
-                                            )}
-                                          </select>
+                                          <>
+                                            <select
+                                              value={st.status || "pending"}
+                                              disabled={isTaskBusy}
+                                              onChange={(e) =>
+                                                void handleSubTaskMutation({
+                                                  action: "update",
+                                                  subTaskId: st.id,
+                                                  status: e.target.value,
+                                                })
+                                              }
+                                              title="Update task status"
+                                              className={cn(
+                                                "h-6 text-[10px] font-bold rounded-md border px-1.5 outline-none cursor-pointer transition-colors",
+                                                stStyle,
+                                              )}
+                                            >
+                                              <option value="pending">Pending</option>
+                                              <option value="in_progress" disabled hidden>
+                                                In Progress
+                                              </option>
+                                              <option value="under_review">Under Review</option>
+                                              <option value="completed">Completed</option>
+                                              {(canSetAdminStatus || st.status === "recheck") && (
+                                                <option value="recheck">Needs Recheck</option>
+                                              )}
+                                              {(canSetAdminStatus || st.status === "rework") && (
+                                                <option value="rework">Rework</option>
+                                              )}
+                                              {(canSetAdminStatus || st.status === "on_hold") && (
+                                                <option value="on_hold">On Hold</option>
+                                              )}
+                                              {(canSetAdminStatus || st.status === "cancelled") && (
+                                                <option value="cancelled">Cancelled</option>
+                                              )}
+                                            </select>
+
+                                            {isTaskRunning ? (
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  isTaskBusy ||
+                                                  (stAssignedIds.size > 0 &&
+                                                    !(Boolean(user?.id) && stAssignedIds.has(Number(user?.id))))
+                                                }
+                                                onClick={() =>
+                                                  void handleSubTaskMutation({
+                                                    action: "update",
+                                                    subTaskId: st.id,
+                                                    status: "pending",
+                                                  })
+                                                }
+                                                title={
+                                                  stAssignedIds.size > 0 &&
+                                                  !(Boolean(user?.id) && stAssignedIds.has(Number(user?.id)))
+                                                    ? "Only assigned person can stop this task"
+                                                    : "Stop task"
+                                                }
+                                                className="h-6 px-2 text-[10px] font-bold rounded-md border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                              >
+                                                <Square className="size-2.5 fill-current" />
+                                                <span>Stop</span>
+                                              </button>
+                                            ) : !isTaskTerminal ? (
+                                              <button
+                                                type="button"
+                                                disabled={isTaskBusy || !canStartInProgress}
+                                                onClick={() =>
+                                                  void handleSubTaskMutation({
+                                                    action: "update",
+                                                    subTaskId: st.id,
+                                                    status: "in_progress",
+                                                  })
+                                                }
+                                                title={
+                                                  canStartInProgress
+                                                    ? "Start task (In Progress)"
+                                                    : "Only assigned person can start this task"
+                                                }
+                                                className="h-6 px-2 text-[10px] font-bold rounded-md bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                              >
+                                                <Play className="size-2.5 fill-current" />
+                                                <span>Start</span>
+                                              </button>
+                                            ) : null}
+                                          </>
                                         );
                                       })()}
 
@@ -4148,7 +4305,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                     </div>
 
                                     <div className="flex items-center gap-1 shrink-0">
-                                      {canDeleteTask && (
+                                      {canDeleteTask &&
+                                        selectedTaskMeta?.chat_role !== "viewer" &&
+                                        selectedTaskMeta?.chat_role !== "commenter" && (
                                         <button
                                           type="button"
                                           disabled={isTaskBusy}
@@ -4245,6 +4404,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                         </div>
                                       )}
 
+                                      {selectedTaskMeta?.chat_role !== "viewer" && (
                                       <div className="flex items-center gap-1">
                                         <Input
                                           value={taskCommentDraft}
@@ -4289,6 +4449,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                           )}
                                         </Button>
                                       </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -4302,7 +4463,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                       </div>
                                     )}
 
-                                    {selectedTaskMeta?.can_add_subtask !== false && (
+                                    {selectedTaskMeta?.can_add_subtask !== false &&
+                                      selectedTaskMeta?.chat_role !== "viewer" &&
+                                      selectedTaskMeta?.chat_role !== "commenter" && (
                                       <div className="flex items-center gap-1.5 flex-wrap">
                                         <button
                                           type="button"
@@ -4562,6 +4725,20 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                 <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/50">
                                                   {(() => {
                                                     const isDone = delivStatus === "completed" || delivStatus === "passed";
+                                                    const canModifyDeliv =
+                                                      selectedTaskMeta?.chat_role !== "viewer" &&
+                                                      selectedTaskMeta?.chat_role !== "commenter" &&
+                                                      selectedTaskMeta?.can_edit_subtasks !== false;
+                                                    if (!canModifyDeliv) {
+                                                      return (
+                                                        <Badge
+                                                          variant="outline"
+                                                          className={cn("text-[10px] font-bold h-6 px-2", delivStatusClass)}
+                                                        >
+                                                          {isDone ? "Done" : formatStatusLabel(delivStatus)}
+                                                        </Badge>
+                                                      );
+                                                    }
                                                     return (
                                                       <button
                                                         type="button"
@@ -4593,7 +4770,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                   })()}
 
                                                   <div className="flex items-center gap-1 shrink-0">
-                                                    {canDeleteDeliv && (
+                                                    {canDeleteDeliv &&
+                                                      selectedTaskMeta?.chat_role !== "viewer" &&
+                                                      selectedTaskMeta?.chat_role !== "commenter" && (
                                                       <button
                                                         type="button"
                                                         disabled={isBusy}
@@ -4689,6 +4868,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                       </div>
                                                     )}
 
+                                                    {selectedTaskMeta?.chat_role !== "viewer" && (
                                                     <div className="flex items-center gap-1">
                                                       <Input
                                                         value={commentDraft}
@@ -4735,6 +4915,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                         )}
                                                       </Button>
                                                     </div>
+                                                    )}
                                                   </div>
                                                 )}
 

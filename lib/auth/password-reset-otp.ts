@@ -32,8 +32,8 @@ export function normalizeResetIdentifier(rawIdentifier: string): string {
   const trimmed = rawIdentifier.trim();
   if (!trimmed) return "";
   const digits = trimmed.replace(/\D/g, "");
-  if (!trimmed.includes("@") && digits.length >= 10 && /^\+?[\d\s()-]{10,16}$/.test(trimmed)) {
-    return digits.slice(-10);
+  if (!trimmed.includes("@") && digits.length >= 6 && digits.length <= 15 && /^\+?[\d\s().-]{6,20}$/.test(trimmed)) {
+    return trimmed.startsWith("+") ? `+${digits}` : digits;
   }
   return trimmed.toLowerCase();
 }

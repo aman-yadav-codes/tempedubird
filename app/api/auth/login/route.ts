@@ -52,16 +52,18 @@ export async function POST(req: Request) {
       // Check if client matches in clients table
       const cleanIdent = String(email || "").trim();
       const cleanEmail = cleanIdent.toLowerCase();
+      const phoneDigits = !cleanIdent.includes("@") ? cleanIdent.replace(/\D/g, "") : "";
+      const normalizedPhoneDigits = phoneDigits.length >= 6 ? phoneDigits : "";
       const clientRes = await db.query(
         `SELECT id, name, company_name, email, phone, password, plain_password, status, user_id, institution_id
          FROM clients
          WHERE (
            (email IS NOT NULL AND lower(email) = lower($1) AND $1 <> '')
-           OR (phone IS NOT NULL AND phone = $2 AND $2 <> '')
+           OR (phone IS NOT NULL AND (phone = $2 OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(phone, ''), '\D', '', 'g') = $3)) AND $2 <> '')
          )
          AND (status IS NULL OR status = 'active')
          LIMIT 1`,
-        [cleanEmail, cleanIdent]
+        [cleanEmail, cleanIdent, normalizedPhoneDigits]
       );
 
       if (clientRes.rows.length > 0) {

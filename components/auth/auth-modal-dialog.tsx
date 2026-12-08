@@ -43,6 +43,11 @@ import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { useSearchParams } from "next/navigation";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { setStoredActiveInstitutionId, clearStoredActiveInstitution } from "@/lib/auth/active-institution";
+import {
+  WORLDWIDE_COUNTRY_CODES,
+  normalizeWorldwidePhone,
+  isValidWorldwidePhone,
+} from "@/lib/validations/auth.schema";
 
 type AuthModalDialogProps = {
   open: boolean;
@@ -151,6 +156,7 @@ export function AuthModalDialog({
   // Sign Up Form State
   const [signUpFullName, setSignUpFullName] = useState("");
   const [signUpEmail, setSignUpEmail] = useState("");
+  const [signUpCountryCode, setSignUpCountryCode] = useState("");
   const [signUpPhone, setSignUpPhone] = useState("");
   const [signUpCity, setSignUpCity] = useState("");
   const [signUpRole, setSignUpRole] = useState("institution_admin");
@@ -205,14 +211,14 @@ export function AuthModalDialog({
     enabled: open && activeTab === "signup",
   });
 
-  // Check phone duplication when 10 digits are typed
+  // Check phone duplication when a valid worldwide phone number is typed
   useEffect(() => {
-    const cleanPhone = signUpPhone.replace(/\D/g, "").slice(-10);
-    if (open && activeTab === "signup" && cleanPhone.length === 10) {
+    const cleanPhone = normalizeWorldwidePhone(signUpPhone, signUpCountryCode);
+    if (open && activeTab === "signup" && isValidWorldwidePhone(cleanPhone)) {
       const timer = setTimeout(async () => {
         setPhoneChecking(true);
         try {
-          const res = await fetch(`/api/auth/phone-lookup?phone=${cleanPhone}`);
+          const res = await fetch(`/api/auth/phone-lookup?phone=${encodeURIComponent(cleanPhone)}`);
           const data = await res.json();
           if (data.exists && data.user) {
             setExistingPhoneProfile(data.user);
@@ -229,7 +235,7 @@ export function AuthModalDialog({
     } else {
       setExistingPhoneProfile(null);
     }
-  }, [signUpPhone, open, activeTab]);
+  }, [signUpPhone, signUpCountryCode, open, activeTab]);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -320,9 +326,9 @@ export function AuthModalDialog({
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanPhone = signUpPhone.replace(/\D/g, "").slice(-10);
-    if (!cleanPhone || cleanPhone.length !== 10) {
-      toast.error("Phone number must be exactly 10 digits.");
+    const cleanPhone = normalizeWorldwidePhone(signUpPhone, signUpCountryCode);
+    if (!isValidWorldwidePhone(cleanPhone)) {
+      toast.error("Please enter a valid phone number (6 to 15 digits, with or without +country code).");
       return;
     }
     if (signUpPassword.length < 6) {
@@ -363,7 +369,7 @@ export function AuthModalDialog({
         if (json.error === "Phone number already registered" || res.status === 409) {
           // fetch existing profile
           try {
-            const lookupRes = await fetch(`/api/auth/phone-lookup?phone=${cleanPhone}`);
+            const lookupRes = await fetch(`/api/auth/phone-lookup?phone=${encodeURIComponent(cleanPhone)}`);
             const lookupData = await parseJsonResponse(lookupRes);
             if (lookupData.exists && lookupData.user) {
               setExistingPhoneProfile(lookupData.user);
@@ -564,18 +570,36 @@ export function AuthModalDialog({
                     <span className="text-[9px] font-extrabold text-slate-700 uppercase tracking-wider">
                       Phone Number <span className="text-[#D91B1B]">*</span>
                     </span>
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      placeholder="10-digit mobile"
-                      value={signUpPhone}
-                      onChange={(e) => {
-                        setSignUpPhone(e.target.value);
-                        if (existingPhoneProfile) setExistingPhoneProfile(null);
-                      }}
-                      disabled={submitting}
-                      className="w-full text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal bg-transparent outline-none border-none p-0 focus:ring-0"
-                    />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <select
+                        aria-label="Country dial code"
+                        value={signUpCountryCode}
+                        onChange={(e) => {
+                          setSignUpCountryCode(e.target.value);
+                          if (existingPhoneProfile) setExistingPhoneProfile(null);
+                        }}
+                        disabled={submitting}
+                        className="max-w-[74px] shrink-0 text-[11px] font-semibold text-slate-700 bg-slate-100/80 hover:bg-slate-100 rounded-md px-1 py-0.5 border border-slate-200 outline-none cursor-pointer"
+                      >
+                        {WORLDWIDE_COUNTRY_CODES.map((c) => (
+                          <option key={`${c.iso}-${c.dialCode}`} value={c.dialCode}>
+                            {c.dialCode ? `${c.iso} ${c.dialCode}` : "🌐 +"}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="tel"
+                        maxLength={20}
+                        placeholder="e.g. +27 721996340 or phone"
+                        value={signUpPhone}
+                        onChange={(e) => {
+                          setSignUpPhone(e.target.value);
+                          if (existingPhoneProfile) setExistingPhoneProfile(null);
+                        }}
+                        disabled={submitting}
+                        className="w-full min-w-0 text-xs font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal bg-transparent outline-none border-none p-0 focus:ring-0"
+                      />
+                    </div>
                   </div>
                   {phoneChecking && (
                     <div className="absolute right-3 top-1/2 -translate-y-1/2">
@@ -711,7 +735,7 @@ export function AuthModalDialog({
                     </div>
                     <input
                       type="text"
-                      placeholder="Referrer's 10-digit mobile number"
+                      placeholder="Referrer's phone or affiliate code"
                       value={signUpReferralCode}
                       onChange={(e) => setSignUpReferralCode(e.target.value)}
                       disabled={submitting}
@@ -785,7 +809,7 @@ export function AuthModalDialog({
                   </span>
                   <input
                     type="text"
-                    placeholder="Enter email or 10-digit phone"
+                    placeholder="Enter email or phone number"
                     value={signInIdentifier}
                     onChange={(e) => setSignInIdentifier(e.target.value)}
                     disabled={submitting}

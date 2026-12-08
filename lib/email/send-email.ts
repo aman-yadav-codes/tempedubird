@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { db } from "@/lib/db/db";
 
 export interface SendEmailInput {
   to: string;
@@ -16,9 +17,61 @@ export interface SendEmailError {
   ok: false;
   error: string;
   status: number;
+  notConfigured?: boolean;
 }
 
-function getSmtpConfig() {
+export type EmailProviderType = "smtp" | "gmail" | "resend";
+
+export interface StoredEmailSettingsRecord {
+  id: number;
+  institution_id: number;
+  provider: EmailProviderType;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_secure: boolean;
+  smtp_user: string;
+  smtp_pass: string;
+  from_email: string;
+  from_name: string;
+  resend_api_key: string;
+  updated_by: number | null;
+  updated_at: string;
+}
+
+let emailSettingsTableReady: Promise<void> | null = null;
+
+export async function ensureEmailSettingsTable(): Promise<void> {
+  if (!emailSettingsTableReady) {
+    emailSettingsTableReady = db
+      .query(`
+        CREATE TABLE IF NOT EXISTS email_settings (
+          id SERIAL PRIMARY KEY,
+          institution_id INTEGER NOT NULL DEFAULT 0,
+          provider VARCHAR(30) NOT NULL DEFAULT 'smtp',
+          smtp_host VARCHAR(255) NOT NULL DEFAULT '',
+          smtp_port INTEGER NOT NULL DEFAULT 587,
+          smtp_secure BOOLEAN NOT NULL DEFAULT FALSE,
+          smtp_user VARCHAR(255) NOT NULL DEFAULT '',
+          smtp_pass TEXT NOT NULL DEFAULT '',
+          from_email VARCHAR(255) NOT NULL DEFAULT '',
+          from_name VARCHAR(255) NOT NULL DEFAULT '',
+          resend_api_key TEXT NOT NULL DEFAULT '',
+          updated_by INTEGER,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (institution_id)
+        )
+      `)
+      .then(() => undefined)
+      .catch((err) => {
+        emailSettingsTableReady = null;
+        throw err;
+      });
+  }
+  await emailSettingsTableReady;
+}
+
+function getEnvSmtpConfig() {
   const gmailUser = (process.env.GMAIL_USER || "").trim();
   const gmailPass = (process.env.GMAIL_APP_PASSWORD || "").trim();
 
@@ -40,11 +93,157 @@ function getSmtpConfig() {
   return { host, port, secure, user, pass, from: from || user };
 }
 
+function isDbRowUsable(row: StoredEmailSettingsRecord | null | undefined): boolean {
+  if (!row) return false;
+  if (row.provider === "resend") {
+    return Boolean(row.resend_api_key?.trim());
+  }
+  const host = row.provider === "gmail" ? "smtp.gmail.com" : row.smtp_host?.trim();
+  return Boolean(host && row.smtp_user?.trim() && row.smtp_pass?.trim());
+}
+
+export async function getRawEmailSettings(institutionId?: number | null): Promise<StoredEmailSettingsRecord | null> {
+  await ensureEmailSettingsTable();
+  const idsToTry = institutionId && institutionId > 0 ? [institutionId, 0] : [0];
+  const res = await db.query<StoredEmailSettingsRecord>(
+    `SELECT * FROM email_settings WHERE institution_id = ANY($1::int[])`,
+    [idsToTry],
+  );
+  if (institutionId && institutionId > 0) {
+    const exact = res.rows.find((r) => Number(r.institution_id) === Number(institutionId) && isDbRowUsable(r));
+    if (exact) return exact;
+  }
+  const globalRow = res.rows.find((r) => Number(r.institution_id) === 0 && isDbRowUsable(r));
+  if (globalRow) return globalRow;
+  if (institutionId && institutionId > 0) {
+    return res.rows.find((r) => Number(r.institution_id) === Number(institutionId)) || res.rows[0] || null;
+  }
+  return res.rows[0] || null;
+}
+
+export async function isEmailConfigured(institutionId?: number | null): Promise<boolean> {
+  const dbRow = await getRawEmailSettings(institutionId).catch(() => null);
+  if (isDbRowUsable(dbRow)) return true;
+  if (getEnvSmtpConfig()) return true;
+  return Boolean((process.env.RESEND_API_KEY || "").trim());
+}
+
+export async function saveEmailSettings(input: {
+  institutionId?: number | null;
+  provider: EmailProviderType;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
+  smtpUser?: string;
+  smtpPass?: string;
+  fromEmail?: string;
+  fromName?: string;
+  resendApiKey?: string;
+  updatedBy?: number | null;
+}): Promise<StoredEmailSettingsRecord> {
+  await ensureEmailSettingsTable();
+  const instId = input.institutionId && input.institutionId > 0 ? Number(input.institutionId) : 0;
+  const existingRes = await db.query<StoredEmailSettingsRecord>(
+    `SELECT * FROM email_settings WHERE institution_id = $1 LIMIT 1`,
+    [instId],
+  );
+  const existing = existingRes.rows[0] || null;
+
+  const provider: EmailProviderType =
+    input.provider === "gmail" || input.provider === "resend" ? input.provider : "smtp";
+  const smtpHost =
+    provider === "gmail"
+      ? "smtp.gmail.com"
+      : (input.smtpHost ?? existing?.smtp_host ?? "").trim();
+  const smtpPort = Number(input.smtpPort || existing?.smtp_port || (provider === "gmail" ? 465 : 587)) || 587;
+  const smtpSecure =
+    input.smtpSecure !== undefined ? Boolean(input.smtpSecure) : (provider === "gmail" || smtpPort === 465);
+  const smtpUser = (input.smtpUser ?? existing?.smtp_user ?? "").trim();
+  const smtpPass = input.smtpPass && input.smtpPass.trim() ? input.smtpPass.trim() : (existing?.smtp_pass ?? "");
+  const resendApiKey =
+    input.resendApiKey && input.resendApiKey.trim()
+      ? input.resendApiKey.trim()
+      : (existing?.resend_api_key ?? "");
+  const fromEmail = (input.fromEmail ?? existing?.from_email ?? smtpUser ?? "").trim();
+  const fromName = (input.fromName ?? existing?.from_name ?? "").trim();
+
+  const res = await db.query<StoredEmailSettingsRecord>(
+    `INSERT INTO email_settings (
+       institution_id, provider, smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass,
+       from_email, from_name, resend_api_key, updated_by, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+     ON CONFLICT (institution_id) DO UPDATE SET
+       provider = EXCLUDED.provider,
+       smtp_host = EXCLUDED.smtp_host,
+       smtp_port = EXCLUDED.smtp_port,
+       smtp_secure = EXCLUDED.smtp_secure,
+       smtp_user = EXCLUDED.smtp_user,
+       smtp_pass = EXCLUDED.smtp_pass,
+       from_email = EXCLUDED.from_email,
+       from_name = EXCLUDED.from_name,
+       resend_api_key = EXCLUDED.resend_api_key,
+       updated_by = EXCLUDED.updated_by,
+       updated_at = NOW()
+     RETURNING *`,
+    [
+      instId,
+      provider,
+      smtpHost,
+      smtpPort,
+      smtpSecure,
+      smtpUser,
+      smtpPass,
+      fromEmail,
+      fromName,
+      resendApiKey,
+      input.updatedBy ?? null,
+    ],
+  );
+  return res.rows[0];
+}
+
 export async function sendTransactionalEmail(
   input: SendEmailInput,
+  options?: { institutionId?: number | null },
 ): Promise<SendEmailResult | SendEmailError> {
-  const resendApiKey = (process.env.RESEND_API_KEY || "").trim();
-  const smtp = getSmtpConfig();
+  const dbConfig = await getRawEmailSettings(options?.institutionId).catch(() => null);
+  const envSmtp = getEnvSmtpConfig();
+  const envResendKey = (process.env.RESEND_API_KEY || "").trim();
+
+  let smtp: { host: string; port: number; secure: boolean; user: string; pass: string; from: string } | null = null;
+  let resendApiKey = "";
+  let resendFrom = "";
+
+  if (isDbRowUsable(dbConfig) && dbConfig) {
+    const senderEmail = (dbConfig.from_email || dbConfig.smtp_user || "").trim();
+    const senderLabel = dbConfig.from_name?.trim();
+    const formattedFrom = senderEmail
+      ? (senderLabel ? `${senderLabel} <${senderEmail}>` : senderEmail)
+      : "";
+    if (dbConfig.provider === "resend") {
+      resendApiKey = dbConfig.resend_api_key.trim();
+      resendFrom = formattedFrom || "EduBird <onboarding@resend.dev>";
+    } else {
+      smtp = {
+        host: dbConfig.provider === "gmail" ? "smtp.gmail.com" : dbConfig.smtp_host.trim(),
+        port: Number(dbConfig.smtp_port) || 587,
+        secure: Boolean(dbConfig.smtp_secure || Number(dbConfig.smtp_port) === 465),
+        user: dbConfig.smtp_user.trim(),
+        pass: dbConfig.smtp_pass,
+        from: formattedFrom || dbConfig.smtp_user.trim(),
+      };
+    }
+  } else if (envSmtp) {
+    smtp = envSmtp;
+  } else if (envResendKey) {
+    resendApiKey = envResendKey;
+    resendFrom = (
+      process.env.EMAIL_FROM ||
+      process.env.SMTP_FROM ||
+      process.env.MAIL_FROM ||
+      "EduBird <onboarding@resend.dev>"
+    ).trim();
+  }
 
   if (smtp) {
     try {
@@ -79,12 +278,7 @@ export async function sendTransactionalEmail(
 
   if (resendApiKey) {
     try {
-      const from = (
-        process.env.EMAIL_FROM ||
-        process.env.SMTP_FROM ||
-        process.env.MAIL_FROM ||
-        "EduBird <onboarding@resend.dev>"
-      ).trim();
+      const from = resendFrom || "EduBird <onboarding@resend.dev>";
 
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -124,8 +318,9 @@ export async function sendTransactionalEmail(
   return {
     ok: false,
     error:
-      "Email service is not configured. Please set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS (or GMAIL_USER & GMAIL_APP_PASSWORD, or RESEND_API_KEY) in environment variables.",
+      "Email / SMTP service is not configured. Please provide your SMTP, Gmail, or Resend details here or configure it anytime in Settings → Email / SMTP.",
     status: 503,
+    notConfigured: true,
   };
 }
 

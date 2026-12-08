@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidWorldwidePhone, normalizeWorldwidePhone } from "./auth.schema";
 import { capitalize } from "@/lib/utils/capitalize";
 
 const emptyToNull = (value: unknown) => {
@@ -116,7 +117,14 @@ export const adminCreateUserSchema = z.object({
     emptyToNull,
     z
       .union([
-        z.string().trim().regex(/^\d{10}$/, "Phone number must be exactly 10 digits"),
+        z
+          .string()
+          .trim()
+          .transform((val) => normalizeWorldwidePhone(val))
+          .refine(
+            (val) => isValidWorldwidePhone(val),
+            "Enter a valid phone number (6 to 15 digits, optional +country code)"
+          ),
         z.null(),
       ])
       .optional()
