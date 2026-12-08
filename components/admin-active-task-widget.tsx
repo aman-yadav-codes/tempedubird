@@ -62,14 +62,6 @@ export function AdminActiveTaskWidget() {
   const { user, accessToken } = useAuthStore();
   const pathname = usePathname();
 
-  const isClientRole = useMemo(() => {
-    const roleCodes: string[] = (user as any)?.role_codes || [(user as any)?.role || (user as any)?.primary_role || ""];
-    return (
-      roleCodes.some((r) => String(r).toLowerCase() === "client") ||
-      Boolean(pathname?.startsWith("/client"))
-    );
-  }, [user, pathname]);
-
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isOperating, setIsOperating] = useState<boolean>(false);
@@ -125,59 +117,53 @@ export function AdminActiveTaskWidget() {
     };
   }, [fetchTasks]);
 
-  // Find currently running active subtask or task for the CURRENT USER ONLY
+  // Find currently running active subtask or task started strictly by the CURRENT USER ONLY
   const activeInfo = useMemo(() => {
     if (!user?.id) return null;
     const currentUserIdStr = String(user.id);
     const currentUserNameLower = (((user as any)?.name || (user as any)?.full_name) || "").toLowerCase().trim();
 
-    const isRunningForMe = (sub: SubTask, t: TaskItem) => {
-      const isSubRunning = normalizeStatus(sub.status) === "in_progress" || Boolean(sub.started_at && !sub.stopped_at);
-      if (!isSubRunning) return false;
+    const matchesCurrentUser = (uid?: unknown, uname?: unknown): boolean => {
+      if (uid != null && String(uid).trim() !== "") {
+        return String(uid).trim() === currentUserIdStr;
+      }
+      if (typeof uname === "string" && uname.trim() && currentUserNameLower) {
+        return uname.toLowerCase().trim() === currentUserNameLower;
+      }
+      return false;
+    };
 
-      // 1. Explicit started_by_id check
-      if ((sub as any).started_by_id) {
-        return String((sub as any).started_by_id) === currentUserIdStr;
+    const isRunningForMe = (sub: SubTask, t: TaskItem): boolean => {
+      if (normalizeStatus(sub.status) !== "in_progress") return false;
+
+      // 1. Explicit starter recorded on the subtask
+      if ((sub as any).started_by_id || (sub as any).started_by_name) {
+        return matchesCurrentUser((sub as any).started_by_id, (sub as any).started_by_name);
       }
 
-      // 2. Explicit started_by_name check
-      if ((sub as any).started_by_name && currentUserNameLower) {
-        return String((sub as any).started_by_name).toLowerCase().trim() === currentUserNameLower;
-      }
-
-      // 3. Check history of the task for latest start action on this subtask
+      // 2. Fallback only to task history for an explicit start event by this user on this subtask
       if (Array.isArray(t.history)) {
         const events = t.history
-          .filter((h: any) => (h.action === "started" || h.action === "stopped") && String(h.subtask_id) === String(sub.id))
-          .sort((a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-        if (events[0] && events[0].action === "started") {
-          if (events[0].user_id) return String(events[0].user_id) === currentUserIdStr;
-          if (events[0].user_name && currentUserNameLower) {
-            return String(events[0].user_name).toLowerCase().trim() === currentUserNameLower;
-          }
-        }
-      }
+          .filter(
+            (h: any) =>
+              String(h.subtask_id ?? "") === String(sub.id) &&
+              (h.action === "started" ||
+                h.action === "stopped" ||
+                (h.action === "work_updated" &&
+                  (h.new_status === "in_progress" || h.new_status === "pending")))
+          )
+          .sort((a: any, b: any) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
 
-      // 4. Assigned employee matching (only if neither started_by_id nor started_by_name is present)
-      if (!(sub as any).started_by_id && !(sub as any).started_by_name) {
-        if (sub.assigned_employee_id) {
-          return String(sub.assigned_employee_id) === currentUserIdStr;
+        const latest = events[0];
+        if (latest && (latest.action === "started" || latest.new_status === "in_progress")) {
+          return matchesCurrentUser(latest.user_id, latest.user_name);
         }
-        if (Array.isArray((sub as any).assigned_staff_ids)) {
-          return (sub as any).assigned_staff_ids.some((id: any) => String(id) === currentUserIdStr);
-        }
-      }
-
-      // 5. If client: check client assignment
-      if (isClientRole) {
-        if ((sub as any).client_id && String((sub as any).client_id) === currentUserIdStr) return true;
-        if (String((t as any).client_id) === currentUserIdStr) return true;
       }
 
       return false;
     };
 
-    // 1. Priority 1: Subtask in_progress running for THIS user
+    // Priority 1: Subtask in_progress strictly started by THIS user
     for (const t of tasks) {
       const subs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
       const myRunningSub = subs.find((s) => isRunningForMe(s, t));
@@ -189,45 +175,33 @@ export function AdminActiveTaskWidget() {
       }
     }
 
-    // 2. Priority 2: Task history where latest start action was for THIS user
+    // Priority 2: Parent task in_progress strictly started by THIS user (never claim another user's subtask)
     for (const t of tasks) {
-      const hist = Array.isArray(t.history) ? t.history : [];
-      const lastEvent = [...hist]
-        .reverse()
-        .find((h) => h.action === "started" || h.action === "stopped");
-      if (lastEvent && lastEvent.action === "started" && String(lastEvent.user_id) === currentUserIdStr && lastEvent.subtask_id) {
-        const subs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
-        const matchSub = subs.find((s) => String(s.id) === String(lastEvent.subtask_id));
-        if (matchSub && normalizeStatus(matchSub.status) === "in_progress") {
-          return {
-            task: t,
-            subtask: matchSub,
-          };
-        }
-      }
-    }
+      if (normalizeStatus(t.status) !== "in_progress") continue;
+      const subs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
+      const hasAnyRunningSub = subs.some((s) => normalizeStatus(s.status) === "in_progress");
+      if (hasAnyRunningSub) continue;
 
-    // 3. Priority 3: Parent task in_progress explicitly started by or assigned to THIS user
-    for (const t of tasks) {
-      if (normalizeStatus(t.status) === "in_progress") {
-        const isMyTask =
-          (t as any).started_by_id ? String((t as any).started_by_id) === currentUserIdStr
-          : (t as any).started_by_name ? String((t as any).started_by_name).toLowerCase().trim() === currentUserNameLower
-          : (!(t as any).started_by_id && !(t as any).started_by_name && t.assigned_employee_id) ? String(t.assigned_employee_id) === currentUserIdStr
-          : isClientRole && String((t as any).client_id) === currentUserIdStr;
-        if (isMyTask) {
-          const subs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
-          const mySub = subs.find((s) => isRunningForMe(s, t)) || subs[0] || null;
-          return {
-            task: t,
-            subtask: mySub,
-          };
+      if ((t as any).started_by_id || (t as any).started_by_name) {
+        if (matchesCurrentUser((t as any).started_by_id, (t as any).started_by_name)) {
+          return { task: t, subtask: null };
+        }
+        continue;
+      }
+
+      if (Array.isArray(t.history)) {
+        const taskEvents = t.history
+          .filter((h: any) => !h.subtask_id && (h.action === "started" || h.action === "stopped"))
+          .sort((a: any, b: any) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+        const latestTaskEvent = taskEvents[0];
+        if (latestTaskEvent && latestTaskEvent.action === "started" && matchesCurrentUser(latestTaskEvent.user_id, latestTaskEvent.user_name)) {
+          return { task: t, subtask: null };
         }
       }
     }
 
     return null;
-  }, [tasks, user, isClientRole]);
+  }, [tasks, user]);
 
   const activeTask = activeInfo?.task ?? null;
   const activeSubtask = activeInfo?.subtask ?? null;

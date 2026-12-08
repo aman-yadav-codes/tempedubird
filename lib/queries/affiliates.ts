@@ -108,9 +108,10 @@ export async function processAffiliateReferral(
   if (!cleanCode) return null;
 
   const digitsOnly = cleanCode.replace(/\D/g, "");
-  const last10Digits = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : (digitsOnly || cleanCode);
+  const normalizedPhoneDigits = digitsOnly.length >= 6 ? digitsOnly : cleanCode;
+  const last10Digits = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : normalizedPhoneDigits;
 
-  // Find referrer user by phone or affiliate_code (supports formatted phone, country code +91, and custom affiliate codes)
+  // Find referrer user by phone or affiliate_code (supports formatted/worldwide phone and custom affiliate codes)
   const referrerRes = await db.query<{ id: number; full_name: string; phone: string }>(
     `
       SELECT u.id, u.full_name, u.phone
@@ -120,14 +121,15 @@ export async function processAffiliateReferral(
         u.phone = $1
         OR a.affiliate_code = $1
         OR a.affiliate_code ILIKE $1
-        OR RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '\\D', '', 'g'), 10) = $2
-        OR RIGHT(REGEXP_REPLACE(COALESCE(a.affiliate_code, ''), '\\D', '', 'g'), 10) = $2
+        OR ($2 <> '' AND REGEXP_REPLACE(COALESCE(u.phone, ''), '\\D', '', 'g') = $2)
+        OR RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '\\D', '', 'g'), 10) = $3
+        OR RIGHT(REGEXP_REPLACE(COALESCE(a.affiliate_code, ''), '\\D', '', 'g'), 10) = $3
       )
-        AND u.id != $3
+        AND u.id != $4
         AND COALESCE(u.is_deleted, FALSE) = FALSE
       LIMIT 1
     `,
-    [cleanCode, last10Digits, params.newUserId]
+    [cleanCode, digitsOnly.length >= 6 ? digitsOnly : "", last10Digits, params.newUserId]
   );
 
   const referrer = referrerRes.rows[0];

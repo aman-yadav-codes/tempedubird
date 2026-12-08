@@ -162,6 +162,7 @@ export interface WorkTaskDetail {
 }
 
 export type WorkChatAccessMode = "assigned_only" | "approval_required" | "anyone_with_link";
+export type WorkChatShareRole = "viewer" | "commenter" | "editor";
 
 export interface WorkChatAccessRequestRow {
   id: number;
@@ -170,12 +171,28 @@ export interface WorkChatAccessRequestRow {
   user_name: string;
   user_email: string;
   user_role: string;
+  chat_role?: WorkChatShareRole;
   status: "pending" | "approved" | "rejected";
   access_via: string;
   request_note: string | null;
   reviewed_by: number | null;
   reviewed_at: string | null;
   created_at: string;
+}
+
+export interface WorkChatInviteRow {
+  id: number;
+  task_id: number;
+  email: string;
+  user_id: number | null;
+  chat_role: WorkChatShareRole;
+  invite_token: string;
+  status: "invited" | "accepted" | "revoked";
+  message: string | null;
+  invited_by: number | null;
+  accepted_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 type AuthUserLike = {
@@ -248,6 +265,7 @@ export async function ensureWorkChatTables(): Promise<void> {
       user_name VARCHAR(255) NOT NULL DEFAULT '',
       user_email VARCHAR(255) NOT NULL DEFAULT '',
       user_role VARCHAR(100) NOT NULL DEFAULT '',
+      chat_role VARCHAR(30) NOT NULL DEFAULT 'editor',
       status VARCHAR(30) NOT NULL DEFAULT 'pending',
       access_via VARCHAR(30) NOT NULL DEFAULT 'request',
       request_note TEXT,
@@ -257,7 +275,27 @@ export async function ensureWorkChatTables(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (task_id, user_id)
     );
+    ALTER TABLE work_chat_access_requests ADD COLUMN IF NOT EXISTS chat_role VARCHAR(30) NOT NULL DEFAULT 'editor';
     CREATE INDEX IF NOT EXISTS idx_work_chat_access_req_task ON work_chat_access_requests (task_id, status);
+
+    CREATE TABLE IF NOT EXISTS work_chat_invites (
+      id SERIAL PRIMARY KEY,
+      task_id INTEGER NOT NULL,
+      email VARCHAR(255) NOT NULL,
+      user_id INTEGER,
+      chat_role VARCHAR(30) NOT NULL DEFAULT 'editor',
+      invite_token VARCHAR(120) UNIQUE NOT NULL,
+      status VARCHAR(30) NOT NULL DEFAULT 'invited',
+      message TEXT,
+      invited_by INTEGER,
+      accepted_by INTEGER,
+      accepted_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (task_id, email)
+    );
+    CREATE INDEX IF NOT EXISTS idx_work_chat_invites_task ON work_chat_invites (task_id, status);
+    CREATE INDEX IF NOT EXISTS idx_work_chat_invites_token ON work_chat_invites (invite_token);
   `);
   // Purge any orphaned chat records whose parent work no longer exists in operations_tasks.
   await db
@@ -270,6 +308,8 @@ export async function ensureWorkChatTables(): Promise<void> {
       WHERE NOT EXISTS (SELECT 1 FROM operations_tasks t WHERE t.id = ar.task_id);
       DELETE FROM work_chat_access_settings s
       WHERE NOT EXISTS (SELECT 1 FROM operations_tasks t WHERE t.id = s.task_id);
+      DELETE FROM work_chat_invites i
+      WHERE NOT EXISTS (SELECT 1 FROM operations_tasks t WHERE t.id = i.task_id);
     `)
     .catch(() => {});
   ensuredWorkChatSchema = true;
@@ -345,6 +385,7 @@ export async function cleanupWorkChatForDeletedTask(taskId: number): Promise<{
     db.query(`DELETE FROM work_chat_reads WHERE task_id = $1`, [taskId]),
     db.query(`DELETE FROM work_chat_access_requests WHERE task_id = $1`, [taskId]),
     db.query(`DELETE FROM work_chat_access_settings WHERE task_id = $1`, [taskId]),
+    db.query(`DELETE FROM work_chat_invites WHERE task_id = $1`, [taskId]),
     db
       .query(
         `DELETE FROM notifications
@@ -588,7 +629,16 @@ export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown)
         ? empId
         : normalizedAssignees[0]?.id ?? null;
 
-    items.push({
+      deliverables.sort((a, b) => {
+        const ta = Date.parse(a.uploaded_at || "");
+        const tb = Date.parse(b.uploaded_at || "");
+        if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+          return tb - ta;
+        }
+        return 0;
+      });
+
+      items.push({
       id: rawId || `subtask-${idx + 1}`,
       title: rawTitle,
       price: rawSubCost > 0 ? rawSubCost : 0,
@@ -621,6 +671,14 @@ export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown)
       deliverables,
       uploads_count: deliverables.length,
     });
+  });
+  items.sort((a, b) => {
+    const ta = Date.parse(a.created_at || "");
+    const tb = Date.parse(b.created_at || "");
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+      return tb - ta;
+    }
+    return 0;
   });
   return items;
 }
@@ -692,11 +750,14 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
 
   const uniqueInstIds = Array.from(new Set(instIds.filter((n) => Number.isInteger(n) && n > 0)));
 
+  const userEmailLower = String(user.email || "").trim().toLowerCase();
+
   const params: unknown[] = [
     Number(user.id),
     uidStr,
     uniqueInstIds.length > 0 ? uniqueInstIds : [-1],
     clientIds.length > 0 ? clientIds : [-1],
+    userEmailLower,
   ];
 
   const participantPredicate = `(
@@ -723,9 +784,17 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     )
   )`;
 
-  const approvedPredicate = `EXISTS (
-    SELECT 1 FROM work_chat_access_requests wcar
-    WHERE wcar.task_id = t.id AND wcar.user_id = $1 AND wcar.status = 'approved'
+  const approvedPredicate = `(
+    EXISTS (
+      SELECT 1 FROM work_chat_access_requests wcar
+      WHERE wcar.task_id = t.id AND wcar.user_id = $1 AND wcar.status = 'approved'
+    )
+    OR EXISTS (
+      SELECT 1 FROM work_chat_invites wci
+      WHERE wci.task_id = t.id
+        AND (wci.user_id = $1 OR ($5 <> '' AND LOWER(TRIM(wci.email)) = $5))
+        AND wci.status = 'accepted'
+    )
   )`;
 
   const discoverablePredicate = `(
@@ -733,6 +802,12 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     OR EXISTS (
       SELECT 1 FROM work_chat_access_requests wcar_any
       WHERE wcar_any.task_id = t.id AND wcar_any.user_id = $1
+    )
+    OR EXISTS (
+      SELECT 1 FROM work_chat_invites wci_any
+      WHERE wci_any.task_id = t.id
+        AND (wci_any.user_id = $1 OR ($5 <> '' AND LOWER(TRIM(wci_any.email)) = $5))
+        AND wci_any.status IN ('invited', 'accepted')
     )
   )`;
 
@@ -1369,10 +1444,10 @@ export async function appendWorkSubTask(input: {
 
   const res = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
     `UPDATE operations_tasks
-     SET sub_tasks = COALESCE(
+     SET sub_tasks = $1::jsonb || COALESCE(
            CASE WHEN jsonb_typeof(sub_tasks) = 'array' THEN sub_tasks ELSE '[]'::jsonb END,
            '[]'::jsonb
-         ) || $1::jsonb,
+         ),
          updated_at = NOW()
      WHERE id = $2
      RETURNING sub_tasks, created_at`,
@@ -1499,16 +1574,29 @@ export async function addWorkSubTaskUpdate(input: {
       ]
     : existingUpdates;
 
+  const isStartingSub = requestedStatus === "in_progress" && prevStatus !== "in_progress";
+  const isStoppingSub =
+    prevStatus === "in_progress" &&
+    Boolean(requestedStatus) &&
+    requestedStatus !== "in_progress";
+
   rawSubs[subIdx] = {
     ...targetSub,
     status: requestedStatus || prevStatus,
-    ...(requestedStatus === "in_progress" && prevStatus !== "in_progress"
+    ...(isStartingSub
       ? {
           started_at: nowIso,
           started_by_id: input.authorId,
           started_by_name: input.authorName,
+          stopped_at: null,
         }
-      : {}),
+      : isStoppingSub
+        ? {
+            stopped_at: nowIso,
+            stopped_by_id: input.authorId,
+            stopped_by_name: input.authorName,
+          }
+        : {}),
     work_updates: nextUpdates,
   };
 
@@ -1516,15 +1604,20 @@ export async function addWorkSubTaskUpdate(input: {
   const currentHistory = Array.isArray(row.history) ? [...row.history] : [];
   currentHistory.push({
     id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    action: "work_updated",
+    action: isStartingSub ? "started" : isStoppingSub ? "stopped" : "work_updated",
     timestamp: nowIso,
     user_id: input.authorId,
     user_name: input.authorName,
     user_role: input.authorRole || "Team Member",
     subtask_id: input.subTaskId,
     subtask_title: typeof targetSub.title === "string" ? targetSub.title : input.subTaskId,
+    old_status: prevStatus,
     new_status: requestedStatus || undefined,
-    details: `Work update on "${typeof targetSub.title === "string" ? targetSub.title : input.subTaskId}": ${detailText}${requestedStatus ? ` [Status: ${requestedStatus}]` : ""}`,
+    details: isStartingSub
+      ? `Task "${typeof targetSub.title === "string" ? targetSub.title : input.subTaskId}" started`
+      : isStoppingSub
+        ? `Task "${typeof targetSub.title === "string" ? targetSub.title : input.subTaskId}" stopped (${requestedStatus})`
+        : `Work update on "${typeof targetSub.title === "string" ? targetSub.title : input.subTaskId}": ${detailText}${requestedStatus ? ` [Status: ${requestedStatus}]` : ""}`,
   });
 
   const updRes = await db.query<{ sub_tasks: unknown; created_at: unknown }>(
@@ -2465,11 +2558,27 @@ export async function getWorkByShareToken(token: string) {
     status: string;
     urgency: string;
     institution_id: number | null;
+    client_id: number | null;
     client_name: string | null;
+    created_by: number | null;
+    created_at: string | null;
+    cost: number | string | null;
+    price: number | string | null;
+    currency: string | null;
+    assigned_employee_id: number | null;
+    assigned_employee_name: string | null;
+    project_leader_id: number | null;
     project_leader_name: string | null;
+    assigned_employees: unknown;
+    sub_tasks: unknown;
+    assigned_clients: unknown;
   }>(
     `SELECT wcas.task_id, wcas.access_mode, wcas.share_token,
-            t.title, t.status, t.urgency, t.institution_id, t.client_name, t.project_leader_name
+            t.title, t.status, t.urgency, t.institution_id, t.client_id, t.client_name,
+            t.created_by, t.created_at, t.cost, t.price, t.currency,
+            t.assigned_employee_id, t.assigned_employee_name,
+            t.project_leader_id, t.project_leader_name,
+            t.assigned_employees, t.sub_tasks, t.assigned_clients
      FROM work_chat_access_settings wcas
      JOIN operations_tasks t ON t.id = wcas.task_id
      WHERE wcas.share_token = $1
@@ -2590,4 +2699,259 @@ export async function dispatchWorkChatAccessNotification(input: {
     client.release();
   }
 }
+
+export function normalizeWorkChatRole(raw: unknown): WorkChatShareRole {
+  const val = String(raw || "").toLowerCase().trim();
+  if (val === "viewer") return "viewer";
+  if (val === "commenter" || val === "commentor") return "commenter";
+  return "editor";
+}
+
+export async function listWorkChatInvites(taskId: number): Promise<WorkChatInviteRow[]> {
+  await ensureWorkChatTables();
+  const res = await db.query<WorkChatInviteRow>(
+    `SELECT * FROM work_chat_invites
+     WHERE task_id = $1 AND status <> 'revoked'
+     ORDER BY created_at DESC`,
+    [taskId],
+  );
+  return res.rows.map((r) => ({
+    ...r,
+    chat_role: normalizeWorkChatRole(r.chat_role),
+  }));
+}
+
+export async function upsertWorkChatEmailInvite(input: {
+  taskId: number;
+  email: string;
+  userId?: number | null;
+  chatRole: WorkChatShareRole;
+  message?: string | null;
+  invitedBy: number;
+}): Promise<WorkChatInviteRow> {
+  await ensureWorkChatTables();
+  const cleanEmail = input.email.trim().toLowerCase();
+  const token = randomBytes(18).toString("hex");
+  const role = normalizeWorkChatRole(input.chatRole);
+  const res = await db.query<WorkChatInviteRow>(
+    `INSERT INTO work_chat_invites (
+       task_id, email, user_id, chat_role, invite_token, status, message, invited_by, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, 'invited', $6, $7, NOW())
+     ON CONFLICT (task_id, email) DO UPDATE SET
+       user_id = COALESCE(EXCLUDED.user_id, work_chat_invites.user_id),
+       chat_role = EXCLUDED.chat_role,
+       invite_token = EXCLUDED.invite_token,
+       status = CASE
+         WHEN work_chat_invites.status = 'accepted' THEN 'accepted'
+         ELSE 'invited'
+       END,
+       message = EXCLUDED.message,
+       invited_by = EXCLUDED.invited_by,
+       updated_at = NOW()
+     RETURNING *`,
+    [
+      input.taskId,
+      cleanEmail,
+      input.userId ?? null,
+      role,
+      token,
+      input.message?.trim() || null,
+      input.invitedBy,
+    ],
+  );
+
+  // If the invited user already exists and was previously approved, keep their role synced
+  if (input.userId && input.userId > 0) {
+    await db
+      .query(
+        `UPDATE work_chat_access_requests
+         SET chat_role = $1, updated_at = NOW()
+         WHERE task_id = $2 AND user_id = $3 AND status = 'approved'`,
+        [role, input.taskId, input.userId],
+      )
+      .catch(() => {});
+  }
+
+  return {
+    ...res.rows[0],
+    chat_role: normalizeWorkChatRole(res.rows[0]?.chat_role),
+  };
+}
+
+export async function getWorkChatInviteByToken(
+  inviteToken: string,
+  taskId?: number,
+): Promise<WorkChatInviteRow | null> {
+  await ensureWorkChatTables();
+  const cleanToken = inviteToken.trim();
+  if (!cleanToken) return null;
+  const res = await db.query<WorkChatInviteRow>(
+    taskId
+      ? `SELECT * FROM work_chat_invites WHERE invite_token = $1 AND task_id = $2 AND status <> 'revoked' LIMIT 1`
+      : `SELECT * FROM work_chat_invites WHERE invite_token = $1 AND status <> 'revoked' LIMIT 1`,
+    taskId ? [cleanToken, taskId] : [cleanToken],
+  );
+  const row = res.rows[0];
+  return row ? { ...row, chat_role: normalizeWorkChatRole(row.chat_role) } : null;
+}
+
+export async function acceptWorkChatInvite(input: {
+  inviteToken: string;
+  taskId?: number;
+  user?: AuthUserLike | null;
+}): Promise<WorkChatInviteRow | null> {
+  const existing = await getWorkChatInviteByToken(input.inviteToken, input.taskId);
+  if (!existing) return null;
+
+  const acceptedUserId = input.user?.id ? Number(input.user.id) : existing.user_id;
+  const updRes = await db.query<WorkChatInviteRow>(
+    `UPDATE work_chat_invites
+     SET status = 'accepted',
+         user_id = COALESCE($1, user_id),
+         accepted_by = COALESCE($1, accepted_by),
+         accepted_at = COALESCE(accepted_at, NOW()),
+         updated_at = NOW()
+     WHERE id = $2
+     RETURNING *`,
+    [acceptedUserId ?? null, existing.id],
+  );
+  const updated = updRes.rows[0];
+
+  if (acceptedUserId && acceptedUserId > 0) {
+    const uName = input.user?.full_name?.trim() || existing.email;
+    const uEmail = (input.user?.email || existing.email).trim().toLowerCase();
+    await db.query(
+      `INSERT INTO work_chat_access_requests (
+         task_id, user_id, user_name, user_email, user_role, chat_role, status, access_via, request_note, reviewed_by, reviewed_at, updated_at
+       ) VALUES ($1, $2, $3, $4, 'invited', $5, 'approved', 'email_invite', $6, $7, NOW(), NOW())
+       ON CONFLICT (task_id, user_id) DO UPDATE SET
+         chat_role = EXCLUDED.chat_role,
+         status = 'approved',
+         access_via = 'email_invite',
+         reviewed_at = NOW(),
+         updated_at = NOW()`,
+      [
+        existing.task_id,
+        acceptedUserId,
+        uName,
+        uEmail,
+        normalizeWorkChatRole(existing.chat_role),
+        existing.message || "Accepted email invitation",
+        existing.invited_by ?? null,
+      ],
+    );
+  }
+
+  return updated ? { ...updated, chat_role: normalizeWorkChatRole(updated.chat_role) } : null;
+}
+
+export async function updateWorkChatAccessRole(input: {
+  taskId: number;
+  userId?: number | null;
+  email?: string | null;
+  chatRole?: WorkChatShareRole;
+  revoke?: boolean;
+}) {
+  await ensureWorkChatTables();
+  const cleanEmail = input.email?.trim().toLowerCase() || "";
+  const nextRole = input.chatRole ? normalizeWorkChatRole(input.chatRole) : undefined;
+
+  if (input.revoke) {
+    if (input.userId && input.userId > 0) {
+      await db.query(
+        `UPDATE work_chat_access_requests SET status = 'rejected', updated_at = NOW() WHERE task_id = $1 AND user_id = $2`,
+        [input.taskId, input.userId],
+      );
+      await db.query(
+        `UPDATE work_chat_invites SET status = 'revoked', updated_at = NOW() WHERE task_id = $1 AND user_id = $2`,
+        [input.taskId, input.userId],
+      );
+    }
+    if (cleanEmail) {
+      await db.query(
+        `UPDATE work_chat_invites SET status = 'revoked', updated_at = NOW() WHERE task_id = $1 AND LOWER(TRIM(email)) = $2`,
+        [input.taskId, cleanEmail],
+      );
+      await db.query(
+        `UPDATE work_chat_access_requests SET status = 'rejected', updated_at = NOW() WHERE task_id = $1 AND LOWER(TRIM(user_email)) = $2`,
+        [input.taskId, cleanEmail],
+      );
+    }
+    return;
+  }
+
+  if (nextRole) {
+    if (input.userId && input.userId > 0) {
+      await db.query(
+        `UPDATE work_chat_access_requests
+         SET chat_role = $1, status = 'approved', updated_at = NOW()
+         WHERE task_id = $2 AND user_id = $3`,
+        [nextRole, input.taskId, input.userId],
+      );
+      await db.query(
+        `UPDATE work_chat_invites
+         SET chat_role = $1, updated_at = NOW()
+         WHERE task_id = $2 AND user_id = $3`,
+        [nextRole, input.taskId, input.userId],
+      );
+    }
+    if (cleanEmail) {
+      await db.query(
+        `UPDATE work_chat_invites
+         SET chat_role = $1, updated_at = NOW()
+         WHERE task_id = $2 AND LOWER(TRIM(email)) = $3`,
+        [nextRole, input.taskId, cleanEmail],
+      );
+      await db.query(
+        `UPDATE work_chat_access_requests
+         SET chat_role = $1, updated_at = NOW()
+         WHERE task_id = $2 AND LOWER(TRIM(user_email)) = $3`,
+        [nextRole, input.taskId, cleanEmail],
+      );
+    }
+  }
+}
+
+export async function resolveUserWorkChatRole(
+  user: AuthUserLike,
+  task: WorkTaskDetail,
+): Promise<WorkChatShareRole> {
+  if (isWorkOwnerOrAdmin(user, task) || Number(task.created_by) === Number(user.id)) {
+    return "editor";
+  }
+
+  const uid = Number(user.id);
+  const participantIds = extractWorkParticipantIds(task);
+  if (participantIds.includes(uid)) {
+    return "editor";
+  }
+
+  await ensureWorkChatTables();
+  const userEmailLower = String(user.email || "").trim().toLowerCase();
+  const [reqRes, invRes] = await Promise.all([
+    db.query<{ chat_role: string }>(
+      `SELECT chat_role FROM work_chat_access_requests
+       WHERE task_id = $1 AND user_id = $2 AND status = 'approved'
+       LIMIT 1`,
+      [task.id, uid],
+    ),
+    db.query<{ chat_role: string }>(
+      `SELECT chat_role FROM work_chat_invites
+       WHERE task_id = $1
+         AND (user_id = $2 OR ($3 <> '' AND LOWER(TRIM(email)) = $3))
+         AND status = 'accepted'
+       LIMIT 1`,
+      [task.id, uid, userEmailLower],
+    ),
+  ]);
+
+  if (reqRes.rows[0]?.chat_role) {
+    return normalizeWorkChatRole(reqRes.rows[0].chat_role);
+  }
+  if (invRes.rows[0]?.chat_role) {
+    return normalizeWorkChatRole(invRes.rows[0].chat_role);
+  }
+  return "editor";
+}
+
 

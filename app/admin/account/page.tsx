@@ -35,6 +35,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { isValidWorldwidePhone, normalizeWorldwidePhone } from "@/lib/validations/auth.schema";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -163,8 +164,8 @@ export default function AccountPage() {
     if (!safeTrim(form.email)) {
       nextErrors.email = "Email is required.";
     }
-    if (form.phone && safeTrim(form.phone).length > 0 && safeTrim(form.phone).length !== 10) {
-      nextErrors.phone = "Phone number must be 10 digits.";
+    if (form.phone && safeTrim(form.phone).length > 0 && !isValidWorldwidePhone(normalizeWorldwidePhone(form.phone))) {
+      nextErrors.phone = "Enter a valid phone number (6 to 15 digits, optional +country code).";
     }
 
     setErrors(nextErrors);
@@ -408,34 +409,102 @@ export default function AccountPage() {
         .slice(0, 2)
     : "ST";
 
-  // Effective Profile Variables for View Profile
-  const effectiveEmploymentStatus = form.employment_status || (user?.profile as any)?.employment_status || "Active";
-  const effectiveInstitutionName = form.under_institution_name || user?.profile?.under_institution_name || user?.institutions?.[0]?.name || "Maa sharda 2";
-  const effectiveDesignation = form.designation_name || user?.profile?.designation_name || primaryRole;
-  const effectiveShiftTiming = form.shift_timing || (user?.profile as any)?.shift_timing || "09:00 AM - 05:00 PM (General Shift)";
-  const effectiveJoiningDate = form.joining_date || (user?.profile as any)?.joining_date;
-  const effectiveDateOfBirth = form.date_of_birth || (user?.profile as any)?.date_of_birth;
-  const effectiveGender = form.gender && form.gender !== NO_GENDER ? form.gender : (user?.profile?.gender || "-");
-  const effectiveHourlyCharges = form.hourly_charges || user?.profile?.hourly_charges || "0";
-  const effectiveAbout = form.about || user?.profile?.about;
-  const effectiveLocation = form.location || user?.location;
-  const effectiveEducation = form.education && form.education.length > 0 && form.education[0].qualification
-    ? form.education
-    : (user?.education || []);
-  const effectiveExperiences = form.experiences && form.experiences.length > 0 && form.experiences[0].job_title
-    ? form.experiences
-    : (user?.experiences || []);
-  const effectiveCertifications = form.certifications && form.certifications.length > 0 && form.certifications[0].name
-    ? form.certifications
-    : (user?.certifications || []);
-  const effectiveDocuments = form.documents && form.documents.length > 0 && (form.documents[0].file_url || form.documents[0].document_type)
-    ? form.documents
-    : (user?.documents || []);
-  const effectiveSalaryComponents = form.salary_components && form.salary_components.length > 0
-    ? form.salary_components
-    : (user?.salary_components || []);
-  const effectiveSalaryAccount = form.salary_account || (user?.profile as any) || {};
-  const effectiveSalaryFrequency = form.salary_frequency || (user?.profile as any)?.salary_frequency || "MONTHLY";
+  // Derive actual DB records only (avoid synthetic form defaults in View mode)
+  const rawProfile = (user?.profile as any) || {};
+  const effectiveEmploymentStatus = rawProfile.employment_status ? String(rawProfile.employment_status) : null;
+  const effectiveInstitutionName = user?.profile?.under_institution_name || user?.institutions?.[0]?.name || null;
+  const effectiveDesignation = user?.profile?.designation_name || null;
+  const effectiveShiftTiming = rawProfile.shift_timing ? String(rawProfile.shift_timing) : null;
+  const effectiveJoiningDate = rawProfile.joining_date ? String(rawProfile.joining_date) : null;
+  const effectiveDateOfBirth = rawProfile.date_of_birth ? String(rawProfile.date_of_birth) : null;
+  const effectiveGender =
+    user?.profile?.gender && user.profile.gender !== NO_GENDER ? user.profile.gender : null;
+  const effectiveHourlyCharges =
+    user?.profile?.hourly_charges && Number(user.profile.hourly_charges) > 0
+      ? String(user.profile.hourly_charges)
+      : null;
+  const effectiveAbout = user?.profile?.about?.trim() || null;
+
+  const hasEmploymentRecord = Boolean(
+    effectiveInstitutionName ||
+      effectiveDesignation ||
+      effectiveShiftTiming ||
+      effectiveJoiningDate ||
+      effectiveDateOfBirth ||
+      effectiveGender ||
+      effectiveHourlyCharges ||
+      effectiveAbout
+  );
+
+  const effectiveLocation = user?.location ?? null;
+  const effectiveFullAddress =
+    effectiveLocation?.formatted_address || effectiveLocation?.full_address || null;
+  const hasLocationRecord = Boolean(
+    effectiveLocation &&
+      hasAnyValue([
+        effectiveFullAddress,
+        effectiveLocation.area,
+        effectiveLocation.city,
+        effectiveLocation.state,
+        effectiveLocation.pincode,
+      ])
+  );
+
+  const effectiveEducation = (user?.education || []).filter((edu: any) =>
+    Boolean(edu?.qualification?.trim())
+  );
+  const effectiveExperiences = (user?.experiences || []).filter((exp: any) =>
+    Boolean(exp?.job_title?.trim())
+  );
+  const effectiveCertifications = (user?.certifications || []).filter((cert: any) =>
+    Boolean(cert?.name?.trim())
+  );
+  const effectiveDocuments = (user?.documents || []).filter((doc: any) =>
+    Boolean(doc?.file_url || doc?.document_type)
+  );
+
+  const effectiveSalaryComponents = (user?.salary_components || []).filter((c: any) =>
+    Boolean(c?.label?.trim() || Number(c?.amount) > 0)
+  );
+  const viewGrossSalary = effectiveSalaryComponents
+    .filter((c: any) => {
+      const lbl = String(c?.label || "").toLowerCase();
+      return !lbl.includes("deduction") && !lbl.includes("pf") && !lbl.includes("tax") && !lbl.includes("esi");
+    })
+    .reduce((sum: number, c: any) => sum + (parseFloat(String(c.amount || "0")) || 0), 0);
+  const viewTotalDeductions = effectiveSalaryComponents
+    .filter((c: any) => {
+      const lbl = String(c?.label || "").toLowerCase();
+      return lbl.includes("deduction") || lbl.includes("pf") || lbl.includes("tax") || lbl.includes("esi");
+    })
+    .reduce((sum: number, c: any) => sum + (parseFloat(String(c.amount || "0")) || 0), 0);
+  const viewNetTakeHome = Math.max(0, viewGrossSalary - viewTotalDeductions);
+  const effectiveSalaryFrequency = rawProfile.salary_frequency ? String(rawProfile.salary_frequency) : null;
+  const effectiveSalaryNotes = rawProfile.salary_notes?.trim() || null;
+  const hasSalaryRecord = effectiveSalaryComponents.length > 0 || Boolean(effectiveSalaryNotes);
+
+  const effectiveSalaryAccount = rawProfile;
+  const hasBankingRecord = hasAnyValue([
+    effectiveSalaryAccount.bank_name,
+    effectiveSalaryAccount.account_holder_name,
+    effectiveSalaryAccount.account_number,
+    effectiveSalaryAccount.ifsc_code,
+    effectiveSalaryAccount.branch_name,
+    effectiveSalaryAccount.upi_id,
+    effectiveSalaryAccount.pan_number,
+    effectiveSalaryAccount.uan_number,
+    effectiveSalaryAccount.esi_number,
+  ]);
+  const hasAnyAccountRecord = Boolean(
+    hasEmploymentRecord ||
+      hasLocationRecord ||
+      effectiveEducation.length > 0 ||
+      effectiveExperiences.length > 0 ||
+      effectiveCertifications.length > 0 ||
+      effectiveDocuments.length > 0 ||
+      hasSalaryRecord ||
+      hasBankingRecord
+  );
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 pb-12">
@@ -486,354 +555,431 @@ export default function AccountPage() {
       {/* Mode Switch: View vs Edit */}
       {activeView === "view" ? (
         <div className="space-y-6">
-          {/* Section 1: Employment & Job Overview */}
-          <Card className="rounded-2xl border shadow-sm overflow-hidden">
-            <CardHeader className="pb-3 border-b bg-muted/20">
-              <div className="flex items-center justify-between">
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <Briefcase className="size-4 text-primary" />
-                  Employment & Schedule
-                </CardTitle>
-                <Badge variant="outline" className="text-xs font-semibold uppercase tracking-wider capitalize">
-                  {effectiveEmploymentStatus.toLowerCase().replace("_", " ")}
-                </Badge>
-              </div>
-              <CardDescription className="text-xs">
-                Official role, campus assignment, schedule, and institutional position
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Institution / Campus</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5">{effectiveInstitutionName}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Designation</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5">{effectiveDesignation}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Shift Timing</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5">{effectiveShiftTiming}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Joining Date</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5">{formatDisplayDate(effectiveJoiningDate)}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Date of Birth</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5">{formatDisplayDate(effectiveDateOfBirth)}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Gender</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5 capitalize">{effectiveGender}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Hourly Charges</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5 font-mono">₹{effectiveHourlyCharges} / hr</p>
-                </div>
-                <div className="p-3 rounded-xl bg-muted/20 border">
-                  <span className="text-muted-foreground text-[11px] font-medium block">Profile Status</span>
-                  <p className="font-semibold text-emerald-600 dark:text-emerald-400 text-sm mt-0.5 flex items-center gap-1">
-                    <CheckCircle2 className="size-3.5" /> Verified & Active
-                  </p>
-                </div>
-              </div>
+          {!hasAnyAccountRecord && (
+            <Card className="rounded-2xl border shadow-sm">
+              <CardContent className="p-8 text-center text-xs text-muted-foreground">
+                No additional profile records are available yet.
+              </CardContent>
+            </Card>
+          )}
 
-              {effectiveAbout && (
-                <div className="mt-4 p-4 rounded-xl bg-muted/10 border text-xs">
-                  <span className="text-muted-foreground text-[11px] font-bold uppercase tracking-wider block mb-1">
-                    Professional Biography
-                  </span>
-                  <p className="text-foreground leading-relaxed whitespace-pre-line">{effectiveAbout}</p>
+          {/* Section 1: Employment & Job Overview */}
+          {hasEmploymentRecord && (
+            <Card className="rounded-2xl border shadow-sm overflow-hidden">
+              <CardHeader className="pb-3 border-b bg-muted/20">
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                    <Briefcase className="size-4 text-primary" />
+                    Employment & Schedule
+                  </CardTitle>
+                  {effectiveEmploymentStatus && (
+                    <Badge variant="outline" className="text-xs font-semibold uppercase tracking-wider capitalize">
+                      {effectiveEmploymentStatus.toLowerCase().replace("_", " ")}
+                    </Badge>
+                  )}
                 </div>
-              )}
-            </CardContent>
-          </Card>
+                <CardDescription className="text-xs">
+                  Official role, campus assignment, schedule, and institutional position
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                  {effectiveInstitutionName && (
+                    <div className="p-3 rounded-xl bg-muted/20 border">
+                      <span className="text-muted-foreground text-[11px] font-medium block">Institution / Campus</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5">{effectiveInstitutionName}</p>
+                    </div>
+                  )}
+                  {effectiveDesignation && (
+                    <div className="p-3 rounded-xl bg-muted/20 border">
+                      <span className="text-muted-foreground text-[11px] font-medium block">Designation</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5">{effectiveDesignation}</p>
+                    </div>
+                  )}
+                  {effectiveShiftTiming && (
+                    <div className="p-3 rounded-xl bg-muted/20 border">
+                      <span className="text-muted-foreground text-[11px] font-medium block">Shift Timing</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5">{effectiveShiftTiming}</p>
+                    </div>
+                  )}
+                  {effectiveJoiningDate && (
+                    <div className="p-3 rounded-xl bg-muted/20 border">
+                      <span className="text-muted-foreground text-[11px] font-medium block">Joining Date</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5">{formatDisplayDate(effectiveJoiningDate)}</p>
+                    </div>
+                  )}
+                  {effectiveDateOfBirth && (
+                    <div className="p-3 rounded-xl bg-muted/20 border">
+                      <span className="text-muted-foreground text-[11px] font-medium block">Date of Birth</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5">{formatDisplayDate(effectiveDateOfBirth)}</p>
+                    </div>
+                  )}
+                  {effectiveGender && (
+                    <div className="p-3 rounded-xl bg-muted/20 border">
+                      <span className="text-muted-foreground text-[11px] font-medium block">Gender</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5 capitalize">{effectiveGender}</p>
+                    </div>
+                  )}
+                  {effectiveHourlyCharges && (
+                    <div className="p-3 rounded-xl bg-muted/20 border">
+                      <span className="text-muted-foreground text-[11px] font-medium block">Hourly Charges</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5 font-mono">₹{effectiveHourlyCharges} / hr</p>
+                    </div>
+                  )}
+                </div>
+
+                {effectiveAbout && (
+                  <div className="mt-4 p-4 rounded-xl bg-muted/10 border text-xs">
+                    <span className="text-muted-foreground text-[11px] font-bold uppercase tracking-wider block mb-1">
+                      Professional Biography
+                    </span>
+                    <p className="text-foreground leading-relaxed whitespace-pre-line">{effectiveAbout}</p>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {/* Section 2: Location & Address */}
-          <Card className="rounded-2xl border shadow-sm">
-            <CardHeader className="pb-3 border-b bg-muted/20">
-              <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                <MapPin className="size-4 text-emerald-600" />
-                Location & Residential Address
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Verified address, city, state, postal code, and mapped coordinates
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="p-4 rounded-xl bg-muted/20 border space-y-3">
-                <div>
-                  <span className="text-muted-foreground text-[11px] font-medium block">Full Address</span>
-                  <p className="font-semibold text-foreground text-sm mt-0.5">
-                    {effectiveLocation?.formatted_address || effectiveLocation?.full_address || form.full_address || "No address provided"}
-                  </p>
+          {hasLocationRecord && effectiveLocation && (
+            <Card className="rounded-2xl border shadow-sm">
+              <CardHeader className="pb-3 border-b bg-muted/20">
+                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                  <MapPin className="size-4 text-emerald-600" />
+                  Location & Residential Address
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Verified address, city, state, postal code, and mapped coordinates
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-6">
+                <div className="p-4 rounded-xl bg-muted/20 border space-y-3">
+                  {effectiveFullAddress && (
+                    <div>
+                      <span className="text-muted-foreground text-[11px] font-medium block">Full Address</span>
+                      <p className="font-semibold text-foreground text-sm mt-0.5">{effectiveFullAddress}</p>
+                    </div>
+                  )}
+                  {(effectiveLocation.area || effectiveLocation.city || effectiveLocation.state || effectiveLocation.pincode) && (
+                    <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs ${effectiveFullAddress ? "pt-3 border-t border-border/60" : ""}`}>
+                      {effectiveLocation.area && (
+                        <div>
+                          <span className="text-muted-foreground text-[11px] block">Area / Locality</span>
+                          <span className="font-medium text-foreground">{effectiveLocation.area}</span>
+                        </div>
+                      )}
+                      {effectiveLocation.city && (
+                        <div>
+                          <span className="text-muted-foreground text-[11px] block">City</span>
+                          <span className="font-medium text-foreground">{effectiveLocation.city}</span>
+                        </div>
+                      )}
+                      {effectiveLocation.state && (
+                        <div>
+                          <span className="text-muted-foreground text-[11px] block">State</span>
+                          <span className="font-medium text-foreground">{effectiveLocation.state}</span>
+                        </div>
+                      )}
+                      {effectiveLocation.pincode && (
+                        <div>
+                          <span className="text-muted-foreground text-[11px] block">Pincode</span>
+                          <span className="font-mono font-medium text-foreground">{effectiveLocation.pincode}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-border/60 text-xs">
-                  <div>
-                    <span className="text-muted-foreground text-[11px] block">Area / Locality</span>
-                    <span className="font-medium text-foreground">{effectiveLocation?.area || "-"}</span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground text-[11px] block">City</span>
-                    <span className="font-medium text-foreground">{effectiveLocation?.city || "-"}</span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground text-[11px] block">State</span>
-                    <span className="font-medium text-foreground">{effectiveLocation?.state || "-"}</span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground text-[11px] block">Pincode</span>
-                    <span className="font-mono font-medium text-foreground">{effectiveLocation?.pincode || "-"}</span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Section 3 & 4: Education & Experience */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Education Card */}
-            <Card className="rounded-2xl border shadow-sm">
-              <CardHeader className="pb-3 border-b bg-muted/20">
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <GraduationCap className="size-4 text-purple-600" />
-                  Educational Qualifications
-                </CardTitle>
-                <CardDescription className="text-xs">Academic degrees, diplomas, and institutions</CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 space-y-3">
-                {effectiveEducation.length > 0 ? (
-                  effectiveEducation.map((edu: any, i: number) => (
-                    <div key={i} className="p-3.5 rounded-xl border bg-muted/20 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <h4 className="font-bold text-foreground text-sm">{edu.qualification}</h4>
-                        <Badge variant="secondary" className="text-[11px] font-mono">
-                          {edu.from_year} – {edu.to_year || "Present"}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-muted-foreground">{edu.institution_name || "Institution not specified"}</p>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground italic p-4 text-center">No educational qualifications added yet.</p>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Experience Card */}
-            <Card className="rounded-2xl border shadow-sm">
-              <CardHeader className="pb-3 border-b bg-muted/20">
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <BriefcaseBusiness className="size-4 text-amber-600" />
-                  Work & Teaching Experience
-                </CardTitle>
-                <CardDescription className="text-xs">Professional employment history and roles</CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 space-y-3">
-                {effectiveExperiences.length > 0 ? (
-                  effectiveExperiences.map((exp: any, i: number) => (
-                    <div key={i} className="p-3.5 rounded-xl border bg-muted/20 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <h4 className="font-bold text-foreground text-sm">{exp.job_title}</h4>
-                        <Badge variant={exp.is_current ? "default" : "secondary"} className="text-[11px] font-mono">
-                          {exp.from_year} – {exp.is_current ? "Present" : (exp.to_year || "-")}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-muted-foreground">{exp.company_name || "Organization not specified"}</p>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground italic p-4 text-center">No prior work experience recorded.</p>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Section 5: Certifications & Verification Documents */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Certifications Card */}
-            <Card className="rounded-2xl border shadow-sm">
-              <CardHeader className="pb-3 border-b bg-muted/20">
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <Award className="size-4 text-teal-600" />
-                  Professional Certifications
-                </CardTitle>
-                <CardDescription className="text-xs">Accreditations, courses, and honors</CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 space-y-3">
-                {effectiveCertifications.length > 0 ? (
-                  effectiveCertifications.map((cert: any, i: number) => (
-                    <div key={i} className="p-3 rounded-xl border bg-muted/20 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <h4 className="font-bold text-foreground text-sm">{cert.name}</h4>
-                        {cert.duration && (
-                          <Badge variant="outline" className="text-[10px]">{cert.duration}</Badge>
-                        )}
-                      </div>
-                      {cert.issued_authority && (
-                        <p className="text-xs text-muted-foreground">Authority: {cert.issued_authority}</p>
-                      )}
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground italic p-4 text-center">No certifications recorded.</p>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Documents Card */}
-            <Card className="rounded-2xl border shadow-sm">
-              <CardHeader className="pb-3 border-b bg-muted/20">
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <FileText className="size-4 text-blue-600" />
-                  Uploaded Verification Documents
-                </CardTitle>
-                <CardDescription className="text-xs">Official IDs and documents uploaded for compliance</CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 space-y-3">
-                {effectiveDocuments.length > 0 ? (
-                  effectiveDocuments.map((doc: any, i: number) => (
-                    <div key={i} className="p-3 rounded-xl border bg-muted/20 flex items-center justify-between">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <Badge variant="outline" className="text-xs font-semibold">
-                            {doc.document_type || "DOCUMENT"}
-                          </Badge>
-                          {doc.document_number && (
-                            <span className="text-xs font-mono text-muted-foreground">{doc.document_number}</span>
+          {(effectiveEducation.length > 0 || effectiveExperiences.length > 0) && (
+            <div className={`grid grid-cols-1 gap-6 ${effectiveEducation.length > 0 && effectiveExperiences.length > 0 ? "md:grid-cols-2" : ""}`}>
+              {effectiveEducation.length > 0 && (
+                <Card className="rounded-2xl border shadow-sm">
+                  <CardHeader className="pb-3 border-b bg-muted/20">
+                    <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                      <GraduationCap className="size-4 text-purple-600" />
+                      Educational Qualifications
+                    </CardTitle>
+                    <CardDescription className="text-xs">Academic degrees, diplomas, and institutions</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-5 space-y-3">
+                    {effectiveEducation.map((edu: any, i: number) => (
+                      <div key={i} className="p-3.5 rounded-xl border bg-muted/20 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-bold text-foreground text-sm">{edu.qualification}</h4>
+                          {(edu.from_year || edu.to_year) && (
+                            <Badge variant="secondary" className="text-[11px] font-mono">
+                              {edu.from_year} – {edu.to_year || "Present"}
+                            </Badge>
                           )}
                         </div>
-                      </div>
-                      {doc.file_url ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          asChild
-                          className="h-8 text-xs gap-1.5"
-                        >
-                          <a href={doc.file_url} target="_blank" rel="noopener noreferrer">
-                            <ExternalLink className="size-3" /> View File
-                          </a>
-                        </Button>
-                      ) : (
-                        <Badge variant="secondary" className="text-[10px]">No File</Badge>
-                      )}
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground italic p-4 text-center">No documents uploaded yet.</p>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Section 6 & 7: Salary & Banking Overview */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <Card className="rounded-2xl border shadow-sm">
-              <CardHeader className="pb-3 border-b bg-muted/20">
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <IndianRupee className="size-4 text-rose-600" />
-                  Salary & Compensation
-                </CardTitle>
-                <CardDescription className="text-xs">Remuneration structure, allowances, and take-home pay</CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 space-y-3 text-xs">
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="p-2.5 rounded-lg bg-muted/30 border">
-                    <span className="text-muted-foreground block text-[11px]">Salary Cycle</span>
-                    <span className="font-semibold text-foreground text-xs mt-0.5 block">{effectiveSalaryFrequency}</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    <span className="text-emerald-700 dark:text-emerald-400 block text-[11px] font-medium">Gross Salary</span>
-                    <span className="font-bold text-emerald-800 dark:text-emerald-300 text-sm font-mono mt-0.5 block">
-                      ₹{grossSalary.toLocaleString("en-IN")}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-blue-500/10 border border-blue-500/20">
-                    <span className="text-blue-700 dark:text-blue-400 block text-[11px] font-medium">Net Take-Home</span>
-                    <span className="font-bold text-blue-800 dark:text-blue-300 text-sm font-mono mt-0.5 block">
-                      ₹{netTakeHome.toLocaleString("en-IN")}
-                    </span>
-                  </div>
-                </div>
-
-                {effectiveSalaryComponents.length > 0 ? (
-                  <div className="pt-2 border-t space-y-1.5">
-                    <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
-                      Allowances & Deductions
-                    </span>
-                    {effectiveSalaryComponents.map((c: any, i: number) => (
-                      <div key={i} className="flex justify-between items-center py-1 border-b border-border/40 last:border-0">
-                        <span className="text-muted-foreground">{c.label}</span>
-                        <span className={`font-mono font-medium ${c.type === "DEDUCTION" ? "text-rose-600" : "text-emerald-600"}`}>
-                          {c.type === "DEDUCTION" ? "-" : "+"}₹{parseFloat(c.amount || "0").toLocaleString("en-IN")}
-                        </span>
+                        {edu.institution_name && (
+                          <p className="text-xs text-muted-foreground">{edu.institution_name}</p>
+                        )}
                       </div>
                     ))}
-                  </div>
-                ) : (
-                  <p className="text-muted-foreground italic text-xs pt-2">No individual salary components configured.</p>
-                )}
-              </CardContent>
-            </Card>
+                  </CardContent>
+                </Card>
+              )}
 
-            <Card className="rounded-2xl border shadow-sm">
-              <CardHeader className="pb-3 border-b bg-muted/20">
-                <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
-                  <Landmark className="size-4 text-sky-600" />
-                  Banking & Statutory Records
-                </CardTitle>
-                <CardDescription className="text-xs">Direct deposit credentials and statutory tax identifiers</CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="p-2.5 rounded-lg bg-muted/30 border">
-                    <span className="text-muted-foreground block text-[11px]">Bank Name</span>
-                    <span className="font-semibold text-foreground text-xs mt-0.5 block">
-                      {effectiveSalaryAccount.bank_name || "State Bank of India"}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-muted/30 border">
-                    <span className="text-muted-foreground block text-[11px]">Account Number</span>
-                    <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
-                      {effectiveSalaryAccount.account_number || "XXXX-XXXX-4892"}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-muted/30 border">
-                    <span className="text-muted-foreground block text-[11px]">IFSC Code</span>
-                    <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
-                      {effectiveSalaryAccount.ifsc_code || "SBIN0001234"}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-muted/30 border">
-                    <span className="text-muted-foreground block text-[11px]">Branch Name</span>
-                    <span className="font-semibold text-foreground text-xs mt-0.5 block">
-                      {effectiveSalaryAccount.branch_name || "Main Branch"}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-muted/30 border">
-                    <span className="text-muted-foreground block text-[11px]">PAN Card</span>
-                    <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
-                      {effectiveSalaryAccount.pan_number || "ABCDE1234F"}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-muted/30 border">
-                    <span className="text-muted-foreground block text-[11px]">UAN (PF)</span>
-                    <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
-                      {effectiveSalaryAccount.uan_number || "-"}
-                    </span>
-                  </div>
-                </div>
+              {effectiveExperiences.length > 0 && (
+                <Card className="rounded-2xl border shadow-sm">
+                  <CardHeader className="pb-3 border-b bg-muted/20">
+                    <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                      <BriefcaseBusiness className="size-4 text-amber-600" />
+                      Work & Teaching Experience
+                    </CardTitle>
+                    <CardDescription className="text-xs">Professional employment history and roles</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-5 space-y-3">
+                    {effectiveExperiences.map((exp: any, i: number) => (
+                      <div key={i} className="p-3.5 rounded-xl border bg-muted/20 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-bold text-foreground text-sm">{exp.job_title}</h4>
+                          {(exp.from_year || exp.to_year || exp.is_current) && (
+                            <Badge variant={exp.is_current ? "default" : "secondary"} className="text-[11px] font-mono">
+                              {exp.from_year} – {exp.is_current ? "Present" : (exp.to_year || "-")}
+                            </Badge>
+                          )}
+                        </div>
+                        {exp.company_name && (
+                          <p className="text-xs text-muted-foreground">{exp.company_name}</p>
+                        )}
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          )}
 
-                <div className="pt-2 border-t flex items-center justify-between text-muted-foreground">
-                  <span>Payment Mode: <strong className="text-foreground font-medium">{effectiveSalaryAccount.payment_mode || "BANK_TRANSFER"}</strong></span>
-                  <span>ESI No: <strong className="font-mono text-foreground font-medium">{effectiveSalaryAccount.esi_number || "-"}</strong></span>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+          {/* Section 5: Certifications & Verification Documents */}
+          {(effectiveCertifications.length > 0 || effectiveDocuments.length > 0) && (
+            <div className={`grid grid-cols-1 gap-6 ${effectiveCertifications.length > 0 && effectiveDocuments.length > 0 ? "md:grid-cols-2" : ""}`}>
+              {effectiveCertifications.length > 0 && (
+                <Card className="rounded-2xl border shadow-sm">
+                  <CardHeader className="pb-3 border-b bg-muted/20">
+                    <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                      <Award className="size-4 text-teal-600" />
+                      Professional Certifications
+                    </CardTitle>
+                    <CardDescription className="text-xs">Accreditations, courses, and honors</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-5 space-y-3">
+                    {effectiveCertifications.map((cert: any, i: number) => (
+                      <div key={i} className="p-3 rounded-xl border bg-muted/20 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-bold text-foreground text-sm">{cert.name}</h4>
+                          {cert.duration && (
+                            <Badge variant="outline" className="text-[10px]">{cert.duration}</Badge>
+                          )}
+                        </div>
+                        {cert.issued_authority && (
+                          <p className="text-xs text-muted-foreground">Authority: {cert.issued_authority}</p>
+                        )}
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
+
+              {effectiveDocuments.length > 0 && (
+                <Card className="rounded-2xl border shadow-sm">
+                  <CardHeader className="pb-3 border-b bg-muted/20">
+                    <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                      <FileText className="size-4 text-blue-600" />
+                      Uploaded Verification Documents
+                    </CardTitle>
+                    <CardDescription className="text-xs">Official IDs and documents uploaded for compliance</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-5 space-y-3">
+                    {effectiveDocuments.map((doc: any, i: number) => (
+                      <div key={i} className="p-3 rounded-xl border bg-muted/20 flex items-center justify-between">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <Badge variant="outline" className="text-xs font-semibold">
+                              {doc.document_type || "DOCUMENT"}
+                            </Badge>
+                            {doc.document_number && (
+                              <span className="text-xs font-mono text-muted-foreground">{doc.document_number}</span>
+                            )}
+                          </div>
+                        </div>
+                        {doc.file_url ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            asChild
+                            className="h-8 text-xs gap-1.5"
+                          >
+                            <a href={doc.file_url} target="_blank" rel="noopener noreferrer">
+                              <ExternalLink className="size-3" /> View File
+                            </a>
+                          </Button>
+                        ) : (
+                          <Badge variant="secondary" className="text-[10px]">No File</Badge>
+                        )}
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          )}
+
+          {/* Section 6 & 7: Salary & Banking Overview */}
+          {(hasSalaryRecord || hasBankingRecord) && (
+            <div className={`grid grid-cols-1 gap-6 ${hasSalaryRecord && hasBankingRecord ? "md:grid-cols-2" : ""}`}>
+              {hasSalaryRecord && (
+                <Card className="rounded-2xl border shadow-sm">
+                  <CardHeader className="pb-3 border-b bg-muted/20">
+                    <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                      <IndianRupee className="size-4 text-rose-600" />
+                      Salary & Compensation
+                    </CardTitle>
+                    <CardDescription className="text-xs">Remuneration structure, allowances, and take-home pay</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-5 space-y-3 text-xs">
+                    <div className="grid grid-cols-3 gap-3">
+                      {effectiveSalaryFrequency && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">Salary Cycle</span>
+                          <span className="font-semibold text-foreground text-xs mt-0.5 block">{effectiveSalaryFrequency}</span>
+                        </div>
+                      )}
+                      <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                        <span className="text-emerald-700 dark:text-emerald-400 block text-[11px] font-medium">Gross Salary</span>
+                        <span className="font-bold text-emerald-800 dark:text-emerald-300 text-sm font-mono mt-0.5 block">
+                          ₹{viewGrossSalary.toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-blue-500/10 border border-blue-500/20">
+                        <span className="text-blue-700 dark:text-blue-400 block text-[11px] font-medium">Net Take-Home</span>
+                        <span className="font-bold text-blue-800 dark:text-blue-300 text-sm font-mono mt-0.5 block">
+                          ₹{viewNetTakeHome.toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {effectiveSalaryComponents.length > 0 && (
+                      <div className="pt-2 border-t space-y-1.5">
+                        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
+                          Allowances & Deductions
+                        </span>
+                        {effectiveSalaryComponents.map((c: any, i: number) => {
+                          const lbl = String(c?.label || "");
+                          const isDeduction =
+                            c.type === "DEDUCTION" ||
+                            lbl.toLowerCase().includes("deduction") ||
+                            lbl.toLowerCase().includes("pf") ||
+                            lbl.toLowerCase().includes("tax") ||
+                            lbl.toLowerCase().includes("esi");
+                          return (
+                            <div key={i} className="flex justify-between items-center py-1 border-b border-border/40 last:border-0">
+                              <span className="text-muted-foreground">{lbl}</span>
+                              <span className={`font-mono font-medium ${isDeduction ? "text-rose-600" : "text-emerald-600"}`}>
+                                {isDeduction ? "-" : "+"}₹{parseFloat(String(c.amount || "0")).toLocaleString("en-IN")}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {effectiveSalaryNotes && (
+                      <p className="text-xs text-muted-foreground pt-2 border-t">{effectiveSalaryNotes}</p>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {hasBankingRecord && (
+                <Card className="rounded-2xl border shadow-sm">
+                  <CardHeader className="pb-3 border-b bg-muted/20">
+                    <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                      <Landmark className="size-4 text-sky-600" />
+                      Banking & Statutory Records
+                    </CardTitle>
+                    <CardDescription className="text-xs">Direct deposit credentials and statutory tax identifiers</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-5 space-y-3 text-xs">
+                    <div className="grid grid-cols-2 gap-3">
+                      {effectiveSalaryAccount.bank_name && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">Bank Name</span>
+                          <span className="font-semibold text-foreground text-xs mt-0.5 block">
+                            {effectiveSalaryAccount.bank_name}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveSalaryAccount.account_number && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">Account Number</span>
+                          <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
+                            {effectiveSalaryAccount.account_number}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveSalaryAccount.ifsc_code && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">IFSC Code</span>
+                          <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
+                            {effectiveSalaryAccount.ifsc_code}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveSalaryAccount.branch_name && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">Branch Name</span>
+                          <span className="font-semibold text-foreground text-xs mt-0.5 block">
+                            {effectiveSalaryAccount.branch_name}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveSalaryAccount.pan_number && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">PAN Card</span>
+                          <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
+                            {effectiveSalaryAccount.pan_number}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveSalaryAccount.uan_number && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">UAN (PF)</span>
+                          <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
+                            {effectiveSalaryAccount.uan_number}
+                          </span>
+                        </div>
+                      )}
+                      {effectiveSalaryAccount.upi_id && (
+                        <div className="p-2.5 rounded-lg bg-muted/30 border">
+                          <span className="text-muted-foreground block text-[11px]">UPI ID</span>
+                          <span className="font-mono font-semibold text-foreground text-xs mt-0.5 block">
+                            {effectiveSalaryAccount.upi_id}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {(effectiveSalaryAccount.payment_mode || effectiveSalaryAccount.esi_number) && (
+                      <div className="pt-2 border-t flex items-center justify-between text-muted-foreground">
+                        {effectiveSalaryAccount.payment_mode && (
+                          <span>Payment Mode: <strong className="text-foreground font-medium">{effectiveSalaryAccount.payment_mode}</strong></span>
+                        )}
+                        {effectiveSalaryAccount.esi_number && (
+                          <span>ESI No: <strong className="font-mono text-foreground font-medium">{effectiveSalaryAccount.esi_number}</strong></span>
+                        )}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <Card className="shadow-sm rounded-2xl border">

@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getUserByPhoneQuery } from "@/lib/queries/user";
+import { isValidWorldwidePhone, normalizeWorldwidePhone } from "@/lib/validations/auth.schema";
 
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const rawPhone = url.searchParams.get("phone")?.trim() || "";
-    const cleanPhone = rawPhone.replace(/\D/g, "").slice(-10);
+    const cleanPhone = normalizeWorldwidePhone(rawPhone);
 
-    if (!cleanPhone || cleanPhone.length !== 10) {
+    if (!isValidWorldwidePhone(cleanPhone)) {
       return NextResponse.json({ exists: false, user: null });
     }
 

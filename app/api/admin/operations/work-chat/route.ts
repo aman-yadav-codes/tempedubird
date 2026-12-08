@@ -20,6 +20,7 @@ import {
   listWorkThreadsForUser,
   markWorkMessagesRead,
   normalizeWorkSubTasks,
+  resolveUserWorkChatRole,
 } from "@/lib/db/work-chat";
 
 export const dynamic = "force-dynamic";
@@ -84,6 +85,18 @@ export async function GET(req: NextRequest) {
       const accessSetting = await ensureChatAccessSetting(taskId, Number(user.id));
 
       if (!canParticipate) {
+        const userEmailLower = String(user.email || "").trim().toLowerCase();
+        const invRes = await db
+          .query<{ invite_token: string; chat_role: string; message: string | null }>(
+            `SELECT invite_token, chat_role, message FROM work_chat_invites
+             WHERE task_id = $1
+               AND (user_id = $2 OR ($3 <> '' AND LOWER(TRIM(email)) = $3))
+               AND status = 'invited'
+             LIMIT 1`,
+            [taskId, user.id, userEmailLower],
+          )
+          .catch(() => ({ rows: [] as Array<{ invite_token: string; chat_role: string; message: string | null }> }));
+        const pendingInvite = invRes.rows[0] || null;
         return NextResponse.json({
           success: true,
           task: {
@@ -102,8 +115,12 @@ export async function GET(req: NextRequest) {
             can_delete_work_subtasks: false,
             can_manage_chat_access: false,
             can_participate: false,
+            can_send_message: false,
+            chat_role: pendingInvite?.chat_role || null,
+            pending_invite_token: pendingInvite?.invite_token || null,
+            pending_invite_message: pendingInvite?.message || null,
             access_mode: task.access_mode || accessSetting.access_mode,
-            approval_status: task.approval_status || "none",
+            approval_status: pendingInvite ? "invited" : (task.approval_status || "none"),
             share_token: null,
             pending_requests_count: 0,
           },
@@ -127,6 +144,8 @@ export async function GET(req: NextRequest) {
 
       const canManageAccess =
         isWorkOwnerOrAdmin(user, task) || Number(task.created_by) === Number(user.id);
+      const chatRole = await resolveUserWorkChatRole(user, task);
+      const isEditorRole = chatRole === "editor";
 
       return NextResponse.json({
         success: true,
@@ -144,10 +163,13 @@ export async function GET(req: NextRequest) {
           currency: task.currency || "INR",
           sub_tasks: normalizeWorkSubTasks(task.sub_tasks, task.created_at),
           team_members: teamMembers,
-          can_add_subtask: canUserAddSubTask(user),
-          can_manage_all_deliverables: isWorkOwnerOrAdmin(user, task),
+          chat_role: chatRole,
+          can_send_message: chatRole !== "viewer",
+          can_add_subtask: isEditorRole && canUserAddSubTask(user),
+          can_edit_subtasks: isEditorRole,
+          can_manage_all_deliverables: isEditorRole && isWorkOwnerOrAdmin(user, task),
           can_delete_work_subtasks:
-            isWorkOwnerOrAdmin(user, task) || Number(task.created_by) === Number(user.id),
+            isEditorRole && (isWorkOwnerOrAdmin(user, task) || Number(task.created_by) === Number(user.id)),
           can_manage_chat_access: canManageAccess,
           can_participate: true,
           access_mode: task.access_mode || accessSetting.access_mode,
@@ -215,6 +237,13 @@ export async function POST(req: NextRequest) {
     if (!task.can_participate) {
       return NextResponse.json(
         { error: "You must be assigned or approved by the chat owner to participate in this chat" },
+        { status: 403 },
+      );
+    }
+    const postChatRole = await resolveUserWorkChatRole(user, task);
+    if (postChatRole === "viewer") {
+      return NextResponse.json(
+        { error: "Viewer access is read-only. You cannot send messages." },
         { status: 403 },
       );
     }
@@ -411,6 +440,13 @@ export async function PUT(req: NextRequest) {
       );
     }
 
+    if ((await resolveUserWorkChatRole(user, task)) === "viewer") {
+      return NextResponse.json(
+        { error: "Viewer access is read-only." },
+        { status: 403 },
+      );
+    }
+
     const res = await editWorkChatMessage({
       taskId,
       messageId,
@@ -476,6 +512,12 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
+    if ((await resolveUserWorkChatRole(user, task)) === "viewer") {
+      return NextResponse.json(
+        { error: "Viewer access is read-only." },
+        { status: 403 },
+      );
+    }
     const res = await deleteWorkChatMessage({
       taskId,
       messageId,

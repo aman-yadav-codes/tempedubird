@@ -1597,6 +1597,7 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/operations/work-chat")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/tracker/settings")) return permissionForAction("settings.tracker", verb);
   if (pathname.includes("/api/admin/settings/cron-jobs")) return permissionForAction("settings.general", verb);
+  if (pathname.includes("/api/admin/settings/email")) return permissionForAction("institution.general_settings", verb);
   if (pathname.includes("/api/admin/settings/general")) return permissionForAction("institution.general_settings", verb);
   if (pathname.includes("/api/admin/settings/socket-services")) return permissionForAction("settings.general", verb);
   if (pathname.includes("/api/admin/settings/subscription")) return permissionForAction("settings.subscription", verb);

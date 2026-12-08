@@ -27,6 +27,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { useAuthStore } from "@/store";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
+import { isValidWorldwidePhone, normalizeWorldwidePhone } from "@/lib/validations/auth.schema";
 
 function ForgotPasswordContent() {
   const router = useRouter();
@@ -64,12 +65,12 @@ function ForgotPasswordContent() {
     return () => window.clearTimeout(id);
   }, [resendCooldown]);
 
-  // Auto look up profile if identifier is 10 digits
+  // Auto look up profile if identifier looks like a worldwide phone number
   useEffect(() => {
-    const clean = identifier.replace(/\D/g, "").slice(-10);
-    if (!identifier.includes("@") && clean.length === 10) {
+    const clean = !identifier.includes("@") ? normalizeWorldwidePhone(identifier) : "";
+    if (!identifier.includes("@") && isValidWorldwidePhone(clean)) {
       setLookingUp(true);
-      fetch(`/api/auth/phone-lookup?phone=${clean}`)
+      fetch(`/api/auth/phone-lookup?phone=${encodeURIComponent(clean)}`)
         .then((res) => res.json())
         .then((data) => {
           if (data.exists && data.user) {
@@ -300,7 +301,7 @@ function ForgotPasswordContent() {
                   </div>
                   <Input
                     type="text"
-                    placeholder="Enter 10-digit mobile or email"
+                    placeholder="Enter phone number or email"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     disabled={submitting || sendingOtp || otpSent}

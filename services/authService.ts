@@ -9,6 +9,7 @@ import { db } from "@/lib/db/db";
 
 import { getUserByPhoneQuery } from "@/lib/queries/user";
 import { ensureAffiliateProfile, processAffiliateReferral } from "@/lib/queries/affiliates";
+import { normalizeWorldwidePhone } from "@/lib/validations/auth.schema";
 
 export const registerUser = async (
   data: Omit<User, "full_name"> & {
@@ -24,7 +25,8 @@ export const registerUser = async (
   }
 ): Promise<User> => {
   const cleanEmail = data.email && data.email.trim().length > 0 ? data.email.trim().toLowerCase() : null;
-  const cleanPhone = data.phone ? data.phone.trim() : null;
+  const normalizedPhone = data.phone ? normalizeWorldwidePhone(data.phone) : "";
+  const cleanPhone = normalizedPhone || (data.phone ? data.phone.trim() : null);
 
   if (cleanEmail) {
     const existing = await getUserByEmail(cleanEmail);

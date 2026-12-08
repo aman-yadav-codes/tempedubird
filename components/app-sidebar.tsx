@@ -197,7 +197,6 @@ const navItems: SidebarItem[] = [
         icon: UserCheck,
         children: [
             { title: "My Account", url: "/admin/account", permissionPath: "/admin/account", icon: UserCog },
-            { title: "Account & Security", url: "/admin/my-profile?tab=account", permissionPath: "/admin/my-profile", icon: Lock },
             { title: "Saved Favorites", url: "/admin/my-profile?tab=favorites", permissionPath: "/admin/my-profile", icon: Heart },
             { title: "Attendance", url: "/admin/my-profile?tab=attendance", permissionPath: "/admin/my-profile", icon: CalendarDays },
             { title: "My Tasks", url: "/admin/my-profile?tab=tasks", permissionPath: "/admin/my-profile", icon: ClipboardList },
@@ -545,6 +544,7 @@ const navItems: SidebarItem[] = [
         icon: Settings,
         children: [
             { title: "General", url: "/admin/settings", icon: Palette },
+            { title: "Email / SMTP", url: "/admin/settings?tab=email", icon: Mail },
             { title: "Packages", url: "/workspace/subscription", icon: Boxes },
             { title: "Performance Settings", url: "/admin/settings/performance", icon: Trophy },
             { title: "Controls", url: "/admin/notifications/settings", permissionPath: "/admin/notifications/settings", icon: Settings },
@@ -671,6 +671,20 @@ function getActiveSidebarLeaf(
             const normPath = normalizeAdminPath(pathname);
             if (normPath === "/workspace/subscription" || normPath === "/admin/subscription" || normPath === "/admin/settings/subscription" || normPath === "/admin/settings/packages") {
                 matches.push({ key: item.url, pathLength: 999 });
+            }
+            return;
+        }
+
+        if (item.url === "/admin/settings" || item.url.startsWith("/admin/settings?")) {
+            const itemTab = item.url.includes("tab=")
+                ? item.url.split("tab=")[1]?.split("&")[0]
+                : "general";
+            const currentTab = searchTab || searchParam || "general";
+            if (
+                normalizeAdminPath(pathname) === "/admin/settings" &&
+                itemTab === currentTab
+            ) {
+                matches.push({ key: item.url, pathLength: item.url.length + 20 });
             }
             return;
         }

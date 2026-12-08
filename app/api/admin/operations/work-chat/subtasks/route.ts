@@ -18,6 +18,7 @@ import {
   isWorkOwnerOrAdmin,
   postActivityToWorkChat,
   postDeliverableToWorkChat,
+  resolveUserWorkChatRole,
   updateWorkSubTaskDeliverableStatus,
 } from "@/lib/db/work-chat";
 
@@ -32,13 +33,6 @@ export async function POST(req: NextRequest) {
         { status: 403 },
       );
     }
-    if (!canUserAddSubTask(user)) {
-      return NextResponse.json(
-        { error: "Only team members and admins can add sub-tasks" },
-        { status: 403 },
-      );
-    }
-
     const body = await req.json();
     const taskId = Number(body?.taskId);
     const title = typeof body?.title === "string" ? body.title.trim() : "";
@@ -68,6 +62,13 @@ export async function POST(req: NextRequest) {
     const task = await getAccessibleWorkById(user, taskId);
     if (!task) {
       return NextResponse.json({ error: "Work task not found or access denied" }, { status: 404 });
+    }
+    const postChatRole = await resolveUserWorkChatRole(user, task);
+    if (postChatRole !== "editor" || (!task.can_participate && !canUserAddSubTask(user))) {
+      return NextResponse.json(
+        { error: "Only Editors or assigned team members can add tasks" },
+        { status: 403 },
+      );
     }
 
     const teamMembers = await getWorkTeamMembers(task);
@@ -169,13 +170,6 @@ export async function PATCH(req: NextRequest) {
         { status: 403 },
       );
     }
-    if (!canUserAddSubTask(user)) {
-      return NextResponse.json(
-        { error: "Only team members and admins can post task updates" },
-        { status: 403 },
-      );
-    }
-
     const body = await req.json();
     const action = typeof body?.action === "string" ? body.action.trim() : "update";
     const taskId = Number(body?.taskId);
@@ -193,6 +187,25 @@ export async function PATCH(req: NextRequest) {
     const task = await getAccessibleWorkById(user, taskId);
     if (!task) {
       return NextResponse.json({ error: "Work task not found or access denied" }, { status: 404 });
+    }
+    const patchChatRole = await resolveUserWorkChatRole(user, task);
+    if (patchChatRole === "viewer") {
+      return NextResponse.json(
+        { error: "Viewer access is read-only. You cannot comment or modify tasks." },
+        { status: 403 },
+      );
+    }
+    if (patchChatRole === "commenter" && action !== "comment_deliverable") {
+      return NextResponse.json(
+        { error: "Commenters can only post messages and comments; tasks and deliverables cannot be modified." },
+        { status: 403 },
+      );
+    }
+    if (patchChatRole !== "editor" && action !== "comment_deliverable") {
+      return NextResponse.json(
+        { error: "Only team members and editors can post task updates" },
+        { status: 403 },
+      );
     }
 
     const authorName =
