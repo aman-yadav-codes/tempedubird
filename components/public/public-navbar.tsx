@@ -286,7 +286,7 @@ export function PublicNavbar({
   return (
     <header className="sticky top-0 z-50 w-full bg-white shadow-2xs border-b border-gray-100">
       {/* Top Header Bar */}
-      <div className="container mx-auto px-4 py-2.5 flex items-center justify-between gap-2 sm:gap-3">
+      <div className="w-full px-3 sm:px-5 lg:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left: Brand Logo & Name (Dynamically switches to Institution Brand for Institution Admin) */}
         <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
           {isInstitutionView ? (

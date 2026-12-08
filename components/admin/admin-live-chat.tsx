@@ -83,12 +83,31 @@ export function AdminLiveChat() {
 
   const [isLoadingSessions, setIsLoadingSessions] = useState(true);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [totalSessions, setTotalSessions] = useState(0);
+  const [hasMoreSessions, setHasMoreSessions] = useState(false);
+  const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const sessionsRef = useRef<LiveChatSession[]>([]);
+  const messagesRef = useRef<LiveChatMessage[]>([]);
+  const loadingMoreSessionsRef = useRef(false);
+  const loadingOlderMessagesRef = useRef(false);
+  const skipNextAutoScrollRef = useRef(false);
+  const lastMsgCountRef = useRef(0);
+
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const scrollToBottom = () => {
     if (messagesContainerRef.current) {
@@ -97,14 +116,32 @@ export function AdminLiveChat() {
   };
 
   useEffect(() => {
-    scrollToBottom();
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
+      lastMsgCountRef.current = messages.length;
+      return;
+    }
+    if (messages.length > lastMsgCountRef.current || (messages.length > 0 && lastMsgCountRef.current === 0)) {
+      scrollToBottom();
+    }
+    lastMsgCountRef.current = messages.length;
   }, [messages]);
 
-  // Fetch session list
-  const fetchSessions = useCallback(async (showLoading = false) => {
-    if (showLoading) setIsLoadingSessions(true);
+  // Fetch session list (30 records per page)
+  const fetchSessions = useCallback(async (showLoading = false, append = false) => {
+    if (append) {
+      if (loadingMoreSessionsRef.current) return;
+      loadingMoreSessionsRef.current = true;
+      setLoadingMoreSessions(true);
+    } else if (showLoading) {
+      setIsLoadingSessions(true);
+    }
     try {
-      const params = new URLSearchParams();
+      const offset = append ? sessionsRef.current.length : 0;
+      const params = new URLSearchParams({
+        limit: "30",
+        offset: String(offset),
+      });
       if (searchQuery.trim()) params.set("search", searchQuery.trim());
       if (statusFilter !== "all") params.set("status", statusFilter);
 
@@ -117,23 +154,61 @@ export function AdminLiveChat() {
       const data = await readJsonResponse<{
         sessions: LiveChatSession[];
         total: number;
+        hasMore?: boolean;
       }>(res);
 
       if (res.ok && data.sessions) {
-        setSessions(data.sessions);
+        setTotalSessions(Number(data.total || 0));
+        if (append) {
+          setSessions((prev) => {
+            const seen = new Set(prev.map((s) => s.id));
+            const merged = [...prev];
+            for (const s of data.sessions) {
+              if (!seen.has(s.id)) {
+                seen.add(s.id);
+                merged.push(s);
+              }
+            }
+            return merged;
+          });
+          setHasMoreSessions(Boolean(data.hasMore));
+        } else {
+          if (sessionsRef.current.length > 30 && !searchQuery.trim() && statusFilter === "all") {
+            setSessions((prev) => {
+              const topIds = new Set(data.sessions.map((s) => s.id));
+              const rest = prev.filter((s) => !topIds.has(s.id));
+              return [...data.sessions, ...rest];
+            });
+          } else {
+            setSessions(data.sessions);
+            setHasMoreSessions(Boolean(data.hasMore));
+          }
+        }
       }
     } catch (err) {
       console.error("Error fetching live chat sessions:", err);
     } finally {
+      if (append) {
+        loadingMoreSessionsRef.current = false;
+        setLoadingMoreSessions(false);
+      }
       if (showLoading) setIsLoadingSessions(false);
     }
   }, [accessToken, searchQuery, statusFilter]);
 
-  // Fetch messages for selected session
+  // Fetch messages for selected session (latest 30 initially, incremental after_id on poll)
   const fetchMessages = useCallback(async (sessionId: number, showLoading = false) => {
-    if (showLoading) setIsLoadingMessages(true);
+    if (showLoading) {
+      setIsLoadingMessages(true);
+      lastMsgCountRef.current = 0;
+    }
     try {
-      const res = await fetch(`/api/admin/live-chat/sessions/${sessionId}/messages`, {
+      const currentMsgs = messagesRef.current;
+      const lastId = !showLoading && currentMsgs.length > 0 ? currentMsgs[currentMsgs.length - 1]?.id : undefined;
+      const qs = new URLSearchParams({ limit: "30" });
+      if (lastId) qs.set("after_id", String(lastId));
+
+      const res = await fetch(`/api/admin/live-chat/sessions/${sessionId}/messages?${qs.toString()}`, {
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
@@ -142,12 +217,25 @@ export function AdminLiveChat() {
       const data = await readJsonResponse<{
         session: LiveChatSession;
         messages: LiveChatMessage[];
+        hasMore?: boolean;
       }>(res);
 
       if (res.ok && data.session) {
         setSelectedSession(data.session);
-        setMessages(data.messages || []);
-        
+        const incoming = data.messages || [];
+        if (lastId) {
+          if (incoming.length > 0) {
+            setMessages((prev) => {
+              const seen = new Set(prev.map((m) => m.id));
+              const next = incoming.filter((m) => !seen.has(m.id));
+              return next.length > 0 ? [...prev, ...next] : prev;
+            });
+          }
+        } else {
+          setMessages(incoming);
+          setHasMoreMessages(Boolean(data.hasMore));
+        }
+
         // Update session in sessions list to sync unread count = 0
         setSessions((prev) =>
           prev.map((s) => (s.id === sessionId ? { ...s, unread_admin_count: 0 } : s))
@@ -159,6 +247,55 @@ export function AdminLiveChat() {
       if (showLoading) setIsLoadingMessages(false);
     }
   }, [accessToken]);
+
+  const fetchOlderMessages = useCallback(async () => {
+    if (!selectedSessionId || !hasMoreMessages || loadingOlderMessagesRef.current) return;
+    const oldestId = messagesRef.current[0]?.id;
+    if (!oldestId) return;
+
+    loadingOlderMessagesRef.current = true;
+    setLoadingOlderMessages(true);
+    const container = messagesContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    const prevScrollTop = container?.scrollTop ?? 0;
+
+    try {
+      const qs = new URLSearchParams({
+        before_id: String(oldestId),
+        limit: "30",
+      });
+      const res = await fetch(`/api/admin/live-chat/sessions/${selectedSessionId}/messages?${qs.toString()}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      const data = await readJsonResponse<{
+        messages: LiveChatMessage[];
+        hasMore?: boolean;
+      }>(res);
+      if (res.ok && Array.isArray(data.messages)) {
+        setHasMoreMessages(Boolean(data.hasMore));
+        if (data.messages.length > 0) {
+          skipNextAutoScrollRef.current = true;
+          setMessages((prev) => {
+            const seen = new Set(prev.map((m) => m.id));
+            const uniqueOlder = data.messages.filter((m) => !seen.has(m.id));
+            return uniqueOlder.length > 0 ? [...uniqueOlder, ...prev] : prev;
+          });
+          window.requestAnimationFrame(() => {
+            if (container) {
+              container.scrollTop = prevScrollTop + (container.scrollHeight - prevScrollHeight);
+            }
+          });
+        }
+      }
+    } catch (err) {
+      console.error("Error fetching older chat messages:", err);
+    } finally {
+      loadingOlderMessagesRef.current = false;
+      setLoadingOlderMessages(false);
+    }
+  }, [accessToken, hasMoreMessages, selectedSessionId]);
 
   // Initial load
   useEffect(() => {
@@ -182,6 +319,8 @@ export function AdminLiveChat() {
   const handleSelectSession = (session: LiveChatSession) => {
     setSelectedSessionId(session.id);
     setSelectedSession(session);
+    setMessages([]);
+    setHasMoreMessages(false);
     fetchMessages(session.id, true);
   };
 
@@ -273,7 +412,7 @@ export function AdminLiveChat() {
             <h3 className="font-semibold text-foreground text-lg leading-tight flex items-center gap-2">
               Live Visitor Chats
               <Badge variant="secondary" className="font-normal text-xs">
-                {sessions.length} total
+                {totalSessions || sessions.length} total
               </Badge>
             </h3>
             <p className="text-xs text-muted-foreground">
@@ -330,7 +469,20 @@ export function AdminLiveChat() {
             </span>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-border/60">
+          <div
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (
+                el.scrollHeight - el.scrollTop - el.clientHeight < 120 &&
+                hasMoreSessions &&
+                !loadingMoreSessionsRef.current &&
+                !isLoadingSessions
+              ) {
+                void fetchSessions(false, true);
+              }
+            }}
+            className="flex-1 overflow-y-auto divide-y divide-border/60"
+          >
             {isLoadingSessions ? (
               <div className="p-8 flex flex-col items-center justify-center gap-2 text-muted-foreground">
                 <Loader2 className="h-6 w-6 animate-spin text-primary" />
@@ -403,6 +555,21 @@ export function AdminLiveChat() {
                   </button>
                 );
               })
+            )}
+            {sessions.length > 0 && loadingMoreSessions && (
+              <div className="p-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                <span>Loading next 30 chats...</span>
+              </div>
+            )}
+            {sessions.length > 0 && !loadingMoreSessions && hasMoreSessions && (
+              <button
+                type="button"
+                onClick={() => void fetchSessions(false, true)}
+                className="w-full py-2.5 text-xs font-semibold text-primary hover:bg-muted/30 cursor-pointer"
+              >
+                Load next 30 conversations
+              </button>
             )}
           </div>
         </div>
@@ -516,7 +683,34 @@ export function AdminLiveChat() {
             </div>
 
             {/* Chat Transcript Area */}
-            <div ref={messagesContainerRef} className="flex-1 p-6 overflow-y-auto space-y-4 bg-muted/10">
+            <div
+              ref={messagesContainerRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollTop < 80 && hasMoreMessages && !loadingOlderMessagesRef.current && !isLoadingMessages) {
+                  void fetchOlderMessages();
+                }
+              }}
+              className="flex-1 p-6 overflow-y-auto space-y-4 bg-muted/10"
+            >
+              {(loadingOlderMessages || hasMoreMessages) && messages.length > 0 && (
+                <div className="flex justify-center">
+                  {loadingOlderMessages ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-background border border-border text-xs text-muted-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                      Loading older 30 messages...
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void fetchOlderMessages()}
+                      className="px-3 py-1 rounded-full bg-background border border-border hover:border-primary/40 text-xs font-semibold text-primary cursor-pointer"
+                    >
+                      Load older 30 messages
+                    </button>
+                  )}
+                </div>
+              )}
               {isLoadingMessages && messages.length === 0 ? (
                 <div className="h-full flex items-center justify-center">
                   <Loader2 className="h-6 w-6 animate-spin text-primary" />

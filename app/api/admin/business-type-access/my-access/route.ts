@@ -127,6 +127,7 @@ export async function GET(req: Request) {
 
     let businessTypeId: number | null = null;
     let businessTypeName: string | null = null;
+    let resolvedBusinessId: number | null = null;
 
     // Verify institutionId if provided: if regular user, ensure they actually belong to this institution
     let verifiedInstId: number | null = null;
@@ -162,6 +163,7 @@ export async function GET(req: Request) {
       const instRes = await db.query(
         `SELECT 
            ip.id as institution_id,
+           bp.id as business_id,
            ip.institution_type_id, 
            it.name as type_name,
            bp.business_type,
@@ -171,13 +173,15 @@ export async function GET(req: Request) {
          LEFT JOIN institution_types it ON it.id = ip.institution_type_id
          LEFT JOIN business_profiles bp ON bp.institution_profile_id = ip.id
          LEFT JOIN categories c ON c.id = bp.category_id
-         WHERE ip.id = $1
+         WHERE ip.id = $1 OR bp.id = $1
          LIMIT 1`,
         [verifiedInstId]
       );
 
       if (instRes.rows.length > 0) {
         const row = instRes.rows[0];
+        if (row.business_id) resolvedBusinessId = Number(row.business_id);
+        if (row.institution_id) verifiedInstId = Number(row.institution_id);
         // Check if category or business_type matches a specific institution type
         const matched = matchCategoryToBusinessTypeId(row.category_name || row.business_type, row.category_slug, allTypes);
         if (matched) {
@@ -234,6 +238,7 @@ export async function GET(req: Request) {
     if (!businessTypeId) {
       const userBpRes = await db.query(
         `SELECT 
+           bp.id as business_id,
            bp.institution_profile_id,
            ip.institution_type_id, 
            it.name as type_name,
@@ -251,6 +256,8 @@ export async function GET(req: Request) {
       );
       if (userBpRes.rows.length > 0) {
         const row = userBpRes.rows[0];
+        if (row.business_id && !resolvedBusinessId) resolvedBusinessId = Number(row.business_id);
+        if (row.institution_profile_id && !verifiedInstId) verifiedInstId = Number(row.institution_profile_id);
         const matched = matchCategoryToBusinessTypeId(row.category_name || row.business_type, row.category_slug, allTypes);
         if (matched) {
           businessTypeId = matched.id;
@@ -274,6 +281,121 @@ export async function GET(req: Request) {
       }
     }
 
+    const bizScopeId = resolvedBusinessId || verifiedInstId || -1;
+    const instScopeId = verifiedInstId || -1;
+
+    // Detect all 12 item verticals actually added by this business/account so added options are never hidden
+    const addedListingTypes = new Set<string>();
+    const unlockedRoutes = new Set<string>();
+    const unlockedModuleKeys = new Set<string>();
+
+    const [
+      prodCheck,
+      bProdCheck,
+      servCheck,
+      bServCheck,
+      profCheck,
+      jobCheck,
+      courseCheck,
+      bCourseCheck,
+      recCheck,
+    ] = await Promise.allSettled([
+      db.query(
+        `SELECT 1 FROM products WHERE (business_profile_id = $1 OR ($2 > 0 AND institution_id = $2) OR created_by = $3) LIMIT 1`,
+        [bizScopeId, instScopeId, user.id]
+      ),
+      db.query(
+        `SELECT 1 FROM business_products WHERE (business_profile_id = $1 OR business_id = $1) LIMIT 1`,
+        [bizScopeId]
+      ),
+      db.query(
+        `SELECT
+           EXISTS (SELECT 1 FROM services WHERE (business_profile_id = $1 OR ($2 > 0 AND institution_id = $2) OR created_by = $3)) AS has_any,
+           EXISTS (
+             SELECT 1 FROM services s
+             LEFT JOIN categories c ON c.id = s.category_id
+             WHERE (s.business_profile_id = $1 OR ($2 > 0 AND s.institution_id = $2) OR s.created_by = $3)
+               AND (LOWER(COALESCE(c.category_type, '')) = 'finance' OR LOWER(COALESCE(s.category, '')) LIKE '%financ%' OR LOWER(COALESCE(s.title, '')) LIKE '%financ%')
+           ) AS has_finance`,
+        [bizScopeId, instScopeId, user.id]
+      ),
+      db.query(`SELECT 1 FROM business_services WHERE business_id = $1 LIMIT 1`, [bizScopeId]),
+      db.query(
+        `SELECT 1 FROM professional_profiles WHERE COALESCE(is_deleted, false) = false AND (business_profile_id = $1 OR ($2 > 0 AND institution_profile_id = $2) OR user_id = $3) LIMIT 1`,
+        [bizScopeId, instScopeId, user.id]
+      ),
+      db.query(
+        `SELECT 1 FROM staff_job_postings WHERE (business_profile_id = $1 OR ($2 > 0 AND institution_id = $2) OR created_by = $3) LIMIT 1`,
+        [bizScopeId, instScopeId, user.id]
+      ),
+      db.query(
+        `SELECT 1 FROM institution_courses WHERE (business_profile_id = $1 OR ($2 > 0 AND institution_id = $2)) LIMIT 1`,
+        [bizScopeId, instScopeId]
+      ),
+      db.query(
+        `SELECT 1 FROM business_courses WHERE ($1 > 0 AND institution_id = $1) LIMIT 1`,
+        [instScopeId]
+      ),
+      db.query(
+        `SELECT DISTINCT LOWER(vertical_code) AS vc FROM business_records WHERE COALESCE(is_deleted, FALSE) = FALSE AND (business_id = $1 OR ($2 > 0 AND institution_id = $2) OR created_by = $3)`,
+        [bizScopeId, instScopeId, user.id]
+      ),
+    ]);
+
+    const unlockType = (typeKey: string, routes: string[], moduleKeys: string[] = []) => {
+      addedListingTypes.add(typeKey);
+      routes.forEach((rt) => unlockedRoutes.add(rt));
+      moduleKeys.forEach((mk) => unlockedModuleKeys.add(mk));
+    };
+
+    if (
+      (prodCheck.status === "fulfilled" && prodCheck.value.rows.length > 0) ||
+      (bProdCheck.status === "fulfilled" && bProdCheck.value.rows.length > 0)
+    ) {
+      unlockType("products", ["/admin/marketing/products", "/workspace/marketing/products", "/admin/catalog/products"], ["admin_products", "marketing_products"]);
+    }
+    if (
+      (servCheck.status === "fulfilled" && servCheck.value.rows[0]?.has_any) ||
+      (bServCheck.status === "fulfilled" && bServCheck.value.rows.length > 0)
+    ) {
+      unlockType("services", ["/admin/marketing/services", "/workspace/marketing/services", "/admin/catalog/services", "/admin/services", "/workspace/services"], ["admin_services", "marketing_services", "catalog_services"]);
+    }
+    if (servCheck.status === "fulfilled" && servCheck.value.rows[0]?.has_finance) {
+      unlockType("finance", ["/admin/marketing/services", "/admin/finance"], ["admin_services", "finance"]);
+    }
+    if (profCheck.status === "fulfilled" && profCheck.value.rows.length > 0) {
+      unlockType("professional", ["/admin/team", "/admin/profiles"], []);
+    }
+    if (jobCheck.status === "fulfilled" && jobCheck.value.rows.length > 0) {
+      unlockType("job", ["/admin/staff/jobs", "/workspace/staff/jobs"], ["manage_staff.jobs"]);
+    }
+    if (
+      (courseCheck.status === "fulfilled" && courseCheck.value.rows.length > 0) ||
+      (bCourseCheck.status === "fulfilled" && bCourseCheck.value.rows.length > 0)
+    ) {
+      unlockType("course", ["/admin/marketing/courses", "/workspace/marketing/courses"], ["admin_courses", "marketing_courses"]);
+    }
+    if (recCheck.status === "fulfilled") {
+      for (const r of recCheck.value.rows) {
+        const vc = String(r.vc || "");
+        if (vc === "vehicles" || vc === "vehicle") {
+          unlockType("vehicle", ["/admin/marketing/vehicles", "/workspace/marketing/vehicles"], ["admin_vehicles", "marketing_vehicles"]);
+        } else if (vc === "properties" || vc === "property") {
+          unlockType("property", ["/admin/marketing/properties", "/workspace/marketing/properties"], ["admin_properties", "marketing_properties"]);
+        } else if (vc === "events" || vc === "event") {
+          unlockType("event", ["/admin/marketing/events", "/workspace/marketing/events"], ["admin_events", "marketing_events"]);
+        } else if (vc === "restaurants" || vc === "dishes" || vc === "dish") {
+          unlockType("dish", ["/admin/marketing/dishes", "/workspace/marketing/dishes"], ["admin_dishes", "marketing_dishes"]);
+        } else if (vc === "hotels" || vc === "rooms" || vc === "room") {
+          unlockType("room", ["/admin/marketing/rooms", "/workspace/marketing/rooms"], ["admin_rooms", "marketing_rooms"]);
+        } else if (vc === "places" || vc === "place") {
+          unlockType("places", ["/admin/marketing/places", "/workspace/marketing/places"], ["admin_places", "marketing_places"]);
+        } else if (vc === "finance" || vc === "financial") {
+          unlockType("finance", ["/admin/marketing/services", "/admin/finance"], ["admin_services", "finance"]);
+        }
+      }
+    }
+
     // If still no business type found
     if (!businessTypeId) {
       return NextResponse.json({
@@ -281,9 +403,10 @@ export async function GET(req: Request) {
         isPlatformAdmin,
         allEnabled: true,
         businessTypeName: "Default",
-        enabledKeys: [],
+        enabledKeys: Array.from(unlockedModuleKeys),
         disabledKeys: [],
         disabledRoutes: [],
+        addedListingTypes: Array.from(addedListingTypes),
       });
     }
 
@@ -436,6 +559,15 @@ export async function GET(req: Request) {
       }
     }
 
+    // Ensure any vertical where this business has actually added items remains unlocked
+    for (const rt of unlockedRoutes) {
+      disabledRoutes.delete(rt);
+    }
+    const finalDisabledKeys = disabledKeys.filter((k) => !unlockedModuleKeys.has(k));
+    for (const mk of unlockedModuleKeys) {
+      if (!enabledKeys.includes(mk)) enabledKeys.push(mk);
+    }
+
     return NextResponse.json({
       success: true,
       isPlatformAdmin,
@@ -443,8 +575,9 @@ export async function GET(req: Request) {
       businessTypeId,
       businessTypeName,
       enabledKeys,
-      disabledKeys,
+      disabledKeys: finalDisabledKeys,
       disabledRoutes: Array.from(disabledRoutes),
+      addedListingTypes: Array.from(addedListingTypes),
     });
   } catch (err: unknown) {
     console.error("[GET /api/admin/business-type-access/my-access] error:", err);

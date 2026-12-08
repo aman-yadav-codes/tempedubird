@@ -758,7 +758,6 @@ export function isAdminPathVisibleForRole(
   }
   if (isInstitutionAdminUser(user)) {
     if (normalized === "/admin/users" || normalized.startsWith("/admin/users/")) return false;
-    if (normalized === "/admin/profiles" || normalized.startsWith("/admin/profiles/")) return false;
     if (normalized === "/admin/business-type-access" || normalized.startsWith("/admin/business-type-access/")) return false;
     if (normalized === "/admin/categories" || normalized.startsWith("/admin/categories/")) return false;
     if (normalized === "/admin/catalog" || normalized.startsWith("/admin/catalog/")) return false;
@@ -847,7 +846,11 @@ export function isAdminPathVisibleForRole(
     return true;
   }
   if (
-    normalized === "/admin/profiles" || normalized.startsWith("/admin/profiles/") ||
+    normalized === "/admin/profiles" || normalized.startsWith("/admin/profiles/")
+  ) {
+    return isPlatformAdminUser(user) || isInstitutionAdminUser(user);
+  }
+  if (
     normalized === "/admin/locations" || normalized.startsWith("/admin/locations/") ||
     normalized === "/admin/categories" || normalized.startsWith("/admin/categories/") ||
     normalized === "/admin/catalog" || normalized.startsWith("/admin/catalog/")
@@ -962,7 +965,12 @@ export function isAdminPathVisibleForRole(
   }
 
   if (
-    normalized === "/admin/profiles" || normalized.startsWith("/admin/profiles/") ||
+    normalized === "/admin/profiles" || normalized.startsWith("/admin/profiles/")
+  ) {
+    return isPlatformAdminUser(user) || isInstitutionAdminUser(user);
+  }
+
+  if (
     normalized === "/admin/locations" || normalized.startsWith("/admin/locations/") ||
     normalized === "/admin/categories" || normalized.startsWith("/admin/categories/") ||
     normalized === "/admin/catalog" || normalized.startsWith("/admin/catalog/") ||

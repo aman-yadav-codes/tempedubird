@@ -58,6 +58,7 @@ import {
   Pause,
   LayoutGrid,
   SlidersHorizontal,
+  Landmark,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -117,6 +118,8 @@ interface BusinessProfileClientProps {
   events?: any[];
   dishes?: any[];
   rooms?: any[];
+  places?: any[];
+  finance?: any[];
   branches?: any[];
   paymentMethods?: any[];
   faqs?: any[];
@@ -138,6 +141,8 @@ export function PublicBusinessProfileClient({
   events = [],
   dishes = [],
   rooms = [],
+  places = [],
+  finance = [],
   branches = [],
   paymentMethods = [],
   faqs = [],
@@ -160,7 +165,7 @@ export function PublicBusinessProfileClient({
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<string>(() => {
-    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
+    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "finance", "courses", "jobs", "places", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
       return urlTab;
     }
     if (properties.length > 0 && products.length === 0 && services.length === 0) return "properties";
@@ -168,6 +173,8 @@ export function PublicBusinessProfileClient({
     if (events.length > 0 && products.length === 0 && services.length === 0) return "events";
     if (dishes.length > 0 && products.length === 0 && services.length === 0) return "dishes";
     if (rooms.length > 0 && products.length === 0 && services.length === 0) return "rooms";
+    if (places.length > 0 && products.length === 0 && services.length === 0) return "places";
+    if (finance.length > 0 && products.length === 0 && services.length === 0) return "finance";
     return "overview";
   });
 
@@ -190,7 +197,7 @@ export function PublicBusinessProfileClient({
   }, [packages]);
 
   useEffect(() => {
-    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "courses", "jobs", "team", "reviews", "gallery"].includes(urlTab)) {
+    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "finance", "courses", "jobs", "places", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
       setActiveTab(urlTab);
     }
   }, [urlTab]);
@@ -1152,8 +1159,8 @@ export function PublicBusinessProfileClient({
 
       {/* ================= HOME PAGE TOP GALLERY BANNER ================= */}
       {isHomePage && sliderItems.length > 0 && (
-        <div className="w-full bg-linear-to-b from-background via-muted/20 to-background pt-3 pb-3 sm:pt-4 sm:pb-5 px-3 sm:px-6">
-          <div className="max-w-7xl mx-auto">
+        <div className="w-full bg-linear-to-b from-background via-muted/20 to-background pt-3 pb-3 sm:pt-4 sm:pb-5 px-2.5 sm:px-5 lg:px-6">
+          <div className="w-full">
             <div
               className="relative w-full h-[360px] sm:h-[440px] md:h-[500px] lg:h-[540px] rounded-2xl sm:rounded-3xl overflow-hidden border border-border/70 shadow-2xl bg-black group select-none"
               onMouseEnter={() => setIsSliderPaused(true)}
@@ -1308,7 +1315,7 @@ export function PublicBusinessProfileClient({
       )}
 
       {/* ================= PROFILE INFO BAR ================= */}
-      <div className={`max-w-6xl mx-auto px-4 sm:px-6 relative z-20 ${isHomePage ? "pt-4 sm:pt-6" : "-mt-16 sm:-mt-20"}`}>
+      <div className={`w-full px-2.5 sm:px-5 lg:px-6 relative z-20 ${isHomePage ? "pt-4 sm:pt-6" : "-mt-16 sm:-mt-20"}`}>
         {!isHomePage && (
           <div className="bg-card rounded-2xl border shadow-xl p-5 sm:p-7">
           <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
@@ -1608,6 +1615,12 @@ export function PublicBusinessProfileClient({
                           <span>Rooms &amp; Stays ({rooms.length})</span>
                         </TabsTrigger>
                       )}
+                      {places.length > 0 && (
+                        <TabsTrigger value="places" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Compass className="size-4 shrink-0" />
+                          <span>Places to Visit ({places.length})</span>
+                        </TabsTrigger>
+                      )}
                       {products.length > 0 && (
                         <TabsTrigger value="products" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
                           <Package className="size-4 shrink-0" />
@@ -1618,6 +1631,12 @@ export function PublicBusinessProfileClient({
                         <TabsTrigger value="services" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
                           <Wrench className="size-4 shrink-0" />
                           <span>Services ({services.length})</span>
+                        </TabsTrigger>
+                      )}
+                      {finance.length > 0 && (
+                        <TabsTrigger value="finance" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                          <Landmark className="size-4 shrink-0" />
+                          <span>Finance ({finance.length})</span>
                         </TabsTrigger>
                       )}
                       {courses.length > 0 && (
@@ -1634,7 +1653,7 @@ export function PublicBusinessProfileClient({
                       )}
                       <TabsTrigger value="team" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
                         <Users className="size-4 shrink-0" />
-                        <span>Team ({professionals.length})</span>
+                        <span>Team &amp; Professionals ({professionals.length})</span>
                       </TabsTrigger>
                       <TabsTrigger value="about" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
                         <Info className="size-4 shrink-0" />
@@ -3159,6 +3178,157 @@ export function PublicBusinessProfileClient({
                             ) : (
                               <Button size="sm" className="w-full text-xs font-bold" variant="outline">
                                 View Suite
+                              </Button>
+                            )}
+                          </CardFooter>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </TabsContent>
+
+            {/* ================= PLACES TO VISIT TAB ================= */}
+            <TabsContent value="places" className="mt-6 space-y-6">
+              {places.length === 0 ? (
+                <div className="p-12 text-center rounded-2xl border bg-card space-y-3">
+                  <Compass className="size-10 mx-auto text-muted-foreground opacity-40" />
+                  <h3 className="text-sm font-bold text-foreground">No Places to Visit Listed Yet</h3>
+                  <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+                    Tourist destinations and heritage places added by this business will appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Compass className="size-5 text-emerald-600" />
+                      <span>Places to Visit &amp; Destinations</span>
+                      <Badge variant="secondary" className="text-xs font-bold">
+                        {places.length} Places
+                      </Badge>
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {places.map((pl: any) => {
+                      const price = Number(pl.price || 0);
+                      const img = pl.image_url || pl.featured_image || "";
+                      return (
+                        <Card key={pl.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between">
+                          <div>
+                            <div className="relative aspect-[16/10] bg-muted overflow-hidden flex items-center justify-center">
+                              {img ? (
+                                <img
+                                  src={img}
+                                  alt={pl.title || pl.name}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              ) : (
+                                <MapPin className="size-10 text-muted-foreground opacity-40" />
+                              )}
+                              {pl.category_name && (
+                                <Badge className="absolute top-2.5 left-2.5 bg-emerald-600 text-white text-[10px] font-bold">
+                                  {pl.category_name}
+                                </Badge>
+                              )}
+                            </div>
+                            <CardHeader className="p-4 pb-2">
+                              <CardTitle className="text-sm font-bold line-clamp-1 group-hover:text-primary transition-colors">
+                                {pl.title || pl.name}
+                              </CardTitle>
+                              {pl.description && (
+                                <p className="text-xs text-muted-foreground line-clamp-2 mt-1">{pl.description}</p>
+                              )}
+                            </CardHeader>
+                          </div>
+                          <CardFooter className="p-4 pt-1 flex items-center justify-between gap-2">
+                            <span className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+                              {price > 0 ? `₹${price.toLocaleString("en-IN")}` : "Free Entry / Enquiry"}
+                            </span>
+                            {business.phone && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs font-bold gap-1.5 cursor-pointer"
+                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
+                              >
+                                <Phone className="size-3.5" />
+                                <span>Enquire</span>
+                              </Button>
+                            )}
+                          </CardFooter>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </TabsContent>
+
+            {/* ================= FINANCE TAB ================= */}
+            <TabsContent value="finance" className="mt-6 space-y-6">
+              {finance.length === 0 ? (
+                <div className="p-12 text-center rounded-2xl border bg-card space-y-3">
+                  <Landmark className="size-10 mx-auto text-muted-foreground opacity-40" />
+                  <h3 className="text-sm font-bold text-foreground">No Financial Offerings Listed Yet</h3>
+                  <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+                    Financial, tax, advisory, and banking services published by this business will appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                      <Landmark className="size-5 text-blue-600" />
+                      <span>Finance &amp; Advisory Services</span>
+                      <Badge variant="secondary" className="text-xs font-bold">
+                        {finance.length} Offerings
+                      </Badge>
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {finance.map((fin: any) => {
+                      const finPrice = Number(fin.discounted_price || fin.price || fin.regular_price || 0);
+                      const img = fin.default_image_url || fin.image_url || fin.featured_image || "";
+                      return (
+                        <Card key={fin.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between">
+                          <div>
+                            <div className="relative aspect-[16/10] bg-muted overflow-hidden flex items-center justify-center">
+                              {img ? (
+                                <img
+                                  src={img}
+                                  alt={fin.name || fin.title}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              ) : (
+                                <Landmark className="size-10 text-blue-600/40" />
+                              )}
+                              <Badge className="absolute top-2.5 left-2.5 bg-blue-600 text-white text-[10px] font-bold">
+                                {fin.category_name || "Finance"}
+                              </Badge>
+                            </div>
+                            <CardHeader className="p-4 pb-2">
+                              <CardTitle className="text-sm font-bold line-clamp-1 group-hover:text-primary transition-colors">
+                                {fin.name || fin.title}
+                              </CardTitle>
+                              {fin.description && (
+                                <p className="text-xs text-muted-foreground line-clamp-2 mt-1">{fin.description}</p>
+                              )}
+                            </CardHeader>
+                          </div>
+                          <CardFooter className="p-4 pt-1 flex items-center justify-between gap-2">
+                            <span className="text-sm font-black text-blue-600 dark:text-blue-400">
+                              {finPrice > 0 ? `₹${finPrice.toLocaleString("en-IN")}` : "Consultation"}
+                            </span>
+                            {business.phone && (
+                              <Button
+                                size="sm"
+                                className="text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white gap-1.5 cursor-pointer"
+                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
+                              >
+                                <Phone className="size-3.5" />
+                                <span>Consult</span>
                               </Button>
                             )}
                           </CardFooter>

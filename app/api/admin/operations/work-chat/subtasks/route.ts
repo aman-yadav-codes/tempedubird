@@ -5,6 +5,7 @@ import { publishRealtimeNotification } from "@/lib/notifications/socket-publishe
 import { emitWorkChatEvent } from "@/lib/realtime/work-chat-bus";
 import {
   addWorkSubTaskDeliverable,
+  addWorkSubTaskDeliverablesBatch,
   addWorkSubTaskUpdate,
   appendWorkSubTask,
   canUserAddSubTask,
@@ -17,6 +18,7 @@ import {
   getWorkTeamMembers,
   isWorkOwnerOrAdmin,
   postActivityToWorkChat,
+  postBulkOrSingleDeliverables,
   postDeliverableToWorkChat,
   resolveUserWorkChatRole,
   updateWorkSubTaskDeliverableStatus,
@@ -225,6 +227,89 @@ export async function PATCH(req: NextRequest) {
       const fileUrl = typeof body?.fileUrl === "string" ? body.fileUrl.trim() : "";
       const fileType = typeof body?.fileType === "string" ? body.fileType.trim() : "";
       const fileSize = typeof body?.fileSize === "number" ? body.fileSize : 0;
+      const incomingFiles = Array.isArray(body?.files)
+        ? body.files.filter((f: any) => f && typeof f === "object" && typeof f.fileUrl === "string" && f.fileUrl.trim())
+        : [];
+
+      if (incomingFiles.length > 0) {
+        const batchEntries = incomingFiles.map((f: any, idx: number) => {
+          const singleFileName = typeof f.fileName === "string" ? f.fileName.trim() : "";
+          const label = deliverableName
+            ? incomingFiles.length > 1
+              ? `${deliverableName} - ${singleFileName || `File ${idx + 1}`}`
+              : deliverableName
+            : singleFileName || `Uploaded Deliverable ${idx + 1}`;
+          return {
+            deliverableName: label,
+            fileUrl: String(f.fileUrl).trim(),
+            fileType: typeof f.fileType === "string" ? f.fileType.trim() : null,
+            fileSize: typeof f.fileSize === "number" ? f.fileSize : 0,
+            notes: notes || null,
+          };
+        });
+
+        const { deliverableItems, updatedSubTask, subTasks } = await addWorkSubTaskDeliverablesBatch({
+          taskId,
+          subTaskId,
+          deliverables: batchEntries,
+          authorId: user.id,
+          authorName,
+          authorRole,
+        });
+
+        const participants = Array.from(new Set([...extractWorkParticipantIds(task), user.id]));
+        const chatMessages = await postBulkOrSingleDeliverables({
+          task,
+          subTask: updatedSubTask,
+          deliverables: deliverableItems,
+          senderId: user.id,
+          senderName: authorName,
+          senderRole: authorRole,
+          senderAvatar: (user as { avatar_url?: string | null })?.avatar_url || null,
+        });
+
+        emitWorkChatEvent({
+          type: "subtask_updated",
+          taskId,
+          institutionId: task.institution_id ?? null,
+          participantIds: participants,
+          payload: {
+            subTask: updatedSubTask,
+            subTasks,
+            deliverable: deliverableItems[0] ?? null,
+            deliverables: deliverableItems,
+            updatedByName: authorName,
+          },
+          emittedAt: new Date().toISOString(),
+        });
+
+        const notifyTargets = participants.filter((pid) => pid !== user.id);
+        if (notifyTargets.length > 0) {
+          void publishRealtimeNotification({
+            recipientIds: notifyTargets,
+            notification: {
+              id: `work-subtask-deliv-${taskId}-${subTaskId}-${Date.now()}`,
+              type: "work_chat.subtask_deliverable",
+              title: `Deliverable on "${updatedSubTask.title}"`,
+              message:
+                deliverableItems.length === 1
+                  ? `${authorName} added deliverable: ${deliverableItems[0].file_name}`
+                  : `${authorName} added ${deliverableItems.length} deliverables`,
+              priority: "normal",
+            },
+          }).catch(() => {});
+        }
+
+        return NextResponse.json({
+          success: true,
+          deliverable: deliverableItems[0] ?? null,
+          deliverables: deliverableItems,
+          subTask: updatedSubTask,
+          subTasks,
+          chatMessage: chatMessages[0] ?? null,
+          chatMessages,
+        });
+      }
 
       if (!deliverableName && !fileUrl) {
         return NextResponse.json(

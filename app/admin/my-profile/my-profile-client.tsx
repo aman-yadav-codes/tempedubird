@@ -2585,8 +2585,8 @@ export function MyProfileClient() {
   }, [attSummary, tasks, currentSalary, performance]);
 
   return (
-    <div className="container mx-auto p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl">
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+    <div className="w-full p-0 sm:p-1 space-y-4 sm:space-y-6">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4 sm:space-y-6">
         {/* ================= TAB: ROLES & PROFILES ================= */}
         <TabsContent value="roles-profiles" className="space-y-6">
           <MyRolesProfilesView />
@@ -3030,28 +3030,158 @@ export function MyProfileClient() {
           </div>
 
           {/* Daily Attendance Log Table */}
-          <Card className="rounded-2xl border shadow-xs overflow-hidden">
-            <CardHeader className="p-4 sm:p-5 border-b bg-muted/20">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
+          <Card className="w-full rounded-2xl border shadow-xs overflow-hidden">
+            <CardHeader className="p-3.5 sm:p-5 border-b bg-muted/20">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
+                <div className="min-w-0">
                   <CardTitle className="text-sm font-bold flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-primary" />
-                    Daily Attendance & Task Working Hours
+                    <Clock className="h-4 w-4 shrink-0 text-primary" />
+                    <span className="truncate">Daily Attendance &amp; Task Working Hours</span>
                   </CardTitle>
-                  <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                    Late entry & early departure evaluated by profile shift policy • Attentiveness & dedication calculated by working hours
+                  <CardDescription className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                    Late entry &amp; early departure evaluated by profile shift policy • Attentiveness &amp; dedication calculated by working hours
                   </CardDescription>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="text-xs font-normal">Month: {selectedMonth}</Badge>
-                  <Badge className="bg-primary/10 text-primary border-primary/20 text-xs font-semibold">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Badge variant="outline" className="text-xs font-normal shrink-0">Month: {selectedMonth}</Badge>
+                  <Badge className="bg-primary/10 text-primary border-primary/20 text-xs font-semibold max-w-full whitespace-normal text-left leading-snug h-auto py-1">
                     {attendanceData?.shift_info?.label || ((user as any)?.profile)?.shift_timing || "General Shift"}
                   </Badge>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="p-0">
-              <div className="overflow-x-auto">
+              {/* Mobile Card View */}
+              <div className="md:hidden divide-y divide-border/60">
+                {attendanceLogs.map((row, idx) => (
+                  <div key={idx} className="p-3.5 space-y-2.5 text-xs">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-foreground text-sm">{row.dateFormatted}</div>
+                        <div className="text-[11px] text-muted-foreground mt-0.5 break-words">
+                          {row.shiftLabel}
+                        </div>
+                        {row.taskInfo && (
+                          <div className="text-[11px] text-primary font-medium mt-0.5 break-words">
+                            {row.taskInfo}
+                          </div>
+                        )}
+                      </div>
+                      <Badge
+                        variant="secondary"
+                        className={`text-[10px] uppercase font-bold shrink-0 ${row.statusColor}`}
+                      >
+                        {row.status === "HOLIDAY" ? `🏖️ HOLIDAY` : row.status.replace(/_/g, " ")}
+                      </Badge>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/30 border p-2.5">
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Check In</span>
+                        <span className="font-mono font-semibold text-foreground">{row.checkIn}</span>
+                        {row.checkIn !== "—" && (
+                          row.isLate ? (
+                            <Badge className="bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20 text-[9px] font-bold px-1.5 py-0 mt-1 w-fit flex items-center gap-1">
+                              ⚠️ Late (+{row.lateMinutes}m)
+                            </Badge>
+                          ) : (
+                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold block mt-0.5">
+                              ✓ On Time
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Check Out</span>
+                        {row.checkOut === "Active / In Progress" ? (
+                          <Badge variant="outline" className="text-[10px] text-blue-600 bg-blue-500/10 border-blue-500/20 font-medium mt-0.5 max-w-full whitespace-normal text-left">
+                            Active / In Progress
+                          </Badge>
+                        ) : (
+                          <>
+                            <span className="font-mono font-semibold text-foreground">{row.checkOut}</span>
+                            {row.checkOut !== "—" && (
+                              row.isEarlyExit ? (
+                                <Badge className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 text-[9px] font-bold px-1.5 py-0 mt-1 w-fit flex items-center gap-1">
+                                  ⚠️ Left Early (-{row.earlyExitMinutes}m)
+                                </Badge>
+                              ) : (
+                                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold block mt-0.5">
+                                  ✓ Full Shift
+                                </span>
+                              )
+                            )}
+                          </>
+                        )}
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Working Hours</span>
+                        <span className="font-semibold text-foreground">{row.workingHours}</span>
+                        <span className="text-[10px] text-muted-foreground block font-mono">Req: {row.expectedHours || 8}h</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Task Hours</span>
+                        <span className="font-semibold text-indigo-600 dark:text-indigo-400">{row.taskHours}</span>
+                        {row.workingMinutes > 0 && (
+                          <span className="text-[10px] text-muted-foreground block font-mono">
+                            {Math.round((row.taskMinutes / row.workingMinutes) * 100)}% active
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div>
+                        {row.status === "WEEKLY_OFF" ? (
+                          <Badge variant="outline" className="text-[10px] text-purple-600 border-purple-500/20">
+                            Weekend
+                          </Badge>
+                        ) : row.status === "HOLIDAY" ? (
+                          <Badge variant="outline" className="text-[10px] text-rose-600 dark:text-rose-400 border-rose-500/30 bg-rose-500/10 font-semibold">
+                            {row.tierLabel || "🏖️ Holiday"}
+                          </Badge>
+                        ) : row.status === "CASUAL_LEAVE" ? (
+                          <Badge variant="outline" className="text-[10px] text-blue-600 border-blue-500/20">
+                            Leave
+                          </Badge>
+                        ) : row.workingMinutes > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge className={`text-[10px] font-bold border ${row.tierColor}`}>
+                              {row.tierLabel}
+                            </Badge>
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {row.attentivenessScore}% Attentive
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground text-[10px]">Unmarked</span>
+                        )}
+                      </div>
+
+                      {row.checkInCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedGeoHistoryRow(row);
+                            setGeoHistoryDialogOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Badge
+                            variant="secondary"
+                            className="text-[10px] font-bold bg-primary/10 text-primary flex items-center gap-1 px-2 py-0.5"
+                          >
+                            <MapPin className="w-2.5 h-2.5" />
+                            <span>{row.checkInCount} Check-in{row.checkInCount > 1 ? "s" : ""}</span>
+                          </Badge>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-muted/40 text-muted-foreground border-b uppercase text-[10px] font-semibold">
                     <tr>
@@ -3419,20 +3549,20 @@ export function MyProfileClient() {
         </TabsContent>
 
         {/* ================= TAB 4: MY TASKS ================= */}
-        <TabsContent value="tasks" className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-4 rounded-2xl border shadow-xs">
-            <div>
+        <TabsContent value="tasks" className="space-y-4 sm:space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card p-3.5 sm:p-4 rounded-2xl border shadow-xs">
+            <div className="min-w-0">
               <h3 className="font-bold text-base text-foreground">Tasks Assigned to You</h3>
               <p className="text-xs text-muted-foreground">Deliverables, academic responsibilities, and operational assignments</p>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-bold text-primary">
+            <div className="flex items-center justify-between sm:justify-end gap-2.5 flex-wrap">
+              <span className="text-xs font-bold text-primary whitespace-nowrap">
                 {tasks.filter(t => normalizeTaskStatus(t.status) === "completed").length} of {tasks.length} Completed
               </span>
               <Button
                 size="sm"
                 onClick={() => setCreateTaskDialogOpen(true)}
-                className="h-8 text-xs font-bold gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs cursor-pointer"
+                className="h-8 text-xs font-bold gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Create Task / Project</span>
@@ -3441,8 +3571,8 @@ export function MyProfileClient() {
           </div>
 
           {/* STATUS TABS NAVIGATION BAR */}
-          <div className="flex items-center justify-between gap-2 p-1.5 bg-muted/40 rounded-2xl border flex-wrap">
-            <div className="flex items-center gap-1.5 overflow-x-auto">
+          <div className="p-1.5 bg-muted/40 rounded-2xl border w-full overflow-hidden">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full">
               {TASK_STATUS_TABS.map((tab) => {
                 const isSelected = taskStatusTab === tab.id;
                 const count = getTaskTabCount(tab.id);
@@ -3451,7 +3581,7 @@ export function MyProfileClient() {
                   <button
                     key={tab.id}
                     onClick={() => setTaskStatusTab(tab.id)}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${isSelected
+                    className={`flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-all shrink-0 whitespace-nowrap cursor-pointer ${isSelected
                       ? "bg-background text-foreground shadow-sm border border-border"
                       : "text-muted-foreground hover:text-foreground hover:bg-background/50"
                       }`}
@@ -3554,9 +3684,9 @@ export function MyProfileClient() {
 
                 return (
                   <Card key={task.id} className="rounded-2xl border shadow-xs hover:shadow-md transition-all overflow-hidden bg-card">
-                    <CardHeader className="p-5 pb-3 space-y-3">
+                    <CardHeader className="p-3.5 sm:p-5 pb-3 space-y-3">
                       {/* Title & Details with History Button */}
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
                         <div className="min-w-0">
                           <CardTitle className={`text-lg font-bold leading-snug ${isCompleted ? "line-through text-muted-foreground" : "text-foreground"}`}>
                             {task.title}
@@ -3778,28 +3908,28 @@ export function MyProfileClient() {
                         return (
                           <div className="space-y-2 p-3 bg-muted/20 rounded-xl border text-xs mt-3">
                             {/* Row 1: Project Leader, Teams Staff & Timeline Dates */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                              <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                                 {/* Project Leader */}
                                 {task.project_leader_name ? (
-                                  <Badge variant="outline" className="bg-amber-500/10 text-amber-900 dark:text-amber-300 border-amber-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px]">
+                                  <Badge variant="outline" className="bg-amber-500/10 text-amber-900 dark:text-amber-300 border-amber-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px] max-w-full whitespace-normal text-left h-auto flex-wrap">
                                     <Crown className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                     <span className="text-muted-foreground font-normal">Leader:</span>
-                                    <strong className="text-foreground">{task.project_leader_name}</strong>
+                                    <strong className="text-foreground break-words">{task.project_leader_name}</strong>
                                   </Badge>
                                 ) : (
-                                  <Badge variant="outline" className="bg-muted/40 text-muted-foreground border-dashed gap-1 py-1 px-2 text-[11px]">
+                                  <Badge variant="outline" className="bg-muted/40 text-muted-foreground border-dashed gap-1 py-1 px-2 text-[11px] max-w-full whitespace-normal h-auto">
                                     <Crown className="w-3 h-3 opacity-50 shrink-0" />
                                     <span>No Leader Assigned</span>
                                   </Badge>
                                 )}
 
                                 {/* Teams Staff */}
-                                <Badge variant="outline" className="bg-blue-500/10 text-blue-900 dark:text-blue-300 border-blue-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px]">
+                                <Badge variant="outline" className="bg-blue-500/10 text-blue-900 dark:text-blue-300 border-blue-500/30 gap-1.5 py-1 px-2.5 font-semibold text-[11px] max-w-full whitespace-normal text-left h-auto flex-wrap">
                                   <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                                   <span className="text-muted-foreground font-normal">Team Staff:</span>
                                   {teamStaffList.length > 0 ? (
-                                    <strong className="text-foreground">
+                                    <strong className="text-foreground break-words">
                                       {teamStaffList.map((m) => m.name).join(", ")}
                                     </strong>
                                   ) : (
@@ -3809,9 +3939,9 @@ export function MyProfileClient() {
                               </div>
 
                               {/* Start Date & Due Date */}
-                              <div className="flex items-center gap-2 flex-wrap">
+                              <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
                                 {task.start_date && (
-                                  <Badge variant="outline" className="bg-background text-foreground border gap-1.5 py-1 px-2.5 text-[11px] font-medium">
+                                  <Badge variant="outline" className="bg-background text-foreground border gap-1.5 py-1 px-2.5 text-[11px] font-medium max-w-full whitespace-normal h-auto">
                                     <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
                                     <span className="text-muted-foreground">Start Date:</span>
                                     <strong className="font-mono">{formatLocalDt(task.start_date)}</strong>
@@ -3820,7 +3950,7 @@ export function MyProfileClient() {
                                 {(task.due_date || task.deadline) && (
                                   <Badge
                                     variant="outline"
-                                    className={`gap-1.5 py-1 px-2.5 text-[11px] font-medium ${isOverdue
+                                    className={`gap-1.5 py-1 px-2.5 text-[11px] font-medium max-w-full whitespace-normal h-auto ${isOverdue
                                       ? "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/40"
                                       : "bg-background text-foreground border"
                                       }`}
@@ -3882,19 +4012,19 @@ export function MyProfileClient() {
 
                               {/* Project Agreement Document */}
                               {task.agreement_document_url ? (
-                                <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                <div className="inline-flex items-center gap-1.5 flex-wrap max-w-full min-w-0">
                                   <a
                                     href={task.agreement_document_url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-500/10 text-violet-800 dark:text-violet-300 border border-violet-500/30 hover:bg-violet-500/20 transition-all group shadow-2xs"
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-500/10 text-violet-800 dark:text-violet-300 border border-violet-500/30 hover:bg-violet-500/20 transition-all group shadow-2xs max-w-full min-w-0"
                                     title={`View/Download Agreement: ${task.agreement_document_name || "Agreement Document"}`}
                                   >
                                     <FileText className="w-3.5 h-3.5 text-violet-600 group-hover:scale-110 transition-transform shrink-0" />
-                                    <span className="truncate max-w-[220px]">
+                                    <span className="truncate max-w-[165px] sm:max-w-[240px]">
                                       {task.agreement_document_name || "Project Agreement Document"}
                                     </span>
-                                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                                    <ExternalLink className="w-2.5 h-2.5 opacity-70 shrink-0" />
                                   </a>
                                   <label
                                     className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/80 cursor-pointer border border-dashed border-border transition-colors"

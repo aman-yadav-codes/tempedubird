@@ -44,10 +44,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { usePathname } from "next/navigation";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { useAuthStore } from "@/store";
 
 export function ProfileLeaderboardTab() {
-  const { user } = useAuthStore();
+  const pathname = usePathname();
+  const { user, accessToken } = useAuthStore();
+  const { activeInstitution, activeInstitutionId } = useActiveInstitution();
+  const isPlatformAdmin = isPlatformAdminUser(user);
+  const isPlatformPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
+  const effectiveInstitutionId = activeInstitutionId ?? activeInstitution?.id ?? null;
   const [loading, setLoading] = useState(true);
   const [timeframe, setTimeframe] = useState("this_month");
   const [search, setSearch] = useState("");
@@ -67,9 +75,14 @@ export function ProfileLeaderboardTab() {
       const params = new URLSearchParams();
       if (timeframe) params.set("timeframe", timeframe);
       if (search) params.set("search", search);
+      if (!isPlatformPanel && effectiveInstitutionId) {
+        params.set("institution_id", String(effectiveInstitutionId));
+      }
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
       // 1. Fetch leaderboard
-      const lbRes = await fetch(`/api/admin/performance/leaderboard?${params.toString()}`);
+      const lbRes = await fetch(`/api/admin/performance/leaderboard?${params.toString()}`, { headers });
       const lbData = await lbRes.json();
       if (!lbRes.ok) throw new Error(lbData.error || "Failed to load leaderboard");
 
@@ -78,8 +91,16 @@ export function ProfileLeaderboardTab() {
 
       // 2. Fetch logged-in user's detailed performance breakdown & transactions
       if (user?.id) {
+        const myParams = new URLSearchParams({
+          employeeId: String(user.id),
+          timeframe,
+        });
+        if (!isPlatformPanel && effectiveInstitutionId) {
+          myParams.set("institution_id", String(effectiveInstitutionId));
+        }
         const myRes = await fetch(
-          `/api/admin/performance/leaderboard?employeeId=${user.id}&timeframe=${timeframe}`
+          `/api/admin/performance/leaderboard?${myParams.toString()}`,
+          { headers }
         );
         const myData = await myRes.json();
         if (myRes.ok) {
@@ -95,15 +116,26 @@ export function ProfileLeaderboardTab() {
   };
 
   useEffect(() => {
+    if (!accessToken) return;
     fetchProfileLeaderboardData();
-  }, [timeframe, user?.id]);
+  }, [timeframe, user?.id, effectiveInstitutionId, isPlatformPanel, accessToken]);
 
   const handleOpenColleagueModal = async (empId: number) => {
     try {
       setLoadingColleague(true);
       setColleagueModalOpen(true);
+      const params = new URLSearchParams({
+        employeeId: String(empId),
+        timeframe,
+      });
+      if (!isPlatformPanel && effectiveInstitutionId) {
+        params.set("institution_id", String(effectiveInstitutionId));
+      }
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
       const res = await fetch(
-        `/api/admin/performance/leaderboard?employeeId=${empId}&timeframe=${timeframe}`
+        `/api/admin/performance/leaderboard?${params.toString()}`,
+        { headers }
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load employee details");

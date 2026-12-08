@@ -187,6 +187,8 @@
   html {
     @apply font-sans antialiased scroll-smooth;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   body {
@@ -194,6 +196,8 @@
     font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     color: var(--foreground);
     letter-spacing: -0.011em;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   h1, .h1 {
@@ -433,6 +437,41 @@
   display: none !important;
   width: 0 !important;
   height: 0 !important;
+}
+
+/* Full-width responsive containers across mobile and desktop (while leaving dialogs/modals untouched) */
+@layer utilities {
+  .container {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+.admin-main-shell > div.max-w-7xl,
+.admin-main-shell > div.max-w-6xl,
+.admin-main-shell > div.max-w-5xl,
+.admin-main-shell > section.max-w-7xl,
+.admin-main-shell > div.container,
+.public-main-shell .container,
+.public-main-shell .max-w-7xl:not([role="dialog"]):not([data-slot="dialog-content"]):not(form),
+.public-main-shell .max-w-6xl:not([role="dialog"]):not([data-slot="dialog-content"]):not(form) {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+@media (max-width: 639px) {
+  .admin-main-shell > div.p-6,
+  .admin-main-shell > div.p-4,
+  .admin-main-shell > div.p-8,
+  .admin-main-shell > div.container {
+    padding: 0.25rem !important;
+  }
+
+  [data-slot="dialog-content"] {
+    width: calc(100vw - 1rem) !important;
+    max-width: calc(100vw - 1rem) !important;
+    overflow-x: hidden !important;
+  }
 }
 
 /* Sticky right sidebar on listing & profile detail pages (no internal scrollbar) */

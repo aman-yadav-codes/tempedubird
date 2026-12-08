@@ -463,7 +463,7 @@ export function StaffAttendanceDialog({
               </div>
 
               {/* Month Selector & Shift Badge */}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <Select value={selectedMonth} onValueChange={setSelectedMonth}>
                   <SelectTrigger className="h-8 text-xs w-36 rounded-lg bg-background font-medium">
                     <Calendar className="mr-1.5 h-3.5 w-3.5 text-muted-foreground" />
@@ -478,7 +478,7 @@ export function StaffAttendanceDialog({
                   </SelectContent>
                 </Select>
 
-                <Badge className="bg-primary/10 text-primary border-primary/20 text-xs font-semibold px-2.5 py-1 whitespace-nowrap">
+                <Badge className="bg-primary/10 text-primary border-primary/20 text-xs font-semibold px-2.5 py-1 max-w-full whitespace-normal text-left leading-snug h-auto">
                   {attendanceData?.shift_info?.label ||
                     attendanceData?.shift_timing ||
                     staffUser?.shift_timing ||
@@ -525,7 +525,50 @@ export function StaffAttendanceDialog({
 
               {/* Attendance Table */}
               <div className="rounded-xl border bg-card shadow-xs overflow-hidden">
-                <div className="overflow-x-auto">
+                <div className="md:hidden divide-y divide-border/60">
+                  {attendanceLogs.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-muted-foreground">
+                      No attendance records for {selectedMonth}.
+                    </div>
+                  ) : (
+                    attendanceLogs.map((row, idx) => (
+                      <div key={idx} className="p-3.5 space-y-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-foreground text-sm">{row.dateFormatted}</div>
+                            <div className="text-[11px] text-muted-foreground mt-0.5 break-words">{row.shiftLabel}</div>
+                            {row.taskInfo && (
+                              <div className="text-[11px] text-primary font-medium mt-0.5 break-words">{row.taskInfo}</div>
+                            )}
+                          </div>
+                          <Badge className={`text-[10px] font-bold uppercase px-2 py-0.5 shrink-0 ${row.statusColor}`}>
+                            {row.status.replace(/_/g, " ")}
+                          </Badge>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/30 border p-2.5">
+                          <div>
+                            <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Check In</span>
+                            <span className="font-mono font-semibold">{row.checkIn}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Check Out</span>
+                            <span className="font-mono font-semibold">{row.checkOut}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Working Hours</span>
+                            <span className="font-semibold">{row.workingHours}</span>
+                            <span className="text-[10px] text-muted-foreground block font-mono">Req: {row.expectedHours || 8}h</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase font-semibold text-muted-foreground block">Task Hours</span>
+                            <span className="font-semibold text-indigo-600 dark:text-indigo-400">{row.taskHours}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-xs text-left min-w-[850px]">
                     <thead className="bg-muted/40 text-muted-foreground border-b uppercase text-[10px] font-semibold">
                       <tr>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 
 export async function GET(req: Request) {
   try {
@@ -44,21 +45,141 @@ export async function GET(req: Request) {
       });
     }
 
-    // 1. Fetch live counts across all 11 verticals
-    const countsRes = await db.query(`
-      SELECT
-        (SELECT COUNT(*)::int FROM business_profiles) as business,
-        (SELECT COUNT(*)::int FROM professional_profiles) as professional,
-        (SELECT COUNT(*)::int FROM business_courses) as course,
-        (SELECT COUNT(*)::int FROM staff_job_postings) as job,
-        (SELECT COUNT(*)::int FROM business_products) as products,
-        (SELECT COUNT(*)::int FROM business_services) as services,
-        (SELECT COUNT(*)::int FROM business_records WHERE vertical_code = 'hotels' AND (is_deleted IS NULL OR is_deleted = FALSE)) as room,
-        (SELECT COUNT(*)::int FROM business_records WHERE vertical_code = 'vehicles' AND (is_deleted IS NULL OR is_deleted = FALSE)) as vehicle,
-        (SELECT COUNT(*)::int FROM business_records WHERE vertical_code = 'restaurants' AND (is_deleted IS NULL OR is_deleted = FALSE)) as dish,
-        (SELECT COUNT(*)::int FROM business_records WHERE vertical_code = 'events' AND (is_deleted IS NULL OR is_deleted = FALSE)) as event,
-        (SELECT COUNT(*)::int FROM business_records WHERE vertical_code = 'properties' AND (is_deleted IS NULL OR is_deleted = FALSE)) as property
-    `);
+    const isPlatformAdmin = isPlatformAdminUser(currentUser);
+    const requestedInstParam =
+      searchParams.get("institutionId") ||
+      searchParams.get("institution_id") ||
+      businessProfileId ||
+      req.headers.get("x-institution-id") ||
+      req.headers.get("x-business-id");
+    const parsedRequestedId =
+      requestedInstParam && /^\d+$/.test(String(requestedInstParam).trim())
+        ? Number(requestedInstParam)
+        : null;
+
+    let scopedBizIds: number[] = [];
+    let scopedInstIds: number[] = [];
+    const scopeToBusiness = !isPlatformAdmin || Boolean(parsedRequestedId);
+
+    if (scopeToBusiness) {
+      if (isPlatformAdmin && parsedRequestedId) {
+        const bpRes = await db.query(
+          `SELECT id, institution_profile_id FROM business_profiles
+           WHERE (id = $1 OR institution_profile_id = $1) AND COALESCE(is_deleted, FALSE) = FALSE`,
+          [parsedRequestedId]
+        );
+        scopedBizIds = bpRes.rows.map((r: any) => Number(r.id)).filter((n: number) => Number.isFinite(n));
+        scopedInstIds = Array.from(
+          new Set(
+            [
+              parsedRequestedId,
+              ...bpRes.rows.map((r: any) => Number(r.institution_profile_id)).filter((n: number) => Number.isFinite(n) && n > 0),
+            ]
+          )
+        );
+      } else {
+        const bpRes = await db.query(
+          `SELECT DISTINCT bp.id, bp.institution_profile_id
+           FROM business_profiles bp
+           LEFT JOIN institution_memberships im
+             ON im.institution_id = bp.institution_profile_id
+             AND im.is_active = TRUE
+             AND COALESCE(im.is_deleted, FALSE) = FALSE
+           WHERE COALESCE(bp.is_deleted, FALSE) = FALSE
+             AND (bp.user_id = $1 OR im.user_id = $1)`,
+          [currentUser.id]
+        );
+        const imOnlyRes = await db.query(
+          `SELECT DISTINCT institution_id FROM institution_memberships
+           WHERE user_id = $1 AND is_active = TRUE AND COALESCE(is_deleted, FALSE) = FALSE`,
+          [currentUser.id]
+        );
+        let candidateRows = bpRes.rows;
+        if (parsedRequestedId) {
+          const filtered = candidateRows.filter(
+            (r: any) => Number(r.id) === parsedRequestedId || Number(r.institution_profile_id) === parsedRequestedId
+          );
+          if (filtered.length > 0) {
+            candidateRows = filtered;
+          }
+        }
+        scopedBizIds = candidateRows.map((r: any) => Number(r.id)).filter((n: number) => Number.isFinite(n));
+        scopedInstIds = Array.from(
+          new Set([
+            ...candidateRows.map((r: any) => Number(r.institution_profile_id)).filter((n: number) => Number.isFinite(n) && n > 0),
+            ...(!parsedRequestedId
+              ? imOnlyRes.rows.map((r: any) => Number(r.institution_id)).filter((n: number) => Number.isFinite(n) && n > 0)
+              : imOnlyRes.rows.some((r: any) => Number(r.institution_id) === parsedRequestedId)
+                ? [parsedRequestedId]
+                : []),
+          ])
+        );
+      }
+    }
+
+    const bizArr = scopedBizIds.length > 0 ? scopedBizIds : [-1];
+    const instArr = scopedInstIds.length > 0 ? scopedInstIds : [-1];
+    const scopeUserId = currentUser.id;
+
+    // 1. Fetch live counts across all 13 verticals (scoped in business mode)
+    const countsRes = scopeToBusiness
+      ? await db.query(
+          `SELECT
+            (SELECT COUNT(*)::int FROM business_profiles WHERE (id = ANY($1::int[]) OR institution_profile_id = ANY($2::int[]) OR user_id = $3) AND COALESCE(is_deleted, FALSE) = FALSE) as business,
+            (SELECT COUNT(*)::int FROM professional_profiles WHERE (business_profile_id = ANY($1::int[]) OR institution_profile_id = ANY($2::int[]) OR user_id = $3) AND COALESCE(is_deleted, FALSE) = FALSE) as professional,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM institution_courses WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[])), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM business_courses WHERE institution_id = ANY($2::int[])), 0)
+            ) as course,
+            (SELECT COUNT(*)::int FROM staff_job_postings WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3) as job,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM products WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM business_products WHERE business_profile_id = ANY($1::int[]) OR business_id = ANY($1::int[])), 0)
+            ) as products,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM services WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM business_services WHERE business_id = ANY($1::int[])), 0)
+            ) as services,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('hotels', 'rooms', 'room') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) as room,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('vehicles', 'vehicle') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) as vehicle,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('restaurants', 'dishes', 'dish') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) as dish,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('events', 'event') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) as event,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('properties', 'property') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) as property,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('places', 'place') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) as places,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('finance', 'financial') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM services s LEFT JOIN categories c ON c.id = s.category_id WHERE (s.business_profile_id = ANY($1::int[]) OR s.institution_id = ANY($2::int[]) OR s.created_by = $3) AND (LOWER(COALESCE(c.category_type, '')) = 'finance' OR LOWER(COALESCE(s.category, '')) LIKE '%financ%' OR LOWER(COALESCE(s.title, '')) LIKE '%financ%')), 0)
+            ) as finance`,
+          [bizArr, instArr, scopeUserId]
+        )
+      : await db.query(`
+          SELECT
+            (SELECT COUNT(*)::int FROM business_profiles) as business,
+            (SELECT COUNT(*)::int FROM professional_profiles) as professional,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM institution_courses), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM business_courses), 0)
+            ) as course,
+            (SELECT COUNT(*)::int FROM staff_job_postings) as job,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM products), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM business_products), 0)
+            ) as products,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM services), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM business_services), 0)
+            ) as services,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('hotels', 'rooms', 'room') AND (is_deleted IS NULL OR is_deleted = FALSE)) as room,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('vehicles', 'vehicle') AND (is_deleted IS NULL OR is_deleted = FALSE)) as vehicle,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('restaurants', 'dishes', 'dish') AND (is_deleted IS NULL OR is_deleted = FALSE)) as dish,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('events', 'event') AND (is_deleted IS NULL OR is_deleted = FALSE)) as event,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('properties', 'property') AND (is_deleted IS NULL OR is_deleted = FALSE)) as property,
+            (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('places', 'place') AND (is_deleted IS NULL OR is_deleted = FALSE)) as places,
+            (
+              COALESCE((SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('finance', 'financial') AND (is_deleted IS NULL OR is_deleted = FALSE)), 0) +
+              COALESCE((SELECT COUNT(*)::int FROM services s LEFT JOIN categories c ON c.id = s.category_id WHERE (LOWER(COALESCE(c.category_type, '')) = 'finance' OR LOWER(COALESCE(s.category, '')) LIKE '%financ%' OR LOWER(COALESCE(s.title, '')) LIKE '%financ%')), 0)
+            ) as finance
+        `);
 
     const counts = countsRes.rows[0] || {
       business: 0,
@@ -72,6 +193,8 @@ export async function GET(req: Request) {
       dish: 0,
       event: 0,
       property: 0,
+      places: 0,
+      finance: 0,
     };
 
     let items: any[] = [];
@@ -84,6 +207,11 @@ export async function GET(req: Request) {
     let idx = 1;
 
     if (type === "business") {
+      if (scopeToBusiness) {
+        where.push(`(bp.id = ANY($${idx}::int[]) OR bp.institution_profile_id = ANY($${idx + 1}::int[]) OR bp.user_id = $${idx + 2})`);
+        params.push(bizArr, instArr, scopeUserId);
+        idx += 3;
+      }
       if (search) {
         where.push(`(
           LOWER(bp.name) LIKE $${idx} OR
@@ -176,6 +304,11 @@ export async function GET(req: Request) {
       items = res.rows.map(r => ({ ...r, type: "business" }));
       businessProfiles = items;
     } else if (type === "professional") {
+      if (scopeToBusiness) {
+        where.push(`(pp.business_profile_id = ANY($${idx}::int[]) OR pp.institution_profile_id = ANY($${idx + 1}::int[]) OR pp.user_id = $${idx + 2})`);
+        params.push(bizArr, instArr, scopeUserId);
+        idx += 3;
+      }
       if (search) {
         where.push(`(
           LOWER(pp.name) LIKE $${idx} OR
@@ -260,46 +393,58 @@ export async function GET(req: Request) {
       items = res.rows.map(r => ({ ...r, type: "professional" }));
       professionalProfiles = items;
     } else if (type === "course") {
+      if (scopeToBusiness) {
+        where.push(`(ic.business_profile_id = ANY($${idx}::int[]) OR ic.institution_id = ANY($${idx + 1}::int[]))`);
+        params.push(bizArr, instArr);
+        idx += 2;
+      }
       if (search) {
         where.push(`(
-          LOWER(bc.course_name) LIKE $${idx} OR
-          LOWER(COALESCE(bc.stream, '')) LIKE $${idx} OR
-          LOWER(COALESCE(bc.board_or_university, '')) LIKE $${idx} OR
+          LOWER(COALESCE(ic.course_name, '')) LIKE $${idx} OR
+          LOWER(COALESCE(ic.stream, '')) LIKE $${idx} OR
+          LOWER(COALESCE(ic.board_or_university, '')) LIKE $${idx} OR
           LOWER(COALESCE(bp.name, ip.name, '')) LIKE $${idx}
         )`);
         params.push(`%${search}%`);
         idx++;
       }
-      if (status === "active") where.push(`bc.is_active = TRUE`);
-      else if (status === "inactive") where.push(`bc.is_active = FALSE`);
+      if (status === "active") where.push(`COALESCE(ic.is_active, TRUE) = TRUE`);
+      else if (status === "inactive") where.push(`COALESCE(ic.is_active, TRUE) = FALSE`);
 
       const res = await db.query(`
         SELECT
-          bc.id,
-          bc.course_name as name,
-          bc.stream as category_name,
-          bc.board_or_university as subcategory_name,
-          bc.duration,
-          COALESCE(bc.price, bc.fee_amount::text) as price,
-          bc.fee_amount,
-          bc.eligibility,
-          bc.description,
-          bc.seats_available,
-          bc.is_active,
-          bc.created_at,
+          ic.id,
+          ic.course_name as name,
+          ic.slug,
+          ic.stream as category_name,
+          ic.board_or_university as subcategory_name,
+          ic.duration,
+          COALESCE(ic.price, ic.fee_amount::text) as price,
+          ic.fee_amount,
+          ic.eligibility,
+          ic.description,
+          ic.thumbnail_url as image_url,
+          ic.seats_available,
+          ic.is_active,
+          ic.created_at,
           COALESCE(bp.name, ip.name) as business_name,
           COALESCE(bp.city, 'India') as city,
           COALESCE(bp.phone, ip.phone) as phone
-        FROM business_courses bc
-        LEFT JOIN institution_profiles ip ON ip.id = bc.institution_id
-        LEFT JOIN business_profiles bp ON bp.institution_profile_id = bc.institution_id
+        FROM institution_courses ic
+        LEFT JOIN institution_profiles ip ON ip.id = ic.institution_id
+        LEFT JOIN business_profiles bp ON (bp.id = ic.business_profile_id OR bp.institution_profile_id = ic.institution_id)
         WHERE ${where.join(" AND ")}
-        ORDER BY bc.created_at DESC
+        ORDER BY ic.created_at DESC
         LIMIT 100
       `, params);
 
       items = res.rows.map(r => ({ ...r, type: "course" }));
     } else if (type === "job") {
+      if (scopeToBusiness) {
+        where.push(`(sjp.business_profile_id = ANY($${idx}::int[]) OR sjp.institution_id = ANY($${idx + 1}::int[]) OR sjp.created_by = $${idx + 2})`);
+        params.push(bizArr, instArr, scopeUserId);
+        idx += 3;
+      }
       if (search) {
         where.push(`(
           LOWER(sjp.title) LIKE $${idx} OR
@@ -341,96 +486,189 @@ export async function GET(req: Request) {
 
       items = res.rows.map(r => ({ ...r, type: "job" }));
     } else if (type === "products") {
-      if (search) {
-        where.push(`(
-          LOWER(bprod.custom_name) LIKE $${idx} OR
-          LOWER(COALESCE(bprod.sku, '')) LIKE $${idx} OR
-          LOWER(COALESCE(bp.name, '')) LIKE $${idx}
-        )`);
-        params.push(`%${search}%`);
-        idx++;
+      const storeWhere = ["1=1"];
+      const storeParams: any[] = [];
+      let sIdx = 1;
+      if (scopeToBusiness) {
+        storeWhere.push(`(p.business_profile_id = ANY($${sIdx}::int[]) OR p.institution_id = ANY($${sIdx + 1}::int[]) OR p.created_by = $${sIdx + 2})`);
+        storeParams.push(bizArr, instArr, scopeUserId);
+        sIdx += 3;
       }
-      if (status === "active") where.push(`bprod.is_available = TRUE`);
-      else if (status === "inactive") where.push(`bprod.is_available = FALSE`);
+      if (search) {
+        storeWhere.push(`(LOWER(COALESCE(p.title, '')) LIKE $${sIdx} OR LOWER(COALESCE(p.sku, '')) LIKE $${sIdx} OR LOWER(COALESCE(bp.name, '')) LIKE $${sIdx})`);
+        storeParams.push(`%${search}%`);
+        sIdx++;
+      }
+      if (status === "active") storeWhere.push(`COALESCE(p.status, 'active') = 'active'`);
+      else if (status === "inactive") storeWhere.push(`COALESCE(p.status, 'active') != 'active'`);
 
-      const res = await db.query(`
+      const storeRes = await db.query(`
         SELECT
-          bprod.id,
-          bprod.custom_name as name,
-          bprod.sku as subtitle,
-          bprod.custom_description as description,
-          bprod.custom_image_url as image_url,
-          bprod.price,
-          bprod.currency,
-          bprod.inventory_count as stock,
-          bprod.in_stock,
-          bprod.is_available as is_active,
-          bprod.created_at,
+          p.id,
+          p.title as name,
+          p.slug,
+          p.sku as subtitle,
+          p.description,
+          p.image_url,
+          COALESCE(p.sale_price, p.price) as price,
+          'INR' as currency,
+          p.stock_quantity as stock,
+          (COALESCE(p.status, 'active') = 'active') as is_active,
+          p.is_featured,
+          p.created_at,
           bp.name as business_name,
           bp.city,
           bp.phone,
-          c.name as category_name
-        FROM business_products bprod
-        LEFT JOIN business_profiles bp ON (bp.id = bprod.business_profile_id OR bp.id = bprod.business_id)
-        LEFT JOIN master_products mp ON mp.id = bprod.master_product_id
-        LEFT JOIN categories c ON c.id = mp.category_id
-        WHERE ${where.join(" AND ")}
-        ORDER BY bprod.created_at DESC
+          COALESCE(pc.name, p.category, c.name, 'General') as category_name
+        FROM products p
+        LEFT JOIN business_profiles bp ON (bp.id = p.business_profile_id OR bp.institution_profile_id = p.institution_id)
+        LEFT JOIN product_categories pc ON pc.id = p.category_id
+        LEFT JOIN categories c ON c.id = p.category_id
+        WHERE ${storeWhere.join(" AND ")}
+        ORDER BY p.id DESC
         LIMIT 100
-      `, params);
+      `, storeParams);
 
-      items = res.rows.map(r => ({ ...r, type: "products" }));
+      items = storeRes.rows.map(r => ({ ...r, type: "products" }));
     } else if (type === "services") {
-      if (search) {
-        where.push(`(
-          LOWER(bserv.custom_title) LIKE $${idx} OR
-          LOWER(COALESCE(bp.name, '')) LIKE $${idx}
-        )`);
-        params.push(`%${search}%`);
-        idx++;
+      const servWhere = ["1=1"];
+      const servParams: any[] = [];
+      let svIdx = 1;
+      if (scopeToBusiness) {
+        servWhere.push(`(s.business_profile_id = ANY($${svIdx}::int[]) OR s.institution_id = ANY($${svIdx + 1}::int[]) OR s.created_by = $${svIdx + 2})`);
+        servParams.push(bizArr, instArr, scopeUserId);
+        svIdx += 3;
       }
-      if (status === "active") where.push(`bserv.is_active = TRUE`);
-      else if (status === "inactive") where.push(`bserv.is_active = FALSE`);
+      if (search) {
+        servWhere.push(`(LOWER(COALESCE(s.title, '')) LIKE $${svIdx} OR LOWER(COALESCE(bp.name, '')) LIKE $${svIdx})`);
+        servParams.push(`%${search}%`);
+        svIdx++;
+      }
+      if (status === "active") servWhere.push(`COALESCE(s.status, 'active') = 'active'`);
+      else if (status === "inactive") servWhere.push(`COALESCE(s.status, 'active') != 'active'`);
 
-      const res = await db.query(`
+      const servRes = await db.query(`
         SELECT
-          bserv.id,
-          bserv.custom_title as name,
-          bserv.custom_description as description,
-          bserv.custom_image_url as image_url,
-          COALESCE(bserv.price, bserv.min_price) as price,
-          bserv.currency,
-          bserv.duration_minutes as duration,
-          bserv.is_active,
-          bserv.created_at,
+          s.id,
+          s.title as name,
+          s.slug,
+          s.description,
+          s.image_url,
+          COALESCE(s.sale_price, s.price) as price,
+          'INR' as currency,
+          s.duration_minutes as duration,
+          (COALESCE(s.status, 'active') = 'active') as is_active,
+          s.is_featured,
+          s.created_at,
           bp.name as business_name,
           bp.city,
           bp.phone,
-          c.name as category_name
-        FROM business_services bserv
-        LEFT JOIN business_profiles bp ON bp.id = bserv.business_id
-        LEFT JOIN master_services ms ON ms.id = bserv.master_service_id
-        LEFT JOIN categories c ON c.id = ms.category_id
-        WHERE ${where.join(" AND ")}
-        ORDER BY bserv.created_at DESC
+          COALESCE(sc.name, s.category, c.name, 'General') as category_name
+        FROM services s
+        LEFT JOIN business_profiles bp ON (bp.id = s.business_profile_id OR bp.institution_profile_id = s.institution_id)
+        LEFT JOIN service_categories sc ON sc.id = s.category_id
+        LEFT JOIN categories c ON c.id = s.category_id
+        WHERE ${servWhere.join(" AND ")}
+        ORDER BY s.id DESC
         LIMIT 100
-      `, params);
+      `, servParams);
 
-      items = res.rows.map(r => ({ ...r, type: "services" }));
-    } else if (["room", "vehicle", "dish", "event", "property"].includes(type)) {
+      items = servRes.rows.map(r => ({ ...r, type: "services" }));
+    } else if (type === "finance") {
+      const finWhere = [
+        `(LOWER(COALESCE(c.category_type, '')) = 'finance' OR LOWER(COALESCE(s.category, '')) LIKE '%financ%' OR LOWER(COALESCE(s.title, '')) LIKE '%financ%')`,
+      ];
+      const finParams: any[] = [];
+      let fIdx = 1;
+      if (scopeToBusiness) {
+        finWhere.push(`(s.business_profile_id = ANY($${fIdx}::int[]) OR s.institution_id = ANY($${fIdx + 1}::int[]) OR s.created_by = $${fIdx + 2})`);
+        finParams.push(bizArr, instArr, scopeUserId);
+        fIdx += 3;
+      }
+      if (search) {
+        finWhere.push(`(LOWER(COALESCE(s.title, '')) LIKE $${fIdx} OR LOWER(COALESCE(bp.name, '')) LIKE $${fIdx})`);
+        finParams.push(`%${search}%`);
+        fIdx++;
+      }
+      const finServRes = await db.query(`
+        SELECT
+          s.id,
+          s.title as name,
+          s.slug,
+          s.description,
+          s.image_url,
+          COALESCE(s.sale_price, s.price) as price,
+          'INR' as currency,
+          (COALESCE(s.status, 'active') = 'active') as is_active,
+          s.is_featured,
+          s.created_at,
+          bp.name as business_name,
+          bp.city,
+          bp.phone,
+          COALESCE(sc.name, s.category, c.name, 'Finance') as category_name
+        FROM services s
+        LEFT JOIN business_profiles bp ON (bp.id = s.business_profile_id OR bp.institution_profile_id = s.institution_id)
+        LEFT JOIN service_categories sc ON sc.id = s.category_id
+        LEFT JOIN categories c ON c.id = s.category_id
+        WHERE ${finWhere.join(" AND ")}
+        ORDER BY s.id DESC
+        LIMIT 100
+      `, finParams);
+
+      const recFinWhere = [`br.vertical_code IN ('finance', 'financial')`, `COALESCE(br.is_deleted, FALSE) = FALSE`];
+      const recFinParams: any[] = [];
+      let rfIdx = 1;
+      if (scopeToBusiness) {
+        recFinWhere.push(`(br.business_id = ANY($${rfIdx}::int[]) OR br.institution_id = ANY($${rfIdx + 1}::int[]) OR br.created_by = $${rfIdx + 2})`);
+        recFinParams.push(bizArr, instArr, scopeUserId);
+        rfIdx += 3;
+      }
+      const recFinRes = await db.query(`
+        SELECT
+          br.id,
+          br.title as name,
+          br.slug,
+          br.description,
+          br.price,
+          br.currency,
+          br.featured_image as image_url,
+          br.status,
+          br.is_active,
+          br.is_featured,
+          br.created_at,
+          c.name as category_name,
+          bp.name as business_name,
+          bp.city,
+          bp.phone
+        FROM business_records br
+        LEFT JOIN business_profiles bp ON bp.id = br.business_id
+        LEFT JOIN categories c ON c.id = br.category_id
+        WHERE ${recFinWhere.join(" AND ")}
+        ORDER BY br.created_at DESC
+        LIMIT 100
+      `, recFinParams);
+
+      items = [...finServRes.rows, ...recFinRes.rows].map((r) => ({ ...r, type: "finance" }));
+    } else if (["room", "vehicle", "dish", "event", "property", "places"].includes(type)) {
       // Map tab type to vertical_code
-      const verticalCodeMap: Record<string, string> = {
-        room: "hotels",
-        vehicle: "vehicles",
-        dish: "restaurants",
-        event: "events",
-        property: "properties",
+      const verticalCodeMap: Record<string, string[]> = {
+        room: ["hotels", "rooms", "room"],
+        vehicle: ["vehicles", "vehicle"],
+        dish: ["restaurants", "dishes", "dish"],
+        event: ["events", "event"],
+        property: ["properties", "property"],
+        places: ["places", "place"],
       };
-      const vCode = verticalCodeMap[type];
+      const vCodes = verticalCodeMap[type];
 
-      where.push(`br.vertical_code = $${idx++}`);
-      params.push(vCode);
+      where.push(`br.vertical_code = ANY($${idx++}::text[])`);
+      params.push(vCodes);
       where.push(`(br.is_deleted IS NULL OR br.is_deleted = FALSE)`);
+      if (scopeToBusiness) {
+        where.push(`(br.business_id = ANY($${idx}::int[]) OR br.institution_id = ANY($${idx + 1}::int[]) OR br.created_by = $${idx + 2})`);
+        params.push(bizArr, instArr, scopeUserId);
+        idx += 3;
+      }
 
       if (search) {
         where.push(`(
@@ -902,7 +1140,7 @@ export async function PATCH(req: Request) {
           await db.query(`UPDATE business_services SET ${updates.join(", ")} WHERE id = $${idx}`, params);
         }
       }
-    } else if (["room", "vehicle", "dish", "event", "property"].includes(type)) {
+    } else if (["room", "vehicle", "dish", "event", "property", "places", "finance"].includes(type)) {
       if (action === "toggle_status") {
         const act = Boolean(isActive);
         const newStatus = act ? "published" : "draft";
@@ -1045,7 +1283,7 @@ export async function DELETE(req: Request) {
       await db.query(`DELETE FROM business_products WHERE id = $1`, [targetId]);
     } else if (type === "services") {
       await db.query(`DELETE FROM business_services WHERE id = $1`, [targetId]);
-    } else if (["room", "vehicle", "dish", "event", "property"].includes(type)) {
+    } else if (["room", "vehicle", "dish", "event", "property", "places", "finance"].includes(type)) {
       if (type === "room") await db.query(`DELETE FROM hotel_rooms WHERE record_id = $1`, [targetId]).catch(() => {});
       if (type === "dish") await db.query(`DELETE FROM dishes WHERE record_id = $1`, [targetId]).catch(() => {});
       if (type === "event") await db.query(`DELETE FROM events WHERE record_id = $1`, [targetId]).catch(() => {});

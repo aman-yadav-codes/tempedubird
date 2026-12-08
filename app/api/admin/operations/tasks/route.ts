@@ -233,14 +233,19 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const search = url.searchParams.get("search")?.trim() || "";
     const status = url.searchParams.get("status")?.trim() || "";
+    const tabStatusRaw = url.searchParams.get("tab_status")?.trim() || "";
     const urgency = url.searchParams.get("urgency")?.trim() || "";
     const clientId = url.searchParams.get("client_id")?.trim() || "";
     const employeeId = url.searchParams.get("employee_id")?.trim() || "";
     const scope = url.searchParams.get("scope")?.trim() || "";
     const isLite = url.searchParams.get("lite") === "1" || url.searchParams.get("lite") === "true";
+    const limitParam = url.searchParams.get("limit");
+    const limitNum = limitParam && /^\d+$/.test(limitParam) ? Math.max(1, Math.min(200, Number(limitParam))) : null;
+    const offsetParam = url.searchParams.get("offset");
+    const offsetNum = offsetParam && /^\d+$/.test(offsetParam) ? Math.max(0, Number(offsetParam)) : 0;
 
     await ensureFeatureSchema();
-    if (!isLite) {
+    if (!isLite && offsetNum === 0) {
       await processDailyRecurringTasksAndPenalties(db);
     }
     const user = await getAuthenticatedUser(req);
@@ -1099,10 +1104,74 @@ export async function GET(req: Request) {
       (Array.isArray(t.assigned_employees) && t.assigned_employees.some((e: any) => String(e.id) === currentUserIdStr || String(e.employee_id) === currentUserIdStr)) ||
       (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => String(st.assigned_employee_id) === currentUserIdStr))
     ).length : 0;
+
+    const normalizeTabStatus = (s?: string | null): string => {
+      const val = (s || "pending").toLowerCase().trim().replace(/[-\s]+/g, "_");
+      if (val === "progress") return "in_progress";
+      if (val === "review") return "under_review";
+      if (val === "recheck" || val === "rework") return "rework";
+      if (val === "on_hold" || val === "hold") return "on_hold";
+      return val;
+    };
+
+    const tabKeys = [
+      "pending",
+      "in_progress",
+      "under_review",
+      "completed",
+      "on_hold",
+      "rework",
+      "cancelled",
+      "failed",
+    ];
+    const tabCounts: Record<string, number> = { all: sanitizedTasks.length };
+    for (const k of tabKeys) tabCounts[k] = 0;
+
+    for (const t of sanitizedTasks) {
+      if ((t as any).can_view_tasks === false) continue;
+      const subs = Array.isArray((t as any).sub_tasks) ? (t as any).sub_tasks : [];
+      if (subs.length > 0) {
+        const matchedKeys = new Set<string>();
+        for (const s of subs) {
+          const stKey = normalizeTabStatus(s.status);
+          if (tabCounts[stKey] !== undefined) {
+            tabCounts[stKey] += 1;
+            matchedKeys.add(stKey);
+          }
+        }
+        const parentKey = normalizeTabStatus((t as any).status);
+        if (tabCounts[parentKey] !== undefined && !matchedKeys.has(parentKey)) {
+          tabCounts[parentKey] += 1;
+        }
+      } else {
+        const parentKey = normalizeTabStatus((t as any).status);
+        if (tabCounts[parentKey] !== undefined) {
+          tabCounts[parentKey] += 1;
+        }
+      }
+    }
+
+    const normalizedTabFilter = tabStatusRaw ? normalizeTabStatus(tabStatusRaw) : "";
+    const filteredForTab =
+      normalizedTabFilter && normalizedTabFilter !== "all"
+        ? sanitizedTasks.filter((t: any) => {
+            if (t.can_view_tasks === false) return false;
+            if (normalizeTabStatus(t.status) === normalizedTabFilter) return true;
+            const subs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
+            return subs.some((s: any) => normalizeTabStatus(s.status) === normalizedTabFilter);
+          })
+        : sanitizedTasks;
+
+    const pagedTasks =
+      limitNum != null ? filteredForTab.slice(offsetNum, offsetNum + limitNum) : filteredForTab;
+    const hasMore = limitNum != null ? offsetNum + limitNum < filteredForTab.length : false;
+
     return NextResponse.json({
-      tasks: sanitizedTasks,
-      clients: clientsRows,
-      staff: finalStaffList,
+      tasks: pagedTasks,
+      hasMore,
+      totalCount: filteredForTab.length,
+      clients: offsetNum === 0 ? clientsRows : undefined,
+      staff: offsetNum === 0 ? finalStaffList : undefined,
       configured_institution_id: targetInstId || envDefaultInstId || null,
       stats: {
         totalTasks,
@@ -1114,6 +1183,7 @@ export async function GET(req: Request) {
         totalRevenue,
         totalEstimatedHours,
         totalLoggedHours,
+        tabCounts,
       }
     });
   } catch (error: any) {

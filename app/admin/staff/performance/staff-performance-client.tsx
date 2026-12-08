@@ -100,9 +100,11 @@ export function StaffPerformanceClient() {
   const pathname = usePathname();
   const { isReady, isForbidden } = useAdminGuard();
   const { user, accessToken } = useAuthStore();
-  const { activeInstitution } = useActiveInstitution();
+  const { activeInstitution, activeInstitutionId } = useActiveInstitution();
   const isPlatformAdmin = isPlatformAdminUser(user);
-  const isPlatformSection = pathname?.startsWith("/platformadmin");
+  const isPlatformSection = Boolean(pathname?.startsWith("/platformadmin"));
+  const effectiveInstitutionId = activeInstitutionId ?? activeInstitution?.id ?? null;
+  const isPlatformPanel = isPlatformAdmin && isPlatformSection;
 
   const [timeframe, setTimeframe] = useState<"weekly" | "monthly" | "quarterly" | "yearly" | "all">("monthly");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -133,8 +135,8 @@ export function StaffPerformanceClient() {
         if (roleFilter !== "all") params.set("role", roleFilter);
         if (search.trim()) params.set("search", search.trim());
 
-        if (!isPlatformAdmin && activeInstitution?.id) {
-          params.set("institution_id", String(activeInstitution.id));
+        if (!isPlatformPanel && effectiveInstitutionId) {
+          params.set("institution_id", String(effectiveInstitutionId));
         }
 
         const res = await fetch(`/api/admin/staff/performance?${params.toString()}`, {
@@ -154,7 +156,7 @@ export function StaffPerformanceClient() {
         setRefreshing(false);
       }
     },
-    [accessToken, timeframe, roleFilter, search, isPlatformAdmin, activeInstitution]
+    [accessToken, timeframe, roleFilter, search, isPlatformPanel, effectiveInstitutionId]
   );
 
   useEffect(() => {
@@ -225,6 +227,7 @@ export function StaffPerformanceClient() {
           points: numPoints,
           action_type: adjustPointsType,
           reason: adjustPointsReason.trim() || (adjustPointsType === "manual_bonus" ? "Performance bonus awarded" : "Performance penalty deduction"),
+          institution_id: (!isPlatformPanel ? effectiveInstitutionId : null) ?? adjustPointsStaff.institution_id ?? null,
         }),
       });
 
@@ -427,13 +430,13 @@ export function StaffPerformanceClient() {
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
                 Employee & Staff Performance
-                {isPlatformAdmin ? (
+                {isPlatformPanel ? (
                   <Badge variant="outline" className="bg-primary/5 text-primary border-primary/20 text-xs font-bold">
                     Platform Staff
                   </Badge>
                 ) : (
                   <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 border-emerald-500/20 text-xs font-bold">
-                    {activeInstitution?.name || "Institution Scope"}
+                    {activeInstitution?.name || "Active Business Scope"}
                   </Badge>
                 )}
               </h1>
@@ -670,7 +673,11 @@ export function StaffPerformanceClient() {
           {showSearchSuggestions && searchSuggestions.length > 0 && (
             <div className="absolute left-0 right-0 top-12 z-50 bg-popover/95 backdrop-blur-md border border-border shadow-xl rounded-2xl p-2 max-h-72 overflow-y-auto space-y-1">
               <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-                <span>Matching Platform & Institution Staff</span>
+                <span>
+                  {!isPlatformPanel && (activeInstitution?.name || effectiveInstitutionId)
+                    ? `${activeInstitution?.name || "Business"} Staff`
+                    : "Matching Platform & Institution Staff"}
+                </span>
                 <span>{searchSuggestions.length} found</span>
               </div>
               {searchSuggestions.map((staff) => (

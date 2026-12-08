@@ -11,9 +11,21 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const employeeId = searchParams.get("employee_id") || searchParams.get("employeeId");
 
+    const institutionIdParam = searchParams.get("institution_id") || searchParams.get("institutionId");
+    const targetInstId =
+      institutionIdParam && /^\d+$/.test(institutionIdParam) ? Number(institutionIdParam) : null;
+
     if (!employeeId) {
       return NextResponse.json({ error: "employee_id is required" }, { status: 400 });
     }
+
+    const ledgerParams: any[] = [Number(employeeId)];
+    const instSql = targetInstId
+      ? (() => {
+          ledgerParams.push(targetInstId);
+          return ` AND spl.institution_id = $${ledgerParams.length}`;
+        })()
+      : "";
 
     const ledgerRes = await db.query(
       `
@@ -33,11 +45,11 @@ export async function GET(req: NextRequest) {
         FROM staff_performance_points_ledger spl
         LEFT JOIN users u_awarded ON u_awarded.id = spl.awarded_by
         LEFT JOIN operations_tasks t ON t.id = spl.task_id
-        WHERE spl.employee_id = $1
+        WHERE spl.employee_id = $1${instSql}
         ORDER BY spl.id DESC
         LIMIT 100
       `,
-      [Number(employeeId)]
+      ledgerParams
     );
 
     const history = ledgerRes.rows || [];
@@ -86,6 +98,7 @@ export async function POST(req: NextRequest) {
       reason,
       task_id = null,
       subtask_id = null,
+      institution_id = null,
     } = body;
 
     if (!employee_id) {
@@ -99,6 +112,11 @@ export async function POST(req: NextRequest) {
 
     // Determine final signed points
     const finalPoints = action_type === "manual_penalty" ? -Math.abs(numPoints) : numPoints;
+    const resolvedInstId =
+      (institution_id && /^\d+$/.test(String(institution_id)) ? Number(institution_id) : null) ||
+      (user as any)?.institution_id ||
+      user?.memberships?.[0]?.institution_id ||
+      null;
 
     const res = await db.query(
       `
@@ -109,7 +127,7 @@ export async function POST(req: NextRequest) {
       `,
       [
         Number(employee_id),
-        (user as any)?.institution_id || null,
+        resolvedInstId,
         task_id ? Number(task_id) : null,
         subtask_id ? String(subtask_id) : null,
         action_type,

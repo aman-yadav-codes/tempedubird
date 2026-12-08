@@ -3,6 +3,7 @@ import { getAuthenticatedUser } from "@/lib/auth/auth";
 import {
   acceptWorkChatInvite,
   addWorkSubTaskDeliverable,
+  addWorkSubTaskDeliverablesBatch,
   addWorkSubTaskUpdate,
   appendWorkSubTask,
   commentWorkSubTaskDeliverable,
@@ -16,10 +17,12 @@ import {
   getWorkByShareToken,
   getWorkChatInviteByToken,
   getWorkMessages,
+  getWorkMessagesPage,
   getWorkTeamMembers,
   insertWorkChatMessage,
   normalizeWorkSubTasks,
   postActivityToWorkChat,
+  postBulkOrSingleDeliverables,
   postDeliverableToWorkChat,
   requestOrJoinChatByTaskId,
   resolveUserWorkChatRole,
@@ -44,6 +47,11 @@ export async function GET(
     const user = await getAuthenticatedUser(req).catch(() => null);
     const { searchParams } = new URL(req.url);
     const inviteToken = searchParams.get("invite")?.trim() || "";
+    const beforeIdParam = searchParams.get("beforeId");
+    const beforeId = beforeIdParam && /^\d+$/.test(beforeIdParam) ? Number(beforeIdParam) : undefined;
+    const afterIdParam = searchParams.get("afterId");
+    const afterId = afterIdParam && /^\d+$/.test(afterIdParam) ? Number(afterIdParam) : undefined;
+    const msgLimit = Number(searchParams.get("limit")) || 30;
     const invite = inviteToken ? await getWorkChatInviteByToken(inviteToken, chatInfo.task_id) : null;
 
     const toPublicTaskDetail = (info: NonNullable<typeof chatInfo>): WorkTaskDetail => ({
@@ -93,8 +101,8 @@ export async function GET(
 
       if (invite.status === "accepted") {
         const taskObj = toPublicTaskDetail(chatInfo);
-        const [messages, teamMembers] = await Promise.all([
-          getWorkMessages(chatInfo.task_id, { limit: 150 }),
+        const [{ messages, hasMore: hasMoreMessages }, teamMembers] = await Promise.all([
+          getWorkMessagesPage(chatInfo.task_id, { beforeId, afterId, limit: msgLimit }),
           getWorkTeamMembers(taskObj),
         ]);
         return NextResponse.json({
@@ -107,6 +115,7 @@ export async function GET(
           requires_login: false,
           user: user ? { id: user.id, full_name: user.full_name, email: user.email } : null,
           messages,
+          hasMoreMessages,
           sub_tasks: normalizeWorkSubTasks(chatInfo.sub_tasks, chatInfo.created_at),
           team_members: teamMembers,
         });
@@ -123,8 +132,8 @@ export async function GET(
         }).catch(() => {});
       }
       const taskObj = toPublicTaskDetail(chatInfo);
-      const [messages, teamMembers] = await Promise.all([
-        getWorkMessages(chatInfo.task_id, { limit: 150 }),
+      const [{ messages, hasMore: hasMoreMessages }, teamMembers] = await Promise.all([
+        getWorkMessagesPage(chatInfo.task_id, { beforeId, afterId, limit: msgLimit }),
         getWorkTeamMembers(taskObj),
       ]);
       return NextResponse.json({
@@ -136,6 +145,7 @@ export async function GET(
         requires_login: false,
         user: user ? { id: user.id, full_name: user.full_name, email: user.email } : null,
         messages,
+        hasMoreMessages,
         sub_tasks: normalizeWorkSubTasks(chatInfo.sub_tasks, chatInfo.created_at),
         team_members: teamMembers,
       });
@@ -152,6 +162,7 @@ export async function GET(
         requires_login: true,
         user: null,
         messages: [],
+        hasMoreMessages: false,
         sub_tasks: [],
         team_members: [],
       });
@@ -162,12 +173,12 @@ export async function GET(
     const approvalStatus = accessible?.approval_status || "none";
     const chatRole = accessible && canParticipate ? await resolveUserWorkChatRole(user, accessible) : null;
 
-    const [messages, teamMembers] = canParticipate
+    const [msgPage, teamMembers] = canParticipate
       ? await Promise.all([
-          getWorkMessages(chatInfo.task_id, { limit: 150 }),
+          getWorkMessagesPage(chatInfo.task_id, { beforeId, afterId, limit: msgLimit }),
           getWorkTeamMembers(accessible!),
         ])
-      : [[], []];
+      : [{ messages: [], hasMore: false }, []];
 
     return NextResponse.json({
       success: true,
@@ -177,7 +188,8 @@ export async function GET(
       chat_role: chatRole,
       requires_login: false,
       user: { id: user.id, full_name: user.full_name, email: user.email },
-      messages,
+      messages: msgPage.messages,
+      hasMoreMessages: msgPage.hasMore,
       sub_tasks: canParticipate ? normalizeWorkSubTasks(chatInfo.sub_tasks, chatInfo.created_at) : [],
       team_members: teamMembers,
     });
@@ -371,6 +383,53 @@ export async function POST(
         const fileUrl = typeof body?.fileUrl === "string" ? body.fileUrl.trim() : "";
         const fileType = typeof body?.fileType === "string" ? body.fileType.trim() : "";
         const notes = typeof body?.notes === "string" ? body.notes.trim() : "";
+        const incomingFiles = Array.isArray(body?.files)
+          ? body.files.filter((f: any) => f && typeof f === "object" && typeof f.fileUrl === "string" && f.fileUrl.trim())
+          : [];
+
+        if (incomingFiles.length > 0) {
+          const batchEntries = incomingFiles.map((f: any, idx: number) => {
+            const singleFileName = typeof f.fileName === "string" ? f.fileName.trim() : "";
+            const label = deliverableName
+              ? incomingFiles.length > 1
+                ? `${deliverableName} - ${singleFileName || `File ${idx + 1}`}`
+                : deliverableName
+              : singleFileName || `Deliverable ${idx + 1}`;
+            return {
+              deliverableName: label,
+              fileUrl: String(f.fileUrl).trim(),
+              fileType: typeof f.fileType === "string" ? f.fileType.trim() : null,
+              fileSize: typeof f.fileSize === "number" ? f.fileSize : 0,
+              notes: notes || null,
+            };
+          });
+
+          const { deliverableItems, updatedSubTask, subTasks } = await addWorkSubTaskDeliverablesBatch({
+            taskId: chatInfo.task_id,
+            subTaskId,
+            deliverables: batchEntries,
+            authorId: actorId,
+            authorName: actorName,
+            authorRole: actorRole,
+          });
+          const chatMessages = await postBulkOrSingleDeliverables({
+            task: taskObj,
+            subTask: updatedSubTask,
+            deliverables: deliverableItems,
+            senderId: actorId,
+            senderName: actorName,
+            senderRole: actorRole,
+          });
+          return NextResponse.json({
+            success: true,
+            subTask: updatedSubTask,
+            subTasks,
+            deliverables: deliverableItems,
+            chatMessage: chatMessages[0] ?? null,
+            chatMessages,
+          });
+        }
+
         if (!deliverableName && !fileUrl) {
           return NextResponse.json({ error: "Deliverable title or file is required" }, { status: 400 });
         }

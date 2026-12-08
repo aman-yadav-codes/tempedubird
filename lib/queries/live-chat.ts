@@ -143,6 +143,49 @@ export async function getLiveChatSessionById(sessionId: number): Promise<LiveCha
   return result.rows[0] ?? null;
 }
 
+export async function getLiveChatMessagesPage(
+  sessionId: number,
+  options?: { afterId?: number; beforeId?: number; limit?: number }
+): Promise<{ messages: LiveChatMessageRow[]; hasMore: boolean }> {
+  await ensureLiveChatTables();
+  const limit = Math.max(1, Math.min(200, Number(options?.limit) || 30));
+  const afterId = options?.afterId && Number.isInteger(options.afterId) && options.afterId > 0
+    ? options.afterId
+    : null;
+  const beforeId = options?.beforeId && Number.isInteger(options.beforeId) && options.beforeId > 0
+    ? options.beforeId
+    : null;
+
+  if (afterId) {
+    const res = await db.query<LiveChatMessageRow>(
+      `SELECT * FROM live_chat_messages WHERE session_id = $1 AND id > $2 ORDER BY id ASC LIMIT $3`,
+      [sessionId, afterId, limit + 1]
+    );
+    const hasMore = res.rows.length > limit;
+    return { messages: res.rows.slice(0, limit), hasMore };
+  }
+
+  if (beforeId) {
+    const res = await db.query<LiveChatMessageRow>(
+      `SELECT * FROM (
+         SELECT * FROM live_chat_messages WHERE session_id = $1 AND id < $2 ORDER BY id DESC LIMIT $3
+       ) sub ORDER BY id ASC`,
+      [sessionId, beforeId, limit + 1]
+    );
+    const hasMore = res.rows.length > limit;
+    return { messages: hasMore ? res.rows.slice(1) : res.rows, hasMore };
+  }
+
+  const res = await db.query<LiveChatMessageRow>(
+    `SELECT * FROM (
+       SELECT * FROM live_chat_messages WHERE session_id = $1 ORDER BY id DESC LIMIT $2
+     ) sub ORDER BY id ASC`,
+    [sessionId, limit + 1]
+  );
+  const hasMore = res.rows.length > limit;
+  return { messages: hasMore ? res.rows.slice(1) : res.rows, hasMore };
+}
+
 export async function getLiveChatMessages(
   sessionId: number,
   afterId?: number
