@@ -569,7 +569,7 @@ export async function POST(req: Request) {
           profileId: insertedBizId || insertedProfId,
           name: newInst.name,
           slug: newInst.slug,
-          roleName: "Institution Admin",
+          roleName: "Business Owner",
         },
       });
     } catch (txErr) {

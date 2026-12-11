@@ -412,6 +412,8 @@ export function AddUserDialog({
   const showHourlyCharges = selectedRoleIsTeacher && form.teacher_type === "individual_teacher";
   const canAssignRoles = Boolean(
     currentUserIsPlatformAdmin ||
+    currentUser?.role_codes?.includes("institution_admin") ||
+    currentUser?.roles?.includes("Business Owner") ||
     currentUser?.roles?.includes("Institution Admin")
   );
 function getRoleDisplay(role: RoleOption) {
@@ -436,7 +438,8 @@ function getRoleDisplay(role: RoleOption) {
   if (code === "counselor" || name.includes("counselor")) return { label: role.name || "Counselor", icon: "💬" };
   if (code === "telecaller" || name.includes("telecaller")) return { label: role.name || "Telecaller", icon: "📞" };
   if (code === "marketing_executive" || name.includes("marketing")) return { label: role.name || "Marketing Executive", icon: "📢" };
-  if (code === "institution_accountant" || code === "accountant" || name.includes("accountant")) return { label: role.name || "Accountant", icon: "💰" };
+  if (code === "institution_accountant") return { label: role.name || "Business Accountant", icon: "💰" };
+  if (code === "accountant" || name.includes("accountant")) return { label: role.name || "Accountant", icon: "💰" };
   if (code === "fee_collector" || name.includes("fee")) return { label: role.name || "Fee Collector", icon: "💳" };
   if (code === "exam_controller" || name.includes("exam")) return { label: role.name || "Exam Controller", icon: "📝" };
   if (code === "curriculum_developer" || name.includes("curriculum")) return { label: role.name || "Curriculum Developer", icon: "📚" };
@@ -456,7 +459,7 @@ function getRoleDisplay(role: RoleOption) {
   if (code === "library_owner" || name.includes("library")) return { label: role.name || "Library Owner", icon: "📚" };
   if (code === "pg_owner" || name.includes("pg")) return { label: role.name || "PG Owner", icon: "🏠" };
   if (code === "parent" || code === "guardian" || name.includes("parent") || name.includes("guardian")) return { label: role.name || "Guardian / Parent", icon: "👨‍👩‍👧" };
-  if (code === "institution_admin" || name.includes("institution admin")) return { label: role.name || "Institution Owner / Admin", icon: "🏫" };
+  if (code === "institution_admin" || name.includes("institution admin") || name.includes("business owner")) return { label: role.name || "Business Owner", icon: "🏢" };
   if (code === "platform_admin" || name.includes("platform admin")) return { label: role.name || "Platform Admin", icon: "🛡️" };
   return { label: role.name, icon: "👤" };
 }
@@ -2118,9 +2121,9 @@ function getRoleDisplay(role: RoleOption) {
                     </Select>
                     {selectedRoleIsGuest && (
                       <p className="text-xs text-muted-foreground">
-                        Guest is a temporary role for users whose institution has not been
-                        created yet. It has no institution or admin permissions and can be
-                        changed to Institution Admin later.
+                        Guest is a temporary role for users whose business has not been
+                        created yet. It has no business or admin permissions and can be
+                        changed to Business Owner later.
                       </p>
                     )}
                     <FieldError message={errors.role_id} />

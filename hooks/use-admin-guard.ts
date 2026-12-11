@@ -1,30 +1,40 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import { canAccessAdminArea, hasAdminPagePermission } from "@/lib/auth/permissions";
+import { matchesDisabledBusinessRoute, resolveRouteAccessLevel, type RouteAccessLevel } from "@/lib/auth/route-access";
 import { shouldUseRoleRoutePrefix, toCanonicalAdminPath, toRoleRoutePath } from "@/lib/auth/role-routes";
 
 export function useAdminGuard() {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { user, isAuthenticated, isInitialized } = useAuthStore();
   const canonicalPathname = toCanonicalAdminPath(pathname);
   const hasAdminAccess = canAccessAdminArea(user);
   const isPublicPage = !canonicalPathname.startsWith("/admin");
   const isSelfServicePage = canonicalPathname === "/admin/account";
   const disabledBusinessTypeRoutes = useAuthStore((s) => s.disabledBusinessTypeRoutes) || [];
+  const routeAccessLevels = useAuthStore((s) => s.routeAccessLevels) || {};
   const isPlatformAdmin = Boolean(user?.role_codes?.includes("platform_admin") || user?.is_super_admin);
   const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
 
-  // Route blocked if it belongs to a disabled module/section for the active business type
-  const isRouteBlockedByBusinessType = !isPlatformAdminPanel && disabledBusinessTypeRoutes.some((dr) => {
-    const cleanPath = canonicalPathname.split("?")[0].split("#")[0];
-    const cleanDr = dr.split("?")[0].split("#")[0];
-    return cleanPath === cleanDr || cleanPath.startsWith(cleanDr + "/");
-  });
+  const sectionAccessLevel: RouteAccessLevel =
+    isPlatformAdminPanel || isSelfServicePage || isPublicPage
+      ? "edit"
+      : resolveRouteAccessLevel(canonicalPathname, searchParams, routeAccessLevels, disabledBusinessTypeRoutes);
+
+  // Route blocked if it belongs to a disabled / No-Access module/section
+  const isRouteBlockedByBusinessType =
+    !isPlatformAdminPanel &&
+    !isSelfServicePage &&
+    (sectionAccessLevel === "none" ||
+      disabledBusinessTypeRoutes.some((dr) =>
+        matchesDisabledBusinessRoute(canonicalPathname, dr, searchParams),
+      ));
 
   const hasPageAccess = (isPublicPage || isSelfServicePage || hasAdminPagePermission(user, canonicalPathname)) && !isRouteBlockedByBusinessType;
   const isForbidden = !isPublicPage && isInitialized && isAuthenticated && (!hasAdminAccess || !hasPageAccess);
@@ -42,12 +52,15 @@ export function useAdminGuard() {
 
     if (!hasAdminAccess || !hasPageAccess) {
       const errorMsg = isRouteBlockedByBusinessType
-        ? "This module is not enabled for your business type."
+        ? "You do not have permission to access this module or section."
         : "You don't have permission to access this area.";
       toast.error(errorMsg, {
         id: "permission-required",
       });
-      router.replace("/admin");
+      const fallbackTarget = canonicalPathname === "/admin" ? "/admin/account" : "/admin";
+      if (canonicalPathname !== fallbackTarget) {
+        router.replace(fallbackTarget);
+      }
       return;
     }
 
@@ -57,7 +70,7 @@ export function useAdminGuard() {
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [hasAdminAccess, hasPageAccess, isAuthenticated, isInitialized, isPublicPage, pathname, router, user]);
+  }, [canonicalPathname, hasAdminAccess, hasPageAccess, isAuthenticated, isInitialized, isPublicPage, isRouteBlockedByBusinessType, pathname, router, user]);
 
-  return { isReady, isForbidden };
+  return { isReady, isForbidden, sectionAccessLevel };
 }

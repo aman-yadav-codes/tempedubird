@@ -44,7 +44,7 @@ const MODULES: Record<string, string> = {
 };
 
 const ROLE_LABELS: Record<string, string> = {
-  institution_admin: "Institution Admin",
+  institution_admin: "Business Owner",
   teacher: "Teacher",
   student: "Student",
   parent: "Parent",

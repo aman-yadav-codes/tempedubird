@@ -3,34 +3,10 @@ import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { createCompanyFaq, deleteCompanyFaq, getAllCompanyFaqs, updateCompanyFaq } from "@/lib/queries/company";
-import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { resolveScopedCompanyBusinessId } from "@/lib/auth/company-business-scope";
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong";
-}
-
-function resolveFaqBusinessId(req: Request, body?: Record<string, unknown>): number | null {
-  const url = new URL(req.url);
-  const candidates = [
-    url.searchParams.get("businessId"),
-    url.searchParams.get("business_id"),
-    url.searchParams.get("institutionId"),
-    url.searchParams.get("institution_id"),
-    req.headers.get("x-business-id"),
-    req.headers.get("x-institution-id"),
-    body?.business_id !== undefined ? String(body.business_id) : null,
-    body?.institution_id !== undefined ? String(body.institution_id) : null,
-  ];
-  for (const val of candidates) {
-    if (val && /^\d+$/.test(val.trim()) && Number(val.trim()) > 0) {
-      return Number(val.trim());
-    }
-  }
-  const config = getFrontendConfig();
-  if (config.mode === "business" && config.businessId) {
-    return config.businessId;
-  }
-  return null;
 }
 
 export async function GET(req: Request) {
@@ -40,7 +16,10 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
-    const businessId = resolveFaqBusinessId(req);
+    const { businessId, isWorkspaceRequest } = await resolveScopedCompanyBusinessId(req, user);
+    if (!businessId && isWorkspaceRequest) {
+      return NextResponse.json({ data: [] });
+    }
     const faqs = await getAllCompanyFaqs(db, false, businessId);
     return NextResponse.json({ data: faqs });
   } catch (err) {
@@ -58,7 +37,7 @@ export async function POST(req: Request) {
 
     const body = await req.json();
     const { question, answer, category, sort_order, is_published } = body;
-    const businessId = resolveFaqBusinessId(req, body);
+    const { businessId } = await resolveScopedCompanyBusinessId(req, user, body);
 
     if (!question || !answer) {
       return NextResponse.json({ error: "Question and answer are required" }, { status: 400 });
@@ -92,7 +71,7 @@ export async function PUT(req: Request) {
 
     const body = await req.json();
     const { id, question, answer, category, sort_order, is_published } = body;
-    const businessId = resolveFaqBusinessId(req, body);
+    const { businessId } = await resolveScopedCompanyBusinessId(req, user, body);
 
     if (!id) {
       return NextResponse.json({ error: "FAQ ID is required" }, { status: 400 });
@@ -135,7 +114,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "FAQ ID is required" }, { status: 400 });
     }
 
-    const businessId = resolveFaqBusinessId(req);
+    const { businessId } = await resolveScopedCompanyBusinessId(req, user);
     const deleted = await deleteCompanyFaq(db, Number(idParam), businessId);
     if (!deleted) {
       return NextResponse.json({ error: "FAQ not found or already deleted" }, { status: 404 });

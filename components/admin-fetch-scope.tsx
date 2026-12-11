@@ -16,6 +16,10 @@ import {
   getStoredActiveAcademicYearId,
 } from "@/lib/auth/active-academic-session";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { useAuthStore } from "@/store";
+import { resolveRouteAccessLevel } from "@/lib/auth/route-access";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { toast } from "sonner";
 
 const INSTITUTION_SCOPED_ADMIN_API_PREFIXES = [
   "/api/admin/users",
@@ -155,6 +159,47 @@ export function AdminFetchScope() {
       const isMarketplace = url.searchParams.get("view") === "marketplace";
       const isPlatformAdminPath =
         typeof window !== "undefined" && window.location.pathname.startsWith("/platformadmin");
+      const currentUser = useAuthStore.getState().user;
+      const isMutationMethod = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+      const isExemptInfraEndpoint =
+        url.pathname.startsWith("/api/auth/") ||
+        url.pathname.startsWith("/api/admin/account") ||
+        url.pathname.startsWith("/api/admin/notifications") ||
+        url.pathname.startsWith("/api/admin/role-module-access") ||
+        url.pathname.startsWith("/api/admin/business-type-access") ||
+        url.pathname.startsWith("/api/admin/analytics/") ||
+        url.pathname.startsWith("/api/admin/tracker/");
+
+      if (
+        typeof window !== "undefined" &&
+        !isPlatformAdminPath &&
+        !isPlatformAdminUser(currentUser) &&
+        url.pathname.startsWith("/api/admin/") &&
+        !isExemptInfraEndpoint &&
+        isMutationMethod
+      ) {
+        const state = useAuthStore.getState();
+        const sectionLvl = resolveRouteAccessLevel(
+          window.location.pathname,
+          new URLSearchParams(window.location.search),
+          state.routeAccessLevels,
+          state.disabledBusinessTypeRoutes,
+        );
+        if (sectionLvl === "view" || sectionLvl === "none") {
+          const msg =
+            sectionLvl === "none"
+              ? "You do not have permission to access this section."
+              : "View-only access: modifications are not allowed in this section.";
+          toast.error(msg, { id: "view-only-mutation-blocked" });
+          return Promise.resolve(
+            new Response(JSON.stringify({ error: msg }), {
+              status: 403,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+      }
+
       const isWorkspacePath =
         typeof window !== "undefined" && window.location.pathname.startsWith("/workspace");
       const isScopedSeoApi =
@@ -171,6 +216,9 @@ export function AdminFetchScope() {
         new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
         if (!headers.has("x-institution-id")) {
           headers.set("x-institution-id", String(activeInstitutionId));
+        }
+        if (typeof window !== "undefined" && !headers.has("x-admin-route")) {
+          headers.set("x-admin-route", `${window.location.pathname}${window.location.search}`);
         }
         if (isWorkspacePath && !headers.has("x-workspace-scope")) {
           headers.set("x-workspace-scope", "1");

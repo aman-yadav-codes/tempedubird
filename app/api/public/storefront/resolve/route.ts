@@ -65,14 +65,14 @@ export async function GET(req: Request) {
         }
       }
 
-      // 3. Check institution_profiles
+      // 3. Check institution_profiles (unified storefront renders via /business/...)
       if (!targetUrl) {
         const instCheck = await db.query(
-          `SELECT slug, id FROM institution_profiles WHERE id = $1 LIMIT 1`,
+          `SELECT slug, id FROM institution_profiles WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`,
           [targetId]
         );
         if (instCheck.rows.length > 0) {
-          targetUrl = `/institutes/${instCheck.rows[0].slug || instCheck.rows[0].id}`;
+          targetUrl = `/business/${instCheck.rows[0].slug || instCheck.rows[0].id}`;
         }
       }
     }

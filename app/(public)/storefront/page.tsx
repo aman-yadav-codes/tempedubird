@@ -44,14 +44,14 @@ export default async function StorefrontRedirectPage({ searchParams }: Props) {
         }
       }
 
-      // 1.3 Fallback to institute page
+      // 1.3 Fallback to unified business storefront via institution_profile
       if (!targetUrl) {
         const instCheck = await db.query(
-          `SELECT slug, id FROM institution_profiles WHERE id = $1 LIMIT 1`,
+          `SELECT slug, id FROM institution_profiles WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`,
           [targetId]
         );
         if (instCheck.rows.length > 0) {
-          targetUrl = `/institutes/${instCheck.rows[0].slug || instCheck.rows[0].id}`;
+          targetUrl = `/business/${instCheck.rows[0].slug || instCheck.rows[0].id}`;
         }
       }
     } catch (error) {
@@ -116,7 +116,7 @@ export default async function StorefrontRedirectPage({ searchParams }: Props) {
           if (instBiz.rows.length > 0) {
             targetUrl = `/business/${instBiz.rows[0].slug || instBiz.rows[0].id}`;
           } else {
-            targetUrl = `/institutes/${inst.slug || inst.id}`;
+            targetUrl = `/business/${inst.slug || inst.id}`;
           }
         }
       }

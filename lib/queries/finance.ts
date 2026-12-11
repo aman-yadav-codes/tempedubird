@@ -1761,7 +1761,7 @@ export async function getInstitutionAdminName(db: Queryable, institutionId: numb
     ORDER BY im.id ASC
     LIMIT 1
   `, [institutionId]);
-  return result.rows[0]?.full_name ?? "Institution Admin";
+  return result.rows[0]?.full_name ?? "Business Owner";
 }
 
 export async function getInstitutionName(db: Queryable, institutionId: number) {

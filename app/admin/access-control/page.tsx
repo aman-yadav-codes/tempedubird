@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef, PaginationState } from "@tanstack/react-table";
 import { ArrowUpDown, ChevronLeft, ChevronRight, Info, Loader2, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -28,18 +28,21 @@ import {
   FULL_ACCESS_PERMISSION,
   getPageViewPermission,
   getPermissionName,
+  isInstitutionAdminUser,
   isInstitutionScopedPermission,
   isAdminPathVisibleForRole,
   isPermissionAssignableToRole,
   isPlatformAdminUser,
   isPlatformOnlyPermission,
 } from "@/lib/auth/permissions";
+import { RoleModuleAccessPanel } from "@/components/access-control/role-module-access-panel";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 type ResourceKey =
   | "permissions"
   | "roles"
   | "role-permissions"
+  | "role-access"
   | "institution-memberships"
   | "institution-role-permissions"
   | "personal-permissions";
@@ -49,11 +52,11 @@ type PermissionSummary = {
   permission_code: string;
   permission_name: string;
 };
-type AccessRow = Record<string, string | number | boolean | PermissionSummary[] | null>;
+type AccessRow = Record<string, string | number | boolean | number[] | string[] | PermissionSummary[] | null>;
 type AccessOptions = {
-  scopes: Option[];
   roles: Option[];
   institutionRoles: Option[];
+  businessTypes: Option[];
   permissions: Option[];
   institutions: Option[];
   users: Option[];
@@ -62,7 +65,7 @@ type Option = Record<string, string | number | number[] | null>;
 type Field = {
   name: string;
   label: string;
-  type: "text" | "textarea" | "select" | "multi-select" | "checkbox";
+  type: "text" | "textarea" | "select" | "multi-select" | "checkbox" | "business-types";
   optionKey?: keyof AccessOptions;
   required?: boolean;
 };
@@ -73,15 +76,15 @@ type ResourceConfig = {
   addLabel: string;
   searchKey: string;
   fields: Field[];
-  columns: { key: string; label: string; kind?: "badge" | "boolean" | "scope" }[];
+  columns: { key: string; label: string; kind?: "badge" | "boolean" }[];
   canEdit?: boolean;
   canToggle?: boolean;
 };
 
 const defaultOptions: AccessOptions = {
-  scopes: [],
   roles: [],
   institutionRoles: [],
+  businessTypes: [],
   permissions: [],
   institutions: [],
   users: [],
@@ -101,7 +104,6 @@ const resources: Record<ResourceKey, ResourceConfig> = {
     ],
     columns: [
       { key: "code", label: "Code", kind: "badge" },
-      { key: "scope_code", label: "Scope", kind: "scope" },
       { key: "name", label: "Name" },
       { key: "description", label: "Description" },
       { key: "created_at", label: "Created" },
@@ -109,20 +111,18 @@ const resources: Record<ResourceKey, ResourceConfig> = {
   },
   roles: {
     title: "Roles",
-    description: "Manage platform and institution roles with standard and custom permissions.",
+    description: "Manage roles, permissions, and business-type availability.",
     addLabel: "Add Role",
     searchKey: "name",
     canEdit: true,
     fields: [
       { name: "name", label: "Name", type: "text", required: true },
       { name: "code", label: "Code", type: "text", required: true },
-
+      { name: "business_type_mode", label: "Business Type Availability", type: "business-types", optionKey: "businessTypes", required: true },
     ],
     columns: [
       { key: "name", label: "Name" },
       { key: "code", label: "Code", kind: "badge" },
-      { key: "scope_name", label: "Scope" },
-      { key: "role_type", label: "Type", kind: "badge" },
     ],
   },
   "role-permissions": {
@@ -141,21 +141,30 @@ const resources: Record<ResourceKey, ResourceConfig> = {
       { key: "permission_count", label: "Permissions" },
     ],
   },
+  "role-access": {
+    title: "Role Access",
+    description: "Configure default and per-employee module, tab, and section visibility.",
+    addLabel: "",
+    searchKey: "name",
+    canEdit: false,
+    fields: [],
+    columns: [],
+  },
   "institution-memberships": {
-    title: "Institution Memberships",
-    description: "Assign institution-specific roles to users.",
+    title: "Business Memberships",
+    description: "Assign business roles to users.",
     addLabel: "Add Membership",
     searchKey: "user_name",
     canEdit: true,
     canToggle: true,
     fields: [
-      { name: "institution_id", label: "Institution", type: "select", optionKey: "institutions", required: true },
+      { name: "institution_id", label: "Business", type: "select", optionKey: "institutions", required: true },
       { name: "user_id", label: "User", type: "select", optionKey: "users", required: true },
-      { name: "role_id", label: "Institution Role", type: "select", optionKey: "institutionRoles", required: true },
+      { name: "role_id", label: "Role", type: "select", optionKey: "institutionRoles", required: true },
       { name: "is_active", label: "Active", type: "checkbox" },
     ],
     columns: [
-      { key: "institution_name", label: "Institution" },
+      { key: "institution_name", label: "Business" },
       { key: "user_name", label: "User" },
       { key: "user_email", label: "Email" },
       { key: "role_name", label: "Role" },
@@ -163,38 +172,38 @@ const resources: Record<ResourceKey, ResourceConfig> = {
     ],
   },
   "institution-role-permissions": {
-    title: "Institution Role Permissions",
-    description: "Override default role permissions for a specific institution.",
+    title: "Business Role Permissions",
+    description: "Override default role permissions for a specific business.",
     addLabel: "Add Override",
     searchKey: "institution_name",
     canEdit: true,
     fields: [
-      { name: "institution_id", label: "Institution", type: "select", optionKey: "institutions", required: true },
-      { name: "role_id", label: "Institution Role", type: "select", optionKey: "institutionRoles", required: true },
+      { name: "institution_id", label: "Business", type: "select", optionKey: "institutions", required: true },
+      { name: "role_id", label: "Role", type: "select", optionKey: "institutionRoles", required: true },
       { name: "permission_ids", label: "Permissions", type: "multi-select", optionKey: "permissions", required: true },
     ],
     columns: [
-      { key: "institution_name", label: "Institution" },
+      { key: "institution_name", label: "Business" },
       { key: "role_name", label: "Role" },
       { key: "permission_count", label: "Overrides" },
     ],
   },
   "personal-permissions": {
     title: "Personal Permissions",
-    description: "Grant extra institution permissions to a specific institution admin.",
+    description: "Grant extra business permissions to a specific business owner.",
     addLabel: "Add Personal Permissions",
     searchKey: "user_name",
     canEdit: true,
     fields: [
-      { name: "institution_id", label: "Institution", type: "select", optionKey: "institutions", required: true },
-      { name: "user_id", label: "Institution Admin", type: "select", optionKey: "users", required: true },
+      { name: "institution_id", label: "Business", type: "select", optionKey: "institutions", required: true },
+      { name: "user_id", label: "Business Owner", type: "select", optionKey: "users", required: true },
       { name: "permission_ids", label: "Personal Permissions", type: "multi-select", optionKey: "permissions" },
     ],
     columns: [
-      { key: "institution_name", label: "Institution" },
-      { key: "user_name", label: "Institution Admin" },
+      { key: "institution_name", label: "Business" },
+      { key: "user_name", label: "Business Owner" },
       { key: "user_email", label: "Email" },
-      { key: "role_name", label: "Institution Role" },
+      { key: "role_name", label: "Role" },
       { key: "personal_permission_count", label: "Personal Permissions" },
     ],
   },
@@ -211,6 +220,7 @@ const resourcePages: Record<ResourceKey, string> = {
   permissions: "/admin/access-control/permissions",
   roles: "/admin/access-control/roles",
   "role-permissions": "/admin/access-control/role-permissions",
+  "role-access": "/admin/access-control/role-access",
   "institution-memberships": "/admin/access-control/institution-memberships",
   "institution-role-permissions": "/admin/access-control/institution-role-permissions",
   "personal-permissions": "/admin/access-control/personal-permissions",
@@ -220,6 +230,7 @@ const resourcePermissionModules: Record<ResourceKey, string> = {
   permissions: "rolespermissions.permissions",
   roles: "rolespermissions.roles",
   "role-permissions": "rolespermissions.rolepermissions",
+  "role-access": "rolespermissions.roleaccess",
   "institution-memberships": "rolespermissions.institutionmemberships",
   "institution-role-permissions": "rolespermissions.institutionrolepermissions",
   "personal-permissions": "rolespermissions.personalpermissions",
@@ -259,19 +270,28 @@ function formatValue(value: AccessRow[string]) {
   return String(value);
 }
 
-function getPermissionSummaries(row: AccessRow | null) {
+function isPermissionSummary(item: unknown): item is PermissionSummary {
+  return Boolean(
+    item &&
+      typeof item === "object" &&
+      "permission_id" in item &&
+      "permission_code" in item,
+  );
+}
+
+function getPermissionSummaries(row: AccessRow | null): PermissionSummary[] {
   const permissions = row?.permissions;
-  return Array.isArray(permissions) ? permissions : [];
+  return Array.isArray(permissions) ? permissions.filter(isPermissionSummary) : [];
 }
 
-function getDefaultPermissionSummaries(row: AccessRow | null) {
+function getDefaultPermissionSummaries(row: AccessRow | null): PermissionSummary[] {
   const permissions = row?.default_permissions;
-  return Array.isArray(permissions) ? permissions : [];
+  return Array.isArray(permissions) ? permissions.filter(isPermissionSummary) : [];
 }
 
-function getDeniedPermissionSummaries(row: AccessRow | null) {
+function getDeniedPermissionSummaries(row: AccessRow | null): PermissionSummary[] {
   const permissions = row?.denied_permissions;
-  return Array.isArray(permissions) ? permissions : [];
+  return Array.isArray(permissions) ? permissions.filter(isPermissionSummary) : [];
 }
 
 function uniquePermissionSummaries(permissions: PermissionSummary[]) {
@@ -414,7 +434,7 @@ function getPermissionOptionsForField(
   defaultPermissionIds: Set<string>
 ) {
   const scopedPermissions = filterPermissionsForRoleScope(permissions, roleScope, roleCode);
-  if (configTitle !== "Institution Role Permissions") return scopedPermissions;
+  if (configTitle !== "Business Role Permissions") return scopedPermissions;
   if (defaultPermissionIds.size === 0) return [];
   return scopedPermissions.filter((permission) => defaultPermissionIds.has(String(permission.id)));
 }
@@ -424,11 +444,9 @@ function getPermissionCoverageForRow(
   row: AccessRow,
   options: AccessOptions
 ) {
-  const roleScope = configTitle === "Institution Role Permissions" || configTitle === "Personal Permissions"
+  const roleScope = configTitle === "Business Role Permissions" || configTitle === "Personal Permissions"
     ? "institution"
-    : typeof row.scope_code === "string"
-      ? row.scope_code
-      : null;
+    : null;
   const roleCode = typeof row.role_code === "string" ? row.role_code : null;
   const defaultPermissionIds = new Set(
     getDefaultPermissionSummaries(row).map((permission) => String(permission.permission_id))
@@ -516,9 +534,14 @@ function buildInitialForm(config: ResourceConfig, row: AccessRow | null) {
   for (const field of config.fields) {
     if (field.type === "checkbox") {
       next[field.name] = row ? Boolean(row[field.name]) : true;
+    } else if (field.type === "business-types") {
+      next.business_type_mode = row?.business_type_mode === "specific" ? "specific" : "all";
+      next.business_type_ids = Array.isArray(row?.business_type_ids)
+        ? row.business_type_ids.map(String)
+        : [];
     } else if (field.type === "multi-select") {
       const permissions =
-        row && config.title === "Institution Role Permissions"
+        row && config.title === "Business Role Permissions"
           ? [
               ...getDefaultPermissionSummaries(row).filter(
                 (permission) =>
@@ -541,7 +564,7 @@ function buildInitialForm(config: ResourceConfig, row: AccessRow | null) {
           isPermissionAssignableToRole(
             permission.permission_code,
             typeof row?.role_code === "string" ? row.role_code : null,
-            typeof row?.scope_code === "string" ? row.scope_code : null
+            null
           ) &&
           true
         )
@@ -555,14 +578,15 @@ function buildInitialForm(config: ResourceConfig, row: AccessRow | null) {
 
 function shouldLockFieldInEdit(config: ResourceConfig, field: Field, row: AccessRow | null) {
   if (!row) return false;
+  if (config.title === "Roles") return field.name === "code";
   if (config.title === "Role Permissions") return field.name === "role_id";
-  if (config.title === "Institution Role Permissions") return field.name === "institution_id" || field.name === "role_id";
+  if (config.title === "Business Role Permissions") return field.name === "institution_id" || field.name === "role_id";
   if (config.title === "Personal Permissions") return field.name === "institution_id" || field.name === "user_id";
   return false;
 }
 
 function getDialogSelectPlacement(config: ResourceConfig) {
-  if (config.title !== "Institution Memberships") return {};
+  if (config.title !== "Business Memberships") return {};
 
   return {
     side: "bottom" as const,
@@ -609,7 +633,7 @@ function AccessFormDialog({
     options,
     form.role_id,
     row,
-    config.title === "Institution Role Permissions" ||
+    config.title === "Business Role Permissions" ||
       config.title === "Personal Permissions"
   );
   const selectedRoleCode = getRoleCode(options, form.role_id, row);
@@ -635,8 +659,8 @@ function AccessFormDialog({
     !row &&
     Boolean(activeInstitution) &&
     (
-      config.title === "Institution Memberships" ||
-      config.title === "Institution Role Permissions" ||
+      config.title === "Business Memberships" ||
+      config.title === "Business Role Permissions" ||
       config.title === "Personal Permissions"
     );
 
@@ -655,8 +679,8 @@ function AccessFormDialog({
   const institutionOptions = useMemo(() => {
     if (!activeInstitution) return options.institutions;
     if (
-      config.title !== "Institution Memberships" &&
-      config.title !== "Institution Role Permissions" &&
+      config.title !== "Business Memberships" &&
+      config.title !== "Business Role Permissions" &&
       config.title !== "Personal Permissions"
     ) {
       return options.institutions;
@@ -672,7 +696,7 @@ function AccessFormDialog({
     [institutionOptions, options]
   );
   const institutionDefaultPermissionIds = useMemo(() => {
-    if (config.title !== "Institution Role Permissions") return [];
+    if (config.title !== "Business Role Permissions") return [];
     const role = scopedOptions.institutionRoles.find((option) =>
       String(option.id) === String(form.role_id)
     );
@@ -696,12 +720,23 @@ function AccessFormDialog({
       const value = form[field.name];
       if (field.type === "checkbox") {
         payload[field.name] = Boolean(value);
+      } else if (field.type === "business-types") {
+        const mode = form.business_type_mode === "specific" ? "specific" : "all";
+        const selectedIds = Array.isArray(form.business_type_ids)
+          ? form.business_type_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+          : [];
+        if (mode === "specific" && selectedIds.length === 0) {
+          toast.error("Select at least one business type");
+          return;
+        }
+        payload.business_type_mode = mode;
+        payload.business_type_ids = selectedIds;
       } else if (field.type === "multi-select") {
         const roleScope = getRoleScope(
           options,
           form.role_id,
           row,
-          config.title === "Institution Role Permissions" ||
+          config.title === "Business Role Permissions" ||
             config.title === "Personal Permissions"
         );
         const roleCode = getRoleCode(options, form.role_id, row);
@@ -723,7 +758,7 @@ function AccessFormDialog({
         if (
           field.required &&
           selectedIds.length === 0 &&
-          config.title !== "Institution Role Permissions"
+          config.title !== "Business Role Permissions"
         ) {
           toast.error(`Select at least one ${field.label.toLowerCase()}`);
           return;
@@ -830,7 +865,7 @@ function AccessFormDialog({
                       next.user_id = "";
                     }
                     if (
-                      config.title === "Institution Role Permissions" &&
+                      config.title === "Business Role Permissions" &&
                       field.name === "role_id"
                     ) {
                       const role = scopedOptions.institutionRoles.find((option) =>
@@ -881,6 +916,79 @@ function AccessFormDialog({
                   )}
                 />
               )}
+              {field.type === "business-types" && (
+                <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          business_type_mode: "all",
+                          business_type_ids: [],
+                        }))
+                      }
+                      className={cn(
+                        "flex flex-col items-start rounded-md border p-2.5 text-left text-xs transition-colors",
+                        form.business_type_mode !== "specific"
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border bg-background text-muted-foreground hover:bg-muted/40"
+                      )}
+                    >
+                      <span className="font-semibold">All Business Types</span>
+                      <span className="mt-0.5 text-[11px] opacity-80">
+                        Available across every business category
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          business_type_mode: "specific",
+                        }))
+                      }
+                      className={cn(
+                        "flex flex-col items-start rounded-md border p-2.5 text-left text-xs transition-colors",
+                        form.business_type_mode === "specific"
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border bg-background text-muted-foreground hover:bg-muted/40"
+                      )}
+                    >
+                      <span className="font-semibold">Specific Business Type</span>
+                      <span className="mt-0.5 text-[11px] opacity-80">
+                        Restrict to selected business type(s)
+                      </span>
+                    </button>
+                  </div>
+                  {form.business_type_mode === "specific" && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-medium">Select Business Type(s)</Label>
+                      <MultiSelect
+                        value={Array.isArray(form.business_type_ids) ? form.business_type_ids.map(String) : []}
+                        onValueChange={(value) =>
+                          setForm((current) => ({
+                            ...current,
+                            business_type_ids: value,
+                          }))
+                        }
+                        options={options.businessTypes.map((bt) => ({
+                          value: String(bt.id),
+                          label: String(bt.name ?? bt.slug ?? bt.id),
+                        }))}
+                        placeholder={optionsLoading ? "Loading business types..." : "Choose business type(s)..."}
+                        emptyIndicator="No business types found"
+                        loading={optionsLoading}
+                        disabled={optionsLoading}
+                        maxCount={4}
+                        deduplicateOptions
+                        className="w-full"
+                        popoverClassName="w-[var(--radix-popover-trigger-width)]"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
               {field.type === "multi-select" && field.optionKey === "permissions" && (
                 <MultiSelect
                   value={selectedValues}
@@ -920,11 +1028,11 @@ function AccessFormDialog({
                   popoverClassName="w-[var(--radix-popover-trigger-width)]"
                 />
               )}
-              {config.title === "Institution Role Permissions" && field.type === "multi-select" && (
+              {config.title === "Business Role Permissions" && field.type === "multi-select" && (
                 <p className="text-xs text-muted-foreground">
                   {permissionOptionsLoading
                     ? "Loading role permissions..."
-                    : "Platform defaults are pre-selected. Uncheck any permission to override it for this institution and role."}
+                    : "Platform defaults are pre-selected. Uncheck any permission to override it for this business and role."}
                   {!permissionOptionsLoading && institutionDefaultPermissionIds.length > 0
                     ? ` ${institutionDefaultPermissionIds.length} default permission${institutionDefaultPermissionIds.length === 1 ? "" : "s"} loaded.`
                     : ""}
@@ -960,6 +1068,7 @@ function AccessFormDialog({
 type BodyInitPayload = Record<string, string | number | boolean | number[] | null>;
 
 export default function AccessControlPage() {
+  const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedResource = getResource(searchParams.get("section"));
@@ -967,15 +1076,20 @@ export default function AccessControlPage() {
   const { activeInstitution } = useActiveInstitution();
   const isSuperAdmin = hasPermission(FULL_ACCESS_PERMISSION);
   const isPlatformAdmin = isPlatformAdminUser(user);
+  const isInstitutionAdmin = isInstitutionAdminUser(user);
+  const isPlatformPanelMode = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
   const allowedResourceOrder = useMemo<ResourceKey[]>(
     () => {
       return resourceOrder.filter(
         (key) =>
           isAdminPathVisibleForRole(user, resourcePages[key]) &&
-          (isSuperAdmin || hasPermission(getPageViewPermission(resourcePages[key])))
+          (isSuperAdmin ||
+            isPlatformAdmin ||
+            (isInstitutionAdmin && key === "role-access") ||
+            hasPermission(getPageViewPermission(resourcePages[key])))
       );
     },
-    [hasPermission, isSuperAdmin, user]
+    [hasPermission, isInstitutionAdmin, isPlatformAdmin, isSuperAdmin, user]
   );
   const canUseAccessControl = allowedResourceOrder.length > 0;
   const resource = allowedResourceOrder.includes(requestedResource)
@@ -987,9 +1101,9 @@ export default function AccessControlPage() {
       ? activeInstitution.id
       : null;
   const permissionModule = resourcePermissionModules[resource];
-  const canCreateRecord = isSuperAdmin || hasPermission(`${permissionModule}.create`);
-  const canEditRecord = isSuperAdmin || hasPermission(`${permissionModule}.edit`);
-  const canDeleteRecord = isSuperAdmin || hasPermission(`${permissionModule}.delete`);
+  const canCreateRecord = resource !== "role-access" && (isSuperAdmin || hasPermission(`${permissionModule}.create`));
+  const canEditRecord = resource !== "role-access" && (isSuperAdmin || hasPermission(`${permissionModule}.edit`));
+  const canDeleteRecord = resource !== "role-access" && (isSuperAdmin || hasPermission(`${permissionModule}.delete`));
   const hasScopeFilter = false;
   const [rows, setRows] = useState<AccessRow[]>([]);
   const [remoteRows, setRemoteRows] = useState<AccessRow[] | null>(null);
@@ -1040,7 +1154,7 @@ export default function AccessControlPage() {
             type,
             search: "",
             page: "1",
-            limit: type === "permissions" ? "2000" : "50",
+            limit: type === "permissions" ? "2000" : type === "businessTypes" ? "200" : "50",
             context: resource,
           });
           if (activeInstitutionId) {
@@ -1103,6 +1217,10 @@ export default function AccessControlPage() {
 
   const fetchRows = useCallback(async (search = "", target: "base" | "remote" = "base") => {
     if (!accessToken || !canUseAccessControl) return;
+    if (resource === "role-access") {
+      setLoading(false);
+      return;
+    }
     if (target === "base" && !hasLoadedRowsRef.current) setLoading(true);
     if (target === "remote") setRemoteSearchLoading(true);
     try {
@@ -1173,7 +1291,7 @@ export default function AccessControlPage() {
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       hasLoadedRowsRef.current = false;
-      setLoading(true);
+      setLoading(resource !== "role-access");
       setPagination((current) => ({ ...current, pageIndex: 0 }));
       setSearchTerm("");
       setPermissionScopeFilter("all");
@@ -1191,7 +1309,7 @@ export default function AccessControlPage() {
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       hasLoadedRowsRef.current = false;
-      setLoading(true);
+      setLoading(resource !== "role-access");
       setPagination((current) => ({ ...current, pageIndex: 0 }));
       setSearchTerm("");
       setRows([]);
@@ -1203,7 +1321,7 @@ export default function AccessControlPage() {
     }, 0);
 
     return () => window.clearTimeout(timeout);
-  }, [activeInstitutionId]);
+  }, [activeInstitutionId, resource]);
 
   useEffect(() => {
     if (!accessToken || !canUseAccessControl) return;
@@ -1337,27 +1455,11 @@ export default function AccessControlPage() {
       header: ({ column: tableColumn }) => <SortHeader label={column.label} column={tableColumn} />,
       cell: ({ row }) => {
         const value = row.original[column.key];
-        if (column.key === "role_type") {
-          const isSystem = Boolean(row.original.is_system);
-          return (
-            <Badge
-              variant="outline"
-              className={cn(
-                "capitalize font-medium",
-                isSystem
-                  ? "border-sky-500/40 bg-sky-500/10 text-sky-400"
-                  : "border-purple-500/40 bg-purple-500/10 text-purple-400"
-              )}
-            >
-              {isSystem ? "Standard / System" : "Custom Institution"}
-            </Badge>
-          );
-        }
         if (column.kind === "badge") return <Badge variant="outline">{formatValue(value)}</Badge>;
         if (column.key === "permission_count") {
           const shouldShowCoverage =
             config.title === "Role Permissions" ||
-            config.title === "Institution Role Permissions" ||
+            config.title === "Business Role Permissions" ||
             config.title === "Personal Permissions";
 
           if (shouldShowCoverage) {
@@ -1383,22 +1485,6 @@ export default function AccessControlPage() {
               </Badge>
             );
           }
-        }
-        if (column.kind === "scope") {
-          const scope = String(value ?? "");
-          return (
-            <Badge
-              variant="outline"
-              className={cn(
-                "capitalize",
-                scope === "platform"
-                  ? "border-blue-500/40 bg-blue-500/10 text-blue-300"
-                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-              )}
-            >
-              {scope || "-"}
-            </Badge>
-          );
         }
         if (column.kind === "boolean") {
           return (
@@ -1475,7 +1561,7 @@ export default function AccessControlPage() {
     );
   }
 
-  if (loading) {
+  if (loading && resource !== "role-access") {
     return (
       <div className="space-y-4">
         <div className="hidden items-center justify-between sm:flex">
@@ -1598,6 +1684,13 @@ export default function AccessControlPage() {
         )}
       </div>
 
+      {resource === "role-access" ? (
+        <RoleModuleAccessPanel
+          institutionId={activeInstitution?.id ?? null}
+          institutionName={activeInstitution?.name ?? null}
+          isPlatformMode={isPlatformPanelMode}
+        />
+      ) : (
       <DataTable
         columns={columns}
         data={tableData}
@@ -1705,6 +1798,7 @@ export default function AccessControlPage() {
           );
         }}
       />
+      )}
 
       <AccessFormDialog
         key={`${resource}-${editingRow?.id ?? "new"}-${dialogOpen ? "open" : "closed"}`}
@@ -1739,18 +1833,6 @@ export default function AccessControlPage() {
                 <p><Badge variant="outline">.create</Badge> Adds new records.</p>
                 <p><Badge variant="outline">.edit</Badge> Updates existing records.</p>
                 <p><Badge variant="outline">.delete</Badge> Deletes or deactivates records.</p>
-              </div>
-            </div>
-
-            <div className="rounded-md border p-3">
-              <p className="font-medium">Scope</p>
-              <div className="mt-2 space-y-2 text-muted-foreground">
-                <p>
-                  <span className="font-medium text-foreground">Platform scope</span> applies across the whole admin panel. Example: <Badge variant="outline">analytics.overview.view</Badge> opens analytics overview globally.
-                </p>
-                <p>
-                  <span className="font-medium text-foreground">Institution scope</span> applies only inside the assigned institution membership. Example: <Badge variant="outline">managestudents.attendance.view</Badge> opens attendance only for that institution scope.
-                </p>
               </div>
             </div>
 
@@ -1868,9 +1950,9 @@ export default function AccessControlPage() {
 
                 {resource === "institution-role-permissions" && (
                   <div className="pt-3">
-                    <h3 className="text-sm font-semibold">Institution overrides</h3>
+                    <h3 className="text-sm font-semibold">Business overrides</h3>
                     <p className="text-xs text-muted-foreground">
-                      These are extra permissions added for {String(viewingPermissionsRow?.institution_name ?? "this institution")}.
+                      These are extra permissions added for {String(viewingPermissionsRow?.institution_name ?? "this business")}.
                     </p>
                   </div>
                 )}

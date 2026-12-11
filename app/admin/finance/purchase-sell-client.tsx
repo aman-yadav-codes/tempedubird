@@ -171,7 +171,7 @@ export function PurchaseSellRequestsClient() {
   const isPlatformScope = !isInstitutionScope;
 
   // The admin title MUST be strictly "Institution Admin" if institution login, or "Platform Admin" if platform admin login.
-  const adminRoleLabel = isInstitutionScope ? "Institution Admin" : "Platform Admin";
+  const adminRoleLabel = isInstitutionScope ? "Business Owner" : "Platform Admin";
   const adminDirectOption = `-- Direct to ${adminRoleLabel} --`;
 
   const currentOrgName = useMemo(() => {

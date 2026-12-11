@@ -214,7 +214,7 @@ async function assertMembershipRole(roleId: number | null) {
     [roleId]
   );
   if (result.rows[0]?.code === "institution_admin") {
-    throw new Error("Institution Admin institutions are managed from the user profile, not memberships.");
+    throw new Error("Business Owner accounts are managed from the user profile, not memberships.");
   }
 }
 
@@ -272,7 +272,7 @@ async function assertUserCanReceiveInstitutionMembership(userId: number | null) 
     [userId]
   );
   if (result.rows[0]?.blocked) {
-    throw new Error("Platform Admin and Institution Admin profiles are not managed from Institution Memberships.");
+    throw new Error("Platform Admin and Business Owner profiles are not managed from Business Memberships.");
   }
 }
 
@@ -288,7 +288,7 @@ async function assertUserBelongsToInstitution(userId: number | null, institution
     [userId, institutionId]
   );
   if (result.rowCount === 0) {
-    throw new Error("User must belong to this institution");
+    throw new Error("User must belong to this business");
   }
 }
 
@@ -306,7 +306,38 @@ async function assertUserIsInstitutionAdmin(userId: number | null, institutionId
     [userId, institutionId]
   );
   if (result.rowCount === 0) {
-    throw new Error("Personal permissions can only be assigned to institution admins");
+    throw new Error("Personal permissions can only be assigned to business owners");
+  }
+}
+
+async function syncRoleBusinessTypes(
+  roleId: number,
+  mode: "all" | "specific",
+  selectedTypeIds: number[],
+) {
+  const typesRes = await db.query<{ id: number }>(
+    `SELECT id
+     FROM institution_types
+     WHERE COALESCE(is_deleted, FALSE) = FALSE
+       AND COALESCE(is_active, TRUE) = TRUE`,
+  );
+  const activeTypeIds = typesRes.rows.map((r) => Number(r.id));
+  if (activeTypeIds.length === 0) return;
+
+  const selectedSet = new Set(selectedTypeIds.map(Number).filter((id) => activeTypeIds.includes(id)));
+  if (mode === "specific" && selectedSet.size === 0) {
+    throw new Error("Select at least one business type");
+  }
+
+  for (const typeId of activeTypeIds) {
+    const isEnabled = mode === "all" ? true : selectedSet.has(typeId);
+    await db.query(
+      `INSERT INTO business_type_roles (business_type_id, role_id, is_enabled, created_at, updated_at)
+       VALUES ($1, $2, $3, NOW(), NOW())
+       ON CONFLICT (business_type_id, role_id)
+       DO UPDATE SET is_enabled = EXCLUDED.is_enabled, updated_at = NOW()`,
+      [typeId, roleId, isEnabled],
+    );
   }
 }
 
@@ -536,25 +567,56 @@ async function listResource(
 
       if (search) {
         params.push(like);
-        whereParts.push(`(r.code ILIKE $${params.length} OR r.name ILIKE $${params.length} OR st.name ILIKE $${params.length} OR ip.name ILIKE $${params.length})`);
+        whereParts.push(`(r.code ILIKE $${params.length} OR r.name ILIKE $${params.length} OR ip.name ILIKE $${params.length})`);
       }
       const where = `WHERE ${whereParts.join(" AND ")}`;
       return countAndRows(
-        `SELECT COUNT(*)::int AS count FROM roles r LEFT JOIN scope_types st ON st.id = r.scope_id LEFT JOIN institution_profiles ip ON ip.id = r.institution_id ${where}`,
+        `SELECT COUNT(*)::int AS count FROM roles r LEFT JOIN institution_profiles ip ON ip.id = r.institution_id ${where}`,
         `
           SELECT
             r.id,
             r.name,
             r.code,
-            r.scope_id,
             r.institution_id,
             COALESCE(r.is_system, r.institution_id IS NULL) AS is_system,
             ip.name AS institution_name,
-            'Platform & Institution' AS scope_name,
-            COALESCE(st.code, 'universal') AS scope_code
+            COALESCE(bt_stats.business_type_ids, '[]'::jsonb) AS business_type_ids,
+            COALESCE(bt_stats.business_type_names, '[]'::jsonb) AS business_type_names,
+            COALESCE(bt_stats.enabled_count, 0)::int AS enabled_business_types_count,
+            total_bt.total_count::int AS total_business_types_count,
+            CASE
+              WHEN COALESCE(bt_stats.mapped_count, 0) = 0
+                OR COALESCE(bt_stats.enabled_count, 0) >= total_bt.total_count
+              THEN 'all'
+              ELSE 'specific'
+            END AS business_type_mode
           FROM roles r
-          LEFT JOIN scope_types st ON st.id = r.scope_id
           LEFT JOIN institution_profiles ip ON ip.id = r.institution_id
+          CROSS JOIN (
+            SELECT COUNT(*)::int AS total_count
+            FROM institution_types it_all
+            WHERE COALESCE(it_all.is_deleted, FALSE) = FALSE
+              AND COALESCE(it_all.is_active, TRUE) = TRUE
+          ) total_bt
+          LEFT JOIN LATERAL (
+            SELECT
+              COUNT(*)::int AS mapped_count,
+              COUNT(*) FILTER (WHERE btr.is_enabled = TRUE)::int AS enabled_count,
+              COALESCE(
+                jsonb_agg(it.id ORDER BY it.name ASC) FILTER (WHERE btr.is_enabled = TRUE),
+                '[]'::jsonb
+              ) AS business_type_ids,
+              COALESCE(
+                jsonb_agg(it.name ORDER BY it.name ASC) FILTER (WHERE btr.is_enabled = TRUE),
+                '[]'::jsonb
+              ) AS business_type_names
+            FROM business_type_roles btr
+            INNER JOIN institution_types it
+              ON it.id = btr.business_type_id
+             AND COALESCE(it.is_deleted, FALSE) = FALSE
+             AND COALESCE(it.is_active, TRUE) = TRUE
+            WHERE btr.role_id = r.id
+          ) bt_stats ON TRUE
           ${where}
           ORDER BY (r.institution_id IS NOT NULL) ASC, r.name ASC
           LIMIT $${params.length + 1} OFFSET $${params.length + 2}
@@ -1024,14 +1086,17 @@ async function createResource(resource: string, body: Body, scope: AccessScope) 
         code = name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
       }
 
-      let scopeId = asNumber(body.scope_id);
+      const businessTypeMode = body.business_type_mode === "specific" ? "specific" : "all";
+      const businessTypeIds = asNumberArray(body.business_type_ids);
+      if (businessTypeMode === "specific" && businessTypeIds.length === 0) {
+        throw new Error("Select at least one business type");
+      }
+
+      const scopeId = 2;
       let institutionId: number | null = null;
       let isSystem = false;
 
       if (!scope.isPlatformAdmin) {
-        const instScope = await db.query<{ id: number }>(`SELECT id FROM scope_types WHERE code = 'institution' LIMIT 1`);
-        scopeId = instScope.rows[0]?.id ?? 2;
-
         const targetInstId = asNumber(body.institution_id) ?? scope.institutionIds[0];
         assertInstitutionAllowed(scope, targetInstId);
         institutionId = targetInstId;
@@ -1043,16 +1108,35 @@ async function createResource(resource: string, body: Body, scope: AccessScope) 
       } else {
         institutionId = asNumber(body.institution_id);
         isSystem = institutionId === null;
-        if (!scopeId) {
-          const instScope = await db.query<{ id: number }>(`SELECT id FROM scope_types WHERE code = 'institution' LIMIT 1`);
-          scopeId = instScope.rows[0]?.id ?? 2;
-        }
       }
 
-      return db.query(
+      // Prevent duplicate active role names or codes
+      const dupCheck = await db.query<{ id: number; name: string; code: string }>(
+        `SELECT id, name, code FROM roles
+         WHERE COALESCE(is_deleted, FALSE) = FALSE
+           AND (
+             LOWER(code) = LOWER($1)
+             OR (
+               LOWER(REGEXP_REPLACE(TRIM(name), '\s+', ' ', 'g')) = LOWER(REGEXP_REPLACE(TRIM($2), '\s+', ' ', 'g'))
+               AND (institution_id IS NOT DISTINCT FROM $3)
+             )
+           )
+         LIMIT 1`,
+        [code, name, institutionId],
+      );
+      if (dupCheck.rows.length > 0) {
+        throw new Error(`A role matching "${dupCheck.rows[0].name}" (${dupCheck.rows[0].code}) already exists.`);
+      }
+
+      const insertRes = await db.query<{ id: number }>(
         `INSERT INTO roles (name, code, scope_id, institution_id, is_system) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
         [name, code, scopeId, institutionId, isSystem]
       );
+      const insertedRoleId = Number(insertRes.rows[0]?.id);
+      if (insertedRoleId > 0) {
+        await syncRoleBusinessTypes(insertedRoleId, businessTypeMode, businessTypeIds);
+      }
+      return insertRes;
     }
     case "role-permissions": {
       const roleId = asNumber(body.role_id);
@@ -1309,6 +1393,9 @@ async function updateResource(resource: string, body: Body, scope: AccessScope) 
       const roleId = asNumber(body.id);
       if (!roleId) throw new Error("Role ID is required");
 
+      const name = asText(body.name);
+      if (!name) throw new Error("Role name is required");
+
       const existing = await db.query<{ is_system: boolean; institution_id: number | null }>(
         `SELECT is_system, institution_id FROM roles WHERE id = $1`,
         [roleId]
@@ -1317,15 +1404,38 @@ async function updateResource(resource: string, body: Body, scope: AccessScope) 
 
       if (!scope.isPlatformAdmin) {
         if (existing.rows[0]?.is_system || !existing.rows[0]?.institution_id) {
-          throw new Error("System roles cannot be modified by institutions");
+          throw new Error("System roles cannot be modified by businesses");
         }
         assertInstitutionAllowed(scope, existing.rows[0]?.institution_id);
       }
 
+      const dupName = await db.query<{ id: number }>(
+        `SELECT id FROM roles
+         WHERE id <> $1
+           AND COALESCE(is_deleted, FALSE) = FALSE
+           AND LOWER(REGEXP_REPLACE(TRIM(name), '\s+', ' ', 'g')) = LOWER(REGEXP_REPLACE(TRIM($2), '\s+', ' ', 'g'))
+           AND (institution_id IS NOT DISTINCT FROM $3)
+         LIMIT 1`,
+        [roleId, name, existing.rows[0]?.institution_id ?? null],
+      );
+      if (dupName.rows.length > 0) {
+        throw new Error(`Another role named "${name}" already exists.`);
+      }
+
+      const hasBizTypeMode = body.business_type_mode === "all" || body.business_type_mode === "specific";
+      const businessTypeMode = body.business_type_mode === "specific" ? "specific" : "all";
+      const businessTypeIds = asNumberArray(body.business_type_ids);
+      if (hasBizTypeMode && businessTypeMode === "specific" && businessTypeIds.length === 0) {
+        throw new Error("Select at least one business type");
+      }
+
       await db.query(`UPDATE roles SET name = $1 WHERE id = $2`, [
-        asText(body.name),
+        name,
         roleId,
       ]);
+      if (hasBizTypeMode && scope.isPlatformAdmin) {
+        await syncRoleBusinessTypes(roleId, businessTypeMode, businessTypeIds);
+      }
       return;
     }
     case "role-permissions": {
@@ -1527,19 +1637,35 @@ async function deleteResource(resource: string, ids: string[], scope: AccessScop
         [ids.map(Number), scope.user.id]
       );
       return;
-    case "roles":
+    case "roles": {
+      const roleIds = ids.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+      if (roleIds.length === 0) return;
+
+      const rolesToDelete = await db.query<{ id: number; is_system: boolean; institution_id: number | null }>(
+        `SELECT id, is_system, institution_id FROM roles WHERE id = ANY($1::int[])`,
+        [roleIds]
+      );
+
+      for (const r of rolesToDelete.rows) {
+        if (!scope.isPlatformAdmin) {
+          if (r.is_system || !r.institution_id) {
+            throw new Error("System roles cannot be deleted by businesses");
+          }
+          assertInstitutionAllowed(scope, r.institution_id);
+        }
+      }
+
       await db.query(
-        `
-          UPDATE roles
-          SET is_deleted = TRUE,
-              deleted_at = CURRENT_TIMESTAMP,
-              deleted_by = $2
-          WHERE id = ANY($1::int[])
-            AND COALESCE(is_deleted, FALSE) = FALSE
-        `,
-        [ids.map(Number), scope.user.id]
+        `UPDATE roles
+         SET is_deleted = TRUE,
+             deleted_at = CURRENT_TIMESTAMP,
+             deleted_by = $2
+         WHERE id = ANY($1::int[])
+           AND COALESCE(is_deleted, FALSE) = FALSE`,
+        [roleIds, scope.user.id]
       );
       return;
+    }
     case "institution-memberships": {
       const params = scope.isPlatformAdmin
         ? [ids.map(Number)]
@@ -1571,29 +1697,6 @@ async function deleteResource(resource: string, ids: string[], scope: AccessScop
           remarks: "Membership removed from access control",
         });
       }
-      return;
-    }
-    case "roles": {
-      const roleIds = ids.map(Number).filter((id) => Number.isInteger(id) && id > 0);
-      if (roleIds.length === 0) return;
-
-      const rolesToDelete = await db.query<{ id: number; is_system: boolean; institution_id: number | null }>(
-        `SELECT id, is_system, institution_id FROM roles WHERE id = ANY($1::int[])`,
-        [roleIds]
-      );
-
-      for (const r of rolesToDelete.rows) {
-        if (!scope.isPlatformAdmin) {
-          if (r.is_system || !r.institution_id) {
-            throw new Error("System roles cannot be deleted by institutions");
-          }
-          assertInstitutionAllowed(scope, r.institution_id);
-        } else if (r.is_system) {
-          throw new Error("Standard system roles cannot be deleted");
-        }
-      }
-
-      await db.query(`UPDATE roles SET is_deleted = TRUE, deleted_at = NOW() WHERE id = ANY($1::int[])`, [roleIds]);
       return;
     }
     case "role-permissions":

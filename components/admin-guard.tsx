@@ -12,18 +12,57 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/store";
 import { canAccessAdminArea, getFirstAllowedAdminPath } from "@/lib/auth/permissions";
-import { AlertTriangle, Home, Loader2, LogIn, ShieldX, WifiOff } from "lucide-react";
+import { AlertTriangle, Eye, Home, Loader2, LogIn, ShieldX, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { clearBrowserSessionData } from "@/lib/auth/clear-browser-session";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
+const MUTATION_BUTTON_RE = /^(?:\+\s*)?(?:add|create|new|save|update|delete|remove|edit|upload|submit|publish|approve|reject|restore|reset)\b/i;
+
 export function AdminGuard({ children }: { children: React.ReactNode }) {
-  const { isReady, isForbidden } = useAdminGuard();
+  const { isReady, isForbidden, sectionAccessLevel } = useAdminGuard();
   const router = useRouter();
   const { user, clearAuth } = useAuthStore();
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const readOnlyRootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (sectionAccessLevel !== "view") return;
+    const root = readOnlyRootRef.current;
+    if (!root) return;
+
+    const applyReadOnlyControls = () => {
+      const mainEl = root.querySelector("main") ?? root;
+      const buttons = mainEl.querySelectorAll<HTMLButtonElement>("button");
+      buttons.forEach((btn) => {
+        if (btn.closest("[data-sidebar], header, nav, [role='tablist'], [data-readonly-allow='true']")) return;
+        const label = (btn.getAttribute("aria-label") || btn.textContent || "").trim();
+        const isSubmitBtn = btn.type === "submit" && !btn.closest("form[role='search']");
+        if (MUTATION_BUTTON_RE.test(label) || isSubmitBtn) {
+          btn.style.display = "none";
+          btn.disabled = true;
+        }
+      });
+
+      const roleSwitches = mainEl.querySelectorAll<HTMLElement>("[role='switch'], input[type='file']");
+      roleSwitches.forEach((el) => {
+        if (el.closest("[data-sidebar], header, nav")) return;
+        el.setAttribute("aria-disabled", "true");
+        if (el instanceof HTMLInputElement || el instanceof HTMLButtonElement) {
+          el.disabled = true;
+        }
+        el.style.pointerEvents = "none";
+        el.style.opacity = "0.55";
+      });
+    };
+
+    applyReadOnlyControls();
+    const observer = new MutationObserver(() => applyReadOnlyControls());
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [sectionAccessLevel]);
 
   async function signInWithAnotherAccount() {
     setIsSigningOut(true);
@@ -196,5 +235,20 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  return (
+    <div ref={readOnlyRootRef} data-section-access={sectionAccessLevel} className="contents">
+      {children}
+    </div>
+  );
+}
+
+export function AdminReadOnlyBanner() {
+  const { isReady, isForbidden, sectionAccessLevel } = useAdminGuard();
+  if (!isReady || isForbidden || sectionAccessLevel !== "view") return null;
+  return (
+    <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-200 flex items-center justify-center gap-2">
+      <Eye className="size-3.5 shrink-0" />
+      <span>View-Only Mode: Adding, editing, and deleting are disabled for your role in this section.</span>
+    </div>
+  );
 }

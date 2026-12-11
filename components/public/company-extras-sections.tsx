@@ -15,10 +15,20 @@ import {
   FileText,
   Copyright,
   RefreshCw,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export type OpeningHourRow = {
   day: string;
@@ -368,38 +378,186 @@ export function CompanyFaqsPreviewSection({
   );
 }
 
-export function OfficialPolicyLinksCard() {
-  const links = [
-    { href: "/privacy", label: "Privacy Policy", icon: ShieldCheck },
-    { href: "/terms", label: "Terms & Conditions", icon: FileText },
-    { href: "/refund-policy", label: "Refund Policy", icon: RefreshCw },
-    { href: "/copyright", label: "Copyright Policy", icon: Copyright },
-    { href: "/faqs", label: "FAQs & Help", icon: HelpCircle },
+type PolicyLinkKey = "privacy-policy" | "terms-and-conditions" | "refund-policy" | "copyright-policy" | "faqs";
+
+type CachedPolicyPage = {
+  title?: string;
+  subtitle?: string | null;
+  content?: string | null;
+  updated_at?: string | null;
+};
+
+export function OfficialPolicyLinksCard({
+  businessId,
+  institutionId,
+  businessName,
+  faqs: initialFaqs = [],
+}: {
+  businessId?: number | null;
+  institutionId?: number | null;
+  businessName?: string | null;
+  faqs?: FaqItemPreview[];
+} = {}) {
+  const links: Array<{
+    key: PolicyLinkKey;
+    href: string;
+    label: string;
+    icon: typeof ShieldCheck;
+  }> = [
+    { key: "privacy-policy", href: "/privacy", label: "Privacy Policy", icon: ShieldCheck },
+    { key: "terms-and-conditions", href: "/terms", label: "Terms & Conditions", icon: FileText },
+    { key: "refund-policy", href: "/refund-policy", label: "Refund Policy", icon: RefreshCw },
+    { key: "copyright-policy", href: "/copyright", label: "Copyright Policy", icon: Copyright },
+    { key: "faqs", href: "/faqs", label: "FAQs & Help", icon: HelpCircle },
   ];
 
+  const [activeKey, setActiveKey] = React.useState<PolicyLinkKey | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [pageCache, setPageCache] = React.useState<Record<string, CachedPolicyPage | null>>({});
+  const [faqRows, setFaqRows] = React.useState<FaqItemPreview[]>(initialFaqs);
+  const [faqFetched, setFaqFetched] = React.useState(false);
+
+  const activeConfig = links.find((l) => l.key === activeKey) ?? null;
+
+  const openPolicyModal = async (key: PolicyLinkKey) => {
+    setActiveKey(key);
+    const scopeQuery = new URLSearchParams();
+    if (businessId && Number(businessId) > 0) scopeQuery.set("businessId", String(businessId));
+    if (institutionId && Number(institutionId) > 0) scopeQuery.set("institutionId", String(institutionId));
+    const qs = scopeQuery.toString() ? `?${scopeQuery.toString()}` : "";
+
+    if (key === "faqs") {
+      if (initialFaqs.length > 0 || faqFetched) return;
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/public/company/faqs${qs}`);
+        const json = await res.json();
+        setFaqRows(Array.isArray(json?.data) ? json.data : []);
+        setFaqFetched(true);
+      } catch {
+        setFaqRows([]);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (key in pageCache) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/public/company/pages/${key}${qs}`);
+      const json = await res.json();
+      setPageCache((prev) => ({
+        ...prev,
+        [key]: res.ok && json?.data ? json.data : null,
+      }));
+    } catch {
+      setPageCache((prev) => ({ ...prev, [key]: null }));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const activePage = activeKey && activeKey !== "faqs" ? pageCache[activeKey] ?? null : null;
+  const displayFaqs = faqRows.length > 0 ? faqRows : initialFaqs;
+  const ActiveIcon = activeConfig?.icon ?? ShieldCheck;
+
   return (
-    <Card className="rounded-2xl border shadow-xs">
-      <CardHeader className="pb-3 border-b">
-        <CardTitle className="text-base font-bold flex items-center gap-2">
-          <ShieldCheck className="size-4 text-primary" />
-          <span>Policies &amp; Support</span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="pt-3 space-y-1.5 text-xs">
-        {links.map(({ href, label, icon: Icon }) => (
-          <Link
-            key={href}
-            href={href}
-            className="flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-muted/60 text-foreground font-medium transition-colors"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Icon className="size-3.5 text-primary" />
-              {label}
+    <>
+      <Card className="rounded-2xl border shadow-xs">
+        <CardHeader className="pb-3 border-b">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <ShieldCheck className="size-4 text-primary" />
+            <span>Policies &amp; Support</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-3 space-y-1.5 text-xs">
+          {links.map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => void openPolicyModal(key)}
+              className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-muted/60 text-foreground font-medium transition-colors cursor-pointer text-left"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Icon className="size-3.5 text-primary" />
+                {label}
+              </span>
+              <ExternalLink className="size-3 text-muted-foreground" />
+            </button>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Dialog open={Boolean(activeKey)} onOpenChange={(open) => !open && setActiveKey(null)}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col rounded-2xl">
+          <DialogHeader className="border-b pb-3">
+            <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-bold">
+              <ActiveIcon className="size-5 text-primary shrink-0" />
+              <span>{activePage?.title || activeConfig?.label || "Policy & Support"}</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {activePage?.subtitle ||
+                (businessName ? `Published policy & support information for ${businessName}` : "Official store policy & support details")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto py-3 pr-1">
+            {loading ? (
+              <div className="flex flex-col items-center justify-center py-12 text-muted-foreground gap-2 text-xs">
+                <Loader2 className="size-5 animate-spin text-primary" />
+                <span>Loading {activeConfig?.label}...</span>
+              </div>
+            ) : activeKey === "faqs" ? (
+              displayFaqs.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-8 text-center">
+                  No FAQs published yet for {businessName || "this store"}.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {displayFaqs.map((faq, idx) => (
+                    <details
+                      key={faq.id ?? idx}
+                      open={idx === 0}
+                      className="group rounded-xl border border-border/80 bg-muted/20 p-3.5 [&[open]]:border-primary/40"
+                    >
+                      <summary className="flex cursor-pointer items-center justify-between gap-3 text-xs sm:text-sm font-semibold text-foreground list-none group-open:text-primary">
+                        <span>{faq.question}</span>
+                        <span className="text-[10px] text-muted-foreground shrink-0 group-open:rotate-180 transition-transform">
+                          ▼
+                        </span>
+                      </summary>
+                      <p className="mt-2.5 pt-2.5 border-t border-border/50 text-xs text-muted-foreground leading-relaxed whitespace-pre-line">
+                        {faq.answer}
+                      </p>
+                    </details>
+                  ))}
+                </div>
+              )
+            ) : activePage?.content ? (
+              <div
+                className="prose prose-sm prose-slate dark:prose-invert max-w-none leading-relaxed text-xs sm:text-sm"
+                dangerouslySetInnerHTML={{ __html: activePage.content }}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground py-8 text-center">
+                No {activeConfig?.label?.toLowerCase()} details published yet for {businessName || "this store"}.
+              </p>
+            )}
+          </div>
+
+          <DialogFooter className="border-t pt-3 flex flex-row items-center justify-between sm:justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              {activePage?.updated_at
+                ? `Updated ${new Date(activePage.updated_at).toLocaleDateString("en-IN", { month: "short", year: "numeric" })}`
+                : businessName || ""}
             </span>
-            <ExternalLink className="size-3 text-muted-foreground" />
-          </Link>
-        ))}
-      </CardContent>
-    </Card>
+            <Button type="button" variant="outline" size="sm" onClick={() => setActiveKey(null)} className="rounded-xl text-xs">
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

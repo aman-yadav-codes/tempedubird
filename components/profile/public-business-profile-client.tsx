@@ -103,6 +103,8 @@ import {
   normalizeOpeningHoursList,
   extractSocialLinkEntries,
 } from "@/components/public/company-extras-sections";
+import { NearbyBusinessesSection } from "@/components/profile/nearby-businesses-section";
+import type { NearbyBusinessItem } from "@/lib/queries/nearby-businesses";
 
 interface BusinessProfileClientProps {
   business: any;
@@ -123,6 +125,7 @@ interface BusinessProfileClientProps {
   branches?: any[];
   paymentMethods?: any[];
   faqs?: any[];
+  nearbyBusinesses?: NearbyBusinessItem[];
   isHomePage?: boolean;
   seoTextContent?: { id?: number; heading?: string | null; content: string } | null;
 }
@@ -146,6 +149,7 @@ export function PublicBusinessProfileClient({
   branches = [],
   paymentMethods = [],
   faqs = [],
+  nearbyBusinesses = [],
   isHomePage = false,
   seoTextContent = null,
 }: BusinessProfileClientProps) {
@@ -1113,7 +1117,7 @@ export function PublicBusinessProfileClient({
   };
 
   return (
-    <div className="min-h-screen bg-background pb-16">
+    <div className="bg-background pb-4">
       {/* ================= HERO HEADER & COVER BANNER ================= */}
       {!isHomePage && (
       <div className="relative w-full h-56 sm:h-72 md:h-84 bg-muted overflow-hidden">
@@ -1558,7 +1562,7 @@ export function PublicBusinessProfileClient({
         )}
 
         {/* ================= TABS & CONTENT SECTIONS ================= */}
-        <div className={cn(isHomePage ? "mt-0" : "mt-8", totalCartCount > 0 ? "pb-32 sm:pb-24" : "pb-24 sm:pb-8")}>
+        <div className={cn(isHomePage ? "mt-0" : "mt-8", "pb-2")}>
           {!isHomePage && (
             <PortalBannerAd
               section="business"
@@ -2654,7 +2658,12 @@ export function PublicBusinessProfileClient({
                   )}
 
                   {/* Official Store Policies & FAQ Quick Links */}
-                  <OfficialPolicyLinksCard />
+                  <OfficialPolicyLinksCard
+                    businessId={business.id}
+                    institutionId={business.institution_profile_id}
+                    businessName={business.name}
+                    faqs={faqs}
+                  />
                   {!isHomePage && (
                     <PortalBannerAd
                       section="business"
@@ -4947,7 +4956,12 @@ export function PublicBusinessProfileClient({
                     </Card>
                   )}
 
-                  <OfficialPolicyLinksCard />
+                  <OfficialPolicyLinksCard
+                    businessId={business.id}
+                    institutionId={business.institution_profile_id}
+                    businessName={business.name}
+                    faqs={faqs}
+                  />
                 </div>
               </div>
             </TabsContent>
@@ -5113,6 +5127,13 @@ export function PublicBusinessProfileClient({
             )}
 
           </Tabs>
+
+          {!isHomePage && nearbyBusinesses.length > 0 && (
+            <NearbyBusinessesSection
+              currentBusiness={business}
+              nearbyBusinesses={nearbyBusinesses}
+            />
+          )}
         </div>
       </div>
 

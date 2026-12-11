@@ -167,12 +167,50 @@ export default function AdminCompanyPage() {
   const router = useRouter();
   const pathname = usePathname();
   const { user, accessToken, setAuth } = useAuthStore();
-  const { activeInstitutionId, defaultEnvInstitutionId } = useActiveInstitution();
-  const effectiveInstId = useMemo(() => {
-    return activeInstitutionId || defaultEnvInstitutionId || (typeof window !== "undefined" ? (localStorage.getItem("edubird.activeInstitutionId") || localStorage.getItem("active_institution_id") || "") : "");
-  }, [activeInstitutionId, defaultEnvInstitutionId]);
+  const { activeInstitutionId, activeInstitution, institutions, defaultEnvInstitutionId } = useActiveInstitution();
   const isPlatformAdmin = isPlatformAdminUser(user);
   const isInstAdmin = isInstitutionAdminUser(user);
+  const isPlatformRoute = Boolean(pathname?.startsWith("/platformadmin"));
+  const isCreateMode = searchParams.get("mode") === "create" || searchParams.get("new") === "1";
+  const scopeParam = isPlatformRoute ? "platform" : "workspace";
+  const userHasExistingBusiness = Boolean(
+    institutions.length > 0 ||
+    user?.has_business_profile ||
+    user?.has_professional_profile ||
+    (user?.memberships && user.memberships.length > 0) ||
+    (user as any)?.under_institution_id ||
+    (user as any)?.institution_id
+  );
+  const effectiveInstId = useMemo(() => {
+    if (isCreateMode) return "";
+    if (isPlatformRoute) return activeInstitutionId || "";
+    // Only scope to an existing business if this user actually owns/belongs to one (or Platform Admin switched to one)
+    if (isPlatformAdmin) {
+      return activeInstitution?.id || activeInstitutionId || "";
+    }
+    if (!userHasExistingBusiness) {
+      return "";
+    }
+    return (
+      activeInstitution?.id ||
+      activeInstitutionId ||
+      defaultEnvInstitutionId ||
+      ""
+    );
+  }, [isCreateMode, isPlatformRoute, isPlatformAdmin, userHasExistingBusiness, activeInstitution?.id, activeInstitutionId, defaultEnvInstitutionId]);
+  const buildCompanyQueryUrl = useCallback(
+    (baseUrl: string, extraParams: Record<string, string | null | undefined> = {}) => {
+      const params = new URLSearchParams();
+      params.set("scope", scopeParam);
+      if (isCreateMode) params.set("mode", "create");
+      for (const [k, v] of Object.entries(extraParams)) {
+        if (v !== undefined && v !== null && v !== "") params.set(k, v);
+      }
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      return `${baseUrl}${sep}${params.toString()}`;
+    },
+    [scopeParam, isCreateMode]
+  );
   const canCreateProfileFromIdentity = Boolean(user && !isStaffUser(user) && !isStudentUser(user) && !isParentUser(user));
   const canAccessCompany = isPlatformAdmin || isInstAdmin || canCreateProfileFromIdentity;
 
@@ -397,7 +435,7 @@ export default function AdminCompanyPage() {
     address_state: "",
     address_pincode: "",
     gstin: "",
-    working_hours: "Monday - Saturday: 9:00 AM - 6:00 PM",
+    working_hours: "",
     opening_hours: {
       monday: { open: "09:00 AM", close: "07:00 PM", is_closed: false },
       tuesday: { open: "09:00 AM", close: "07:00 PM", is_closed: false },
@@ -437,7 +475,16 @@ export default function AdminCompanyPage() {
   const fetchFacilitiesData = useCallback(async () => {
     setLoadingFacilities(true);
     try {
-      const res = await fetch("/api/admin/company/facilities", { headers: authHeader });
+      const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
+      const url = buildCompanyQueryUrl("/api/admin/company/facilities", {
+        institutionId: activeInstId,
+      });
+      const res = await fetch(url, {
+        headers: {
+          ...authHeader,
+          ...(activeInstId ? { "x-institution-id": activeInstId, "x-business-id": activeInstId } : {}),
+        },
+      });
       if (res.ok) {
         const json = await res.json();
         setFacilities(json.facilities || []);
@@ -448,7 +495,7 @@ export default function AdminCompanyPage() {
     } finally {
       setLoadingFacilities(false);
     }
-  }, [authHeader]);
+  }, [authHeader, buildCompanyQueryUrl, effectiveInstId]);
 
   const handleOpenAddFacility = () => {
     setEditingFacility(null);
@@ -598,7 +645,9 @@ export default function AdminCompanyPage() {
     setLoadingPaymentMethods(true);
     try {
       const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
-      const url = activeInstId ? `/api/admin/company/payment-methods?institutionId=${encodeURIComponent(activeInstId)}` : "/api/admin/company/payment-methods";
+      const url = buildCompanyQueryUrl("/api/admin/company/payment-methods", {
+        institutionId: activeInstId,
+      });
       const res = await fetch(url, {
         headers: {
           ...authHeader,
@@ -614,13 +663,15 @@ export default function AdminCompanyPage() {
     } finally {
       setLoadingPaymentMethods(false);
     }
-  }, [authHeader, effectiveInstId]);
+  }, [authHeader, buildCompanyQueryUrl, effectiveInstId]);
 
   const fetchBranches = useCallback(async () => {
     setLoadingBranches(true);
     try {
       const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
-      const url = activeInstId ? `/api/admin/company/branches?businessId=${encodeURIComponent(activeInstId)}` : "/api/admin/company/branches";
+      const url = buildCompanyQueryUrl("/api/admin/company/branches", {
+        businessId: activeInstId,
+      });
       const res = await fetch(url, {
         headers: {
           ...authHeader,
@@ -636,7 +687,7 @@ export default function AdminCompanyPage() {
     } finally {
       setLoadingBranches(false);
     }
-  }, [authHeader, effectiveInstId]);
+  }, [authHeader, buildCompanyQueryUrl, effectiveInstId]);
 
   const fetchSubcategories = useCallback(async (categoryId: number | null) => {
     if (!categoryId) {
@@ -660,8 +711,10 @@ export default function AdminCompanyPage() {
   const fetchCompanyInfo = useCallback(async () => {
     setLoadingCompanyInfo(true);
     try {
-      const activeInstId = effectiveInstId ? String(effectiveInstId) : (typeof window !== "undefined" ? (localStorage.getItem("edubird.activeInstitutionId") || localStorage.getItem("active_institution_id") || "") : "");
-      const url = activeInstId ? `/api/admin/company/info?institutionId=${encodeURIComponent(activeInstId)}` : "/api/admin/company/info";
+      const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
+      const url = buildCompanyQueryUrl("/api/admin/company/info", {
+        institutionId: activeInstId,
+      });
       const res = await fetch(url, {
         headers: {
           ...authHeader,
@@ -687,42 +740,51 @@ export default function AdminCompanyPage() {
           if (json.data.opening_hours && typeof json.data.opening_hours === "object" && Object.keys(json.data.opening_hours).length > 0) {
             parsedHours = { ...DEFAULT_OPENING_HOURS, ...json.data.opening_hours };
           }
-          setCompanyInfo((prev) => ({
-            ...prev,
+          setCompanyInfo({
             ...json.data,
-            company_name: json.data.company_name || json.data.legal_name || prev.company_name || "",
-            legal_name: json.data.legal_name || json.data.company_name || prev.legal_name || "",
-            brand_name: json.data.brand_name || json.data.company_name || prev.brand_name || "",
-            tagline: json.data.tagline || prev.tagline || "",
-            cin_number: json.data.cin_number || json.data.registration_no || prev.cin_number || "",
-            registration_no: json.data.registration_no || json.data.cin_number || prev.registration_no || "",
-            gstin: json.data.gstin || prev.gstin || "",
-            certified_or_affiliated_with: json.data.certified_or_affiliated_with || prev.certified_or_affiliated_with || "",
-            website_url: json.data.website_url || json.data.website || prev.website_url || "",
-            support_email: json.data.support_email || json.data.email || prev.support_email || "",
-            support_phone: json.data.support_phone || json.data.phone || prev.support_phone || "",
-            phone: json.data.phone || json.data.support_phone || prev.phone || "",
-            whatsapp: json.data.whatsapp || prev.whatsapp || "",
-            helpline_toll_free: json.data.helpline_toll_free || json.data.toll_free || prev.helpline_toll_free || "",
-            address_street: json.data.address_street || json.data.headquarters_address || prev.address_street || "",
-            address_city: json.data.address_city || json.data.city || prev.address_city || "",
-            address_state: json.data.address_state || json.data.state || prev.address_state || "",
-            address_pincode: json.data.address_pincode || json.data.pincode || prev.address_pincode || "",
-            about: json.data.about || json.data.about_text || prev.about || "",
-            about_text: json.data.about_text || json.data.about || prev.about_text || "",
-            founder_name: json.data.founder_name || prev.founder_name || "",
-            founder_title: json.data.founder_title || prev.founder_title || "",
-            founder_image_url: json.data.founder_image_url || prev.founder_image_url || "",
-            founder_about: json.data.founder_about || prev.founder_about || "",
-            mission: json.data.mission || prev.mission || "",
-            vision: json.data.vision || prev.vision || "",
-            goal: json.data.goal || prev.goal || "",
-            established_year: json.data.established_year ? String(json.data.established_year) : (prev.established_year || ""),
+            company_name: json.data.company_name || json.data.legal_name || "",
+            legal_name: json.data.legal_name || json.data.company_name || "",
+            brand_name: json.data.brand_name || json.data.company_name || "",
+            logo_url: json.data.logo_url || "",
+            favicon_url: json.data.favicon_url || "",
+            banner_url: json.data.banner_url || "",
+            gallery_images: Array.isArray(json.data.gallery_images) ? json.data.gallery_images : [],
+            tagline: json.data.tagline || "",
+            category_id: json.data.category_id ?? null,
+            business_type: json.data.business_type || "",
+            experience_years: json.data.experience_years ?? "",
+            skills: json.data.skills || "",
+            qualifications: json.data.qualifications || "",
+            cin_number: json.data.cin_number || json.data.registration_no || "",
+            registration_no: json.data.registration_no || json.data.cin_number || "",
+            gstin: json.data.gstin || "",
+            certified_or_affiliated_with: json.data.certified_or_affiliated_with || "",
+            website_url: json.data.website_url || json.data.website || "",
+            support_email: json.data.support_email || json.data.email || "",
+            support_phone: json.data.support_phone || json.data.phone || "",
+            phone: json.data.phone || json.data.support_phone || "",
+            whatsapp: json.data.whatsapp || "",
+            helpline_toll_free: json.data.helpline_toll_free || json.data.toll_free || "",
+            address_street: json.data.address_street || json.data.headquarters_address || "",
+            address_city: json.data.address_city || json.data.city || "",
+            address_state: json.data.address_state || json.data.state || "",
+            address_pincode: json.data.address_pincode || json.data.pincode || "",
+            about: json.data.about || json.data.about_text || "",
+            about_text: json.data.about_text || json.data.about || "",
+            founder_name: json.data.founder_name || "",
+            founder_title: json.data.founder_title || "",
+            founder_image_url: json.data.founder_image_url || "",
+            founder_about: json.data.founder_about || "",
+            mission: json.data.mission || "",
+            vision: json.data.vision || "",
+            goal: json.data.goal || "",
+            established_year: json.data.established_year ? String(json.data.established_year) : "",
+            working_hours: json.data.working_hours || "",
             opening_hours: parsedHours,
             subcategory_ids: sIds,
             subcategory_id: sIds[0] || json.data.subcategory_id || null,
             listing_type: urlListingType === "professional" && !json.data.brand_name ? "professional" : (json.data.listing_type || "business"),
-          }));
+          });
         }
       }
     } catch (err) {
@@ -730,7 +792,7 @@ export default function AdminCompanyPage() {
     } finally {
       setLoadingCompanyInfo(false);
     }
-  }, [authHeader, DEFAULT_OPENING_HOURS, effectiveInstId, urlListingType]);
+  }, [authHeader, buildCompanyQueryUrl, DEFAULT_OPENING_HOURS, effectiveInstId, urlListingType]);
 
   const handleDayTimeChange = (dayKey: string, field: "open" | "close", val: string) => {
     setCompanyInfo((prev) => {
@@ -785,13 +847,15 @@ export default function AdminCompanyPage() {
   const handleSaveCompanyInfo = async () => {
     setSavingCompanyInfo(true);
     try {
-      const activeInstId = effectiveInstId ? String(effectiveInstId) : (typeof window !== "undefined" ? (localStorage.getItem("edubird.activeInstitutionId") || localStorage.getItem("active_institution_id") || "") : "");
+      const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
       const summaryText = Object.entries(companyInfo.opening_hours || DEFAULT_OPENING_HOURS)
         .map(([day, s]: [string, any]) => `${day.slice(0, 3).toUpperCase()}: ${s.is_closed ? "Closed" : `${s.open}-${s.close}`}`)
         .join(", ");
 
       const payload = {
         ...companyInfo,
+        scope: scopeParam,
+        mode: isCreateMode ? "create" : undefined,
         institution_id: activeInstId ? Number(activeInstId) : undefined,
         working_hours: companyInfo.working_hours || summaryText,
       };
@@ -942,7 +1006,9 @@ export default function AdminCompanyPage() {
     setLoadingPages(true);
     try {
       const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
-      const url = activeInstId ? `/api/admin/company/pages?institutionId=${encodeURIComponent(activeInstId)}` : "/api/admin/company/pages";
+      const url = buildCompanyQueryUrl("/api/admin/company/pages", {
+        institutionId: activeInstId,
+      });
       const pagesRes = await fetch(url, {
         headers: {
           ...authHeader,
@@ -963,13 +1029,15 @@ export default function AdminCompanyPage() {
     } finally {
       setLoadingPages(false);
     }
-  }, [authHeader, effectiveInstId]);
+  }, [authHeader, buildCompanyQueryUrl, effectiveInstId]);
 
   // Fetch FAQs data
   const fetchFaqsData = useCallback(async () => {
     try {
       const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
-      const url = activeInstId ? `/api/admin/company/faqs?institutionId=${encodeURIComponent(activeInstId)}` : "/api/admin/company/faqs";
+      const url = buildCompanyQueryUrl("/api/admin/company/faqs", {
+        institutionId: activeInstId,
+      });
       const faqsRes = await fetch(url, {
         headers: {
           ...authHeader,
@@ -983,7 +1051,7 @@ export default function AdminCompanyPage() {
     } catch (err) {
       console.error("Failed to load FAQs:", err);
     }
-  }, [authHeader, effectiveInstId]);
+  }, [authHeader, buildCompanyQueryUrl, effectiveInstId]);
 
   // Fetch data on-demand based on active tab
   useEffect(() => {
@@ -1004,8 +1072,16 @@ export default function AdminCompanyPage() {
   // Handle Page Form Field Changes
   const handlePageChange = (slug: string, field: string, value: any) => {
     setPagesData((prev) => {
-      const current = prev[slug];
-      if (!current) return prev;
+      const current = prev[slug] || {
+        id: 0,
+        slug,
+        title: "",
+        subtitle: "",
+        content: "",
+        metadata: {},
+        is_published: true,
+        updated_at: new Date().toISOString(),
+      };
       return {
         ...prev,
         [slug]: {
@@ -1019,8 +1095,16 @@ export default function AdminCompanyPage() {
   // Handle Metadata Field Changes (e.g. for contact-us)
   const handleMetaChange = (slug: string, key: string, value: any) => {
     setPagesData((prev) => {
-      const current = prev[slug];
-      if (!current) return prev;
+      const current = prev[slug] || {
+        id: 0,
+        slug,
+        title: "",
+        subtitle: "",
+        content: "",
+        metadata: {},
+        is_published: true,
+        updated_at: new Date().toISOString(),
+      };
       return {
         ...prev,
         [slug]: {
@@ -1800,7 +1884,7 @@ export default function AdminCompanyPage() {
           const page: CompanyPageData = pagesData[tab.slug] || {
             id: 0,
             slug: tab.slug,
-            title: tab.label,
+            title: isPlatformRoute ? tab.label : "",
             subtitle: "",
             content: "",
             metadata: {},

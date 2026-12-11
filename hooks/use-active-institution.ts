@@ -156,16 +156,26 @@ export function useActiveInstitution() {
   const envMode = process.env.NEXT_PUBLIC_APP_MODE || process.env.APP_MODE;
   const isBusinessOrInstMode = envMode === "business" || envMode === "institution";
 
+  const userHasAnyWorkspace = Boolean(
+    userMembershipInstId ||
+    userProfileInstId ||
+    user?.has_business_profile ||
+    user?.has_professional_profile ||
+    institutions.length > 0
+  );
+
   const resolvedId = isPlatformAdmin
     ? (activeInstitutionId ?? activeInstitution?.id ?? null)
     : isBusinessOrInstMode && defaultEnvId
     ? defaultEnvId
-    : (activeInstitutionId ??
-       activeInstitution?.id ??
-       userMembershipInstId ??
-       userProfileInstId ??
-       defaultEnvId ??
-       null);
+    : userHasAnyWorkspace
+      ? (activeInstitutionId ??
+         activeInstitution?.id ??
+         userMembershipInstId ??
+         userProfileInstId ??
+         defaultEnvId ??
+         null)
+      : null;
 
   return {
     institutions,

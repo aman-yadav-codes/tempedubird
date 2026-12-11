@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownRight,
   ArrowLeftRight,
@@ -21,7 +21,9 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  ScanLine,
   Search,
+  Sparkles,
   Trash2,
   User,
   WalletCards,
@@ -61,6 +63,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DocumentFileUpload, type UploadedDocumentFile } from "@/components/shared/document-file-upload";
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { parseRawBillText } from "@/lib/finance/parse-bill-text";
 
 type Transaction = {
   transaction_id: string;
@@ -138,6 +141,15 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
     [accessToken]
   );
   const [expenseFiles, setExpenseFiles] = useState<UploadedDocumentFile[]>([]);
+  const [incomeFiles, setIncomeFiles] = useState<UploadedDocumentFile[]>([]);
+  const [scanningBillMode, setScanningBillMode] = useState<"income" | "expense" | null>(null);
+  const [scanSummary, setScanSummary] = useState<{ income?: string; expense?: string }>({});
+  const [customerSuggestionsOpen, setCustomerSuggestionsOpen] = useState(false);
+  const [vendorSuggestionsOpen, setVendorSuggestionsOpen] = useState(false);
+  const incomeBillInputRef = useRef<HTMLInputElement | null>(null);
+  const expenseBillInputRef = useRef<HTMLInputElement | null>(null);
+  const customerInputContainerRef = useRef<HTMLDivElement | null>(null);
+  const vendorInputContainerRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [summary, setSummary] = useState<Summary>({
@@ -270,8 +282,21 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       if (data.pagination) setTotalPages(data.pagination.totalPages || 1);
 
       if (data.lookups) {
-        setIncomeCategories(data.lookups.incomeCategories || []);
-        setExpenseCategories(data.lookups.expenseCategories || []);
+        const dedupeCategories = (rows: any[]) => {
+          const seen = new Set<string>();
+          const out: { id: number; name: string }[] = [];
+          for (const row of rows || []) {
+            const cleanName = String(row?.name || "").trim();
+            const key = cleanName.toLowerCase();
+            if (!cleanName || seen.has(key)) continue;
+            seen.add(key);
+            out.push({ id: Number(row.id), name: cleanName });
+          }
+          return out;
+        };
+
+        setIncomeCategories(dedupeCategories(data.lookups.incomeCategories || []));
+        setExpenseCategories(dedupeCategories(data.lookups.expenseCategories || []));
         setCustomers(data.lookups.customers || []);
         setVendors(data.lookups.vendors || []);
         setInventoryItems(data.lookups.inventoryItems || []);
@@ -286,6 +311,56 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
   useEffect(() => {
     fetchTransactions();
   }, [fetchTransactions]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        customerInputContainerRef.current &&
+        !customerInputContainerRef.current.contains(event.target as Node)
+      ) {
+        setCustomerSuggestionsOpen(false);
+      }
+      if (
+        vendorInputContainerRef.current &&
+        !vendorInputContainerRef.current.contains(event.target as Node)
+      ) {
+        setVendorSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const filterPartySuggestions = useCallback((records: any[], queryText: string) => {
+    const q = queryText.trim().toLowerCase();
+    if (!q) return [];
+    const seen = new Set<string>();
+    const matches: any[] = [];
+    for (const item of records) {
+      const primaryName = String(item.name || item.company_name || item.contact_person || "").trim();
+      const companyName = String(item.company_name || "").trim();
+      const contactPerson = String(item.contact_person || "").trim();
+      const phone = String(item.phone || "").trim();
+      const email = String(item.email || "").trim();
+      const haystack = `${primaryName} ${companyName} ${contactPerson} ${phone} ${email}`.toLowerCase();
+      if (!haystack.includes(q)) continue;
+      const dedupeKey = `${primaryName.toLowerCase()}|${phone.toLowerCase()}|${email.toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      matches.push(item);
+    }
+    return matches.slice(0, 20);
+  }, []);
+
+  const filteredCustomerSuggestions = useMemo(
+    () => filterPartySuggestions(customers, incomeForm.customerName),
+    [customers, filterPartySuggestions, incomeForm.customerName]
+  );
+
+  const filteredVendorSuggestions = useMemo(
+    () => filterPartySuggestions(vendors, expenseForm.vendorName),
+    [vendors, filterPartySuggestions, expenseForm.vendorName]
+  );
 
   // Line item calculations helper
   const calculateTotals = (items: LineItem[]) => {
@@ -376,6 +451,172 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
     }));
   };
 
+  const handleScanBillFile = async (file: File | null | undefined, mode: "income" | "expense") => {
+    if (!file) return;
+    setScanningBillMode(mode);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("mode", mode);
+      if (activeInstitutionId) {
+        formData.append("institutionId", String(activeInstitutionId));
+      }
+
+      const res = await fetch("/api/admin/finance/scan-bill", {
+        method: "POST",
+        headers: authHeader,
+        body: formData,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to scan uploaded bill/invoice");
+      }
+
+      const uploadedFileObj: UploadedDocumentFile = {
+        url: json.bill_image_url || "",
+        publicId: json.bill_image_url || "",
+        resourceType: file.type.includes("pdf") ? "raw" : "image",
+        fileType: file.type || "image/jpeg",
+        name: json.original_filename || file.name,
+        size: file.size,
+      };
+
+      let scannedOk = Boolean(json.scanned && json.data);
+      let d: Record<string, any> = json.data || {};
+
+      // Local browser OCR fallback via Tesseract.js when Vision API key is missing/expired
+      if (!scannedOk && file.type.startsWith("image/")) {
+        try {
+          toast.info("Running local OCR scan on uploaded image...");
+          const Tesseract = await import("tesseract.js");
+          const ocrRes = await Tesseract.recognize(file, "eng");
+          const rawOcrText = ocrRes?.data?.text || "";
+          const parsedLocal = parseRawBillText(rawOcrText, mode);
+          if (parsedLocal) {
+            scannedOk = true;
+            d = {
+              ...parsedLocal,
+              amount_settled: parsedLocal.amount_settled > 0 ? String(parsedLocal.amount_settled) : "",
+              items: parsedLocal.items.map((it, idx) => ({
+                id: `ocr-${Date.now()}-${idx + 1}`,
+                name: it.name,
+                quantity: it.quantity,
+                unitPrice: it.unit_price,
+                taxRate: it.tax_rate,
+                discount: it.discount,
+                total: it.total,
+              })),
+            };
+          }
+        } catch (ocrErr) {
+          console.warn("[Finance Scan Bill] Local Tesseract OCR fallback error:", ocrErr);
+        }
+      }
+
+      const extractedItems: LineItem[] = Array.isArray(d.items)
+        ? d.items.map((it: any, idx: number) => ({
+            id: it.id || `scan-${Date.now()}-${idx + 1}`,
+            name: String(it.name || ""),
+            quantity: Math.max(1, Number(it.quantity) || 1),
+            unitPrice: Number(it.unitPrice ?? it.unit_price) || 0,
+            taxRate: Number(it.taxRate ?? it.tax_rate) || 0,
+            discount: Number(it.discount) || 0,
+            total: Number(it.total) || 0,
+          }))
+        : [];
+
+      const partyLower = String(d.party_name || "").toLowerCase().trim();
+      const phoneClean = String(d.party_phone || "").replace(/\D/g, "").slice(-10);
+      const emailLower = String(d.party_email || "").toLowerCase().trim();
+
+      if (mode === "income") {
+        if (uploadedFileObj.url) setIncomeFiles([uploadedFileObj]);
+        if (scannedOk) {
+          const matchedCust = customers.find((c) => {
+            const cPhone = String(c.phone || "").replace(/\D/g, "").slice(-10);
+            const cEmail = String(c.email || "").toLowerCase().trim();
+            const cName = String(c.name || "").toLowerCase().trim();
+            return (
+              (phoneClean && cPhone === phoneClean) ||
+              (emailLower && cEmail === emailLower) ||
+              (partyLower && cName === partyLower)
+            );
+          });
+
+          setIncomeForm((prev) => ({
+            ...prev,
+            date: d.transaction_date || prev.date,
+            customerId: matchedCust ? String(matchedCust.id) : "",
+            customerName: d.party_name || prev.customerName,
+            customerPhone: d.party_phone || prev.customerPhone,
+            customerEmail: d.party_email || prev.customerEmail,
+            customerAddress: d.party_address || prev.customerAddress,
+            categoryId: d.matched_category_id || prev.categoryId,
+            paymentMethod: d.payment_method || prev.paymentMethod,
+            amountReceived: d.amount_settled || prev.amountReceived,
+            referenceNo: d.reference_no || d.invoice_number || prev.referenceNo,
+            notes: d.notes || prev.notes,
+            documentUrl: json.bill_image_url || prev.documentUrl,
+            items: extractedItems.length > 0 ? extractedItems : prev.items,
+          }));
+          setScanSummary((prev) => ({
+            ...prev,
+            income: `Auto-filled from ${uploadedFileObj.name} (${extractedItems.length} item${extractedItems.length === 1 ? "" : "s"})`,
+          }));
+          toast.success(`Bill scanned! Auto-filled ${extractedItems.length} item(s). Review fields & save.`);
+        } else {
+          setIncomeForm((prev) => ({ ...prev, documentUrl: json.bill_image_url || prev.documentUrl }));
+          toast.warning(json.warning || "Bill attached. Please review and complete the fields manually.");
+        }
+      } else {
+        if (uploadedFileObj.url) setExpenseFiles([uploadedFileObj]);
+        if (scannedOk) {
+          const matchedVend = vendors.find((v) => {
+            const vPhone = String(v.phone || "").replace(/\D/g, "").slice(-10);
+            const vEmail = String(v.email || "").toLowerCase().trim();
+            const vName = String(v.name || "").toLowerCase().trim();
+            return (
+              (phoneClean && vPhone === phoneClean) ||
+              (emailLower && vEmail === emailLower) ||
+              (partyLower && vName === partyLower)
+            );
+          });
+
+          setExpenseForm((prev) => ({
+            ...prev,
+            date: d.transaction_date || prev.date,
+            vendorId: matchedVend ? String(matchedVend.id) : "",
+            vendorName: d.party_name || prev.vendorName,
+            vendorPhone: d.party_phone || prev.vendorPhone,
+            vendorEmail: d.party_email || prev.vendorEmail,
+            supplierInvoiceNo: d.invoice_number || prev.supplierInvoiceNo,
+            referenceNo: d.reference_no || prev.referenceNo,
+            categoryId: d.matched_category_id || prev.categoryId,
+            paymentMethod: d.payment_method || prev.paymentMethod,
+            amountPaid: d.amount_settled || prev.amountPaid,
+            notes: d.notes || prev.notes,
+            documentUrl: json.bill_image_url || prev.documentUrl,
+            items: extractedItems.length > 0 ? extractedItems : prev.items,
+          }));
+          setScanSummary((prev) => ({
+            ...prev,
+            expense: `Auto-filled from ${uploadedFileObj.name} (${extractedItems.length} item${extractedItems.length === 1 ? "" : "s"})`,
+          }));
+          toast.success(`Expense bill scanned! Auto-filled ${extractedItems.length} item(s). Review fields & save.`);
+        } else {
+          setExpenseForm((prev) => ({ ...prev, documentUrl: json.bill_image_url || prev.documentUrl }));
+          toast.warning(json.warning || "Bill attached. Please review and complete the fields manually.");
+        }
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to scan bill/invoice");
+    } finally {
+      setScanningBillMode(null);
+      if (incomeBillInputRef.current) incomeBillInputRef.current.value = "";
+      if (expenseBillInputRef.current) expenseBillInputRef.current.value = "";
+    }
+  };
+
   // Submit Income
   const handleSubmitIncome = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -387,7 +628,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       const payload = {
         type: "income",
         transactionDate: incomeForm.date,
-        customerId: incomeForm.customerId || null,
+        customerId: incomeForm.customerId && incomeForm.customerId !== "new" ? incomeForm.customerId : null,
         customerName: incomeForm.customerName,
         customerPhone: incomeForm.customerPhone,
         customerEmail: incomeForm.customerEmail,
@@ -422,6 +663,9 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       if (!res.ok) throw new Error(data.error || "Failed to create income entry");
 
       toast.success(`Income created! Invoice ${data.invoiceNumber} generated.`);
+      setIncomeFiles([]);
+      setScanSummary((prev) => ({ ...prev, income: undefined }));
+      setCustomerSuggestionsOpen(false);
       setAddIncomeOpen(false);
       fetchTransactions();
     } catch (err: any) {
@@ -442,7 +686,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       const payload = {
         type: "expense",
         transactionDate: expenseForm.date,
-        vendorId: expenseForm.vendorId || null,
+        vendorId: expenseForm.vendorId && expenseForm.vendorId !== "new" ? expenseForm.vendorId : null,
         vendorName: expenseForm.vendorName,
         vendorPhone: expenseForm.vendorPhone,
         vendorEmail: expenseForm.vendorEmail,
@@ -478,6 +722,9 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       if (!res.ok) throw new Error(data.error || "Failed to record expense");
 
       toast.success("Expense recorded successfully.");
+      setExpenseFiles([]);
+      setScanSummary((prev) => ({ ...prev, expense: undefined }));
+      setVendorSuggestionsOpen(false);
       setAddExpenseOpen(false);
       fetchTransactions();
     } catch (err: any) {
@@ -1008,20 +1255,96 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       </div>
 
       {/* ======================= ADD INCOME DIALOG ======================= */}
-      <Dialog open={addIncomeOpen} onOpenChange={setAddIncomeOpen}>
+      <Dialog
+        open={addIncomeOpen}
+        onOpenChange={(open) => {
+          setAddIncomeOpen(open);
+          if (!open) setCustomerSuggestionsOpen(false);
+        }}
+      >
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-emerald-700">
-              <ArrowUpRight className="size-5" />
-              Add Income Transaction & Generate Bill
-            </DialogTitle>
-            <DialogDescription>
-              Record an income entry. An official invoice with unique reference is automatically generated.
-            </DialogDescription>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-6">
+              <div>
+                <DialogTitle className="flex items-center gap-2 text-emerald-700">
+                  <ArrowUpRight className="size-5" />
+                  Add Income Transaction &amp; Generate Bill
+                </DialogTitle>
+                <DialogDescription className="mt-1">
+                  Record an income entry or upload a bill/invoice image to auto-fill all fields below.
+                </DialogDescription>
+              </div>
+              <div className="shrink-0">
+                <input
+                  ref={incomeBillInputRef}
+                  type="file"
+                  accept="image/*,application/pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    void handleScanBillFile(file, "income");
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={scanningBillMode === "income"}
+                  onClick={() => incomeBillInputRef.current?.click()}
+                  className="gap-1.5 border-emerald-300 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 text-xs font-semibold cursor-pointer"
+                >
+                  {scanningBillMode === "income" ? (
+                    <>
+                      <Loader2 className="size-3.5 animate-spin" />
+                      Scanning Bill...
+                    </>
+                  ) : (
+                    <>
+                      <ScanLine className="size-3.5" />
+                      Upload bill/invoice
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+            {(incomeForm.documentUrl || scanSummary.income) && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="size-3.5 text-emerald-600 shrink-0" />
+                  <span className="truncate font-medium text-emerald-800 dark:text-emerald-300">
+                    {scanSummary.income || incomeFiles[0]?.name || "Bill / Invoice attached"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {incomeForm.documentUrl && (
+                    <a
+                      href={incomeForm.documentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary hover:underline font-semibold"
+                    >
+                      View Bill
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncomeFiles([]);
+                      setScanSummary((prev) => ({ ...prev, income: undefined }));
+                      setIncomeForm((prev) => ({ ...prev, documentUrl: "" }));
+                    }}
+                    className="text-muted-foreground hover:text-destructive cursor-pointer"
+                    title="Remove uploaded bill"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </DialogHeader>
 
           <form onSubmit={handleSubmitIncome} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs font-semibold">Transaction Date *</Label>
                 <Input
@@ -1033,49 +1356,113 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                 />
               </div>
 
-              <div>
-                <Label className="text-xs font-semibold">Select Customer</Label>
-                <Select
-                  value={incomeForm.customerId}
-                  onValueChange={(val) => {
-                    const c = customers.find((cust) => String(cust.id) === val);
-                    if (c) {
-                      setIncomeForm({
-                        ...incomeForm,
-                        customerId: val,
-                        customerName: c.name || "",
-                        customerPhone: c.phone || "",
-                        customerEmail: c.email || "",
-                        customerAddress: c.address || "",
-                      });
-                    } else {
-                      setIncomeForm({ ...incomeForm, customerId: val });
-                    }
-                  }}
-                >
-                  <SelectTrigger className="mt-1 h-9 text-sm">
-                    <SelectValue placeholder="Existing customer..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="new">+ Enter New Customer</SelectItem>
-                    {customers.map((c) => (
-                      <SelectItem key={c.id} value={String(c.id)}>
-                        {c.name} {c.phone ? `(${c.phone})` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div>
+              <div ref={customerInputContainerRef} className="relative">
                 <Label className="text-xs font-semibold">Customer / Payer Name *</Label>
-                <Input
-                  required
-                  placeholder="e.g. Ramesh Kumar"
-                  value={incomeForm.customerName}
-                  onChange={(e) => setIncomeForm({ ...incomeForm, customerName: e.target.value })}
-                  className="mt-1 h-9 text-sm"
-                />
+                <div className="relative mt-1 flex items-center">
+                  <Input
+                    required
+                    autoComplete="off"
+                    placeholder="Type client name or enter manually..."
+                    value={incomeForm.customerName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setIncomeForm((prev) => ({
+                        ...prev,
+                        customerId: "",
+                        customerName: val,
+                      }));
+                      setCustomerSuggestionsOpen(Boolean(val.trim()));
+                    }}
+                    onFocus={() => {
+                      if (incomeForm.customerName.trim()) {
+                        setCustomerSuggestionsOpen(true);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setCustomerSuggestionsOpen(false);
+                      }
+                    }}
+                    className="h-9 text-sm pr-8"
+                  />
+                  {incomeForm.customerName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIncomeForm((prev) => ({
+                          ...prev,
+                          customerId: "",
+                          customerName: "",
+                          customerPhone: "",
+                          customerEmail: "",
+                          customerAddress: "",
+                        }));
+                        setCustomerSuggestionsOpen(false);
+                      }}
+                      className="absolute right-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                      title="Clear customer"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {customerSuggestionsOpen && incomeForm.customerName.trim().length > 0 && (
+                  <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg text-popover-foreground">
+                    {filteredCustomerSuggestions.length > 0 ? (
+                      <div className="space-y-0.5">
+                        <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                          Saved Clients ({filteredCustomerSuggestions.length})
+                        </div>
+                        {filteredCustomerSuggestions.map((c) => {
+                          const displayName = c.name || c.company_name || c.contact_person || "Client";
+                          const subParts = [
+                            c.company_name && c.company_name !== displayName ? c.company_name : null,
+                            c.phone || null,
+                            c.email || null,
+                          ].filter(Boolean);
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => {
+                                setIncomeForm((prev) => ({
+                                  ...prev,
+                                  customerId: String(c.id),
+                                  customerName: displayName,
+                                  customerPhone: c.phone || "",
+                                  customerEmail: c.email || "",
+                                  customerAddress: c.address || "",
+                                }));
+                                setCustomerSuggestionsOpen(false);
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground cursor-pointer transition-colors"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Building2 className="size-3.5 text-indigo-500 shrink-0" />
+                                <div className="min-w-0 truncate">
+                                  <p className="font-medium text-foreground truncate">{displayName}</p>
+                                  {subParts.length > 0 && (
+                                    <p className="text-[11px] text-muted-foreground truncate">
+                                      {subParts.join(" • ")}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400 shrink-0">
+                                Client
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        No saved client matches &quot;{incomeForm.customerName.trim()}&quot;. Continue typing to add manually.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1281,20 +1668,96 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       </Dialog>
 
       {/* ======================= ADD EXPENSE DIALOG ======================= */}
-      <Dialog open={addExpenseOpen} onOpenChange={setAddExpenseOpen}>
+      <Dialog
+        open={addExpenseOpen}
+        onOpenChange={(open) => {
+          setAddExpenseOpen(open);
+          if (!open) setVendorSuggestionsOpen(false);
+        }}
+      >
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-rose-700">
-              <ArrowDownRight className="size-5" />
-              Add Expense Transaction
-            </DialogTitle>
-            <DialogDescription>
-              Record an operational expense, vendor purchase, or supplies invoice with multi-product items.
-            </DialogDescription>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-6">
+              <div>
+                <DialogTitle className="flex items-center gap-2 text-rose-700">
+                  <ArrowDownRight className="size-5" />
+                  Add Expense Transaction
+                </DialogTitle>
+                <DialogDescription className="mt-1">
+                  Record an operational expense or upload a supplier bill/invoice to auto-fill all fields below.
+                </DialogDescription>
+              </div>
+              <div className="shrink-0">
+                <input
+                  ref={expenseBillInputRef}
+                  type="file"
+                  accept="image/*,application/pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    void handleScanBillFile(file, "expense");
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={scanningBillMode === "expense"}
+                  onClick={() => expenseBillInputRef.current?.click()}
+                  className="gap-1.5 border-rose-300 bg-rose-50/70 text-rose-800 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 text-xs font-semibold cursor-pointer"
+                >
+                  {scanningBillMode === "expense" ? (
+                    <>
+                      <Loader2 className="size-3.5 animate-spin" />
+                      Scanning Bill...
+                    </>
+                  ) : (
+                    <>
+                      <ScanLine className="size-3.5" />
+                      Upload bill/invoice
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+            {(expenseForm.documentUrl || scanSummary.expense) && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/50 dark:bg-rose-950/20 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="size-3.5 text-rose-600 shrink-0" />
+                  <span className="truncate font-medium text-rose-800 dark:text-rose-300">
+                    {scanSummary.expense || expenseFiles[0]?.name || "Supplier Bill / Invoice attached"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {expenseForm.documentUrl && (
+                    <a
+                      href={expenseForm.documentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary hover:underline font-semibold"
+                    >
+                      View Bill
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpenseFiles([]);
+                      setScanSummary((prev) => ({ ...prev, expense: undefined }));
+                      setExpenseForm((prev) => ({ ...prev, documentUrl: "" }));
+                    }}
+                    className="text-muted-foreground hover:text-destructive cursor-pointer"
+                    title="Remove uploaded bill"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </DialogHeader>
 
           <form onSubmit={handleSubmitExpense} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs font-semibold">Transaction Date *</Label>
                 <Input
@@ -1306,48 +1769,111 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                 />
               </div>
 
-              <div>
-                <Label className="text-xs font-semibold">Select Vendor</Label>
-                <Select
-                  value={expenseForm.vendorId}
-                  onValueChange={(val) => {
-                    const v = vendors.find((vend) => String(vend.id) === val);
-                    if (v) {
-                      setExpenseForm({
-                        ...expenseForm,
-                        vendorId: val,
-                        vendorName: v.name || "",
-                        vendorPhone: v.phone || "",
-                        vendorEmail: v.email || "",
-                      });
-                    } else {
-                      setExpenseForm({ ...expenseForm, vendorId: val });
-                    }
-                  }}
-                >
-                  <SelectTrigger className="mt-1 h-9 text-sm">
-                    <SelectValue placeholder="Existing vendor..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="new">+ Enter New Vendor</SelectItem>
-                    {vendors.map((v) => (
-                      <SelectItem key={v.id} value={String(v.id)}>
-                        {v.name} {v.phone ? `(${v.phone})` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div>
+              <div ref={vendorInputContainerRef} className="relative">
                 <Label className="text-xs font-semibold">Vendor / Supplier Name *</Label>
-                <Input
-                  required
-                  placeholder="e.g. Star Office Supplies"
-                  value={expenseForm.vendorName}
-                  onChange={(e) => setExpenseForm({ ...expenseForm, vendorName: e.target.value })}
-                  className="mt-1 h-9 text-sm"
-                />
+                <div className="relative mt-1 flex items-center">
+                  <Input
+                    required
+                    autoComplete="off"
+                    placeholder="Type vendor name or enter manually..."
+                    value={expenseForm.vendorName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setExpenseForm((prev) => ({
+                        ...prev,
+                        vendorId: "",
+                        vendorName: val,
+                      }));
+                      setVendorSuggestionsOpen(Boolean(val.trim()));
+                    }}
+                    onFocus={() => {
+                      if (expenseForm.vendorName.trim()) {
+                        setVendorSuggestionsOpen(true);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setVendorSuggestionsOpen(false);
+                      }
+                    }}
+                    className="h-9 text-sm pr-8"
+                  />
+                  {expenseForm.vendorName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpenseForm((prev) => ({
+                          ...prev,
+                          vendorId: "",
+                          vendorName: "",
+                          vendorPhone: "",
+                          vendorEmail: "",
+                        }));
+                        setVendorSuggestionsOpen(false);
+                      }}
+                      className="absolute right-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                      title="Clear vendor"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {vendorSuggestionsOpen && expenseForm.vendorName.trim().length > 0 && (
+                  <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg text-popover-foreground">
+                    {filteredVendorSuggestions.length > 0 ? (
+                      <div className="space-y-0.5">
+                        <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                          Saved Vendors ({filteredVendorSuggestions.length})
+                        </div>
+                        {filteredVendorSuggestions.map((v) => {
+                          const displayName = v.name || v.company_name || v.contact_person || "Vendor";
+                          const subParts = [
+                            v.company_name && v.company_name !== displayName ? v.company_name : null,
+                            v.phone || null,
+                            v.email || null,
+                          ].filter(Boolean);
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => {
+                                setExpenseForm((prev) => ({
+                                  ...prev,
+                                  vendorId: String(v.id),
+                                  vendorName: displayName,
+                                  vendorPhone: v.phone || "",
+                                  vendorEmail: v.email || "",
+                                }));
+                                setVendorSuggestionsOpen(false);
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground cursor-pointer transition-colors"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Building2 className="size-3.5 text-rose-500 shrink-0" />
+                                <div className="min-w-0 truncate">
+                                  <p className="font-medium text-foreground truncate">{displayName}</p>
+                                  {subParts.length > 0 && (
+                                    <p className="text-[11px] text-muted-foreground truncate">
+                                      {subParts.join(" • ")}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <span className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 shrink-0">
+                                Vendor
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        No saved vendor matches &quot;{expenseForm.vendorName.trim()}&quot;. Continue typing to add manually.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

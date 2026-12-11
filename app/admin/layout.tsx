@@ -7,7 +7,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { useUIStore, useAuthStore, useCartStore } from "@/store";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { AdminGuard } from "@/components/admin-guard";
+import { AdminGuard, AdminReadOnlyBanner } from "@/components/admin-guard";
 import { Search, ShoppingCart } from "lucide-react";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { AdminSearchDialog } from "@/components/admin-search-dialog";
@@ -164,6 +164,7 @@ export default function AdminLayout({
                 <AdminActiveTaskWidget />
               </div>
             )}
+            <AdminReadOnlyBanner />
             </div>
             <main
               className={

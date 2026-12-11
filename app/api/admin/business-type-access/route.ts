@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { ensureSystemModulesSynced } from "@/lib/auth/system-modules-catalog";
 
 export async function GET(req: Request) {
   try {
@@ -9,6 +10,8 @@ export async function GET(req: Request) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+
+    await ensureSystemModulesSynced(db);
 
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search")?.trim().toLowerCase();
@@ -20,18 +23,18 @@ export async function GET(req: Request) {
         it.slug,
         it.is_active,
         COALESCE(it.updated_at, it.created_at) as last_updated,
-        (SELECT COUNT(*)::int FROM system_modules sm WHERE sm.status = 'active') as total_modules,
+        (SELECT COUNT(*)::int FROM system_modules sm WHERE COALESCE(sm.status, 'active') <> 'deleted') as total_modules,
         (
           SELECT COUNT(*)::int 
           FROM business_type_modules btm 
           JOIN system_modules sm ON sm.id = btm.module_id 
-          WHERE btm.business_type_id = it.id AND btm.is_enabled = TRUE AND sm.status = 'active'
+          WHERE btm.business_type_id = it.id AND btm.is_enabled = TRUE AND COALESCE(sm.status, 'active') <> 'deleted'
         ) as enabled_modules,
         (
           SELECT COUNT(*)::int 
           FROM business_type_modules btm 
           JOIN system_modules sm ON sm.id = btm.module_id 
-          WHERE btm.business_type_id = it.id AND btm.is_enabled = FALSE AND sm.status = 'active'
+          WHERE btm.business_type_id = it.id AND btm.is_enabled = FALSE AND COALESCE(sm.status, 'active') <> 'deleted'
         ) as disabled_modules,
         (
           SELECT COUNT(*)::int 
@@ -107,13 +110,13 @@ export async function POST(req: Request) {
 
     const newId = insertType.rows[0].id;
 
-    // Seed default module access for this new business type
-    const allModules = await db.query(`SELECT id, module_key FROM system_modules WHERE status = 'active'`);
+    // Seed default module access for this new business type — new/custom modules disabled by default
+    const allModules = await db.query(`SELECT id, module_key FROM system_modules WHERE COALESCE(status, 'active') <> 'deleted'`);
     const academicPrefixes = ["classroom", "academics", "students", "institutions", "inst_"];
 
     for (const mod of allModules.rows) {
-      let isEnabled = true;
-      if (template === "commercial" && academicPrefixes.some((prefix) => mod.module_key === prefix || mod.module_key.startsWith(prefix))) {
+      let isEnabled = false;
+      if (template === "academic" || !academicPrefixes.some((prefix) => mod.module_key === prefix || mod.module_key.startsWith(prefix))) {
         isEnabled = false;
       }
       await db.query(

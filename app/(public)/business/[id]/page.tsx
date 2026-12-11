@@ -9,6 +9,8 @@ import { getAllCompanyFaqs, getCompanyPaymentMethods } from "@/lib/queries/compa
 import { resolveScopedSeoMetaTags } from "@/lib/seo/metadata";
 import { findSeoTextContentForUrl } from "@/lib/db/ensure-seo-text-content";
 import { fetchBusinessTeamMembers } from "@/lib/queries/business-team";
+import { fetchNearbySimilarBusinesses } from "@/lib/queries/nearby-businesses";
+import { resolveCategoryForBusinessType } from "@/lib/auth/business-type-matcher";
 
 export const dynamic = "force-dynamic";
 
@@ -63,32 +65,123 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       [idOrSlug, numId || -1]
     );
 
-    if (bizRes.rows.length === 0) {
-      // Check if it's an institution profile
-      const instCheck = await db.query(
-        `SELECT slug, id FROM institution_profiles WHERE slug = $1 OR id = $2 LIMIT 1`,
-        [idOrSlug, numId || -1]
-      );
-      if (instCheck.rows.length > 0) {
-        return {
-          redirectTo: `/institutes/${instCheck.rows[0].slug || instCheck.rows[0].id}`,
-        };
-      }
+    let business: any = bizRes.rows[0] ?? null;
 
-      // Check if it's a professional profile by mistake
-      const profCheck = await db.query(
-        `SELECT slug, id FROM professional_profiles WHERE (slug = $1 OR id = $2) AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
+    if (!business) {
+      // Fallback: resolve standalone institution_profiles directly into the unified storefront layout
+      const instRes = await db.query(
+        `SELECT
+          ip.id,
+          ip.id AS institution_profile_id,
+          ip.created_by AS user_id,
+          ip.name,
+          ip.slug,
+          it.id AS institution_type_id,
+          it.name AS institution_type_name,
+          it.slug AS institution_type_slug,
+          it.name AS business_type,
+          ist.name AS subcategory_name,
+          ist.slug AS subcategory_slug,
+          ip.phone,
+          ip.email,
+          ip.website,
+          ip.about,
+          ip.established_year,
+          ip.mission,
+          ip.vision,
+          ip.goal,
+          ip.founder_name,
+          ip.founder_title,
+          ip.founder_image_url,
+          ip.founder_about,
+          COALESCE(ip.founder_name, u.full_name) AS owner_name,
+          COALESCE(ip.founder_title, 'Founder & Director') AS owner_designation,
+          COALESCE(ip.founder_image_url, u.avatar_url) AS owner_image_url,
+          COALESCE(ip.phone, u.phone) AS owner_phone,
+          COALESCE(ip.phone, u.phone) AS whatsapp,
+          COALESCE(ip.phone, u.phone) AS owner_whatsapp,
+          COALESCE(ip.email, u.email) AS owner_email,
+          COALESCE(ip.founder_about, ip.about) AS owner_about,
+          l.city,
+          COALESCE(l.area, l.name) AS locality,
+          l.state,
+          l.address,
+          l.pincode AS postal_code,
+          l.latitude,
+          l.longitude,
+          'IN'::text AS country_code,
+          TRUE AS is_verified,
+          ip.is_active,
+          COALESCE(
+            NULLIF(TRIM(ip.logo_url), ''),
+            (SELECT m.url FROM institution_media m
+             WHERE m.institution_id = ip.id AND COALESCE(m.is_deleted, FALSE) = FALSE
+               AND LOWER(COALESCE(m.media_type, '')) = 'logo' AND m.url IS NOT NULL AND m.url <> ''
+             ORDER BY m.sort_order ASC, m.id ASC LIMIT 1)
+          ) AS logo_url,
+          (SELECT m.url FROM institution_media m
+           WHERE m.institution_id = ip.id AND COALESCE(m.is_deleted, FALSE) = FALSE
+             AND LOWER(COALESCE(m.media_type, '')) IN ('banner', 'cover', 'hero') AND m.url IS NOT NULL AND m.url <> ''
+           ORDER BY m.sort_order ASC, m.id ASC LIMIT 1) AS banner_url
+         FROM institution_profiles ip
+         LEFT JOIN institution_types it ON it.id = ip.institution_type_id
+         LEFT JOIN institution_subtypes ist ON ist.id = ip.institution_subtype_id
+         LEFT JOIN locations l ON l.id = ip.location_id
+         LEFT JOIN users u ON u.id = ip.created_by
+         WHERE (
+           LOWER(ip.slug) = LOWER($1)
+           OR ($2 > 0 AND ip.id = $2)
+         )
+           AND COALESCE(ip.is_deleted, FALSE) = FALSE
+           AND COALESCE(ip.is_active, TRUE) = TRUE
+         LIMIT 1`,
         [idOrSlug, numId || -1]
       );
-      if (profCheck.rows.length > 0) {
-        return {
-          redirectTo: `/professional/${profCheck.rows[0].slug || profCheck.rows[0].id}`,
+
+      if (instRes.rows.length > 0) {
+        const instRow = instRes.rows[0];
+        let matchedCat: { id: number; name: string; slug: string } | null = null;
+        if (instRow.institution_type_id) {
+          const [typesRes, rootCatsRes] = await Promise.all([
+            db.query<{ id: number; name: string; slug: string }>(
+              `SELECT id, name, slug FROM institution_types WHERE COALESCE(is_deleted, false) = false`,
+            ),
+            db.query<{ id: number; name: string; slug: string }>(
+              `SELECT id, name, slug FROM categories WHERE parent_id IS NULL AND category_type = 'business' AND COALESCE(is_deleted, false) = false AND COALESCE(is_active, true) = true`,
+            ),
+          ]);
+          const allTypes = typesRes.rows.map((t) => ({ id: Number(t.id), name: t.name, slug: t.slug }));
+          const targetType = allTypes.find((t) => t.id === Number(instRow.institution_type_id));
+          matchedCat = resolveCategoryForBusinessType(
+            targetType,
+            rootCatsRes.rows.map((c) => ({ id: Number(c.id), name: c.name, slug: c.slug })),
+            allTypes,
+          );
+        }
+
+        business = {
+          ...instRow,
+          is_institution_only: true,
+          category_id: matchedCat?.id ?? null,
+          category_name: matchedCat?.name ?? instRow.institution_type_name ?? "Business",
+          category_slug: matchedCat?.slug ?? instRow.institution_type_slug ?? null,
+          subcategory_id: null,
         };
+      } else {
+        // Check if it's a professional profile by mistake
+        const profCheck = await db.query(
+          `SELECT slug, id FROM professional_profiles WHERE (slug = $1 OR id = $2) AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
+          [idOrSlug, numId || -1]
+        );
+        if (profCheck.rows.length > 0) {
+          return {
+            redirectTo: `/professional/${profCheck.rows[0].slug || profCheck.rows[0].id}`,
+          };
+        }
+        return null;
       }
-      return null;
     }
 
-    const business = bizRes.rows[0];
     const bizId = business.id;
     const instId = business.institution_profile_id || -1;
     const userId = business.user_id || -1;
@@ -105,6 +198,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       packagesSettled,
       recordsSettled,
       branchesSettled,
+      bizProductsSettled,
+      bizServicesSettled,
+      bizCoursesSettled,
     ] = await Promise.allSettled([
       // Products: Query store products first, falling back to / unioning master_products
       db.query(
@@ -341,12 +437,12 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN dishes d ON d.record_id = br.id
         LEFT JOIN hotel_rooms hr ON hr.record_id = br.id
         LEFT JOIN events ev ON ev.record_id = br.id
-        WHERE (br.business_id = $1 OR (br.institution_id IS NOT NULL AND br.institution_id = $2))
+        WHERE (br.business_id = $1 OR (br.institution_id IS NOT NULL AND br.institution_id = $2) OR ($3 > 0 AND br.created_by = $3 AND br.business_id IS NULL AND br.institution_id IS NULL))
           AND br.is_deleted = FALSE
           AND COALESCE(br.is_active, TRUE) = TRUE
           AND br.status = 'published'
         ORDER BY br.id DESC`,
-        [bizId, instId]
+        [bizId, instId, userId]
       ),
 
       // Platform / Institution Branches
@@ -359,6 +455,99 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          WHERE (business_id = $1 OR ($2 > 0 AND institution_id = $2))
            AND COALESCE(status, 'active') = 'active'
          ORDER BY is_headquarters DESC, id ASC`,
+        [bizId, instId]
+      ),
+
+      // Legacy / Vertical business_products
+      db.query(
+        `SELECT
+          bp_item.id,
+          COALESCE(NULLIF(TRIM(bp_item.custom_name), ''), mp.name, 'Product #' || bp_item.id) AS name,
+          COALESCE(mp.slug, 'product-' || bp_item.id) AS slug,
+          COALESCE(mp.brand, 'Generic') AS brand,
+          NULL AS brand_name,
+          COALESCE(bp_item.price, 0) AS regular_price,
+          NULL AS discounted_price,
+          COALESCE(bp_item.price, 0) AS price,
+          COALESCE(bp_item.currency, 'INR') AS currency,
+          COALESCE(bp_item.custom_image_url, mp.default_image_url) AS default_image_url,
+          COALESCE(bp_item.additional_images, mp.images) AS images,
+          COALESCE(bp_item.custom_description, mp.description) AS description,
+          COALESCE(bp_item.unit, 'piece') AS unit_of_measurement,
+          COALESCE(bp_item.unit, 'piece') AS unit,
+          COALESCE(bp_item.unit_quantity, 1) AS unit_quantity,
+          COALESCE(c.name, 'General') AS category_name,
+          NULL AS subcategory_name,
+          COALESCE(bp_item.inventory_count, 0) AS stock_quantity,
+          NULL AS branch_id,
+          NULL AS branch_name
+         FROM business_products bp_item
+         LEFT JOIN master_products mp ON mp.id = bp_item.master_product_id
+         LEFT JOIN categories c ON c.id = mp.category_id
+         WHERE (bp_item.business_profile_id = $1 OR bp_item.business_id = $1 OR ($2 > 0 AND bp_item.business_id = $2))
+           AND COALESCE(bp_item.is_available, TRUE) = TRUE
+         ORDER BY bp_item.id DESC
+         LIMIT 100`,
+        [bizId, instId]
+      ),
+
+      // Legacy / Vertical business_services
+      db.query(
+        `SELECT
+          bs.id,
+          COALESCE(NULLIF(TRIM(bs.custom_title), ''), ms.name, 'Service #' || bs.id) AS name,
+          COALESCE(ms.slug, 'service-' || bs.id) AS slug,
+          COALESCE(bs.pricing_model, ms.pricing_model, 'fixed_price') AS pricing_model,
+          COALESCE(bs.max_price, bs.price, 0) AS regular_price,
+          COALESCE(bs.min_price, bs.price, 0) AS discounted_price,
+          COALESCE(bs.price, bs.min_price, 0) AS price,
+          COALESCE(bs.currency, 'INR') AS currency,
+          COALESCE(bs.custom_image_url, ms.default_image_url) AS default_image_url,
+          ms.images,
+          COALESCE(bs.custom_description, ms.description) AS description,
+          COALESCE(bs.duration_minutes || ' mins', ms.estimated_duration, '30 mins') AS estimated_duration,
+          COALESCE(ms.service_location, 'At Center') AS service_location,
+          COALESCE(c.name, 'General') AS category_name,
+          c.category_type AS service_category_type,
+          COALESCE(c.slug, '') AS service_category_slug,
+          NULL AS subcategory_name,
+          NULL AS branch_id,
+          NULL AS branch_name
+         FROM business_services bs
+         LEFT JOIN master_services ms ON ms.id = bs.master_service_id
+         LEFT JOIN categories c ON c.id = ms.category_id
+         WHERE (bs.business_id = $1 OR ($2 > 0 AND bs.business_id = $2))
+           AND COALESCE(bs.is_active, TRUE) = TRUE
+         ORDER BY bs.id DESC
+         LIMIT 100`,
+        [bizId, instId]
+      ),
+
+      // Legacy / Vertical business_courses
+      db.query(
+        `SELECT
+          bc.id,
+          bc.course_name AS name,
+          'business-course-' || bc.id AS slug,
+          NULL AS code,
+          bc.description,
+          NULL AS duration_value,
+          bc.duration AS duration_unit,
+          NULL AS thumbnail_url,
+          NULL AS icon_url,
+          bc.board_or_university AS university_name,
+          COALESCE(bc.stream, 'Accredited Program') AS authority_type,
+          COALESCE(bc.stream, 'Academic & Certification') AS category_name,
+          COALESCE(bc.seats_available, 60) AS seats_available,
+          COALESCE(bc.fee_amount, 0) AS fee_amount,
+          bc.price AS price_text,
+          NULL AS branch_id,
+          NULL AS branch_name
+         FROM business_courses bc
+         WHERE (bc.institution_id = $1 OR ($2 > 0 AND bc.institution_id = $2))
+           AND COALESCE(bc.is_active, TRUE) = TRUE
+         ORDER BY bc.id DESC
+         LIMIT 100`,
         [bizId, instId]
       ),
     ]);
@@ -444,14 +633,50 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
 
 
 
-    const resolvedServices = servicesSettled.status === "fulfilled" ? servicesSettled.value.rows : [];
+    const baseProducts = productsSettled.status === "fulfilled" ? productsSettled.value.rows : [];
+    const extraBizProducts = bizProductsSettled.status === "fulfilled" ? bizProductsSettled.value.rows : [];
+    const mergedProducts = [...baseProducts];
+    const seenProductNames = new Set(baseProducts.map((p: any) => String(p.name || "").trim().toLowerCase()));
+    for (const bpItem of extraBizProducts) {
+      const k = String(bpItem.name || "").trim().toLowerCase();
+      if (k && !seenProductNames.has(k)) {
+        seenProductNames.add(k);
+        mergedProducts.push(bpItem);
+      }
+    }
 
+    const baseServices = servicesSettled.status === "fulfilled" ? servicesSettled.value.rows : [];
+    const extraBizServices = bizServicesSettled.status === "fulfilled" ? bizServicesSettled.value.rows : [];
     const recordsRows = recordsSettled.status === "fulfilled" ? recordsSettled.value.rows : [];
     const mapRecordRow = (r: any) => ({
       ...r,
       ...(r.details || {}),
       image_url: r.image_url || r.featured_image || null,
     });
+    const healthcareServices = recordsRows
+      .filter((r: any) => r.vertical_code === "healthcare")
+      .map((r: any) => {
+        const mapped = mapRecordRow(r);
+        return {
+          ...mapped,
+          name: mapped.title || mapped.name || "Medical Service",
+          category_name: mapped.category_name || "Healthcare & Medical",
+          default_image_url: mapped.image_url || null,
+          pricing_model: "fixed_price",
+          estimated_duration: "30 mins",
+          service_location: "At Clinic",
+        };
+      });
+    const resolvedServices = [...baseServices];
+    const seenServiceNames = new Set(baseServices.map((s: any) => String(s.name || "").trim().toLowerCase()));
+    for (const srvItem of [...extraBizServices, ...healthcareServices]) {
+      const k = String(srvItem.name || "").trim().toLowerCase();
+      if (k && !seenServiceNames.has(k)) {
+        seenServiceNames.add(k);
+        resolvedServices.push(srvItem);
+      }
+    }
+
     const properties = recordsRows.filter((r: any) => r.vertical_code === "properties").map(mapRecordRow);
     const vehicles = recordsRows.filter((r: any) => r.vertical_code === "vehicles").map(mapRecordRow);
     const events = recordsRows.filter((r: any) => r.vertical_code === "events").map(mapRecordRow);
@@ -459,6 +684,28 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
     const rooms = recordsRows.filter((r: any) => r.vertical_code === "hotels" || r.vertical_code === "rooms" || r.vertical_code === "room").map(mapRecordRow);
     const places = recordsRows.filter((r: any) => r.vertical_code === "places" || r.vertical_code === "place").map(mapRecordRow);
     const recordFinance = recordsRows.filter((r: any) => r.vertical_code === "finance" || r.vertical_code === "financial").map(mapRecordRow);
+    const recordCourses = recordsRows
+      .filter((r: any) => r.vertical_code === "education" || r.vertical_code === "courses")
+      .map((r: any) => {
+        const mapped = mapRecordRow(r);
+        return {
+          ...mapped,
+          name: mapped.title || mapped.name || "Course",
+          category_name: mapped.category_name || "Education",
+          thumbnail_url: mapped.image_url || null,
+        };
+      });
+    const baseCourses = coursesSettled.status === "fulfilled" ? coursesSettled.value.rows : [];
+    const extraBizCourses = bizCoursesSettled.status === "fulfilled" ? bizCoursesSettled.value.rows : [];
+    const mergedCourses = [...baseCourses];
+    const seenCourseNames = new Set(baseCourses.map((c: any) => String(c.name || "").trim().toLowerCase()));
+    for (const cItem of [...extraBizCourses, ...recordCourses]) {
+      const k = String(cItem.name || "").trim().toLowerCase();
+      if (k && !seenCourseNames.has(k)) {
+        seenCourseNames.add(k);
+        mergedCourses.push(cItem);
+      }
+    }
     const serviceFinance = resolvedServices.filter((s: any) => {
       const cType = String(s.service_category_type || "").toLowerCase();
       const catText = `${s.service_category_slug || ""} ${s.category_name || ""} ${s.name || ""}`.toLowerCase();
@@ -466,13 +713,16 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
     });
     const finance = [...recordFinance, ...serviceFinance];
 
-    const resolvedTeamMembers = await fetchBusinessTeamMembers(business, bizId, instId, userId);
+    const [resolvedTeamMembers, nearbyBusinesses] = await Promise.all([
+      fetchBusinessTeamMembers(business, bizId, instId, userId),
+      fetchNearbySimilarBusinesses(business, 8),
+    ]);
 
     const filteredBundle = filterListingsByBusinessCategory(business, {
-      products: productsSettled.status === "fulfilled" ? productsSettled.value.rows : [],
+      products: mergedProducts,
       services: resolvedServices,
       professionals: resolvedTeamMembers,
-      courses: coursesSettled.status === "fulfilled" ? coursesSettled.value.rows : [],
+      courses: mergedCourses,
       jobs: jobsSettled.status === "fulfilled" ? jobsSettled.value.rows : [],
       packages: packagesSettled.status === "fulfilled" ? packagesSettled.value.rows : [],
       properties,
@@ -503,6 +753,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       branches: branchesSettled.status === "fulfilled" ? branchesSettled.value.rows : [],
       paymentMethods,
       faqs,
+      nearbyBusinesses,
     };
   } catch (err: any) {
     console.error("fetchBusinessFullData error:", err?.message || err);
@@ -613,6 +864,7 @@ export default async function BusinessProfilePage({ params }: Props) {
         branches={(data as any).branches || []}
         paymentMethods={(data as any).paymentMethods || []}
         faqs={(data as any).faqs || []}
+        nearbyBusinesses={(data as any).nearbyBusinesses || []}
         seoTextContent={seoTextContent}
       />
     </Suspense>

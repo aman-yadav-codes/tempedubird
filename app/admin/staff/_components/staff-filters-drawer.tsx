@@ -139,7 +139,7 @@ export function StaffFiltersDrawer({
                   ))
                 ) : (
                   <>
-                    <SelectItem value="institution_admin">Institution Admin</SelectItem>
+                    <SelectItem value="institution_admin">Business Owner</SelectItem>
                     <SelectItem value="teacher">Teacher</SelectItem>
                     <SelectItem value="driver">Driver</SelectItem>
                     <SelectItem value="platform_admin">Platform Admin</SelectItem>

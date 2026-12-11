@@ -3,34 +3,10 @@ import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { getAllCompanyPages, getCompanyPageBySlug, updateCompanyPage } from "@/lib/queries/company";
-import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { resolveScopedCompanyBusinessId } from "@/lib/auth/company-business-scope";
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong";
-}
-
-function resolvePageBusinessId(req: Request, body?: Record<string, unknown>): number | null {
-  const url = new URL(req.url);
-  const candidates = [
-    url.searchParams.get("businessId"),
-    url.searchParams.get("business_id"),
-    url.searchParams.get("institutionId"),
-    url.searchParams.get("institution_id"),
-    req.headers.get("x-business-id"),
-    req.headers.get("x-institution-id"),
-    body?.business_id !== undefined ? String(body.business_id) : null,
-    body?.institution_id !== undefined ? String(body.institution_id) : null,
-  ];
-  for (const val of candidates) {
-    if (val && /^\d+$/.test(val.trim()) && Number(val.trim()) > 0) {
-      return Number(val.trim());
-    }
-  }
-  const config = getFrontendConfig();
-  if (config.mode === "business" && config.businessId) {
-    return config.businessId;
-  }
-  return null;
 }
 
 export async function GET(req: Request) {
@@ -40,9 +16,13 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
-    const businessId = resolvePageBusinessId(req);
+    const { businessId, isWorkspaceRequest } = await resolveScopedCompanyBusinessId(req, user);
     const { searchParams } = new URL(req.url);
     const slug = searchParams.get("slug");
+
+    if (!businessId && isWorkspaceRequest) {
+      return NextResponse.json({ data: slug ? null : [] });
+    }
 
     if (slug) {
       const page = await getCompanyPageBySlug(db, slug, businessId);
@@ -52,7 +32,9 @@ export async function GET(req: Request) {
       return NextResponse.json({ data: page });
     }
 
-    const pages = await getAllCompanyPages(db, businessId);
+    const pages = await getAllCompanyPages(db, businessId, {
+      includePlatformFallback: !isWorkspaceRequest,
+    });
     return NextResponse.json({ data: pages });
   } catch (err) {
     console.error("Error in GET /api/admin/company/pages:", err);
@@ -69,7 +51,7 @@ export async function PUT(req: Request) {
 
     const body = await req.json();
     const { slug, title, subtitle, content, metadata, is_published } = body;
-    const businessId = resolvePageBusinessId(req, body);
+    const { businessId } = await resolveScopedCompanyBusinessId(req, user, body);
 
     if (!slug) {
       return NextResponse.json({ error: "Page slug is required" }, { status: 400 });

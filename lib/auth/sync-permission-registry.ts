@@ -25,10 +25,10 @@ export const MANAGED_PLATFORM_ROLE_NAMES: Record<string, string> = {
 };
 
 export const MANAGED_INSTITUTION_ROLE_NAMES: Record<string, string> = {
-  institution_admin: "Institution Admin",
-  hr_head: "HR Head",
-  sales_head: "Sales Head",
-  finance_head: "Finance Head",
+  institution_admin: "Business Owner",
+  hr_head: "HR Manager",
+  sales_head: "Sales Manager",
+  finance_head: "Finance Manager",
   head_of_operations: "Head of Operations",
   business_operations_manager: "Business Operations Manager",
   director: "Director",
@@ -50,7 +50,7 @@ export const MANAGED_INSTITUTION_ROLE_NAMES: Record<string, string> = {
   admission_counselor: "Admission Counselor",
   telecaller: "Telecaller",
   marketing_executive: "Marketing Executive",
-  institution_accountant: "Institution Accountant",
+  institution_accountant: "Business Accountant",
   fee_collector: "Fee Collector",
   exam_controller: "Exam Controller",
   curriculum_developer: "Curriculum Developer",
