@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
+import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { ensureFinanceIncomeSchema } from "@/lib/queries/finance";
 
@@ -40,6 +41,37 @@ function resolveScope(user: CurrentUser, requestedInstitutionId?: number | null)
   return { scope: "institution", institutionId: firstId };
 }
 
+async function resolveEffectiveScope(
+  queryable: Pick<typeof db, "query">,
+  user: CurrentUser,
+  requestedInstitutionId?: number | null
+): Promise<{ scope: "platform" | "institution"; institutionId: number | null }> {
+  const resolved = resolveScope(user, requestedInstitutionId);
+  let institutionId = resolved.institutionId;
+
+  if (resolved.scope === "institution" && !institutionId && user?.id) {
+    const dbInstIds = await getUserInstitutionIds(queryable as any, user.id).catch(() => []);
+    institutionId = dbInstIds[0] ?? null;
+  }
+
+  if (institutionId) {
+    const ipCheck = await queryable
+      .query<{ id: number }>(`SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`, [institutionId])
+      .catch(() => ({ rows: [] }));
+    if (!ipCheck.rows[0]) {
+      const bpLink = await queryable
+        .query<{ institution_profile_id: number | null }>(
+          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
+          [institutionId]
+        )
+        .catch(() => ({ rows: [] }));
+      institutionId = bpLink.rows[0]?.institution_profile_id ?? null;
+    }
+  }
+
+  return { scope: resolved.scope, institutionId };
+}
+
 export async function GET(req: Request) {
   try {
     const user = await getAuthenticatedUser(req);
@@ -51,7 +83,7 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url);
     const requestedInstitutionId = searchParams.get("institutionId") ? Number(searchParams.get("institutionId")) : null;
-    const { scope, institutionId } = resolveScope(user, requestedInstitutionId);
+    const { scope, institutionId } = await resolveEffectiveScope(db, user, requestedInstitutionId);
 
     const type = searchParams.get("type") || "all"; // all | income | expense
     const fromDate = searchParams.get("fromDate");
@@ -326,14 +358,87 @@ export async function GET(req: Request) {
       transactions = allRows.slice(offset, offset + limit);
     }
 
-    // Lookup options for forms (with graceful fallbacks)
+    // Lookup options for forms (strictly scoped to active platform/institution without duplicates)
+    const isPlatformScope = scope === "platform";
+    const hasInstScope = scope === "institution" && Boolean(institutionId);
+    const catWhereSql = isPlatformScope
+      ? `scope_type = 'platform'`
+      : hasInstScope
+        ? `scope_type = 'institution' AND institution_id = $1`
+        : `1=0`;
+    const catParams = isPlatformScope || !hasInstScope ? [] : [institutionId];
+
+    const clientWhereSql = hasInstScope
+      ? `institution_id = $1 AND COALESCE(LOWER(status), 'active') != 'deleted'`
+      : isPlatformScope
+        ? `(institution_id IS NULL OR institution_id = 1) AND COALESCE(LOWER(status), 'active') != 'deleted'`
+        : `1=0`;
+    const clientParams = hasInstScope ? [institutionId] : [];
+
+    const vendorWhereSql = hasInstScope
+      ? `institution_id = $1 AND COALESCE(LOWER(status), 'active') != 'deleted'`
+      : isPlatformScope
+        ? `institution_id IS NULL AND COALESCE(LOWER(status), 'active') != 'deleted'`
+        : `1=0`;
+    const vendorParams = hasInstScope ? [institutionId] : [];
+
     const [incCatRes, expCatRes, clientsRes, vendorsRes, inventoryRes, payMethodsRes] = await Promise.all([
-      db.query(`SELECT id, name FROM finance_income_categories WHERE is_active = TRUE AND (scope_type = $1 OR ($2::INT IS NOT NULL AND institution_id = $2)) ORDER BY name ASC`, [scope, institutionId]).catch(() => ({ rows: [] })),
-      db.query(`SELECT id, name FROM finance_expense_categories WHERE is_active = TRUE AND (scope_type = $1 OR ($2::INT IS NOT NULL AND institution_id = $2)) ORDER BY name ASC`, [scope, institutionId]).catch(() => ({ rows: [] })),
-      institutionId ? db.query(`SELECT id, name, company_name, email, phone, address FROM clients WHERE institution_id = $1 ORDER BY name ASC LIMIT 200`, [institutionId]).catch(() => ({ rows: [] })) : { rows: [] },
-      institutionId ? db.query(`SELECT id, name, company_name, email, phone, address FROM vendors WHERE institution_id = $1 ORDER BY name ASC LIMIT 200`, [institutionId]).catch(() => ({ rows: [] })) : { rows: [] },
+      db.query(
+        `SELECT DISTINCT ON (LOWER(TRIM(name))) id, TRIM(name) AS name
+         FROM finance_income_categories
+         WHERE is_active = TRUE AND (${catWhereSql})
+         ORDER BY LOWER(TRIM(name)) ASC, id ASC`,
+        catParams
+      ).catch(() => ({ rows: [] })),
+      db.query(
+        `SELECT DISTINCT ON (LOWER(TRIM(name))) id, TRIM(name) AS name
+         FROM finance_expense_categories
+         WHERE is_active = TRUE AND (${catWhereSql})
+         ORDER BY LOWER(TRIM(name)) ASC, id ASC`,
+        catParams
+      ).catch(() => ({ rows: [] })),
+      db.query(
+        `SELECT DISTINCT ON (
+           LOWER(TRIM(COALESCE(NULLIF(name, ''), NULLIF(company_name, ''), NULLIF(contact_person, ''), id::text))),
+           LOWER(TRIM(COALESCE(phone, ''))),
+           LOWER(TRIM(COALESCE(email, '')))
+         )
+           id, name, company_name, contact_person, email, phone, address
+         FROM clients
+         WHERE ${clientWhereSql}
+         ORDER BY
+           LOWER(TRIM(COALESCE(NULLIF(name, ''), NULLIF(company_name, ''), NULLIF(contact_person, ''), id::text))) ASC,
+           LOWER(TRIM(COALESCE(phone, ''))) ASC,
+           LOWER(TRIM(COALESCE(email, ''))) ASC,
+           id DESC
+         LIMIT 500`,
+        clientParams
+      ).catch(() => ({ rows: [] })),
+      db.query(
+        `SELECT DISTINCT ON (
+           LOWER(TRIM(COALESCE(NULLIF(name, ''), NULLIF(company_name, ''), NULLIF(contact_person, ''), id::text))),
+           LOWER(TRIM(COALESCE(phone, ''))),
+           LOWER(TRIM(COALESCE(email, '')))
+         )
+           id, name, company_name, contact_person, email, phone, address
+         FROM vendors
+         WHERE ${vendorWhereSql}
+         ORDER BY
+           LOWER(TRIM(COALESCE(NULLIF(name, ''), NULLIF(company_name, ''), NULLIF(contact_person, ''), id::text))) ASC,
+           LOWER(TRIM(COALESCE(phone, ''))) ASC,
+           LOWER(TRIM(COALESCE(email, ''))) ASC,
+           id DESC
+         LIMIT 500`,
+        vendorParams
+      ).catch(() => ({ rows: [] })),
       institutionId ? db.query(`SELECT id, name, sku, unit, unit_price, quantity FROM inventory_items WHERE institution_id = $1 ORDER BY name ASC LIMIT 200`, [institutionId]).catch(() => ({ rows: [] })) : { rows: [] },
-      db.query(`SELECT id, COALESCE(title, method_type, 'Payment Method') AS method_name, method_type AS method_key, method_type AS category FROM finance_payment_methods WHERE is_active = TRUE AND (scope_type = $1 OR ($2::INT IS NOT NULL AND institution_id = $2)) ORDER BY id ASC`, [scope, institutionId]).catch(() => ({ rows: [] })),
+      db.query(
+        `SELECT id, COALESCE(title, method_type, 'Payment Method') AS method_name, method_type AS method_key, method_type AS category
+         FROM finance_payment_methods
+         WHERE is_active = TRUE AND (${catWhereSql})
+         ORDER BY id ASC`,
+        catParams
+      ).catch(() => ({ rows: [] })),
     ]);
 
     return NextResponse.json({
@@ -402,21 +507,11 @@ export async function POST(req: Request) {
       updateInventory = false,
     } = body;
 
-    const { scope, institutionId: rawInstitutionId } = resolveScope(user, reqInstitutionId ? Number(reqInstitutionId) : null);
-    let institutionId = rawInstitutionId;
-    if (institutionId) {
-      const ipCheck = await client.query<{ id: number }>(
-        `SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`,
-        [institutionId]
-      ).catch(() => ({ rows: [] }));
-      if (!ipCheck.rows[0]) {
-        const bpLink = await client.query<{ institution_profile_id: number | null }>(
-          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
-          [institutionId]
-        ).catch(() => ({ rows: [] }));
-        institutionId = bpLink.rows[0]?.institution_profile_id ?? null;
-      }
-    }
+    const { scope, institutionId } = await resolveEffectiveScope(
+      client,
+      user,
+      reqInstitutionId ? Number(reqInstitutionId) : null
+    );
     const receiverIdStr = String(body.paidTo || user.id);
     const receiverLabel = String(body.paidToLabel || (user as any)?.full_name || (user as any)?.email || "Admin").trim();
     const subtotal = Number(rawSubtotal || 0);
@@ -441,23 +536,38 @@ export async function POST(req: Request) {
       let finalCustomerPhone = customerPhone?.trim() || "";
       let finalCustomerEmail = customerEmail?.trim() || "";
 
-      // If customer is selected from existing clients, pull details
+      // If customer is selected from existing clients, pull details; otherwise reuse matching client or create once
       if (finalCustomerId) {
         const cRes = await client.query(`SELECT id, name, phone, email, address FROM clients WHERE id = $1 LIMIT 1`, [finalCustomerId]);
         if (cRes.rows[0]) {
-          finalCustomerName = cRes.rows[0].name || finalCustomerName;
-          finalCustomerPhone = cRes.rows[0].phone || finalCustomerPhone;
-          finalCustomerEmail = cRes.rows[0].email || finalCustomerEmail;
+          finalCustomerName = finalCustomerName || cRes.rows[0].name;
+          finalCustomerPhone = finalCustomerPhone || cRes.rows[0].phone || "";
+          finalCustomerEmail = finalCustomerEmail || cRes.rows[0].email || "";
         }
       } else if (finalCustomerName && institutionId) {
-        // Create new customer record in clients table
-        const newClientRes = await client.query(
-          `INSERT INTO clients (name, phone, email, address, institution_id, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-           RETURNING id`,
-          [finalCustomerName, finalCustomerPhone || null, finalCustomerEmail || null, customerAddress || null, institutionId]
+        const existingClientRes = await client.query<{ id: number }>(
+          `SELECT id
+           FROM clients
+           WHERE institution_id = $1
+             AND COALESCE(LOWER(status), 'active') != 'deleted'
+             AND LOWER(TRIM(COALESCE(name, ''))) = LOWER(TRIM($2))
+             AND ($3::text IS NULL OR COALESCE(NULLIF(TRIM(phone), ''), $3) = $3)
+             AND ($4::text IS NULL OR LOWER(COALESCE(NULLIF(TRIM(email), ''), $4)) = LOWER($4))
+           ORDER BY id ASC
+           LIMIT 1`,
+          [institutionId, finalCustomerName, finalCustomerPhone || null, finalCustomerEmail || null]
         );
-        finalCustomerId = newClientRes.rows[0]?.id || null;
+        if (existingClientRes.rows[0]?.id) {
+          finalCustomerId = existingClientRes.rows[0].id;
+        } else {
+          const newClientRes = await client.query(
+            `INSERT INTO clients (name, phone, email, address, institution_id, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+             RETURNING id`,
+            [finalCustomerName, finalCustomerPhone || null, finalCustomerEmail || null, customerAddress || null, institutionId]
+          );
+          finalCustomerId = newClientRes.rows[0]?.id || null;
+        }
       }
 
       // Insert into finance_income_entries
@@ -566,23 +676,38 @@ export async function POST(req: Request) {
       let finalVendorPhone = vendorPhone?.trim() || "";
       let finalVendorEmail = vendorEmail?.trim() || "";
 
-      // If vendor is selected from existing vendors, pull details
+      // If vendor is selected from existing vendors, pull details; otherwise reuse matching vendor or create once
       if (finalVendorId) {
         const vRes = await client.query(`SELECT id, name, phone, email, address FROM vendors WHERE id = $1 LIMIT 1`, [finalVendorId]);
         if (vRes.rows[0]) {
-          finalVendorName = vRes.rows[0].name || finalVendorName;
-          finalVendorPhone = vRes.rows[0].phone || finalVendorPhone;
-          finalVendorEmail = vRes.rows[0].email || finalVendorEmail;
+          finalVendorName = finalVendorName || vRes.rows[0].name;
+          finalVendorPhone = finalVendorPhone || vRes.rows[0].phone || "";
+          finalVendorEmail = finalVendorEmail || vRes.rows[0].email || "";
         }
       } else if (finalVendorName && institutionId) {
-        // Create new vendor in vendors table
-        const newVendorRes = await client.query(
-          `INSERT INTO vendors (name, category, phone, email, institution_id, created_at, updated_at)
-           VALUES ($1, 'General', $2, $3, $4, NOW(), NOW())
-           RETURNING id`,
-          [finalVendorName, finalVendorPhone || null, finalVendorEmail || null, institutionId]
+        const existingVendorRes = await client.query<{ id: number }>(
+          `SELECT id
+           FROM vendors
+           WHERE institution_id = $1
+             AND COALESCE(LOWER(status), 'active') != 'deleted'
+             AND LOWER(TRIM(COALESCE(name, ''))) = LOWER(TRIM($2))
+             AND ($3::text IS NULL OR COALESCE(NULLIF(TRIM(phone), ''), $3) = $3)
+             AND ($4::text IS NULL OR LOWER(COALESCE(NULLIF(TRIM(email), ''), $4)) = LOWER($4))
+           ORDER BY id ASC
+           LIMIT 1`,
+          [institutionId, finalVendorName, finalVendorPhone || null, finalVendorEmail || null]
         );
-        finalVendorId = newVendorRes.rows[0]?.id || null;
+        if (existingVendorRes.rows[0]?.id) {
+          finalVendorId = existingVendorRes.rows[0].id;
+        } else {
+          const newVendorRes = await client.query(
+            `INSERT INTO vendors (name, category, phone, email, institution_id, created_at, updated_at)
+             VALUES ($1, 'General', $2, $3, $4, NOW(), NOW())
+             RETURNING id`,
+            [finalVendorName, finalVendorPhone || null, finalVendorEmail || null, institutionId]
+          );
+          finalVendorId = newVendorRes.rows[0]?.id || null;
+        }
       }
 
       // Insert into finance_expense_entries

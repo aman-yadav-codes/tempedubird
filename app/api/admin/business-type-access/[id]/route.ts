@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { ensureSystemModulesSynced, resetSystemModulesSyncCache } from "@/lib/auth/system-modules-catalog";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -28,7 +29,9 @@ export async function GET(req: Request, { params }: RouteParams) {
       return NextResponse.json({ error: "Business type not found" }, { status: 404 });
     }
 
-    // Get all system modules joined with their enabled status for this business type
+    await ensureSystemModulesSynced(db);
+
+    // Get all system modules (including newly created tabs & sections, defaulting unmapped to FALSE)
     const modulesRes = await db.query(
       `SELECT 
          sm.id,
@@ -39,32 +42,37 @@ export async function GET(req: Request, { params }: RouteParams) {
          sm.icon,
          sm.display_order,
          sm.description,
-         COALESCE(btm.is_enabled, TRUE) as is_enabled
+         sm.status,
+         COALESCE(btm.is_enabled, FALSE) as is_enabled
        FROM system_modules sm
        LEFT JOIN business_type_modules btm 
          ON btm.module_id = sm.id AND btm.business_type_id = $1
-       WHERE sm.status = 'active'
-       ORDER BY sm.parent_module_id NULLS FIRST, sm.display_order ASC`,
+       WHERE COALESCE(sm.status, 'active') <> 'deleted'
+       ORDER BY sm.parent_module_id NULLS FIRST, sm.display_order ASC, sm.id ASC`,
       [typeId]
     );
 
-    // Structure into parent-child hierarchy
+    // Structure into parent-child hierarchy (and surface any orphaned child safely)
     const allRows = modulesRes.rows;
     const parents = allRows.filter((m: any) => !m.parent_module_id);
+    const parentIdSet = new Set(parents.map((p: any) => Number(p.id)));
     const childrenMap: Record<number, any[]> = {};
 
     for (const row of allRows) {
-      if (row.parent_module_id) {
-        if (!childrenMap[row.parent_module_id]) {
-          childrenMap[row.parent_module_id] = [];
+      if (row.parent_module_id && parentIdSet.has(Number(row.parent_module_id))) {
+        const pid = Number(row.parent_module_id);
+        if (!childrenMap[pid]) {
+          childrenMap[pid] = [];
         }
-        childrenMap[row.parent_module_id].push(row);
+        childrenMap[pid].push(row);
+      } else if (row.parent_module_id) {
+        parents.push(row);
       }
     }
 
     const structuredModules = parents.map((p: any) => ({
       ...p,
-      children: childrenMap[p.id] || [],
+      children: childrenMap[Number(p.id)] || [],
     }));
 
     const enabledCount = allRows.filter((r: any) => r.is_enabled).length;
@@ -115,8 +123,8 @@ export async function PUT(req: Request, { params }: RouteParams) {
     if (typeId === 9) targetTypeIds.push(27, 8);
     if (typeId === 8) targetTypeIds.push(27, 9);
 
-    // Fetch all active system modules
-    const allModulesRes = await db.query(`SELECT id, parent_module_id FROM system_modules WHERE status = 'active'`);
+    // Fetch all system modules
+    const allModulesRes = await db.query(`SELECT id, parent_module_id FROM system_modules WHERE COALESCE(status, 'active') <> 'deleted'`);
     const allModules = allModulesRes.rows;
 
     const client = await db.connect();
@@ -143,6 +151,7 @@ export async function PUT(req: Request, { params }: RouteParams) {
       }
 
       await client.query("COMMIT");
+      resetSystemModulesSyncCache();
     } catch (txErr) {
       await client.query("ROLLBACK");
       throw txErr;

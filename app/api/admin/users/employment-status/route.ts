@@ -37,6 +37,7 @@ export async function PATCH(req: Request) {
     const isInstitutionAdmin = Boolean(
       userRole === "institution_admin" ||
       currentUser.role_codes?.includes("institution_admin") ||
+      currentUser.roles?.includes("Business Owner") ||
       currentUser.roles?.includes("Institution Admin") ||
       currentUser.role_codes?.includes("admin") ||
       Boolean(userInstId)

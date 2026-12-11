@@ -116,7 +116,7 @@ export async function GET() {
           u.phone,
           u.avatar_url,
           'institution_admin' AS role_code,
-          'Institution Admin' AS role_label,
+          'Business Owner' AS role_label,
           NULL AS admission_number,
           COALESCE(i.name, 'Maa Sharda Institute PVT LTD') AS institution_name,
           COALESCE(i.id, 1) AS institution_id
@@ -221,11 +221,11 @@ export async function GET() {
     if (institution_admins.length === 0) {
       institution_admins.push({
         id: 9905,
-        full_name: "Deepak Yadav (Maa Sharda Institute Admin)",
+        full_name: "Deepak Yadav (Business Owner)",
         email: "deepakdv74@gmail.com",
         phone: "8887787846",
         role_code: "institution_admin",
-        role_label: "Institution Admin",
+        role_label: "Business Owner",
         admission_number: null,
         institution_name: "Maa Sharda Institute PVT LTD",
         institution_id: 1,

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { cache } from "react";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -5,6 +6,8 @@ import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
 import { extractIdFromSlug } from "@/lib/utils/seo-slug";
 import { SeoBreadcrumbs } from "@/components/ui/seo-breadcrumbs";
+import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
+import { fetchBusinessFullData } from "@/app/(public)/business/[id]/page";
 import { PublicInstituteDetailClient } from "./public-institute-detail-client";
 
 export const dynamic = "force-dynamic";
@@ -461,6 +464,62 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function InstituteDetailPage({ params }: Props) {
   const resolvedParams = await params;
+
+  // Prefer the unified storefront layout across all business & institution categories
+  const unifiedData = await fetchBusinessFullData(resolvedParams.id);
+  if (unifiedData && !("redirectTo" in unifiedData) && unifiedData.business) {
+    const biz = unifiedData.business;
+    const orgJsonLd = {
+      "@context": "https://schema.org",
+      "@type": "EducationalOrganization",
+      name: biz.name,
+      description: biz.about,
+      url: biz.website || undefined,
+      telephone: biz.phone || undefined,
+      email: biz.email || undefined,
+      address: biz.city || biz.locality
+        ? {
+            "@type": "PostalAddress",
+            addressLocality: biz.locality || biz.city,
+            addressRegion: biz.state || undefined,
+            addressCountry: biz.country_code || "IN",
+          }
+        : undefined,
+    };
+
+    return (
+      <div className="bg-background">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+        />
+        <Suspense fallback={<div className="min-h-screen bg-background animate-pulse" />}>
+          <PublicBusinessProfileClient
+            business={biz}
+            products={unifiedData.products}
+            services={unifiedData.services}
+            professionals={unifiedData.professionals}
+            reviews={unifiedData.reviews}
+            courses={unifiedData.courses}
+            jobs={unifiedData.jobs}
+            packages={unifiedData.packages || []}
+            properties={unifiedData.properties || []}
+            vehicles={unifiedData.vehicles || []}
+            events={unifiedData.events || []}
+            dishes={unifiedData.dishes || []}
+            rooms={unifiedData.rooms || []}
+            places={unifiedData.places || []}
+            finance={unifiedData.finance || []}
+            branches={(unifiedData as any).branches || []}
+            paymentMethods={(unifiedData as any).paymentMethods || []}
+            faqs={(unifiedData as any).faqs || []}
+            nearbyBusinesses={(unifiedData as any).nearbyBusinesses || []}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
   const data = await fetchInstitutionFullData(resolvedParams.id);
 
   if (data?.redirectUrl) {

@@ -439,6 +439,33 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           };
         }
       }
+
+      // Also resolve standalone institution_profiles SEO slugs into the unified storefront layout
+      const instBizRes = await db.query(
+        `SELECT ip.id
+         FROM institution_profiles ip
+         LEFT JOIN institution_subtypes ist ON ist.id = ip.institution_subtype_id
+         WHERE COALESCE(ip.is_deleted, FALSE) = FALSE
+           AND COALESCE(ip.is_active, TRUE) = TRUE
+           AND (
+             LOWER(ip.slug) = LOWER($1)
+             OR LOWER(ip.slug) = LOWER($2)
+             OR (ip.id = $3 AND $3 > 0)
+             OR (ist.slug IS NOT NULL AND (LOWER($1) = LOWER(ist.slug || '-' || ip.slug) OR LOWER($2) = LOWER(ist.slug || '-' || ip.slug)))
+           )
+         ORDER BY (LOWER(ip.slug) = LOWER($1)) DESC, (LOWER(ip.slug) = LOWER($2)) DESC, ip.id DESC
+         LIMIT 1`,
+        [targetSlug, withoutLocation, numId || -1]
+      );
+      if (instBizRes.rows.length > 0) {
+        const fullData = await fetchBusinessFullData(instBizRes.rows[0].id.toString());
+        if (fullData && !("redirectTo" in fullData)) {
+          return {
+            type: "business" as const,
+            ...fullData,
+          };
+        }
+      }
     } catch {
       // Continue
     }
@@ -1560,6 +1587,7 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
             branches={(data as any).branches || []}
             paymentMethods={(data as any).paymentMethods || []}
             faqs={(data as any).faqs || []}
+            nearbyBusinesses={(data as any).nearbyBusinesses || []}
             seoTextContent={(data as any).seoTextContent || null}
           />
         </Suspense>

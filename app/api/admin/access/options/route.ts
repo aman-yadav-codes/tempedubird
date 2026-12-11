@@ -16,6 +16,7 @@ const optionResources = new Set([
   "scopes",
   "roles",
   "institutionRoles",
+  "businessTypes",
   "permissions",
   "institutions",
   "users",
@@ -43,6 +44,19 @@ function getOptionQuery(
         `,
         params: [search, like],
       };
+    case "businessTypes":
+      return {
+        sql: `
+          SELECT id, name, slug
+          FROM institution_types
+          WHERE COALESCE(is_deleted, FALSE) = FALSE
+            AND COALESCE(is_active, TRUE) = TRUE
+            AND ($1 = '' OR name ILIKE $2 OR slug ILIKE $2)
+          ORDER BY name ASC
+          LIMIT $3 OFFSET $4
+        `,
+        params: [search, like],
+      };
     case "roles":
       return {
         sql: `
@@ -52,10 +66,8 @@ function getOptionQuery(
             r.code,
             r.institution_id,
             COALESCE(r.is_system, r.institution_id IS NULL) AS is_system,
-            st.code AS scope_code,
             COALESCE(default_permissions.permission_ids, '[]'::jsonb) AS default_permission_ids
           FROM roles r
-          LEFT JOIN scope_types st ON st.id = r.scope_id
           LEFT JOIN LATERAL (
             SELECT jsonb_agg(rp.permission_id ORDER BY p.code ASC) AS permission_ids
             FROM role_permissions rp
@@ -65,8 +77,8 @@ function getOptionQuery(
           ) default_permissions ON TRUE
           WHERE COALESCE(r.is_deleted, FALSE) = FALSE
             AND ($3::int IS NULL OR r.institution_id IS NULL OR r.institution_id = $3)
-            AND ($1 = '' OR r.name ILIKE $2 OR r.code ILIKE $2 OR st.code ILIKE $2)
-          ORDER BY st.code ASC NULLS LAST, (r.institution_id IS NOT NULL) ASC, r.name ASC
+            AND ($1 = '' OR r.name ILIKE $2 OR r.code ILIKE $2)
+          ORDER BY (r.institution_id IS NOT NULL) ASC, r.name ASC
           LIMIT $4 OFFSET $5
         `,
         params: [search, like, selectedInstitutionId],

@@ -88,7 +88,7 @@ export function AdminStorefrontHeaderButton({
 
   if (!hasBusiness) return null;
 
-  const effectiveHref = directUrl || (activeInstitution?.slug ? `/institutes/${activeInstitution.slug}` : "");
+  const effectiveHref = directUrl || (activeInstitution?.slug ? `/business/${activeInstitution.slug}` : "");
 
   const handleClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (effectiveHref) {

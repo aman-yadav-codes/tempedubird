@@ -1570,17 +1570,11 @@ export async function ensureFeatureSchema() {
              SELECT 
                $1, 
                sm.id, 
-               NOT (
-                 sm.module_key LIKE 'classroom%' OR 
-                 sm.module_key LIKE 'academics%' OR 
-                 sm.module_key LIKE 'students%' OR 
-                 sm.module_key LIKE 'institutions%' OR 
-                 sm.module_key LIKE 'inst_%'
-               ),
+               FALSE,
                NOW(), 
                NOW()
              FROM system_modules sm
-             WHERE sm.status = 'active'
+             WHERE COALESCE(sm.status, 'active') <> 'deleted'
              ON CONFLICT (business_type_id, module_id) DO NOTHING`,
             [typeId]
           ).catch(() => {});
@@ -1607,9 +1601,9 @@ export async function ensureFeatureSchema() {
         } else {
           await db.query(
             `INSERT INTO business_type_modules (business_type_id, module_id, is_enabled, created_at, updated_at)
-             SELECT $1, sm.id, true, NOW(), NOW()
+             SELECT $1, sm.id, FALSE, NOW(), NOW()
              FROM system_modules sm
-             WHERE sm.status = 'active'
+             WHERE COALESCE(sm.status, 'active') <> 'deleted'
              ON CONFLICT (business_type_id, module_id) DO NOTHING`,
             [typeId]
           ).catch(() => {});

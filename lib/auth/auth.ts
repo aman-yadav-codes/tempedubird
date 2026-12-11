@@ -20,6 +20,7 @@ import {
   isStudentUser,
 } from "@/lib/auth/permissions";
 import { getSuspensionStatus } from "@/lib/auth/suspension";
+import { enforceApiSectionAccess } from "@/lib/auth/api-module-map";
 
 const FORBIDDEN_MESSAGE = "Forbidden: Admin access required";
 
@@ -103,6 +104,10 @@ export async function getAuthenticatedUser(req?: Request) {
 
   const suspension = await getSuspensionStatus(db, userId);
   if (suspension.suspended) throw new Error(FORBIDDEN_MESSAGE);
+
+  if (req) {
+    await enforceApiSectionAccess(db, user, req);
+  }
 
   return user;
 }

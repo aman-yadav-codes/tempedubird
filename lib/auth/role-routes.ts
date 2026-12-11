@@ -97,6 +97,7 @@ const ADMIN_CHILD_SEGMENTS = new Set([
   "complaints",
   "content",
   "dashboard",
+  "education-master",
   "enquiries",
   "favorites",
   "finance",

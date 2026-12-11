@@ -3,7 +3,7 @@ import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { ensureCompanyPaymentMethodsTable, getCompanyPaymentMethods } from "@/lib/queries/company";
-import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { resolveScopedCompanyBusinessId } from "@/lib/auth/company-business-scope";
 
 function parsePositiveInt(val: unknown): number | null {
   if (val === null || val === undefined) return null;
@@ -25,42 +25,33 @@ async function resolvePaymentMethodScope(
   req: Request,
   user: AuthUserLike,
   body?: Record<string, unknown>
-): Promise<{ businessId: number | null; institutionId: number | null }> {
+): Promise<{ businessId: number | null; institutionId: number | null; isWorkspaceRequest: boolean }> {
   const url = new URL(req.url);
-  const explicitBizId =
-    parsePositiveInt(url.searchParams.get("businessId") || url.searchParams.get("business_id")) ??
-    parsePositiveInt(req.headers.get("x-business-id")) ??
-    parsePositiveInt(body?.business_id);
-  const explicitInstId =
+  const { businessId, isWorkspaceRequest } = await resolveScopedCompanyBusinessId(req, user, body);
+  let institutionId =
     parsePositiveInt(url.searchParams.get("institutionId") || url.searchParams.get("institution_id")) ??
     parsePositiveInt(req.headers.get("x-institution-id")) ??
     parsePositiveInt(body?.institution_id);
+  let resolvedBusinessId = businessId;
 
-  const config = getFrontendConfig();
-  const isPlatform = isPlatformAdminUser(user);
-
-  let businessId = explicitBizId ?? (config.mode === "business" ? config.businessId : null);
-  let institutionId = explicitInstId;
-
-  if (!businessId && !institutionId && !isPlatform) {
-    const memberInstId = user?.memberships?.find((m) => m.institution_id)?.institution_id;
-    institutionId = parsePositiveInt(memberInstId);
+  if (!resolvedBusinessId && isWorkspaceRequest) {
+    return { businessId: null, institutionId: null, isWorkspaceRequest };
   }
 
   // Note: UI often passes activeInstId/businessId via `?institutionId=160`
-  if (!businessId && institutionId) {
+  if (!resolvedBusinessId && institutionId) {
     const bpCheck = await db.query(
       `SELECT id, institution_profile_id FROM business_profiles WHERE id = $1 OR institution_profile_id = $1 ORDER BY (id = $1) DESC LIMIT 1`,
       [institutionId]
     );
     if (bpCheck.rows.length > 0) {
-      businessId = Number(bpCheck.rows[0].id);
+      resolvedBusinessId = Number(bpCheck.rows[0].id);
       institutionId = parsePositiveInt(bpCheck.rows[0].institution_profile_id) ?? institutionId;
     }
-  } else if (businessId && !institutionId) {
+  } else if (resolvedBusinessId && !institutionId) {
     const bpCheck = await db.query(
       `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
-      [businessId]
+      [resolvedBusinessId]
     );
     institutionId = parsePositiveInt(bpCheck.rows[0]?.institution_profile_id);
   }
@@ -73,7 +64,7 @@ async function resolvePaymentMethodScope(
     }
   }
 
-  return { businessId, institutionId };
+  return { businessId: resolvedBusinessId, institutionId, isWorkspaceRequest };
 }
 
 export async function GET(req: Request) {
@@ -83,7 +74,10 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
-    const { businessId, institutionId } = await resolvePaymentMethodScope(req, user);
+    const { businessId, institutionId, isWorkspaceRequest } = await resolvePaymentMethodScope(req, user);
+    if (!businessId && !institutionId && isWorkspaceRequest) {
+      return NextResponse.json({ data: [] });
+    }
     const rows = await getCompanyPaymentMethods(db, {
       businessId,
       institutionId,

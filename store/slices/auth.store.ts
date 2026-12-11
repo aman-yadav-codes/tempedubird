@@ -3,7 +3,8 @@
 
 import { create } from "zustand";
 import { toast } from "sonner";
-import { hasPermission as userHasPermission } from "@/lib/auth/permissions";
+import { hasPermission as userHasPermission, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { resolveRouteAccessLevel, type RouteAccessLevel } from "@/lib/auth/route-access";
 import type { SessionUser } from "@/lib/auth/session-user";
 
 export type SafeUser = SessionUser;
@@ -28,6 +29,12 @@ interface AuthState {
   hasPermission: (permission: string, institutionId?: number | null) => boolean;
   disabledBusinessTypeRoutes: string[];
   setDisabledBusinessTypeRoutes: (routes: string[]) => void;
+  routeAccessLevels: Record<string, RouteAccessLevel>;
+  moduleAccessLevels: Record<string, RouteAccessLevel>;
+  setSectionAccessLevels: (
+    routeLevels: Record<string, RouteAccessLevel>,
+    moduleLevels: Record<string, RouteAccessLevel>,
+  ) => void;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -36,6 +43,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isAuthenticated: false,
   isInitialized: false,
   disabledBusinessTypeRoutes: [],
+  routeAccessLevels: {},
+  moduleAccessLevels: {},
 
   authModalOpen: false,
   authModalReason: "",
@@ -57,12 +66,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ user, accessToken, isAuthenticated: true, authModalOpen: false, authModalReason: "" }),
 
   clearAuth: () =>
-    set({ user: null, accessToken: null, isAuthenticated: false, disabledBusinessTypeRoutes: [] }),
+    set({
+      user: null,
+      accessToken: null,
+      isAuthenticated: false,
+      disabledBusinessTypeRoutes: [],
+      routeAccessLevels: {},
+      moduleAccessLevels: {},
+    }),
 
   setInitialized: () => set({ isInitialized: true }),
 
   setDisabledBusinessTypeRoutes: (disabledBusinessTypeRoutes) =>
     set({ disabledBusinessTypeRoutes }),
+
+  setSectionAccessLevels: (routeAccessLevels, moduleAccessLevels) =>
+    set({ routeAccessLevels, moduleAccessLevels }),
 
   updateUser: (partial) => {
     const current = get().user;
@@ -80,7 +99,32 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   hasPermission: (permission, institutionId = null) => {
-    const user = get().user;
+    const state = get();
+    const user = state.user;
+    if (
+      typeof window !== "undefined" &&
+      user &&
+      !isPlatformAdminUser(user) &&
+      !window.location.pathname.startsWith("/platformadmin") &&
+      (window.location.pathname.startsWith("/admin") ||
+        window.location.pathname.startsWith("/workspace") ||
+        window.location.pathname.startsWith("/staff") ||
+        window.location.pathname.startsWith("/teacher"))
+    ) {
+      const level = resolveRouteAccessLevel(
+        window.location.pathname,
+        new URLSearchParams(window.location.search),
+        state.routeAccessLevels,
+        state.disabledBusinessTypeRoutes,
+      );
+      if (level === "none") return false;
+      if (
+        level === "view" &&
+        /\.(create|edit|update|delete|manage|approve|publish|assign)(\.|$)/i.test(permission)
+      ) {
+        return false;
+      }
+    }
     return userHasPermission(user, permission, { institutionId });
   },
 }));

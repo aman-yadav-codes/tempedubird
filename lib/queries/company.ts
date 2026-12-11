@@ -312,13 +312,21 @@ export async function ensureCompanyTables(db: Queryable): Promise<void> {
   }
 }
 
-export async function getAllCompanyPages(db: Queryable, businessId?: number | null): Promise<CompanyPageRow[]> {
+export async function getAllCompanyPages(
+  db: Queryable,
+  businessId?: number | null,
+  options: { includePlatformFallback?: boolean } = {}
+): Promise<CompanyPageRow[]> {
   await ensureCompanyTables(db);
+  const includePlatformFallback = options.includePlatformFallback !== false;
   if (businessId && businessId > 0) {
     const bizRes = await db.query(
       `SELECT * FROM company_pages WHERE business_id = $1 ORDER BY id ASC;`,
       [businessId]
     );
+    if (!includePlatformFallback) {
+      return bizRes.rows;
+    }
     const platformRes = await db.query(
       `SELECT * FROM company_pages WHERE business_id IS NULL ORDER BY id ASC;`
     );
@@ -326,6 +334,9 @@ export async function getAllCompanyPages(db: Queryable, businessId?: number | nu
     for (const row of platformRes.rows) bySlug.set(row.slug, row);
     for (const row of bizRes.rows) bySlug.set(row.slug, row);
     return Array.from(bySlug.values());
+  }
+  if (!includePlatformFallback) {
+    return [];
   }
   const result = await db.query(`
     SELECT * FROM company_pages WHERE business_id IS NULL ORDER BY id ASC;
@@ -343,8 +354,14 @@ export async function getCompanyPageBySlug(
     if (businessId && businessId > 0) {
       const result = await db.query(
         `SELECT * FROM company_pages
-         WHERE slug = $1 AND (business_id = $2 OR business_id IS NULL)
-         ORDER BY (business_id = $2) DESC
+         WHERE slug = $1
+           AND (
+             business_id = $2
+             OR business_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $2 AND institution_profile_id IS NOT NULL)
+             OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $2)
+             OR business_id IS NULL
+           )
+         ORDER BY (business_id = $2) DESC, (business_id IS NOT NULL) DESC
          LIMIT 1;`,
         [slug, businessId]
       );

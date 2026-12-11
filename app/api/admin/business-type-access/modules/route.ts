@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { ensureSystemModulesSynced, resetSystemModulesSyncCache } from "@/lib/auth/system-modules-catalog";
 
 export async function GET(req: Request) {
   try {
@@ -9,6 +10,8 @@ export async function GET(req: Request) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+
+    await ensureSystemModulesSynced(db);
 
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search")?.trim().toLowerCase();
@@ -43,11 +46,11 @@ export async function GET(req: Request) {
         (
           SELECT COUNT(*)::int 
           FROM system_modules child 
-          WHERE child.parent_module_id = sm.id AND child.status = 'active'
+          WHERE child.parent_module_id = sm.id AND COALESCE(child.status, 'active') <> 'deleted'
         ) as children_count
       FROM system_modules sm
       LEFT JOIN system_modules parent ON parent.id = sm.parent_module_id
-      WHERE sm.status = 'active'
+      WHERE COALESCE(sm.status, 'active') <> 'deleted'
     `;
 
     const params: any[] = [];
@@ -94,7 +97,7 @@ export async function POST(req: Request) {
       icon,
       display_order,
       description,
-      enable_for_all = true,
+      enable_for_all = false,
       selected_business_type_ids,
     } = body;
 
@@ -151,9 +154,11 @@ export async function POST(req: Request) {
         : null;
 
       for (const t of typesRes.rows) {
-        let isEnabled = true;
-        if (!enable_for_all && selectedSet) {
-          isEnabled = selectedSet.has(t.id);
+        let isEnabled = false;
+        if (enable_for_all === true) {
+          isEnabled = true;
+        } else if (selectedSet && selectedSet.size > 0) {
+          isEnabled = selectedSet.has(Number(t.id));
         }
 
         await client.query(
@@ -166,6 +171,7 @@ export async function POST(req: Request) {
       }
 
       await client.query("COMMIT");
+      resetSystemModulesSyncCache();
 
       return NextResponse.json({
         success: true,

@@ -117,30 +117,53 @@ async function ensureCompanyInfoSchema() {
   return companyInfoSchemaPromise;
 }
 
+async function userOwnsOrBelongsToBusiness(userId: number, candidateId: number): Promise<boolean> {
+  if (!userId || !candidateId) return false;
+  const res = await db.query(
+    `SELECT 1 FROM business_profiles
+      WHERE (id = $1 OR institution_profile_id = $1) AND user_id = $2
+     UNION ALL
+     SELECT 1 FROM professional_profiles
+      WHERE (id = $1 OR institution_profile_id = $1 OR business_profile_id = $1) AND user_id = $2
+     UNION ALL
+     SELECT 1 FROM institution_profiles
+      WHERE id = $1 AND created_by = $2
+     UNION ALL
+     SELECT 1 FROM institution_memberships im
+      LEFT JOIN business_profiles bp ON bp.institution_profile_id = im.institution_id
+      WHERE im.user_id = $2 AND im.is_active = TRUE
+        AND (im.institution_id = $1 OR bp.id = $1)
+     LIMIT 1`,
+    [candidateId, userId]
+  );
+  return res.rows.length > 0;
+}
+
 async function resolveActiveBusinessId(req: Request, user?: any, body?: any): Promise<number | null> {
   const url = new URL(req.url);
-  const qBiz = url.searchParams.get("businessId") || url.searchParams.get("business_id");
-  if (qBiz && /^\d+$/.test(qBiz)) {
-    return Number(qBiz);
+  if (url.searchParams.get("mode") === "create" || body?.mode === "create") {
+    return null;
   }
-  const qInst = url.searchParams.get("institutionId") || url.searchParams.get("institution_id");
-  if (qInst && /^\d+$/.test(qInst)) {
-    return Number(qInst);
+
+  const isPlatformAdmin = isPlatformAdminUser(user);
+  const candidates = [
+    url.searchParams.get("businessId") || url.searchParams.get("business_id"),
+    url.searchParams.get("institutionId") || url.searchParams.get("institution_id"),
+    req.headers.get("x-business-id"),
+    req.headers.get("x-institution-id"),
+    body?.business_id !== undefined ? String(body.business_id) : null,
+    body?.institution_id !== undefined ? String(body.institution_id) : null,
+  ];
+
+  for (const raw of candidates) {
+    if (raw && /^\d+$/.test(raw.trim()) && Number(raw.trim()) > 0) {
+      const candidateId = Number(raw.trim());
+      if (isPlatformAdmin || (user?.id && (await userOwnsOrBelongsToBusiness(Number(user.id), candidateId)))) {
+        return candidateId;
+      }
+    }
   }
-  const headerBiz = req.headers.get("x-business-id");
-  if (headerBiz && /^\d+$/.test(headerBiz)) {
-    return Number(headerBiz);
-  }
-  const headerInst = req.headers.get("x-institution-id");
-  if (headerInst && /^\d+$/.test(headerInst)) {
-    return Number(headerInst);
-  }
-  if (body?.business_id && !isNaN(Number(body.business_id))) {
-    return Number(body.business_id);
-  }
-  if (body?.institution_id && !isNaN(Number(body.institution_id))) {
-    return Number(body.institution_id);
-  }
+
   const config = getFrontendConfig();
   if (config.mode === "business" && config.businessId) {
     return config.businessId;
@@ -170,6 +193,55 @@ async function resolveActiveBusinessId(req: Request, user?: any, body?: any): Pr
   return null;
 }
 
+const EMPTY_COMPANY_DRAFT = {
+  listing_type: "business",
+  banner_url: "",
+  gallery_images: [] as string[],
+  category_id: null,
+  subcategory_id: null,
+  subcategory_ids: [] as number[],
+  business_type: "",
+  experience_years: "",
+  skills: "",
+  qualifications: "",
+  company_name: "",
+  legal_name: "",
+  brand_name: "",
+  tagline: "",
+  logo_url: "",
+  favicon_url: "",
+  registration_no: "",
+  cin_number: "",
+  gstin: "",
+  certified_or_affiliated_with: "",
+  support_email: "",
+  support_phone: "",
+  phone: "",
+  whatsapp: "",
+  helpline_toll_free: "",
+  website_url: "",
+  address_street: "",
+  headquarters_address: "",
+  city: "",
+  address_city: "",
+  state: "",
+  address_state: "",
+  pincode: "",
+  address_pincode: "",
+  about: "",
+  about_text: "",
+  founder_name: "",
+  founder_title: "",
+  founder_image_url: "",
+  founder_about: "",
+  mission: "",
+  vision: "",
+  goal: "",
+  established_year: "",
+  working_hours: "",
+  opening_hours: null,
+};
+
 export async function GET(req: Request) {
   try {
     await ensureCompanyInfoSchema();
@@ -196,7 +268,10 @@ export async function GET(req: Request) {
     }
 
     const user = await getAuthenticatedUser(req).catch(() => null);
-    const activeBizId = await resolveActiveBusinessId(req, user);
+    const scope = url.searchParams.get("scope");
+    const mode = url.searchParams.get("mode");
+    const isWorkspaceRequest = scope === "workspace" || mode === "create" || !isPlatformAdminUser(user);
+    const activeBizId = mode === "create" ? null : await resolveActiveBusinessId(req, user);
 
     const [bizCatsRes, profCatsRes] = await Promise.all([
       db.query(
@@ -216,6 +291,16 @@ export async function GET(req: Request) {
          ORDER BY name ASC`
       ),
     ]);
+
+    if (isWorkspaceRequest && !activeBizId) {
+      return NextResponse.json({
+        data: { ...EMPTY_COMPANY_DRAFT },
+        businessCategories: bizCatsRes.rows,
+        professionalCategories: profCatsRes.rows,
+        categories: bizCatsRes.rows,
+        subcategories: [],
+      });
+    }
 
     let row: any = null;
     let bpRow: any = null;
@@ -261,7 +346,7 @@ export async function GET(req: Request) {
         brand_name: bpRow.name || row?.brand_name || "",
         legal_name: bpRow.legal_name || row?.legal_name || bpRow.name || "",
         tagline: bpRow.tagline !== undefined && bpRow.tagline !== null ? bpRow.tagline : (row?.tagline || ""),
-        logo_url: bpRow.logo_url || row?.logo_url || "/favicon.ico",
+        logo_url: bpRow.logo_url || row?.logo_url || (isWorkspaceRequest ? "" : "/favicon.ico"),
         banner_url: bpRow.banner_url || row?.banner_url || "",
         gallery_images: (Array.isArray(bpRow.gallery_images) && bpRow.gallery_images.length > 0)
           ? bpRow.gallery_images
@@ -301,14 +386,14 @@ export async function GET(req: Request) {
       };
     }
 
-    if (!row) {
+    if (!row && !isWorkspaceRequest) {
       const res = await db.query(
         `SELECT * FROM platform_company_info WHERE business_id IS NULL ORDER BY id ASC LIMIT 1`
       );
       row = res.rows[0];
     }
 
-    if (!row) {
+    if (!row && !isWorkspaceRequest) {
       const resAny = await db.query(
         `SELECT * FROM platform_company_info ORDER BY id ASC LIMIT 1`
       );
@@ -422,49 +507,9 @@ export async function GET(req: Request) {
         goal: row.goal || "",
         established_year: row.established_year ? String(row.established_year) : "",
       }
-      : {
-        listing_type: "business",
-        banner_url: "",
-        gallery_images: [],
-        category_id: null,
-        subcategory_id: null,
-        subcategory_ids: [],
-        business_type: "",
-        experience_years: "",
-        skills: "",
-        qualifications: "",
-        company_name: "EduBird Technologies Pvt. Ltd.",
-        brand_name: "EduBird Platform",
-        tagline: "Next-Gen Education & Institutional Platform",
-        logo_url: "/favicon.ico",
-        favicon_url: "/favicon.ico",
-        registration_no: "U72900DL2026PTC123456",
-        cin_number: "U72900DL2026PTC123456",
-        gstin: "07AAAAA0000A1Z5",
-        certified_or_affiliated_with: "ISO 9001:2015 Certified",
-        support_email: "support@edubird.com",
-        support_phone: "+91 98765 43210",
-        phone: "+91 98765 43210",
-        city: "New Delhi",
-        address_city: "New Delhi",
-        state: "Delhi",
-        address_state: "Delhi",
-        about: "EduBird is a unified education management platform providing state-of-the-art tools for institutions, staff, educators, and students.",
-        about_text: "EduBird is a unified education management platform providing state-of-the-art tools for institutions, staff, educators, and students.",
-        founder_name: "",
-        founder_title: "",
-        founder_image_url: "",
-        founder_about: "",
-        mission: "",
-        vision: "",
-        goal: "",
-        established_year: "",
-      };
-
-    // New accounts without a business receive a clean empty draft instead of platform defaults
-    if (!bpRow && !row && !activeBizId && user && !isPlatformAdminUser(user)) {
-      return NextResponse.json({
-        data: {
+      : isWorkspaceRequest
+        ? { ...EMPTY_COMPANY_DRAFT }
+        : {
           listing_type: "business",
           banner_url: "",
           gallery_images: [],
@@ -475,33 +520,25 @@ export async function GET(req: Request) {
           experience_years: "",
           skills: "",
           qualifications: "",
-          company_name: "",
-          legal_name: "",
-          brand_name: "",
-          tagline: "",
-          logo_url: "",
-          favicon_url: "",
-          registration_no: "",
-          cin_number: "",
-          gstin: "",
-          certified_or_affiliated_with: "",
-          support_email: user.email || "",
-          support_phone: user.phone || "",
-          phone: user.phone || "",
-          whatsapp: "",
-          helpline_toll_free: "",
-          website_url: "",
-          address_street: "",
-          headquarters_address: "",
-          city: "",
-          address_city: "",
-          state: "",
-          address_state: "",
-          pincode: "",
-          address_pincode: "",
-          about: "",
-          about_text: "",
-          founder_name: user.full_name || "",
+          company_name: "EduBird Technologies Pvt. Ltd.",
+          brand_name: "EduBird Platform",
+          tagline: "Next-Gen Education & Institutional Platform",
+          logo_url: "/favicon.ico",
+          favicon_url: "/favicon.ico",
+          registration_no: "U72900DL2026PTC123456",
+          cin_number: "U72900DL2026PTC123456",
+          gstin: "07AAAAA0000A1Z5",
+          certified_or_affiliated_with: "ISO 9001:2015 Certified",
+          support_email: "support@edubird.com",
+          support_phone: "+91 98765 43210",
+          phone: "+91 98765 43210",
+          city: "New Delhi",
+          address_city: "New Delhi",
+          state: "Delhi",
+          address_state: "Delhi",
+          about: "EduBird is a unified education management platform providing state-of-the-art tools for institutions, staff, educators, and students.",
+          about_text: "EduBird is a unified education management platform providing state-of-the-art tools for institutions, staff, educators, and students.",
+          founder_name: "",
           founder_title: "",
           founder_image_url: "",
           founder_about: "",
@@ -509,7 +546,12 @@ export async function GET(req: Request) {
           vision: "",
           goal: "",
           established_year: "",
-        },
+        };
+
+    // New accounts or workspace create flows receive a clean empty draft with zero prefilled values
+    if (!bpRow && !row && !activeBizId) {
+      return NextResponse.json({
+        data: { ...EMPTY_COMPANY_DRAFT },
         businessCategories: bizCatsRes.rows,
         professionalCategories: profCatsRes.rows,
         categories: bizCatsRes.rows,
@@ -571,10 +613,10 @@ export async function GET(req: Request) {
       }
     }
 
-    // Fallback: If gallery_images is still empty, populate from institution_media
-    if (!company.gallery_images || company.gallery_images.length === 0) {
+    // Fallback: If gallery_images is still empty, populate from institution_media only for an active business
+    const mediaInstId = company.institution_id || activeBizId;
+    if (mediaInstId && (!company.gallery_images || company.gallery_images.length === 0)) {
       try {
-        const mediaInstId = company.institution_id || activeBizId || 160;
         const mediaRes = await db.query(
           `SELECT url FROM institution_media
            WHERE (institution_id = $1 OR institution_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $1))
@@ -618,7 +660,10 @@ export async function PUT(req: Request) {
     }
 
     const body = await req.json();
-    let activeBizId = await resolveActiveBusinessId(req, user, body);
+    const reqUrl = new URL(req.url);
+    const putScope = body?.scope || reqUrl.searchParams.get("scope");
+    const putMode = body?.mode || reqUrl.searchParams.get("mode");
+    let activeBizId = putMode === "create" ? null : await resolveActiveBusinessId(req, user, body);
     let createdInstitutionId: number | null = null;
     const {
       company_name,
@@ -727,7 +772,7 @@ export async function PUT(req: Request) {
 
     let updatedRow = null;
 
-    if (!activeBizId && !isPlatformAdminUser(user) && user?.id) {
+    if (!activeBizId && (putScope === "workspace" || putMode === "create" || !isPlatformAdminUser(user)) && user?.id) {
       const cleanProfileName = String(brand_name || company_name || "").trim();
       if (!cleanProfileName) {
         return NextResponse.json(
@@ -796,8 +841,8 @@ export async function PUT(req: Request) {
           cleanProfileName,
           uniqueSlug,
           institutionTypeId,
-          finalPhone || user.phone || null,
-          support_email || user.email || null,
+          finalPhone || null,
+          support_email || null,
           website_url || null,
           finalAbout,
           finalEstablishedYear,

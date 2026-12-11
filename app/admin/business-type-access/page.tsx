@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useAuthStore } from "@/store";
 import { toast } from "sonner";
 import {
@@ -207,7 +208,7 @@ export default function BusinessTypeAccessManagementPage() {
   const [formIcon, setFormIcon] = useState("Layers");
   const [formDisplayOrder, setFormDisplayOrder] = useState<number>(50);
   const [formDescription, setFormDescription] = useState("");
-  const [formEnableForAll, setFormEnableForAll] = useState(true);
+  const [formEnableForAll, setFormEnableForAll] = useState(false);
   const [formSelectedTypes, setFormSelectedTypes] = useState<number[]>([]);
   const [savingModule, setSavingModule] = useState(false);
 
@@ -276,8 +277,8 @@ export default function BusinessTypeAccessManagementPage() {
     setFormIcon("Layers");
     setFormDisplayOrder(50);
     setFormDescription("");
-    setFormEnableForAll(true);
-    setFormSelectedTypes(businessTypes.map((bt) => bt.id));
+    setFormEnableForAll(false);
+    setFormSelectedTypes([]);
     setModuleFormOpen(true);
   };
 
@@ -419,7 +420,7 @@ export default function BusinessTypeAccessManagementPage() {
   // Toggle single module in access configuration
   const handleToggleModule = (moduleId: number, isParent: boolean, childrenIds: number[] = []) => {
     setAccessMap((prev) => {
-      const current = prev[moduleId] ?? true;
+      const current = prev[moduleId] ?? false;
       const nextState = !current;
       const updated = { ...prev, [moduleId]: nextState };
 
@@ -669,18 +670,24 @@ export default function BusinessTypeAccessManagementPage() {
 
   // Filtered hierarchy for the Manage Access modal
   const filteredHierarchy = useMemo(() => {
+    const q = moduleSearch.trim().toLowerCase();
+    const hasSearch = q.length > 0;
     return modulesHierarchy
       .map((parent) => {
         const parentMatchesSearch =
-          parent.module_name.toLowerCase().includes(moduleSearch.toLowerCase()) ||
-          parent.description.toLowerCase().includes(moduleSearch.toLowerCase()) ||
-          parent.route.toLowerCase().includes(moduleSearch.toLowerCase());
+          !hasSearch ||
+          parent.module_name.toLowerCase().includes(q) ||
+          (parent.description || "").toLowerCase().includes(q) ||
+          (parent.route || "").toLowerCase().includes(q) ||
+          (parent.module_key || "").toLowerCase().includes(q);
 
         const matchingChildren = parent.children.filter((child) => {
           const childMatchesSearch =
-            child.module_name.toLowerCase().includes(moduleSearch.toLowerCase()) ||
-            child.description.toLowerCase().includes(moduleSearch.toLowerCase()) ||
-            child.route.toLowerCase().includes(moduleSearch.toLowerCase());
+            !hasSearch ||
+            child.module_name.toLowerCase().includes(q) ||
+            (child.description || "").toLowerCase().includes(q) ||
+            (child.route || "").toLowerCase().includes(q) ||
+            (child.module_key || "").toLowerCase().includes(q);
 
           const childIsEnabled = accessMap[child.id] ?? child.is_enabled;
           const childMatchesFilter =
@@ -688,7 +695,7 @@ export default function BusinessTypeAccessManagementPage() {
             (moduleFilter === "enabled" && childIsEnabled) ||
             (moduleFilter === "disabled" && !childIsEnabled);
 
-          return (parentMatchesSearch || childMatchesSearch) && childMatchesFilter;
+          return (parentMatchesSearch && !hasSearch ? true : parentMatchesSearch || childMatchesSearch) && childMatchesFilter;
         });
 
         const parentIsEnabled = accessMap[parent.id] ?? parent.is_enabled;
@@ -697,7 +704,10 @@ export default function BusinessTypeAccessManagementPage() {
           (moduleFilter === "enabled" && parentIsEnabled) ||
           (moduleFilter === "disabled" && !parentIsEnabled);
 
-        if (parentMatchesSearch || matchingChildren.length > 0 || parentMatchesFilter) {
+        if (
+          (parentMatchesSearch && parentMatchesFilter) ||
+          matchingChildren.length > 0
+        ) {
           return {
             ...parent,
             children: matchingChildren,
@@ -707,6 +717,22 @@ export default function BusinessTypeAccessManagementPage() {
       })
       .filter(Boolean) as SystemModuleParent[];
   }, [modulesHierarchy, moduleSearch, moduleFilter, accessMap]);
+
+  const accessSummaryCounts = useMemo(() => {
+    let total = 0;
+    let enabled = 0;
+    for (const p of modulesHierarchy) {
+      total += 1;
+      const pEnabled = accessMap[p.id] ?? p.is_enabled;
+      if (pEnabled) enabled += 1;
+      for (const c of p.children) {
+        total += 1;
+        const cEnabled = (accessMap[c.id] ?? c.is_enabled) && pEnabled;
+        if (cEnabled) enabled += 1;
+      }
+    }
+    return { total, enabled, disabled: total - enabled };
+  }, [modulesHierarchy, accessMap]);
 
   // Filtered module list for the System Modules view
   const filteredModulesList = useMemo(() => {
@@ -732,9 +758,7 @@ export default function BusinessTypeAccessManagementPage() {
     return rolesList.filter((r) => {
       const matchesSearch =
         r.name.toLowerCase().includes(roleSearch.toLowerCase()) ||
-        r.code.toLowerCase().includes(roleSearch.toLowerCase()) ||
-        (r.scope_name && r.scope_name.toLowerCase().includes(roleSearch.toLowerCase())) ||
-        (r.scope_code && r.scope_code.toLowerCase().includes(roleSearch.toLowerCase()));
+        r.code.toLowerCase().includes(roleSearch.toLowerCase());
 
       const isEnabled = roleAccessMap[r.id] ?? r.is_enabled;
       const matchesFilter =
@@ -764,7 +788,19 @@ export default function BusinessTypeAccessManagementPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="text-xs h-9 gap-1.5 font-semibold"
+          >
+            <Link href="/platformadmin/access-control?section=role-access">
+              <UserCog className="size-3.5 text-primary" />
+              Role Access
+            </Link>
+          </Button>
+
           {/* Modules Button Highlighted by User */}
           <Button
             variant="outline"
@@ -1375,7 +1411,7 @@ export default function BusinessTypeAccessManagementPage() {
                       onCheckedChange={(checked) => setFormEnableForAll(Boolean(checked))}
                     />
                     <Label htmlFor="enable-all-types" className="text-xs font-medium cursor-pointer">
-                      Enable for all current business types by default
+                      Enable immediately for all current business types (unchecked = disabled by default for all)
                     </Label>
                   </div>
 
@@ -1519,6 +1555,20 @@ export default function BusinessTypeAccessManagementPage() {
               </Badge>
             </div>
 
+            {!loadingModules && accessSummaryCounts.total > 0 && (
+              <div className="flex flex-wrap items-center gap-2 mt-3 text-[11px]">
+                <Badge variant="secondary" className="font-mono text-[10px]">
+                  {modulesHierarchy.length} Modules • {accessSummaryCounts.total} Total (Modules + Sections)
+                </Badge>
+                <Badge className="bg-emerald-500/10 text-emerald-700 border-emerald-500/20 font-mono text-[10px]">
+                  {accessSummaryCounts.enabled} Enabled
+                </Badge>
+                <Badge className="bg-rose-500/10 text-rose-700 border-rose-500/20 font-mono text-[10px]">
+                  {accessSummaryCounts.disabled} Disabled
+                </Badge>
+              </div>
+            )}
+
             {/* Quick Actions & Search bar */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4">
               <div className="relative w-full sm:w-64">
@@ -1576,7 +1626,8 @@ export default function BusinessTypeAccessManagementPage() {
             ) : (
               filteredHierarchy.map((parent) => {
                 const parentEnabled = accessMap[parent.id] ?? parent.is_enabled;
-                const childIds = parent.children.map((c) => c.id);
+                const fullParent = modulesHierarchy.find((m) => m.id === parent.id);
+                const childIds = (fullParent?.children || parent.children).map((c) => c.id);
 
                 return (
                   <Card key={parent.id} className={`border transition-all shadow-2xs ${parentEnabled ? "border-border/80 bg-card" : "border-muted bg-muted/20 opacity-80"}`}>
@@ -1591,6 +1642,11 @@ export default function BusinessTypeAccessManagementPage() {
                             <Badge variant="outline" className="text-[10px] font-mono py-0 h-4 bg-muted/40">
                               {parent.route}
                             </Badge>
+                            {parent.children.length > 0 && (
+                              <Badge variant="secondary" className="text-[10px] font-mono py-0 h-4">
+                                {parent.children.length} sections
+                              </Badge>
+                            )}
                           </div>
                           <p className="text-[11px] text-muted-foreground">{parent.description}</p>
                         </div>
@@ -1830,7 +1886,7 @@ export default function BusinessTypeAccessManagementPage() {
                       </div>
 
                       <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1 border-t border-border/40">
-                        <span className="capitalize">{role.scope_code || "institution"} scope</span>
+                        <span className="truncate font-mono">{role.code}</span>
                         <span className={`font-semibold ${isEnabled ? "text-purple-600 dark:text-purple-400" : "text-muted-foreground"}`}>
                           {isEnabled ? "Allowed" : "Hidden"}
                         </span>

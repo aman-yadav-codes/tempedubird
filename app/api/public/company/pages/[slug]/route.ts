@@ -15,13 +15,16 @@ export async function GET(
 
     const url = new URL(req.url);
     const paramBizId = url.searchParams.get("businessId") || url.searchParams.get("business_id");
+    const paramInstId = url.searchParams.get("institutionId") || url.searchParams.get("institution_id");
     const cfg = getFrontendConfig();
     const businessId =
       paramBizId && /^\d+$/.test(paramBizId)
         ? Number(paramBizId)
-        : cfg.mode === "business"
-          ? cfg.businessId
-          : null;
+        : paramInstId && /^\d+$/.test(paramInstId)
+          ? Number(paramInstId)
+          : cfg.mode === "business"
+            ? cfg.businessId
+            : null;
 
     const page = await getCompanyPageBySlug(db, slug, businessId);
     if (!page || !page.is_published) {

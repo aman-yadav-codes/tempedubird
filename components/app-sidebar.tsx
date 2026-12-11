@@ -176,6 +176,7 @@ import {
     isStaffUser,
     normalizeAdminPath,
 } from "@/lib/auth/permissions";
+import { matchesDisabledBusinessRoute } from "@/lib/auth/route-access";
 import { toCanonicalAdminPath, toRoleRoutePath } from "@/lib/auth/role-routes";
 
 const navItems: SidebarItem[] = [
@@ -313,6 +314,7 @@ const navItems: SidebarItem[] = [
             { title: "Permissions", url: "/admin/access-control?section=permissions", permissionPath: "/admin/access-control/permissions", icon: ShieldCheck },
             { title: "Roles", url: "/admin/access-control?section=roles", permissionPath: "/admin/access-control/roles", icon: UserCog },
             { title: "Role Permissions", url: "/admin/access-control?section=role-permissions", permissionPath: "/admin/access-control/role-permissions", icon: ShieldCheck },
+            { title: "Role Access", url: "/admin/access-control?section=role-access", permissionPath: "/admin/access-control/role-access", icon: SlidersHorizontal },
         ],
     },
     {
@@ -448,6 +450,33 @@ const navItems: SidebarItem[] = [
             { title: "Notes", url: "/admin/content/notes", icon: StickyNote },
             { title: "Program & Service Types", url: "/admin/institutions/program-types", icon: BookOpen },
             { title: "Facility Types", url: "/admin/institutions/facility-types", icon: Building },
+        ],
+    },
+    {
+        title: "Education & Coaching Master Data",
+        url: "/platformadmin/education-master",
+        icon: GraduationCap,
+        children: [
+            { title: "Overview", url: "/platformadmin/education-master", icon: LayoutDashboard },
+            { title: "Education Systems", url: "/platformadmin/education-master?section=education-systems", icon: Layers },
+            { title: "Education Boards", url: "/platformadmin/education-master?section=education-boards", icon: BookOpen },
+            { title: "Universities", url: "/platformadmin/education-master?section=universities", icon: Building2 },
+            { title: "Schools & Colleges", url: "/platformadmin/education-master?section=schools-colleges", icon: School },
+            { title: "Academic Levels", url: "/platformadmin/education-master?section=academic-levels", icon: GraduationCap },
+            { title: "Classes / Grades", url: "/platformadmin/education-master?section=classes-grades", icon: BookOpen },
+            { title: "Courses / Programmes", url: "/platformadmin/education-master?section=courses-programmes", icon: BookCheck },
+            { title: "Curriculums", url: "/platformadmin/education-master?section=curriculums", icon: FolderTree },
+            { title: "Subjects", url: "/platformadmin/education-master?section=subjects", icon: FileText },
+            { title: "Academic Years", url: "/platformadmin/education-master?section=academic-years", icon: CalendarDays },
+            { title: "Years / Academic Stages", url: "/platformadmin/education-master?section=academic-stages", icon: Clock },
+            { title: "Semesters", url: "/platformadmin/education-master?section=semesters", icon: CalendarDays },
+            { title: "Coaching Categories", url: "/platformadmin/education-master?section=coaching-categories", icon: Tags },
+            { title: "Competitive Examinations", url: "/platformadmin/education-master?section=competitive-examinations", icon: Trophy },
+            { title: "Specialisations", url: "/platformadmin/education-master?section=specialisations", icon: Sparkles },
+            { title: "Other Academic Master Data", url: "/platformadmin/education-master?section=other-master-data", icon: Boxes },
+            { title: "Hierarchy Relationships", url: "/platformadmin/education-master?section=hierarchy-links", icon: GitFork },
+            { title: "Master Books", url: "/platformadmin/education-master?section=books-catalog", icon: LibraryBig },
+            { title: "Book Academic Mappings", url: "/platformadmin/education-master?section=book-mappings", icon: Link2 },
         ],
     },
 
@@ -708,6 +737,21 @@ function getActiveSidebarLeaf(
             return;
         }
 
+        if (item.url.startsWith("/platformadmin/education-master")) {
+            const itemSec = item.url.includes("section=")
+                ? item.url.split("section=")[1]?.split("&")[0]
+                : "overview";
+            const currentSec = searchParam || searchTab || "overview";
+            const normPath = normalizeAdminPath(pathname);
+            if (
+                (normPath === "/platformadmin/education-master" || normPath === "/admin/education-master") &&
+                itemSec === currentSec
+            ) {
+                matches.push({ key: item.url, pathLength: item.url.length + 25 });
+            }
+            return;
+        }
+
         const itemPath = item.url.split("?")[0];
         if (adminPathMatchesRoute(pathname, itemPath)) {
             matches.push({ key: item.url, pathLength: normalizeAdminPath(itemPath).length });
@@ -859,7 +903,16 @@ export function AppSidebar() {
     const [disabledBusinessTypeRoutes, setDisabledBusinessTypeRoutes] = useState<string[]>(() => {
         return useAuthStore.getState().disabledBusinessTypeRoutes || [];
     });
+    const [disabledBusinessTypeKeys, setDisabledBusinessTypeKeys] = useState<string[]>([]);
     const [addedListingTypes, setAddedListingTypes] = useState<string[]>([]);
+    const [accessResolved, setAccessResolved] = useState<boolean>(false);
+    const [accessRefreshTick, setAccessRefreshTick] = useState(0);
+
+    useEffect(() => {
+        const handleRefresh = () => setAccessRefreshTick((t) => t + 1);
+        window.addEventListener("role-module-access-updated", handleRefresh);
+        return () => window.removeEventListener("role-module-access-updated", handleRefresh);
+    }, []);
     const [activityCountsByRoute, setActivityCountsByRoute] = useState<Record<string, number>>({});
 
     useEffect(() => {
@@ -987,35 +1040,92 @@ export function AppSidebar() {
         const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
         if (isPlatformAdminPanel) {
             setDisabledBusinessTypeRoutes([]);
+            setDisabledBusinessTypeKeys([]);
             useAuthStore.getState().setDisabledBusinessTypeRoutes([]);
+            useAuthStore.getState().setSectionAccessLevels({}, {});
+            setAccessResolved(true);
             return;
         }
 
+        const cacheKey = `my_access_cache_v1_${user?.id ?? "anon"}_${effectiveInstitutionId ?? "default"}`;
+        let hasCacheHit = false;
+        try {
+            const cachedRaw = typeof window !== "undefined" ? window.sessionStorage.getItem(cacheKey) : null;
+            if (cachedRaw) {
+                const cached = JSON.parse(cachedRaw);
+                if (cached && Array.isArray(cached.disabledRoutes)) {
+                    setDisabledBusinessTypeRoutes(cached.disabledRoutes);
+                    useAuthStore.getState().setDisabledBusinessTypeRoutes(cached.disabledRoutes);
+                    useAuthStore.getState().setSectionAccessLevels(
+                        cached.routeAccessLevels || {},
+                        cached.moduleAccessLevels || {},
+                    );
+                    setDisabledBusinessTypeKeys(Array.isArray(cached.disabledKeys) ? cached.disabledKeys : []);
+                    setAddedListingTypes(Array.isArray(cached.addedListingTypes) ? cached.addedListingTypes : []);
+                    hasCacheHit = true;
+                    setAccessResolved(true);
+                }
+            }
+        } catch {
+            // ignore cache parse errors
+        }
+
+        if (!hasCacheHit) {
+            setAccessResolved(false);
+        }
+
+        let cancelled = false;
         const instParam = effectiveInstitutionId ? `?institutionId=${effectiveInstitutionId}` : "";
         fetch(`/api/admin/business-type-access/my-access${instParam}`, {
             headers: { Authorization: `Bearer ${accessToken}` },
+            cache: "no-store",
         })
             .then((r) => r.json())
             .then((res) => {
-                if (Array.isArray(res.disabledRoutes)) {
-                    setDisabledBusinessTypeRoutes(res.disabledRoutes);
-                    useAuthStore.getState().setDisabledBusinessTypeRoutes(res.disabledRoutes);
-                } else {
-                    setDisabledBusinessTypeRoutes([]);
-                    useAuthStore.getState().setDisabledBusinessTypeRoutes([]);
-                }
-                if (Array.isArray(res.addedListingTypes)) {
-                    setAddedListingTypes(res.addedListingTypes);
-                } else {
-                    setAddedListingTypes([]);
+                if (cancelled) return;
+                const nextDisabledRoutes = Array.isArray(res.disabledRoutes) ? res.disabledRoutes : [];
+                const nextDisabledKeys = Array.isArray(res.disabledKeys) ? res.disabledKeys : [];
+                const nextAddedTypes = Array.isArray(res.addedListingTypes) ? res.addedListingTypes : [];
+                const nextRouteLevels = res.routeAccessLevels || {};
+                const nextModuleLevels = res.moduleAccessLevels || {};
+
+                setDisabledBusinessTypeRoutes(nextDisabledRoutes);
+                useAuthStore.getState().setDisabledBusinessTypeRoutes(nextDisabledRoutes);
+                useAuthStore.getState().setSectionAccessLevels(nextRouteLevels, nextModuleLevels);
+                setDisabledBusinessTypeKeys(nextDisabledKeys);
+                setAddedListingTypes(nextAddedTypes);
+                setAccessResolved(true);
+
+                try {
+                    if (typeof window !== "undefined") {
+                        window.sessionStorage.setItem(
+                            cacheKey,
+                            JSON.stringify({
+                                disabledRoutes: nextDisabledRoutes,
+                                disabledKeys: nextDisabledKeys,
+                                addedListingTypes: nextAddedTypes,
+                                routeAccessLevels: nextRouteLevels,
+                                moduleAccessLevels: nextModuleLevels,
+                            }),
+                        );
+                    }
+                } catch {
+                    // ignore storage quota errors
                 }
             })
             .catch(() => {
+                if (cancelled) return;
                 setDisabledBusinessTypeRoutes([]);
+                setDisabledBusinessTypeKeys([]);
                 useAuthStore.getState().setDisabledBusinessTypeRoutes([]);
+                useAuthStore.getState().setSectionAccessLevels({}, {});
                 setAddedListingTypes([]);
+                setAccessResolved(true);
             });
-    }, [isPlatformAdmin, accessToken, effectiveInstitutionId, pathname]);
+        return () => {
+            cancelled = true;
+        };
+    }, [isPlatformAdmin, accessToken, effectiveInstitutionId, pathname, accessRefreshTick, user?.id]);
 
     const canAddBusinessProfile = Boolean(
         !isStaff &&
@@ -1224,6 +1334,12 @@ export function AppSidebar() {
                     return [item];
                 }
                 if (item.url === "/admin/master-data") {
+                    if (!isPlatformAdmin) {
+                        return [];
+                    }
+                    return [item];
+                }
+                if (item.url === "/platformadmin/education-master") {
                     if (!isPlatformAdmin) {
                         return [];
                     }
@@ -1468,35 +1584,64 @@ export function AppSidebar() {
     );
     const businessTypeFilteredNavItems = useMemo(() => {
         const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
-        if (isPlatformAdminPanel || disabledBusinessTypeRoutes.length === 0) {
+        if (isPlatformAdminPanel || (disabledBusinessTypeRoutes.length === 0 && disabledBusinessTypeKeys.length === 0)) {
             return roleAwareNavItems;
         }
 
+        const disabledKeySet = new Set(disabledBusinessTypeKeys);
+        const parentKeyByTitle: Record<string, string> = {
+            Dashboard: "dashboard",
+            Operations: "operations",
+            "My Profile": "my_profile",
+            "Users & Accounts": "users_accounts",
+            Listings: "listings",
+            "SEO & Marketing": "seo_marketing",
+            "Articles & Blog": "articles_blog",
+            Categories: "categories",
+            "Master Catalogs": "master_catalogs",
+            "Master Data": "master_catalogs",
+            "Roles & Permissions": "roles_permissions",
+            "Manage Students": "students",
+            "Manage Staff": "manage_staff",
+            Academics: "academics",
+            "My Classroom": "classroom",
+            "Child Classroom": "classroom",
+            "My Program": "my_program",
+            "My Institution": "my_institution",
+            Institution: "my_institution",
+            Finance: "finance",
+            Sales: "sales",
+            Institutions: "institutions",
+            Admin: "admin_general",
+            "Details Information": "company_legal",
+            "Company & Legal": "company_legal",
+            "Medical Staff": "medical_staff",
+            Settings: "settings",
+            "Orders & Bookings": "orders_bookings",
+            Transactions: "transactions",
+            Affiliate: "affiliate",
+            Notifications: "notifications",
+            Approvals: "approvals",
+        };
+
         const isRouteDisabled = (targetUrl: string | undefined): boolean => {
             if (!targetUrl || targetUrl === "#") return false;
-            const cleanUrl = targetUrl.split("?")[0].split("#")[0];
-            const canonicalUrl = toCanonicalAdminPath(cleanUrl);
-
-            return disabledBusinessTypeRoutes.some((dr) => {
-                const cleanDr = dr.split("?")[0].split("#")[0];
-                const canonicalDr = toCanonicalAdminPath(cleanDr);
-
-                return (
-                    cleanUrl === cleanDr ||
-                    cleanUrl.startsWith(cleanDr + "/") ||
-                    canonicalUrl === canonicalDr ||
-                    canonicalUrl.startsWith(canonicalDr + "/")
-                );
-            });
+            return disabledBusinessTypeRoutes.some((dr) =>
+                matchesDisabledBusinessRoute(targetUrl, dr)
+            );
         };
 
         return roleAwareNavItems
             .map((item) => {
-                // Explicit check for Operations when disabled
+                const mappedParentKey = parentKeyByTitle[item.title];
+                if (mappedParentKey && disabledKeySet.has(mappedParentKey)) {
+                    return null;
+                }
+
+                // Explicit legacy route checks for top-level modules
                 if (item.title === "Operations" && (isRouteDisabled("/admin/operations") || disabledBusinessTypeRoutes.includes("/admin/operations"))) {
                     return null;
                 }
-                // Special check for Academics title when operations_academics is disabled
                 if (item.title === "Academics" && (isRouteDisabled("/admin/institutions/academic-years") || isRouteDisabled("/admin/content"))) {
                     return null;
                 }
@@ -1509,13 +1654,16 @@ export function AppSidebar() {
 
                 // If this is a parent item with children
                 if (item.children && item.children.length > 0) {
-                    const cleanParentUrl = item.url.split("?")[0].split("#")[0];
+                    const slugTitle = item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+                    const underTitle = item.title.toLowerCase().replace(/[^a-z0-9]+/g, "_");
                     const isParentExplicitlyDisabled = disabledBusinessTypeRoutes.some((dr) => {
-                        const cleanDr = dr.split("?")[0].split("#")[0];
+                        if (dr.includes("?")) return false;
+                        const cleanDr = dr.split("#")[0];
                         return (
-                            cleanDr === cleanParentUrl ||
-                            cleanDr === `/admin/${item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` ||
-                            cleanDr === `/admin/${item.title.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`
+                            cleanDr !== "/admin/settings" &&
+                            cleanDr !== "/admin/my-profile" &&
+                            (cleanDr === `/admin/${slugTitle}` ||
+                             cleanDr === `/admin/${underTitle}`)
                         );
                     });
 
@@ -1523,13 +1671,20 @@ export function AppSidebar() {
                         return null;
                     }
 
-                    // Filter child items
-                    const remainingChildren = item.children.filter((child) => {
-                        if (isRouteDisabled(child.url)) return false;
-                        // Map Listings (/admin/profiles?tab=...) tabs to their corresponding vertical routes
+                    // Filter child items recursively (supporting nested children like Settings -> Help Center -> Categories)
+                    const filterChildItem = (child: SidebarItem): SidebarItem | null => {
+                        if (child.children && child.children.length > 0) {
+                            const nested = child.children.map(filterChildItem).filter((c): c is SidebarItem => c !== null);
+                            if (nested.length === 0) return null;
+                            return {
+                                ...child,
+                                url: isRouteDisabled(child.url) ? nested[0].url : child.url,
+                                children: nested,
+                            };
+                        }
                         if (item.url === "/admin/profiles" && child.url.includes("tab=")) {
                             const tabName = child.url.split("tab=")[1]?.split("&")[0];
-                            if (tabName && addedListingTypes.includes(tabName)) return true;
+                            if (tabName && addedListingTypes.includes(tabName)) return child;
                             const tabRouteMap: Record<string, string> = {
                                 vehicle: "/admin/marketing/vehicles",
                                 dish: "/admin/marketing/dishes",
@@ -1543,10 +1698,15 @@ export function AppSidebar() {
                                 job: "/admin/staff/jobs",
                             };
                             const mappedRoute = tabName ? tabRouteMap[tabName] : undefined;
-                            if (mappedRoute && isRouteDisabled(mappedRoute)) return false;
+                            if (mappedRoute && isRouteDisabled(mappedRoute)) return null;
                         }
-                        return true;
-                    });
+                        if (isRouteDisabled(child.url)) return null;
+                        return child;
+                    };
+
+                    const remainingChildren = item.children
+                        .map(filterChildItem)
+                        .filter((c): c is SidebarItem => c !== null);
 
                     // If all children are disabled, hide the parent item completely
                     if (remainingChildren.length === 0) {
@@ -1574,7 +1734,7 @@ export function AppSidebar() {
                 return item;
             })
             .filter((item): item is SidebarItem => item !== null);
-    }, [isPlatformAdmin, pathname, activeInstitutionId, disabledBusinessTypeRoutes, addedListingTypes, roleAwareNavItems]);
+    }, [isPlatformAdmin, pathname, activeInstitutionId, disabledBusinessTypeRoutes, disabledBusinessTypeKeys, addedListingTypes, roleAwareNavItems]);
 
     const visibleNavItems = filterNavItems(
         businessTypeFilteredNavItems,
@@ -2034,7 +2194,13 @@ export function AppSidebar() {
                         <SidebarGroup key={group.label}>
                             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
                             <SidebarMenu>
-                                {group.items.map((item) => {
+                                {Boolean(accessToken && !isPlatformAdmin && !accessResolved && !isCustomer) ? (
+                                    Array.from({ length: 6 }).map((_, idx) => (
+                                        <SidebarMenuItem key={`loading-nav-${idx}`}>
+                                            <div className="mx-2 my-1 h-8 animate-pulse rounded-md bg-muted/60" />
+                                        </SidebarMenuItem>
+                                    ))
+                                ) : group.items.map((item) => {
                                     const parentUpdateCount = getParentUpdateCount(item);
                                     const parentBadgeLabel = item.badge || (parentUpdateCount > 0 ? (parentUpdateCount > 99 ? "99+" : String(parentUpdateCount)) : undefined);
                                     const isNumericParentBadge = !item.badge && parentUpdateCount > 0;

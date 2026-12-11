@@ -2,96 +2,16 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
-
-function matchCategoryToBusinessTypeId(
-  catName?: string | null,
-  catSlug?: string | null,
-  instTypes: { id: number; name: string; slug: string }[] = []
-): { id: number; name: string } | null {
-  const norm = ((catName || "") + " " + (catSlug || "")).toLowerCase();
-  if (!norm.trim()) return null;
-
-  // 1. Automotive & Transport
-  if (/\b(automotive|transport|vehicle|vehicles|car|cars|rental|bike|bikes|dealership|cab|fleet|auto|motor)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "automotive-and-transport" || t.name.toLowerCase().includes("automotive"));
-    if (t) return t;
-  }
-  // 2. Real Estate & Construction
-  if (/\b(real estate|property|properties|builder|construction|housing|realtor|developer|plots|flat|flats)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "real-estate-and-construction" || t.name.toLowerCase().includes("real estate"));
-    if (t) return t;
-  }
-  // 3. Hospitality & Events
-  if (/\b(hospitality|hotel|hotels|resort|resorts|guest house|homestay|hostel|lodge|events|event|banquet|wedding|venue)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "hospitality-and-events" || t.name.toLowerCase().includes("hospitality"));
-    if (t) return t;
-  }
-  // 4. Food, Dining & Cafes
-  if (/\b(food|dining|cafe|cafes|restaurant|restaurants|bakery|bakeries|catering|eatery|fast food|bar|pub|bistro|dhaba)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "food-dining-and-cafes" || t.name.toLowerCase().includes("food"));
-    if (t) return t;
-  }
-  // 5. IT & Digital Agency
-  if (norm.includes("digital") || /\b(it|agency|agencies|software|tech|developer|development|cyber)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "it-digital-agency" || t.name.toLowerCase() === "it & digital agency" || t.slug === "it-and-digital-agencies");
-    if (t) return t;
-  }
-  // 6. Healthcare & Clinic (exclude hospitality)
-  if (/\b(health|healthcare|clinic|medical|doctor|hospital|dental|pharmacy)\b/i.test(norm) && !norm.includes("hospitality")) {
-    const t = instTypes.find((t) => t.slug === "healthcare-clinic" || t.slug === "healthcare-and-medical" || t.name.toLowerCase().includes("healthcare"));
-    if (t) return t;
-  }
-  // 7. Salons & Personal Care
-  if (/\b(salon|salons|spa|spas|beauty|parlour|barber)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "salons-and-personal-care" || t.name.toLowerCase().includes("salon"));
-    if (t) return t;
-  }
-  // 8. Fitness & Sports
-  if (/\b(fitness|gym|sports|yoga|crossfit)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "fitness-and-sports" || t.name.toLowerCase().includes("fitness"));
-    if (t) return t;
-  }
-  // 9. Retail & Commerce
-  if (/\b(retail|shopping|commerce|store|mart|market|shop|grocer|boutique|cloth|fashion)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "retail-commerce" || t.slug === "retail-and-shopping" || t.name.toLowerCase().includes("retail"));
-    if (t) return t;
-  }
-  // 10. Professional Services
-  if (/\b(professional|financial|finance|tax|legal|law|audit|consult|accounting|advocate|services|maintenance)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "professional-services" || t.slug === "professional-and-financial-services" || t.name.toLowerCase().includes("professional"));
-    if (t) return t;
-  }
-  // 11. Education & Coaching
-  if (/\b(education|coaching|tuition|entrance|competitive)\b/i.test(norm)) {
-    const t =
-      instTypes.find((t) => t.slug === "education-and-coaching") ||
-      instTypes.find((t) => t.slug === "coaching") ||
-      instTypes.find((t) => t.name.toLowerCase().includes("coaching") || t.name.toLowerCase().includes("education"));
-    if (t) return t;
-  }
-  // 12. School
-  if (/\b(school|k12|cbse|icse|secondary|primary|matric)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "school" || t.name.toLowerCase() === "school");
-    if (t) return t;
-  }
-  // 13. College
-  if (/\b(college|degree|undergraduate)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "college" || t.name.toLowerCase() === "college");
-    if (t) return t;
-  }
-  // 14. University
-  if (/\b(university|campus)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "university" || t.name.toLowerCase() === "university");
-    if (t) return t;
-  }
-  // 15. Institute
-  if (/\b(institute|institution|academy|training)\b/i.test(norm)) {
-    const t = instTypes.find((t) => t.slug === "institute" || t.name.toLowerCase() === "institute");
-    if (t) return t;
-  }
-
-  return null;
-}
+import { ensureSystemModulesSynced } from "@/lib/auth/system-modules-catalog";
+import {
+  canUserManageInstitutionModuleAccess,
+  computeLayeredModuleAccessMap,
+  type AccessLevel,
+} from "@/lib/auth/role-module-access";
+import {
+  matchCategoryToBusinessTypeId,
+  resolveCategoryForBusinessType,
+} from "@/lib/auth/business-type-matcher";
 
 export async function GET(req: Request) {
   try {
@@ -117,6 +37,8 @@ export async function GET(req: Request) {
         enabledKeys: [],
         disabledKeys: [],
         disabledRoutes: [],
+        routeAccessLevels: {},
+        moduleAccessLevels: {},
       });
     }
 
@@ -128,6 +50,8 @@ export async function GET(req: Request) {
     let businessTypeId: number | null = null;
     let businessTypeName: string | null = null;
     let resolvedBusinessId: number | null = null;
+    let businessCategoryId: number | null = null;
+    let businessSubcategoryId: number | null = null;
 
     // Verify institutionId if provided: if regular user, ensure they actually belong to this institution
     let verifiedInstId: number | null = null;
@@ -167,6 +91,8 @@ export async function GET(req: Request) {
            ip.institution_type_id, 
            it.name as type_name,
            bp.business_type,
+           bp.category_id,
+           bp.subcategory_id,
            c.name as category_name,
            c.slug as category_slug
          FROM institution_profiles ip
@@ -182,6 +108,8 @@ export async function GET(req: Request) {
         const row = instRes.rows[0];
         if (row.business_id) resolvedBusinessId = Number(row.business_id);
         if (row.institution_id) verifiedInstId = Number(row.institution_id);
+        if (row.category_id && !businessCategoryId) businessCategoryId = Number(row.category_id);
+        if (row.subcategory_id && !businessSubcategoryId) businessSubcategoryId = Number(row.subcategory_id);
         // Check if category or business_type matches a specific institution type
         const matched = matchCategoryToBusinessTypeId(row.category_name || row.business_type, row.category_slug, allTypes);
         if (matched) {
@@ -206,6 +134,8 @@ export async function GET(req: Request) {
            ip.institution_type_id, 
            it.name as type_name,
            bp.business_type,
+           bp.category_id,
+           bp.subcategory_id,
            c.name as category_name,
            c.slug as category_slug
          FROM institution_memberships im
@@ -220,6 +150,9 @@ export async function GET(req: Request) {
       );
       if (userInstRes.rows.length > 0) {
         const row = userInstRes.rows[0];
+        if (row.institution_id && !verifiedInstId) verifiedInstId = Number(row.institution_id);
+        if (row.category_id && !businessCategoryId) businessCategoryId = Number(row.category_id);
+        if (row.subcategory_id && !businessSubcategoryId) businessSubcategoryId = Number(row.subcategory_id);
         const matched = matchCategoryToBusinessTypeId(row.category_name || row.business_type, row.category_slug, allTypes);
         if (matched) {
           businessTypeId = matched.id;
@@ -243,13 +176,15 @@ export async function GET(req: Request) {
            ip.institution_type_id, 
            it.name as type_name,
            bp.business_type,
+           bp.category_id,
+           bp.subcategory_id,
            c.name as category_name,
            c.slug as category_slug
          FROM business_profiles bp
          LEFT JOIN institution_profiles ip ON ip.id = bp.institution_profile_id
          LEFT JOIN institution_types it ON it.id = ip.institution_type_id
          LEFT JOIN categories c ON c.id = bp.category_id
-         WHERE bp.user_id = $1 AND COALESCE(bp.is_deleted, false) = false
+         WHERE bp.user_id = $1 AND COALESCE(bp.is_active, true) = true
          ORDER BY bp.id ASC
          LIMIT 1`,
         [user.id]
@@ -258,6 +193,8 @@ export async function GET(req: Request) {
         const row = userBpRes.rows[0];
         if (row.business_id && !resolvedBusinessId) resolvedBusinessId = Number(row.business_id);
         if (row.institution_profile_id && !verifiedInstId) verifiedInstId = Number(row.institution_profile_id);
+        if (row.category_id && !businessCategoryId) businessCategoryId = Number(row.category_id);
+        if (row.subcategory_id && !businessSubcategoryId) businessSubcategoryId = Number(row.subcategory_id);
         const matched = matchCategoryToBusinessTypeId(row.category_name || row.business_type, row.category_slug, allTypes);
         if (matched) {
           businessTypeId = matched.id;
@@ -278,6 +215,30 @@ export async function GET(req: Request) {
       if (modern) {
         businessTypeId = modern.id;
         businessTypeName = modern.name;
+      }
+    }
+
+    // Fallback when institution_profiles exists without a business_profiles.category_id row
+    if (businessTypeId && !businessCategoryId) {
+      const rootCatsRes = await db.query<{ id: number; name: string; slug: string }>(
+        `SELECT id, name, slug
+         FROM categories
+         WHERE parent_id IS NULL
+           AND category_type = 'business'
+           AND COALESCE(is_deleted, false) = false
+           AND COALESCE(is_active, true) = true
+         ORDER BY name ASC`,
+      );
+      const matchedTypeObj = allTypes.find((t) => Number(t.id) === Number(businessTypeId));
+      const matchedCat = resolveCategoryForBusinessType(
+        matchedTypeObj
+          ? { id: Number(matchedTypeObj.id), name: matchedTypeObj.name, slug: matchedTypeObj.slug }
+          : null,
+        rootCatsRes.rows.map((c) => ({ id: Number(c.id), name: c.name, slug: c.slug })),
+        allTypes.map((t) => ({ id: Number(t.id), name: t.name, slug: t.slug })),
+      );
+      if (matchedCat) {
+        businessCategoryId = Number(matchedCat.id);
       }
     }
 
@@ -352,46 +313,58 @@ export async function GET(req: Request) {
       (prodCheck.status === "fulfilled" && prodCheck.value.rows.length > 0) ||
       (bProdCheck.status === "fulfilled" && bProdCheck.value.rows.length > 0)
     ) {
-      unlockType("products", ["/admin/marketing/products", "/workspace/marketing/products", "/admin/catalog/products"], ["admin_products", "marketing_products"]);
+      unlockType(
+        "products",
+        ["/admin/marketing/products", "/workspace/marketing/products", "/admin/catalog/products", "/admin/profiles?tab=products"],
+        ["admin_products", "marketing_products", "listings", "listings_products"]
+      );
     }
     if (
       (servCheck.status === "fulfilled" && servCheck.value.rows[0]?.has_any) ||
       (bServCheck.status === "fulfilled" && bServCheck.value.rows.length > 0)
     ) {
-      unlockType("services", ["/admin/marketing/services", "/workspace/marketing/services", "/admin/catalog/services", "/admin/services", "/workspace/services"], ["admin_services", "marketing_services", "catalog_services"]);
+      unlockType(
+        "services",
+        ["/admin/marketing/services", "/workspace/marketing/services", "/admin/catalog/services", "/admin/services", "/workspace/services", "/admin/profiles?tab=services"],
+        ["admin_services", "marketing_services", "catalog_services", "listings", "listings_services"]
+      );
     }
     if (servCheck.status === "fulfilled" && servCheck.value.rows[0]?.has_finance) {
-      unlockType("finance", ["/admin/marketing/services", "/admin/finance"], ["admin_services", "finance"]);
+      unlockType(
+        "finance",
+        ["/admin/marketing/services", "/admin/marketing/services?type=finance", "/admin/finance", "/admin/profiles?tab=finance"],
+        ["admin_services", "admin_finance_services", "finance", "listings", "listings_finance"]
+      );
     }
     if (profCheck.status === "fulfilled" && profCheck.value.rows.length > 0) {
-      unlockType("professional", ["/admin/team", "/admin/profiles"], []);
+      unlockType("professional", ["/admin/team", "/admin/profiles", "/admin/profiles?tab=professional"], ["admin_professionals", "listings", "listings_professional"]);
     }
     if (jobCheck.status === "fulfilled" && jobCheck.value.rows.length > 0) {
-      unlockType("job", ["/admin/staff/jobs", "/workspace/staff/jobs"], ["manage_staff.jobs"]);
+      unlockType("job", ["/admin/staff/jobs", "/workspace/staff/jobs", "/admin/profiles?tab=job"], ["manage_staff.jobs", "staff_jobs", "admin_jobs", "listings", "listings_job"]);
     }
     if (
       (courseCheck.status === "fulfilled" && courseCheck.value.rows.length > 0) ||
       (bCourseCheck.status === "fulfilled" && bCourseCheck.value.rows.length > 0)
     ) {
-      unlockType("course", ["/admin/marketing/courses", "/workspace/marketing/courses"], ["admin_courses", "marketing_courses"]);
+      unlockType("course", ["/admin/marketing/courses", "/workspace/marketing/courses", "/admin/profiles?tab=course"], ["admin_courses", "marketing_courses", "listings", "listings_course"]);
     }
     if (recCheck.status === "fulfilled") {
       for (const r of recCheck.value.rows) {
         const vc = String(r.vc || "");
         if (vc === "vehicles" || vc === "vehicle") {
-          unlockType("vehicle", ["/admin/marketing/vehicles", "/workspace/marketing/vehicles"], ["admin_vehicles", "marketing_vehicles"]);
+          unlockType("vehicle", ["/admin/marketing/vehicles", "/workspace/marketing/vehicles", "/admin/profiles?tab=vehicle"], ["admin_vehicles", "marketing_vehicles", "listings", "listings_vehicle"]);
         } else if (vc === "properties" || vc === "property") {
-          unlockType("property", ["/admin/marketing/properties", "/workspace/marketing/properties"], ["admin_properties", "marketing_properties"]);
+          unlockType("property", ["/admin/marketing/properties", "/workspace/marketing/properties", "/admin/profiles?tab=property"], ["admin_properties", "marketing_properties", "listings", "listings_property"]);
         } else if (vc === "events" || vc === "event") {
-          unlockType("event", ["/admin/marketing/events", "/workspace/marketing/events"], ["admin_events", "marketing_events"]);
+          unlockType("event", ["/admin/marketing/events", "/workspace/marketing/events", "/admin/profiles?tab=event"], ["admin_events", "marketing_events", "listings", "listings_event"]);
         } else if (vc === "restaurants" || vc === "dishes" || vc === "dish") {
-          unlockType("dish", ["/admin/marketing/dishes", "/workspace/marketing/dishes"], ["admin_dishes", "marketing_dishes"]);
+          unlockType("dish", ["/admin/marketing/dishes", "/workspace/marketing/dishes", "/admin/profiles?tab=dish"], ["admin_dishes", "marketing_dishes", "listings", "listings_dish"]);
         } else if (vc === "hotels" || vc === "rooms" || vc === "room") {
-          unlockType("room", ["/admin/marketing/rooms", "/workspace/marketing/rooms"], ["admin_rooms", "marketing_rooms"]);
+          unlockType("room", ["/admin/marketing/rooms", "/workspace/marketing/rooms", "/admin/profiles?tab=room"], ["admin_rooms", "marketing_rooms", "listings", "listings_room"]);
         } else if (vc === "places" || vc === "place") {
-          unlockType("places", ["/admin/marketing/places", "/workspace/marketing/places"], ["admin_places", "marketing_places"]);
+          unlockType("places", ["/admin/marketing/places", "/workspace/marketing/places", "/admin/profiles?tab=places"], ["admin_places", "marketing_places", "listings", "listings_places"]);
         } else if (vc === "finance" || vc === "financial") {
-          unlockType("finance", ["/admin/marketing/services", "/admin/finance"], ["admin_services", "finance"]);
+          unlockType("finance", ["/admin/marketing/services", "/admin/marketing/services?type=finance", "/admin/finance", "/admin/profiles?tab=finance"], ["admin_services", "admin_finance_services", "finance", "listings", "listings_finance"]);
         }
       }
     }
@@ -410,6 +383,8 @@ export async function GET(req: Request) {
       });
     }
 
+    await ensureSystemModulesSynced(db);
+
     // Fetch enabled and disabled modules for this business type
     const modRes = await db.query(
       `SELECT 
@@ -422,54 +397,97 @@ export async function GET(req: Request) {
        FROM system_modules sm
        LEFT JOIN business_type_modules btm 
          ON btm.module_id = sm.id AND btm.business_type_id = $1
-       WHERE sm.status = 'active'
+       WHERE COALESCE(sm.status, 'active') <> 'deleted'
        ORDER BY sm.parent_module_id NULLS FIRST, sm.display_order ASC`,
       [businessTypeId]
     );
 
-    // Build parent map and initial status map
-    const enabledMap = new Map<number, boolean>();
-    const parentMap = new Map<number, number | null>();
-    const bName = (businessTypeName || "").toLowerCase();
-
-    for (const r of modRes.rows) {
-      parentMap.set(r.id, r.parent_module_id);
-      if (r.is_enabled !== null && r.is_enabled !== undefined) {
-        enabledMap.set(r.id, r.is_enabled === true);
-      } else {
-        // Industry-specific default activation based on business type
-        if (r.module_key === "admin_vehicles" || r.module_key === "marketing_vehicles") {
-          enabledMap.set(r.id, /automotive|transport|vehicle|car|fleet|rental/i.test(bName));
-        } else if (r.module_key === "admin_properties" || r.module_key === "marketing_properties") {
-          enabledMap.set(r.id, /real estate|property|construction|builder|realtor/i.test(bName));
-        } else if (r.module_key === "admin_events" || r.module_key === "marketing_events") {
-          enabledMap.set(r.id, /event|hospitality|banquet|wedding|venue/i.test(bName));
-        } else if (r.module_key === "admin_dishes" || r.module_key === "marketing_dishes") {
-          enabledMap.set(r.id, /food|dining|cafe|restaurant|bakery|catering/i.test(bName));
-        } else if (r.module_key === "admin_rooms" || r.module_key === "marketing_rooms") {
-          enabledMap.set(r.id, /hotel|resort|hospitality|lodge|stay|hostel|guest house/i.test(bName));
-        } else if (r.module_key === "admin_patients" || r.module_key === "sales_patients") {
-          enabledMap.set(r.id, /health|clinic|medical|doctor|hospital|dental|pharmacy/i.test(bName));
-        } else if (r.module_key === "admin_students" || r.module_key === "sales_students") {
-          enabledMap.set(r.id, /coaching|school|college|university|institute|institution|education|academy/i.test(bName));
-        } else {
-          enabledMap.set(r.id, true);
-        }
-      }
+    // Resolve user's active role IDs within this business (or global roles) for layered Role/Employee Access
+    let activeRoleIds: number[] = [];
+    if (verifiedInstId) {
+      const memRoleRes = await db.query<{ role_id: number }>(
+        `SELECT im.role_id
+         FROM institution_memberships im
+         JOIN roles r ON r.id = im.role_id AND COALESCE(r.is_deleted, false) = false
+         WHERE im.user_id = $1 AND im.institution_id = $2
+           AND im.is_active = true AND COALESCE(im.is_deleted, false) = false`,
+        [user.id, verifiedInstId]
+      );
+      activeRoleIds = memRoleRes.rows.map((r) => Number(r.role_id));
     }
+    if (activeRoleIds.length === 0) {
+      const userRoleRes = await db.query<{ role_id: number }>(
+        `SELECT ur.role_id
+         FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id AND COALESCE(r.is_deleted, false) = false
+         WHERE ur.user_id = $1`,
+        [user.id]
+      );
+      activeRoleIds = userRoleRes.rows.map((r) => Number(r.role_id));
+    }
+
+    const isOwnerOrBusinessAdmin = verifiedInstId
+      ? await canUserManageInstitutionModuleAccess(db, user, verifiedInstId, isPlatformAdmin)
+      : isPlatformAdmin;
+
+    // Build business-type parent map & baseline map (new/unmapped modules & sections default to FALSE / disabled,
+    // while active vertical listings unlock their corresponding business-type modules).
+    const rawBizEnabledMap = new Map<number, boolean>();
+    const bizParentMap = new Map<number, number | null>();
+    for (const r of modRes.rows) {
+      bizParentMap.set(r.id, r.parent_module_id);
+      const rawEnabled = r.is_enabled === true || unlockedModuleKeys.has(r.module_key);
+      rawBizEnabledMap.set(r.id, rawEnabled);
+    }
+
+    const moduleInputs = modRes.rows.map((r) => {
+      const bizParentDisabled =
+        r.parent_module_id && !unlockedModuleKeys.has(r.module_key)
+          ? rawBizEnabledMap.get(r.parent_module_id) === false
+          : false;
+      return {
+        id: Number(r.id),
+        parent_module_id: r.parent_module_id ? Number(r.parent_module_id) : null,
+        module_key: String(r.module_key),
+        business_type_enabled: rawBizEnabledMap.get(r.id) === true && !bizParentDisabled,
+      };
+    });
+
+    const layered = await computeLayeredModuleAccessMap(db, {
+      moduleRows: moduleInputs,
+      roleIds: activeRoleIds,
+      institutionId: verifiedInstId,
+      categoryId: businessCategoryId,
+      subcategoryId: businessSubcategoryId,
+      userId: user.id,
+      enforceBusinessTypeGate: true,
+      preserveOwnerAccessControl: isOwnerOrBusinessAdmin,
+    });
+
+    const hasRoleOrEmployeeRestriction =
+      layered.hasPlatformRoleConfig ||
+      layered.hasCategoryConfig ||
+      layered.hasSubcategoryConfig ||
+      layered.hasInstRoleConfig ||
+      layered.hasUserOverrides;
 
     const enabledKeys: string[] = [];
     const disabledKeys: string[] = [];
     const disabledRoutes = new Set<string>();
+    const routeAccessLevels: Record<string, AccessLevel> = {};
+    const moduleAccessLevels: Record<string, AccessLevel> = {};
 
     for (const r of modRes.rows) {
-      // Hierarchical rule: If parent is disabled, child is also strictly disabled
-      const isParentDisabled = r.parent_module_id ? enabledMap.get(r.parent_module_id) === false : false;
-      const isEnabled = enabledMap.get(r.id) !== false && !isParentDisabled;
+      const level: AccessLevel = layered.effectiveLevelMap.get(Number(r.id)) ?? "none";
+      const isEnabled = level !== "none";
+      moduleAccessLevels[r.module_key] = level;
+      if (r.route) {
+        routeAccessLevels[r.route] = level;
+      }
 
       if (!isEnabled) {
         disabledKeys.push(r.module_key);
-        if (r.route) {
+        if (r.route && (hasRoleOrEmployeeRestriction || !unlockedModuleKeys.has(r.module_key))) {
           disabledRoutes.add(r.route);
         }
 
@@ -560,12 +578,20 @@ export async function GET(req: Request) {
     }
 
     // Ensure any vertical where this business has actually added items remains unlocked
-    for (const rt of unlockedRoutes) {
-      disabledRoutes.delete(rt);
+    // unless explicitly restricted by role or per-employee module access rules
+    if (!hasRoleOrEmployeeRestriction) {
+      for (const rt of unlockedRoutes) {
+        disabledRoutes.delete(rt);
+      }
     }
-    const finalDisabledKeys = disabledKeys.filter((k) => !unlockedModuleKeys.has(k));
-    for (const mk of unlockedModuleKeys) {
-      if (!enabledKeys.includes(mk)) enabledKeys.push(mk);
+    const disabledKeySet = new Set(disabledKeys);
+    const finalDisabledKeys = hasRoleOrEmployeeRestriction
+      ? disabledKeys
+      : disabledKeys.filter((k) => !unlockedModuleKeys.has(k));
+    if (!hasRoleOrEmployeeRestriction) {
+      for (const mk of unlockedModuleKeys) {
+        if (!disabledKeySet.has(mk) && !enabledKeys.includes(mk)) enabledKeys.push(mk);
+      }
     }
 
     return NextResponse.json({
@@ -577,6 +603,8 @@ export async function GET(req: Request) {
       enabledKeys,
       disabledKeys: finalDisabledKeys,
       disabledRoutes: Array.from(disabledRoutes),
+      routeAccessLevels,
+      moduleAccessLevels,
       addedListingTypes: Array.from(addedListingTypes),
     });
   } catch (err: unknown) {

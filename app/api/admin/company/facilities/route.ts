@@ -2,71 +2,47 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
-import { getFrontendConfig } from "@/lib/config/frontend-config";
-
-async function resolveActiveId(req: Request, user?: any): Promise<number | null> {
-  const url = new URL(req.url);
-  const qBiz = url.searchParams.get("businessId") || url.searchParams.get("institutionId");
-  if (qBiz && /^\d+$/.test(qBiz)) {
-    return Number(qBiz);
-  }
-  const config = getFrontendConfig();
-  if (config.mode === "business" && config.businessId) {
-    return config.businessId;
-  }
-  const envId =
-    process.env.BUSINESS_ID ||
-    process.env.NEXT_PUBLIC_BUSINESS_ID ||
-    process.env.INSTITUTION_ID ||
-    process.env.NEXT_PUBLIC_INSTITUTION_ID;
-  if (envId && /^\d+$/.test(envId.trim())) {
-    return Number(envId.trim());
-  }
-  if (user?.id && !isPlatformAdminUser(user)) {
-    const instBiz = await db.query(
-      `SELECT COALESCE(bp.id, ip.id) as resolved_id FROM institution_memberships im
-       JOIN institution_profiles ip ON ip.id = im.institution_id
-       LEFT JOIN business_profiles bp ON bp.institution_profile_id = ip.id
-       WHERE im.user_id = $1 AND im.is_active = TRUE
-       LIMIT 1`,
-      [user.id]
-    );
-    if (instBiz.rows.length > 0) return instBiz.rows[0].resolved_id;
-  }
-  return 160;
-}
+import { resolveScopedCompanyBusinessId } from "@/lib/auth/company-business-scope";
 
 export async function GET(req: Request) {
   try {
     const user = await getAuthenticatedUser(req).catch(() => null);
-    const targetId = await resolveActiveId(req, user);
+    const { businessId: targetId } = await resolveScopedCompanyBusinessId(req, user);
 
-    const [facilitiesRes, typesRes] = await Promise.all([
-      db.query(
-        `SELECT
-           f.id,
-           f.institution_id,
-           f.facility_type_id,
-           COALESCE(ft.name, f.title, 'Campus Facility') AS facility_type_name,
-           COALESCE(ft.slug, 'facility') AS facility_type_slug,
-           f.title,
-           f.description,
-           f.image_url,
-           f.is_active,
-           f.display_order,
-           f.created_at,
-           f.updated_at
-         FROM institution_facilities f
-         LEFT JOIN facility_types ft ON ft.id = f.facility_type_id
-         WHERE (f.institution_id = $1 OR f.institution_id = (SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1))
-           AND COALESCE(f.is_deleted, FALSE) = FALSE
-         ORDER BY f.display_order ASC, f.id ASC`,
-        [targetId]
-      ),
-      db.query(
-        `SELECT id, name, slug FROM facility_types WHERE COALESCE(is_active, TRUE) = TRUE ORDER BY name ASC`
-      ),
-    ]);
+    const typesRes = await db.query(
+      `SELECT id, name, slug FROM facility_types WHERE COALESCE(is_active, TRUE) = TRUE ORDER BY name ASC`
+    );
+
+    if (!targetId) {
+      return NextResponse.json({
+        success: true,
+        institutionId: null,
+        facilities: [],
+        facilityTypes: typesRes.rows,
+      });
+    }
+
+    const facilitiesRes = await db.query(
+      `SELECT
+         f.id,
+         f.institution_id,
+         f.facility_type_id,
+         COALESCE(ft.name, f.title, 'Campus Facility') AS facility_type_name,
+         COALESCE(ft.slug, 'facility') AS facility_type_slug,
+         f.title,
+         f.description,
+         f.image_url,
+         f.is_active,
+         f.display_order,
+         f.created_at,
+         f.updated_at
+       FROM institution_facilities f
+       LEFT JOIN facility_types ft ON ft.id = f.facility_type_id
+       WHERE (f.institution_id = $1 OR f.institution_id = (SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1))
+         AND COALESCE(f.is_deleted, FALSE) = FALSE
+       ORDER BY f.display_order ASC, f.id ASC`,
+      [targetId]
+    );
 
     return NextResponse.json({
       success: true,
@@ -87,7 +63,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    const targetId = await resolveActiveId(req, user);
+    const { businessId: targetId } = await resolveScopedCompanyBusinessId(req, user);
     const body = await req.json();
     const { id, facility_type_id, title, description, image_url, is_active } = body;
 

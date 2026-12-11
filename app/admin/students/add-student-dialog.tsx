@@ -652,7 +652,9 @@ export function AddStudentDialog({
   const canAssignRoles = Boolean(
     currentUser?.is_super_admin ||
     currentUser?.roles?.includes("Platform Admin") ||
-    currentUser?.roles?.includes("Institution Admin")
+    currentUser?.roles?.includes("Business Owner") ||
+    currentUser?.roles?.includes("Institution Admin") ||
+    currentUser?.role_codes?.includes("institution_admin")
   );
   const showRoleAssignment = false;
   const showAdminControls = canAssignRoles;
@@ -669,6 +671,7 @@ export function AddStudentDialog({
     currentUserRoleCodes.includes("platform_admin") ||
     currentUserRoleCodes.includes("institution_admin") ||
     currentUser?.roles?.includes("Platform Admin") ||
+    currentUser?.roles?.includes("Business Owner") ||
     currentUser?.roles?.includes("Institution Admin")
   );
   const hasPromotableEnrollment = savedEnrollments.some((enrollment) =>
@@ -982,7 +985,9 @@ export function AddStudentDialog({
   const canCreateStudents = Boolean(
     currentUser?.is_super_admin ||
     currentUser?.roles?.includes("Platform Admin") ||
+    currentUser?.roles?.includes("Business Owner") ||
     currentUser?.roles?.includes("Institution Admin") ||
+    currentUser?.role_codes?.includes("institution_admin") ||
     currentUser?.roles?.includes("Guardian") ||
     currentUser?.roles?.includes("Parent") ||
     currentUser?.role_codes?.includes("guardian") ||

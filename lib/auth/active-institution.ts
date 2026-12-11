@@ -62,7 +62,7 @@ export function getUserInstitutionOptions(user: SessionUser | null | undefined):
     unique.set(directId, {
       id: directId,
       name: directName || `Institution #${directId}`,
-      roleName: "Institution Admin",
+      roleName: "Business Owner",
       logoUrl: (user as any)?.institution_logo_url || (user as any)?.profile?.institution_logo_url || null,
       boardId: null,
       boardName: null,

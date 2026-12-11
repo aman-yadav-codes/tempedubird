@@ -40,7 +40,7 @@ export async function POST(req: Request, { params }: RouteParams) {
     if (typeId === 27) targetTypeIds.push(9);
     if (typeId === 9) targetTypeIds.push(27);
 
-    const allModulesRes = await db.query(`SELECT id, module_key FROM system_modules WHERE status = 'active'`);
+    const allModulesRes = await db.query(`SELECT id, module_key FROM system_modules WHERE COALESCE(status, 'active') <> 'deleted'`);
     const allModules = allModulesRes.rows;
     const academicPrefixes = ["classroom", "academics", "students", "institutions", "inst_"];
 

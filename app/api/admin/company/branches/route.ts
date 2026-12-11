@@ -3,40 +3,7 @@ import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
-import { getFrontendConfig } from "@/lib/config/frontend-config";
-
-async function resolveActiveBusinessId(req: Request, user?: any): Promise<number | null> {
-  const url = new URL(req.url);
-  const qBiz = url.searchParams.get("businessId") || url.searchParams.get("business_id");
-  if (qBiz && /^\d+$/.test(qBiz)) {
-    return Number(qBiz);
-  }
-  const headerBiz = req.headers.get("x-business-id");
-  if (headerBiz && /^\d+$/.test(headerBiz)) {
-    return Number(headerBiz);
-  }
-  const config = getFrontendConfig();
-  if (config.mode === "business" && config.businessId) {
-    return config.businessId;
-  }
-  if (user?.id && !isPlatformAdminUser(user)) {
-    const userBiz = await db.query(
-      `SELECT id FROM business_profiles WHERE user_id = $1 ORDER BY id DESC LIMIT 1`,
-      [user.id]
-    );
-    if (userBiz.rows.length > 0) return userBiz.rows[0].id;
-    const instBiz = await db.query(
-      `SELECT COALESCE(bp.id, ip.id) as resolved_id FROM institution_memberships im
-       JOIN institution_profiles ip ON ip.id = im.institution_id
-       LEFT JOIN business_profiles bp ON bp.institution_profile_id = ip.id
-       WHERE im.user_id = $1 AND im.is_active = TRUE
-       LIMIT 1`,
-      [user.id]
-    );
-    if (instBiz.rows.length > 0) return instBiz.rows[0].resolved_id;
-  }
-  return null;
-}
+import { resolveScopedCompanyBusinessId } from "@/lib/auth/company-business-scope";
 
 async function ensureBranchColumns() {
   await db.query(`
@@ -175,7 +142,7 @@ export async function GET(req: Request) {
     await ensureBranchColumns();
 
     const user = await getAuthenticatedUser(req).catch(() => null);
-    const activeBizId = await resolveActiveBusinessId(req, user);
+    const { businessId: activeBizId, isWorkspaceRequest } = await resolveScopedCompanyBusinessId(req, user);
 
     let res;
     if (activeBizId) {
@@ -218,6 +185,9 @@ export async function GET(req: Request) {
         }
       }
     } else {
+      if (isWorkspaceRequest) {
+        return NextResponse.json({ branches: [] });
+      }
       res = await db.query(
         `SELECT * FROM platform_branches WHERE business_id IS NULL ORDER BY is_headquarters DESC, id ASC`
       );
@@ -239,9 +209,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
     }
 
-    const activeBizId = await resolveActiveBusinessId(req, user);
-
     const body = await req.json();
+    const { businessId: activeBizId } = await resolveScopedCompanyBusinessId(req, user, body);
+
     const {
       branch_name,
       city,
@@ -330,9 +300,9 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
     }
 
-    const activeBizId = await resolveActiveBusinessId(req, user);
-
     const body = await req.json();
+    const { businessId: activeBizId } = await resolveScopedCompanyBusinessId(req, user, body);
+
     const {
       id,
       branch_name,
@@ -431,7 +401,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
     }
 
-    const activeBizId = await resolveActiveBusinessId(req, user);
+    const { businessId: activeBizId } = await resolveScopedCompanyBusinessId(req, user);
 
     const url = new URL(req.url);
     const id = url.searchParams.get("id");

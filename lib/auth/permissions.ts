@@ -98,6 +98,7 @@ export const ADMIN_PERMISSION_MODULES: AdminPermissionModule[] = [
   { key: "rolespermissions.permissions", label: "Permissions", description: "permission codes", scope: "institution", page: "/admin/access-control/permissions" },
   { key: "rolespermissions.roles", label: "Roles", description: "roles", scope: "institution", page: "/admin/access-control/roles" },
   { key: "rolespermissions.rolepermissions", label: "Role Permissions", description: "default role permissions", scope: "institution", page: "/admin/access-control/role-permissions" },
+  { key: "rolespermissions.roleaccess", label: "Role Access", description: "role and per-employee module access", scope: "institution", page: "/admin/access-control/role-access" },
   { key: "rolespermissions.institutionmemberships", label: "Institution Memberships", description: "institution memberships", scope: "institution", page: "/admin/access-control/institution-memberships" },
   { key: "rolespermissions.institutionrolepermissions", label: "Institution Role Permissions", description: "institution role permissions", scope: "institution", page: "/admin/access-control/institution-role-permissions" },
   { key: "rolespermissions.personalpermissions", label: "Personal Permissions", description: "user-specific institution permissions", scope: "institution", page: "/admin/access-control/personal-permissions" },
@@ -760,6 +761,7 @@ export function isAdminPathVisibleForRole(
     if (normalized === "/admin/users" || normalized.startsWith("/admin/users/")) return false;
     if (normalized === "/admin/business-type-access" || normalized.startsWith("/admin/business-type-access/")) return false;
     if (normalized === "/admin/categories" || normalized.startsWith("/admin/categories/")) return false;
+    if (normalized === "/admin/education-master" || normalized.startsWith("/admin/education-master/")) return false;
     if (normalized === "/admin/catalog" || normalized.startsWith("/admin/catalog/")) return false;
     if (normalized === "/admin/locations" || normalized.startsWith("/admin/locations/")) return false;
     if (normalized === "/admin/institutions" || normalized.startsWith("/admin/institutions/")) return false;
@@ -1450,6 +1452,7 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/access-control/permissions")) return permissionForAction("rolespermissions.permissions", verb);
   if (pathname.includes("/api/admin/access-control/roles")) return permissionForAction("rolespermissions.roles", verb);
   if (pathname.includes("/api/admin/access-control/role-permissions")) return permissionForAction("rolespermissions.rolepermissions", verb);
+  if (pathname.includes("/api/admin/role-module-access")) return permissionForAction("rolespermissions.roleaccess", verb);
   if (pathname.includes("/api/admin/access-control/institution-memberships")) return permissionForAction("rolespermissions.institutionmemberships", verb);
   if (pathname.includes("/api/admin/access-control/institution-role-permissions")) return permissionForAction("rolespermissions.institutionrolepermissions", verb);
   if (pathname.includes("/api/admin/access-control/personal-permissions")) return permissionForAction("rolespermissions.personalpermissions", verb);

@@ -447,10 +447,10 @@ export async function POST(req: Request) {
         if (instAdminRes.rows.length > 0) {
           assignedApproverId = instAdminRes.rows[0].id;
           assignedApproverName = instAdminRes.rows[0].full_name;
-          assignedApproverRole = "Institution Admin";
+          assignedApproverRole = "Business Owner";
         } else {
-          assignedApproverName = "Institution Admin";
-          assignedApproverRole = "Institution Admin";
+          assignedApproverName = "Business Owner";
+          assignedApproverRole = "Business Owner";
         }
       } else {
         assignedApproverName = "Platform Admin";
