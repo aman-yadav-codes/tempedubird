@@ -114,6 +114,15 @@ import { SubTaskUploadDialog } from "./subtask-upload-dialog";
 import { ProjectInvoicesDialog } from "./project-invoices-dialog";
 import { SubtaskCard } from "@/components/subtask-card";
 import { SubtaskModalDialog } from "@/components/subtask-modal-dialog";
+import {
+  getWorkForKey,
+  getWorkForBadgeLabel,
+  isSubtaskRunningForUser,
+  startUserSessionOnSubtask,
+  stopUserSessionOnSubtask,
+  type UserWorkForIdentity,
+  type WorkForPerson,
+} from "@/lib/operations/work-for-helpers";
 
 export type TaskStatus = "pending" | "in_progress" | "under_review" | "rework" | "recheck" | "completed" | "on_hold" | "cancelled" | "failed";
 
@@ -198,13 +207,19 @@ export type OperationTask = {
     email?: string | null;
   }>;
   assigned_clients?: Array<{
-    id: number;
+    id: number | string;
+    entity_type?: "client" | "vendor" | "patient" | "student";
+    entity_id?: number;
+    work_for_key?: string;
+    user_id?: number | null;
     name: string;
     company_name?: string | null;
     email?: string | null;
     phone?: string | null;
     client_type?: string | null;
   }>;
+  can_edit_work?: boolean;
+  is_work_for_assignee?: boolean;
   shared_clients?: Array<{
     id: number;
     name: string;
@@ -330,6 +345,13 @@ export default function OperationsTasksPage() {
   const tasksLengthRef = React.useRef(0);
   const loadMoreSentinelRef = React.useRef<HTMLDivElement>(null);
   const [clients, setClients] = useState<any[]>([]);
+  const [workForOptions, setWorkForOptions] = useState<WorkForPerson[]>([]);
+  const [workCapabilities, setWorkCapabilities] = useState<{
+    can_create_work: boolean;
+    is_staff_member: boolean;
+    is_work_for_external: boolean;
+    work_for_identity?: UserWorkForIdentity | null;
+  } | null>(null);
   const [staffList, setStaffList] = useState<any[]>([]);
   const [modalStaffList, setModalStaffList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -729,22 +751,37 @@ export default function OperationsTasksPage() {
   const [clientSearchQuery, setClientSearchQuery] = useState("");
   const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
 
-  const fetchClientsForModal = useCallback(async () => {
+  const fetchClientsForModal = useCallback(async (instId?: string) => {
     try {
+      const params = new URLSearchParams();
+      params.set("limit", "1");
+      params.set("offset", "0");
+      const effectiveId =
+        instId && instId !== "none" && instId !== "all"
+          ? instId
+          : (effectiveEnvInstId && effectiveEnvInstId !== "none" && effectiveEnvInstId !== "all" ? effectiveEnvInstId : "");
+      if (effectiveId) {
+        params.set("institution_id", effectiveId);
+      } else if (isPlatformRoute) {
+        params.set("institution_id", "none");
+      }
       const headers: Record<string, string> = {};
       const token = accessToken || (typeof window !== "undefined" ? localStorage.getItem("accessToken") || localStorage.getItem("token") : "");
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      const res = await fetch("/api/admin/sales/clients?status=active", { headers });
+      const res = await fetch(`/api/admin/operations/tasks?${params.toString()}`, { headers });
       if (res.ok) {
         const json = await res.json();
-        if (Array.isArray(json.clients) && json.clients.length > 0) {
+        if (Array.isArray(json.work_for_options)) {
+          setWorkForOptions(json.work_for_options);
+        }
+        if (Array.isArray(json.clients)) {
           setClients(json.clients);
         }
       }
     } catch (err) {
       console.warn("fetchClientsForModal error:", err);
     }
-  }, [accessToken]);
+  }, [accessToken, effectiveEnvInstId, isPlatformRoute]);
   const [formAssignedStaffId, setFormAssignedStaffId] = useState<string>("none");
   const [formAssignedStaffName, setFormAssignedStaffName] = useState("");
   const [formAssignedStaffRole, setFormAssignedStaffRole] = useState("");
@@ -843,18 +880,47 @@ export default function OperationsTasksPage() {
     return "/admin/sales/clients";
   }, [pathname]);
 
+  const effectiveWorkForList = useMemo<WorkForPerson[]>(() => {
+    if (workForOptions.length > 0) return workForOptions;
+    return clients.map((c) => ({
+      id: c.id,
+      entity_type: c.entity_type || "client",
+      entity_id: Number(c.entity_id ?? c.id),
+      work_for_key: getWorkForKey(c),
+      user_id: c.user_id || c.resolved_user_id || null,
+      name: c.name || c.company_name || `Client #${c.id}`,
+      company_name: c.company_name || null,
+      email: c.email || null,
+      phone: c.phone || null,
+      contact_person: c.contact_person || null,
+      client_type: c.client_type || "Client",
+      institution_id: c.institution_id || null,
+    }));
+  }, [workForOptions, clients]);
+
   const filteredClientList = useMemo(() => {
-    const baseList = clients;
+    const baseList = effectiveWorkForList;
     if (!clientSearchQuery.trim()) return baseList;
-    const q = clientSearchQuery.toLowerCase();
+    const q = clientSearchQuery.toLowerCase().trim();
     return baseList.filter((c) => {
-      const name = (c.company_name || c.name || "").toLowerCase();
+      const name = (c.name || "").toLowerCase();
+      const company = (c.company_name || "").toLowerCase();
       const type = (c.client_type || "").toLowerCase();
+      const entityType = (c.entity_type || "").toLowerCase();
       const contact = (c.contact_person || "").toLowerCase();
       const email = (c.email || "").toLowerCase();
-      return name.includes(q) || type.includes(q) || contact.includes(q) || email.includes(q);
+      const phone = String(c.phone || "").toLowerCase();
+      return (
+        name.includes(q) ||
+        company.includes(q) ||
+        type.includes(q) ||
+        entityType.includes(q) ||
+        contact.includes(q) ||
+        email.includes(q) ||
+        phone.includes(q)
+      );
     });
-  }, [clients, clientSearchQuery]);
+  }, [effectiveWorkForList, clientSearchQuery]);
 
   const filteredStaffList = useMemo(() => {
     if (!staffSearchQuery.trim()) return dialogStaffList;
@@ -876,7 +942,9 @@ export default function OperationsTasksPage() {
   const handleFormInstitutionChange = (newInstId: string) => {
     setFormInstitutionId(newInstId);
     setFormAssignedStaffIds([]);
+    setFormAssignedClientIds([]);
     void fetchStaffForModal(newInstId);
+    void fetchClientsForModal(newInstId);
   };
 
   const taskFormState = useMemo(() => ({
@@ -969,16 +1037,22 @@ export default function OperationsTasksPage() {
       }
     }
 
-    // 4. Clients: Project assigned clients array
+    // 4. Work For assignees: Clients, Vendors, Patients, Students attached to this Work
     if (Array.isArray(task.assigned_clients) && task.assigned_clients.length > 0) {
       task.assigned_clients.forEach((c: any) => {
-        const cId = c?.user_id || c?.id;
-        if (cId) {
-          optionsMap.set(String(cId), {
-            id: cId,
-            name: c.company_name || c.name || `Client #${c.id}`,
-            role: c.client_type ? `${c.client_type} (Client)` : "Client",
-          });
+        const wfKey = getWorkForKey(c);
+        const optId = c?.user_id || wfKey;
+        if (optId) {
+          optionsMap.set(String(optId), {
+            id: optId,
+            user_id: c?.user_id || null,
+            entity_type: c?.entity_type || "client",
+            entity_id: c?.entity_id ?? c?.id ?? null,
+            work_for_key: wfKey,
+            email: c?.email || null,
+            name: c.name || c.company_name || `Member #${c.id}`,
+            role: getWorkForBadgeLabel(c?.entity_type, c?.client_type),
+          } as any);
         }
       });
     }
@@ -1170,8 +1244,10 @@ export default function OperationsTasksPage() {
         setTasks(incomingTasks);
       }
       setHasMoreTasks(Boolean(data.hasMore));
+      if (Array.isArray(data.work_for_options)) setWorkForOptions(data.work_for_options);
       if (Array.isArray(data.clients)) setClients(data.clients);
       if (Array.isArray(data.staff)) setStaffList(data.staff);
+      if (data.capabilities) setWorkCapabilities(data.capabilities);
       if (data.configured_institution_id) setServerConfiguredInstId(String(data.configured_institution_id));
       if (data.stats) setStats(data.stats);
     } catch (err: any) {
@@ -1257,7 +1333,7 @@ export default function OperationsTasksPage() {
     setFormAssignedClientIds([]);
     setClientSearchQuery("");
     setClientDropdownOpen(false);
-    void fetchClientsForModal();
+    void fetchClientsForModal(initialInstId);
     const defaultStaffId = isStaffRole && user?.id ? String(user.id) : "none";
     const defaultStaffName = isStaffRole && user?.full_name ? user.full_name : "";
     const defaultStaffRole = isStaffRole ? ((user as any)?.role || (user as any)?.primary_role || "Staff") : "";
@@ -1302,12 +1378,12 @@ export default function OperationsTasksPage() {
     setFormClientId(t.client_id ? String(t.client_id) : "none");
     setFormClientName(t.client_name || "");
     const initialClientIds = Array.isArray(t.assigned_clients) && t.assigned_clients.length > 0
-      ? t.assigned_clients.map((c) => String(c.id))
-      : (t.client_id ? [String(t.client_id)] : []);
+      ? t.assigned_clients.map((c) => getWorkForKey(c))
+      : (t.client_id ? [`client:${t.client_id}`] : []);
     setFormAssignedClientIds(initialClientIds);
     setClientSearchQuery("");
     setClientDropdownOpen(false);
-    void fetchClientsForModal();
+    void fetchClientsForModal(initialInstId);
     setFormAssignedStaffId(t.assigned_employee_id ? String(t.assigned_employee_id) : "none");
     setFormAssignedStaffName(t.assigned_employee_name || "");
     setFormAssignedStaffRole(t.assigned_employee_role || "");
@@ -1388,29 +1464,35 @@ export default function OperationsTasksPage() {
       const existingClientsList = Array.isArray(editingTask?.assigned_clients) ? editingTask.assigned_clients : [];
       const selectedClientObjects = formAssignedClientIds
         .map((cid) => {
-          const found = clients.find((c) => String(c.id) === cid);
+          const found = effectiveWorkForList.find((c) => getWorkForKey(c) === cid || String(c.id) === cid);
           if (found) {
             return {
-              id: found.id,
+              id: found.entity_id ?? found.id,
+              entity_type: found.entity_type,
+              entity_id: Number(found.entity_id ?? found.id),
+              work_for_key: getWorkForKey(found),
+              user_id: found.user_id || null,
               name: found.name,
               company_name: found.company_name || found.name,
               email: found.email || null,
               phone: found.phone || null,
-              client_type: found.client_type || null,
-              user_id: found.user_id || null,
+              client_type: getWorkForBadgeLabel(found.entity_type, found.client_type),
             };
           }
-          const existing = existingClientsList.find((c) => String(c.id) === cid);
+          const existing = existingClientsList.find((c) => getWorkForKey(c) === cid || String(c.id) === cid);
           if (existing) return existing;
           return null;
         })
         .filter((c): c is NonNullable<typeof c> => Boolean(c));
 
-      const primaryClientId = selectedClientObjects.length > 0
-        ? selectedClientObjects[0].id
-        : (formClientId !== "none" ? parseInt(formClientId) : null);
+      const firstClientRecord = selectedClientObjects.find((c: any) => !c?.entity_type || c.entity_type === "client");
+      const effectiveProjectFor: "own_company" | "client" =
+        selectedClientObjects.length > 0 ? "client" : formProjectFor;
+      const primaryClientId = firstClientRecord
+        ? Number(firstClientRecord.entity_id ?? firstClientRecord.id)
+        : (effectiveProjectFor === "client" && formClientId !== "none" ? parseInt(formClientId) : null);
       const combinedClientNames = selectedClientObjects.length > 0
-        ? selectedClientObjects.map((c) => c.company_name || c.name).filter(Boolean).join(", ")
+        ? selectedClientObjects.map((c) => c.name || c.company_name).filter(Boolean).join(", ")
         : (formClientName.trim() || null);
 
       const existingStaffList = Array.isArray(editingTask?.assigned_employees) ? editingTask.assigned_employees : [];
@@ -1464,11 +1546,11 @@ export default function OperationsTasksPage() {
           id: editingTask?.id,
           title: formTitle.trim(),
           institution_id: resolvedInstitutionId,
-          project_for: formProjectFor,
-          company_name: formProjectFor === "own_company" ? formCompanyName : null,
-          client_id: formProjectFor === "client" ? primaryClientId : null,
-          client_name: formProjectFor === "client" ? (combinedClientNames || null) : null,
-          assigned_clients: formProjectFor === "client" ? selectedClientObjects : [],
+          project_for: effectiveProjectFor,
+          company_name: effectiveProjectFor === "own_company" ? formCompanyName : null,
+          client_id: effectiveProjectFor === "client" ? primaryClientId : null,
+          client_name: effectiveProjectFor === "client" ? (combinedClientNames || null) : null,
+          assigned_clients: selectedClientObjects,
           assigned_employees: selectedStaffObjects,
           assigned_employee_id: primaryStaffId,
           assigned_employee_name: combinedStaffNames,
@@ -1821,24 +1903,20 @@ export default function OperationsTasksPage() {
   const handleSubTaskStatusDirectUpdate = async (task: OperationTask, subId: string, newStatus: any) => {
     let startLoc: any = null;
 
-    // Check permission to stop or change status of another user's running subtask
+    // Check permission to stop or change status of another user's running subtask (supports concurrent 2-assignee sessions)
     const currentSubs = Array.isArray(task.sub_tasks) ? [...task.sub_tasks] : [];
     const targetSub = currentSubs.find((s) => String(s.id) === String(subId));
+    const currentUserDisplay = (user as any)?.name || (user as any)?.full_name || user?.email || "Staff";
     if (targetSub && targetSub.status === "in_progress" && newStatus !== "in_progress") {
       const uidStr = String(user?.id);
       const uName = (((user as any)?.full_name || (user as any)?.name) || "").toLowerCase().trim();
       const isStartedByMe =
-        (targetSub as any).started_by_id
-          ? String((targetSub as any).started_by_id) === uidStr
-          : (targetSub as any).started_by_name && uName
-          ? String((targetSub as any).started_by_name).toLowerCase().trim() === uName
-          : (!((targetSub as any).started_by_id) && !((targetSub as any).started_by_name) && (targetSub as any).assigned_employee_id)
-          ? String((targetSub as any).assigned_employee_id) === uidStr
-          : false;
+        (user?.id ? isSubtaskRunningForUser(targetSub, user.id) : false) ||
+        (!((targetSub as any).user_sessions) && (targetSub as any).started_by_name && uName && String((targetSub as any).started_by_name).toLowerCase().trim() === uName);
 
       const canStop = isStartedByMe || (isPlatformAdmin && !isClientRole && !pathname?.startsWith("/client"));
       if (!canStop) {
-        toast.error(`You can only stop your own task. This task was started by ${(targetSub as any)?.started_by_name || 'another user'}.`);
+        toast.error(`You can only stop your own task session. This task is running by ${(targetSub as any)?.started_by_name || 'another user'}.`);
         return;
       }
     }
@@ -1853,36 +1931,22 @@ export default function OperationsTasksPage() {
       }
     }
 
+    const nowIso = new Date().toISOString();
     const updatedSubs = currentSubs.map((s) => {
       if (s.id !== subId) {
-        // If starting this subtask, auto-stop ONLY this user's own previously running subtask in the same task
-        if (newStatus === "in_progress" && s.status === "in_progress") {
-          const isStartedByMe = (s as any).started_by_id && String((s as any).started_by_id) === String(user?.id);
-          const isAssignedToMe = (s as any).assigned_employee_id && String((s as any).assigned_employee_id) === String(user?.id);
-          if (isStartedByMe || (!((s as any).started_by_id) && isAssignedToMe)) {
-            return {
-              ...s,
-              status: "pending",
-              stopped_at: new Date().toISOString(),
-              stopped_by_id: user?.id,
-              stopped_by_name: (user as any)?.name || (user as any)?.full_name || "Staff",
-            };
-          }
+        // If starting this subtask, auto-stop ONLY this user's own previously running session in the same work
+        if (newStatus === "in_progress" && user?.id && isSubtaskRunningForUser(s, user.id)) {
+          return stopUserSessionOnSubtask(s, user.id, currentUserDisplay, nowIso, "pending");
         }
         return s;
       }
-      const updates: any = { ...s, status: newStatus };
-      if (newStatus === "in_progress") {
-        updates.started_at = new Date().toISOString();
-        updates.started_by_id = user?.id;
-        updates.started_by_name = (user as any)?.name || (user as any)?.full_name || "Staff";
-        updates.stopped_at = null;
-      } else if (newStatus === "pending" || newStatus === "completed") {
-        updates.stopped_at = new Date().toISOString();
-        updates.stopped_by_id = user?.id;
-        updates.stopped_by_name = (user as any)?.name || (user as any)?.full_name || "Staff";
+      if (newStatus === "in_progress" && user?.id) {
+        return startUserSessionOnSubtask(s, user.id, currentUserDisplay, nowIso);
       }
-      return updates;
+      if ((newStatus === "pending" || newStatus === "completed" || newStatus === "under_review") && user?.id) {
+        return stopUserSessionOnSubtask(s, user.id, currentUserDisplay, nowIso, newStatus);
+      }
+      return { ...s, status: newStatus };
     });
 
     setTasks((prev) =>
@@ -2415,7 +2479,8 @@ export default function OperationsTasksPage() {
 
         {(() => {
           const isClient = isClientRole || Boolean(pathname?.startsWith("/client"));
-          if (isClient) return null;
+          const canCreateWork = workCapabilities ? workCapabilities.can_create_work : !isClient;
+          if (isClient || !canCreateWork) return null;
           const opsBasePath = pathname?.startsWith("/platformadmin") ? "/platformadmin/operations" : "/admin/operations";
           return (
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -2625,7 +2690,7 @@ export default function OperationsTasksPage() {
           <h3 className="text-lg font-bold text-foreground">
             No tasks found in &quot;{STATUS_TABS.find((t) => t.id === selectedStatusTab)?.label}&quot;
           </h3>
-          {!(isClientRole || Boolean(pathname?.startsWith("/client"))) ? (
+          {(workCapabilities ? workCapabilities.can_create_work : !(isClientRole || Boolean(pathname?.startsWith("/client")))) ? (
             <>
               <p className="text-xs text-muted-foreground max-w-md mx-auto">
                 Click &quot;Add work&quot; to add a new work, then use the Action button to add and assign multiple tasks.
@@ -2734,7 +2799,8 @@ export default function OperationsTasksPage() {
             const isCreator = Boolean(user?.id && task.created_by && Number(task.created_by) === Number(user.id));
             const isAssigned = isTaskDirectlyAssignedToMe(task);
             const canViewTasksForWork = task.can_view_tasks !== false;
-            const canEditOrRemove = (!isStaffViewer || isCreator) && canViewTasksForWork;
+            const canCreateWorkCapability = workCapabilities ? workCapabilities.can_create_work : !(isClientRole || Boolean(pathname?.startsWith("/client")));
+            const canEditOrRemove = (task.can_edit_work ?? canCreateWorkCapability) && (!isStaffViewer || isCreator) && canViewTasksForWork;
 
             return (
               <Card
@@ -2920,12 +2986,19 @@ export default function OperationsTasksPage() {
                         <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
                         <span className="text-muted-foreground text-[11px] font-medium">Work for:</span>
                         {hasAssignedClients ? (
-                          assignedClientsList.map((c) => (
-                            <Badge key={c.id} variant="secondary" className="text-[11px] py-0 px-2 font-semibold gap-1">
-                              <Building2 className="w-2.5 h-2.5 text-primary" />
-                              {c.company_name || c.name}
-                            </Badge>
-                          ))
+                          assignedClientsList.map((c, cIdx) => {
+                            const typeLabel = getWorkForBadgeLabel(c.entity_type, c.client_type);
+                            const displayName = c.name || c.company_name || `Member #${c.id}`;
+                            return (
+                              <Badge key={`${getWorkForKey(c)}-${cIdx}`} variant="secondary" className="text-[11px] py-0 px-2 font-semibold gap-1">
+                                <Building2 className="w-2.5 h-2.5 text-primary" />
+                                <span>{displayName}</span>
+                                <span className="text-[9px] uppercase tracking-wide text-primary/80 font-bold">
+                                  ({typeLabel})
+                                </span>
+                              </Badge>
+                            );
+                          })
                         ) : explicitClientName ? (
                           <span className="font-bold text-foreground text-xs">{explicitClientName}</span>
                         ) : null}
@@ -3527,7 +3600,7 @@ export default function OperationsTasksPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        {canEditOrRemove && !isClientRole && (
+                        {canViewTasksForWork && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -3558,6 +3631,7 @@ export default function OperationsTasksPage() {
                             index={index}
                             currentUserId={user?.id}
                             isClientView={isClientRole || Boolean(pathname?.startsWith("/client"))}
+                            workForIdentity={workCapabilities?.work_for_identity || null}
                             staffOptions={getProjectStaffOptions(task)}
                             allowedStatuses={allowedStatuses}
                             onUpdateSubtask={handleDirectSubtaskFieldUpdate}
@@ -3780,6 +3854,198 @@ export default function OperationsTasksPage() {
                   </select>
                 </div>
               )}
+
+              {/* Work For Multi-Select (Clients, Vendors, Patients, Students of active Business ID) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-semibold flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-primary" />
+                    Work For (Clients, Vendors, Patients, Students)
+                    {formAssignedClientIds.length > 0 && (
+                      <Badge variant="secondary" className="text-[10px] py-0 px-1.5 font-bold">
+                        {formAssignedClientIds.length} Selected
+                      </Badge>
+                    )}
+                  </Label>
+                  {formAssignedClientIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFormAssignedClientIds([])}
+                      className="text-[11px] text-muted-foreground hover:text-foreground underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setClientDropdownOpen((prev) => !prev)}
+                    className="w-full flex items-center justify-between p-2 rounded-xl border bg-background text-xs hover:border-primary/50 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0 flex-1 truncate">
+                      <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <span className={`truncate text-left ${formAssignedClientIds.length === 0 ? "text-muted-foreground" : "text-foreground font-medium"}`}>
+                        {formAssignedClientIds.length === 0
+                          ? "-- Select Work For People (Client / Vendor / Patient / Student) --"
+                          : formAssignedClientIds.length === 1
+                            ? (() => {
+                                const c = effectiveWorkForList.find((w) => getWorkForKey(w) === formAssignedClientIds[0] || String(w.id) === formAssignedClientIds[0]);
+                                return c ? `${c.name || c.company_name} (${getWorkForBadgeLabel(c.entity_type, c.client_type)})` : "1 person selected";
+                              })()
+                            : `${formAssignedClientIds.length} people selected`}
+                      </span>
+                    </span>
+                    <ChevronDown className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform duration-200 ${clientDropdownOpen ? "rotate-180" : ""}`} />
+                  </button>
+
+                  {clientDropdownOpen && (
+                    <div className="mt-1.5 p-2 rounded-xl border bg-popover text-popover-foreground shadow-lg space-y-2 z-50">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+                        <Input
+                          value={clientSearchQuery}
+                          onChange={(e) => setClientSearchQuery(e.target.value)}
+                          placeholder="Search client, vendor, patient or student..."
+                          className="pl-8 text-xs h-8"
+                          autoFocus
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground border-b pb-1.5">
+                        <span>
+                          Showing {filteredClientList.length} person{filteredClientList.length === 1 ? "" : "s"}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {filteredClientList.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allKeys = Array.from(
+                                  new Set([...formAssignedClientIds, ...filteredClientList.map((w) => getWorkForKey(w))])
+                                );
+                                setFormAssignedClientIds(allKeys);
+                              }}
+                              className="text-[10px] text-primary hover:underline font-semibold cursor-pointer"
+                            >
+                              Select All
+                            </button>
+                          )}
+                          {formAssignedClientIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setFormAssignedClientIds([])}
+                              className="text-[10px] text-muted-foreground hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+                        {filteredClientList.length === 0 ? (
+                          <div className="text-center py-3 text-xs text-muted-foreground">
+                            No clients, vendors, patients or students found for this business
+                          </div>
+                        ) : (
+                          filteredClientList.map((w) => {
+                            const key = getWorkForKey(w);
+                            const isChecked = formAssignedClientIds.includes(key) || formAssignedClientIds.includes(String(w.id));
+                            const typeLabel = getWorkForBadgeLabel(w.entity_type, w.client_type);
+                            const badgeStyle =
+                              w.entity_type === "vendor"
+                                ? "bg-amber-500/15 text-amber-700 border-amber-300"
+                                : w.entity_type === "patient"
+                                ? "bg-emerald-500/15 text-emerald-700 border-emerald-300"
+                                : w.entity_type === "student"
+                                ? "bg-violet-500/15 text-violet-700 border-violet-300"
+                                : "bg-blue-500/15 text-blue-700 border-blue-300";
+
+                            return (
+                              <div
+                                key={key}
+                                onClick={() => {
+                                  if (isChecked) {
+                                    setFormAssignedClientIds((prev) =>
+                                      prev.filter((id) => id !== key && id !== String(w.id))
+                                    );
+                                  } else {
+                                    setFormAssignedClientIds((prev) => [...prev, key]);
+                                  }
+                                }}
+                                className={`flex items-center justify-between p-2 rounded-lg text-xs cursor-pointer transition-colors ${
+                                  isChecked
+                                    ? "bg-primary/10 border border-primary/30"
+                                    : "hover:bg-muted/70 border border-transparent"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <Checkbox checked={isChecked} />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-semibold text-foreground truncate flex items-center gap-1.5">
+                                      <span className="truncate">{w.name || w.company_name}</span>
+                                      {w.company_name && w.name && w.company_name !== w.name && (
+                                        <span className="text-[10px] text-muted-foreground font-normal truncate">
+                                          ({w.company_name})
+                                        </span>
+                                      )}
+                                    </div>
+                                    {(w.email || w.phone) && (
+                                      <div className="text-[10px] text-muted-foreground truncate">
+                                        {[w.email, w.phone].filter(Boolean).join(" • ")}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <Badge variant="outline" className={`text-[10px] py-0 px-1.5 shrink-0 ml-2 font-semibold ${badgeStyle}`}>
+                                  {typeLabel}
+                                </Badge>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Selected Work For Chips */}
+                {formAssignedClientIds.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {formAssignedClientIds.map((wfId) => {
+                      const w = effectiveWorkForList.find((x) => getWorkForKey(x) === wfId || String(x.id) === wfId);
+                      const existing = Array.isArray(editingTask?.assigned_clients)
+                        ? editingTask.assigned_clients.find((c) => getWorkForKey(c) === wfId || String(c.id) === wfId)
+                        : null;
+                      const displayName = w?.name || existing?.name || existing?.company_name || wfId;
+                      const typeLabel = getWorkForBadgeLabel(w?.entity_type || existing?.entity_type, w?.client_type || existing?.client_type);
+                      return (
+                        <Badge
+                          key={wfId}
+                          variant="secondary"
+                          className="text-[11px] py-1 pl-2 pr-1.5 gap-1.5 font-medium bg-muted/60 hover:bg-muted"
+                        >
+                          <Building2 className="w-3 h-3 text-primary" />
+                          <span className="truncate max-w-[160px]">{displayName}</span>
+                          <span className="text-[9px] text-primary font-bold">({typeLabel})</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFormAssignedClientIds((prev) => prev.filter((id) => id !== wfId));
+                            }}
+                            className="hover:bg-muted-foreground/20 rounded-full p-0.5 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </Badge>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               {/* Team Members Multi-Select */}
               <div className="space-y-1.5">

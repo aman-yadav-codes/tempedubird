@@ -364,10 +364,12 @@ export async function ensureEducationMasterSchema(
         ('Semester 6', 'SEM_6', 6, 'semester', (SELECT id FROM academic_stages WHERE code = 'YEAR_3' LIMIT 1), 'Year 3 - Even Semester'),
         ('Semester 7', 'SEM_7', 7, 'semester', (SELECT id FROM academic_stages WHERE code = 'YEAR_4' LIMIT 1), 'Year 4 - Odd Semester'),
         ('Semester 8', 'SEM_8', 8, 'semester', (SELECT id FROM academic_stages WHERE code = 'YEAR_4' LIMIT 1), 'Year 4 - Even Semester'),
-        ('Term 1', 'TERM_1', 1, 'term', (SELECT id FROM academic_stages WHERE code = 'YEAR_1' LIMIT 1), 'First term in school / annual calendar'),
-        ('Term 2', 'TERM_2', 2, 'term', (SELECT id FROM academic_stages WHERE code = 'YEAR_1' LIMIT 1), 'Second term in school / annual calendar'),
-        ('Annual Session', 'ANNUAL', 1, 'annual', (SELECT id FROM academic_stages WHERE code = 'YEAR_1' LIMIT 1), 'Full annual assessment structure')
+        ('Semester 9', 'SEM_9', 9, 'semester', (SELECT id FROM academic_stages WHERE code = 'YEAR_5' LIMIT 1), 'Year 5 - Odd Semester'),
+        ('Semester 10', 'SEM_10', 10, 'semester', (SELECT id FROM academic_stages WHERE code = 'YEAR_5' LIMIT 1), 'Year 5 - Even Semester')
       ON CONFLICT (code) DO NOTHING;
+
+      DELETE FROM semesters
+      WHERE code IN ('TERM_1', 'TERM_2', 'ANNUAL');
     `);
 
     // 5. Seed initial Curriculums linking existing Systems/Boards/Universities

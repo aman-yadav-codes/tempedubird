@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import {
@@ -21,11 +22,12 @@ function jsonError(error: unknown, status = 400) {
 }
 
 function userInstitutionIds(user: CurrentUser) {
-  return new Set(
+  const ids = new Set<number>(
     (user.memberships ?? [])
       .filter((membership) =>
         [
           "institution_admin",
+          "business_owner",
           "professional_organization",
           "school_owner",
           "college_owner",
@@ -37,22 +39,64 @@ function userInstitutionIds(user: CurrentUser) {
       .map((membership) => Number(membership.institution_id))
       .filter((id) => Number.isInteger(id) && id > 0)
   );
+  for (const extra of [
+    (user as any)?.institution_id,
+    (user as any)?.under_institution_id,
+    (user as any)?.profile?.institution_id,
+    (user as any)?.profile?.under_institution_id,
+  ]) {
+    const n = Number(extra);
+    if (Number.isInteger(n) && n > 0) ids.add(n);
+  }
+  return ids;
 }
 
-function resolveScope(user: CurrentUser, institutionId: number | null): { scope: FinanceScope; institutionId: number | null } {
+async function resolveScope(user: CurrentUser, institutionId: number | null): Promise<{ scope: FinanceScope; institutionId: number | null }> {
   if (isPlatformAdminUser(user)) {
     if (institutionId) {
-      return { scope: "institution", institutionId };
+      let resolvedId = institutionId;
+      const bpLink = await db
+        .query<{ institution_profile_id: number | null }>(
+          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
+          [institutionId]
+        )
+        .catch(() => ({ rows: [] }));
+      if (bpLink.rows[0]?.institution_profile_id) {
+        const ipCheck = await db
+          .query<{ id: number }>(`SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`, [institutionId])
+          .catch(() => ({ rows: [] }));
+        if (!ipCheck.rows[0]) resolvedId = bpLink.rows[0].institution_profile_id;
+      }
+      return { scope: "institution", institutionId: resolvedId };
     }
     return { scope: "platform", institutionId: null };
   }
 
-  if (!isInstitutionAdminUser(user)) {
+  const institutionIds = userInstitutionIds(user);
+  if (user?.id) {
+    const dbIds = await getUserInstitutionIds(db, user.id).catch(() => []);
+    dbIds.forEach((id) => institutionIds.add(id));
+  }
+
+  if (!isInstitutionAdminUser(user) && institutionIds.size === 0) {
     throw new Error("Forbidden: Admin access required");
   }
 
-  const institutionIds = userInstitutionIds(user);
-  const targetId = institutionId ?? Array.from(institutionIds)[0] ?? null;
+  let requestedResolvedId = institutionId;
+  if (requestedResolvedId && !institutionIds.has(requestedResolvedId)) {
+    const bpLink = await db
+      .query<{ institution_profile_id: number | null }>(
+        `SELECT institution_profile_id FROM business_profiles WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [requestedResolvedId, user.id]
+      )
+      .catch(() => ({ rows: [] }));
+    if (bpLink.rows[0]?.institution_profile_id) {
+      requestedResolvedId = bpLink.rows[0].institution_profile_id;
+      institutionIds.add(requestedResolvedId);
+    }
+  }
+
+  const targetId = requestedResolvedId ?? Array.from(institutionIds)[0] ?? null;
   if (!targetId || !institutionIds.has(targetId)) {
     throw new Error("Forbidden: Institution access required");
   }
@@ -66,7 +110,7 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const instParam = searchParams.get("institutionId");
     const rawInstitutionId = instParam ? Number(instParam) : null;
-    const { scope, institutionId } = resolveScope(
+    const { scope, institutionId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );
@@ -87,7 +131,7 @@ export async function POST(req: NextRequest) {
     const user = await getAuthenticatedUser(req);
     const body = await req.json();
     const rawInstitutionId = body.institutionId ? Number(body.institutionId) : null;
-    const { scope, institutionId } = resolveScope(
+    const { scope, institutionId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );
@@ -129,7 +173,7 @@ export async function PUT(req: NextRequest) {
     const user = await getAuthenticatedUser(req);
     const body = await req.json();
     const rawInstitutionId = body.institutionId ? Number(body.institutionId) : null;
-    const { scope, institutionId } = resolveScope(
+    const { scope, institutionId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );
@@ -179,7 +223,7 @@ export async function DELETE(req: NextRequest) {
 
     const instParam = searchParams.get("institutionId");
     const rawInstitutionId = instParam ? Number(instParam) : null;
-    const { scope, institutionId } = resolveScope(
+    const { scope, institutionId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );

@@ -242,9 +242,12 @@ export async function GET(req: Request) {
       else if (status === "verified") where.push(`bp.is_verified = TRUE`);
       else if (status === "featured") where.push(`bp.is_featured = TRUE`);
 
+      await db.query(`ALTER TABLE institution_profiles ADD COLUMN IF NOT EXISTS allow_finance_export BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
+
       const res = await db.query(`
         SELECT
           bp.id,
+          bp.institution_profile_id,
           bp.name,
           bp.slug,
           bp.business_type,
@@ -280,6 +283,7 @@ export async function GET(req: Request) {
           bp.branches,
           bp.created_at,
           bp.updated_at,
+          COALESCE(ip.allow_finance_export, FALSE) AS allow_finance_export,
           c.name as category_name,
           subc.name as subcategory_name,
           u.id AS owner_id,
@@ -293,6 +297,16 @@ export async function GET(req: Request) {
           COALESCE((SELECT COUNT(*)::int FROM entity_reviews er WHERE er.institution_id = bp.institution_profile_id OR (er.entity_type = 'business' AND er.entity_id = bp.id)), 0) as reviews_count,
           COALESCE((SELECT AVG(er.rating)::numeric(2,1) FROM entity_reviews er WHERE er.institution_id = bp.institution_profile_id OR (er.entity_type = 'business' AND er.entity_id = bp.id)), 0) as average_rating
         FROM business_profiles bp
+        LEFT JOIN institution_profiles ip ON ip.id = COALESCE(
+          bp.institution_profile_id,
+          (
+            SELECT ip2.id FROM institution_profiles ip2
+            WHERE (NULLIF(TRIM(bp.slug), '') IS NOT NULL AND LOWER(ip2.slug) = LOWER(bp.slug))
+               OR (ip2.created_by = bp.user_id AND LOWER(TRIM(ip2.name)) = LOWER(TRIM(bp.name)))
+            ORDER BY ip2.id DESC
+            LIMIT 1
+          )
+        )
         LEFT JOIN users u ON u.id = bp.user_id
         LEFT JOIN categories c ON c.id = bp.category_id
         LEFT JOIN categories subc ON subc.id = bp.subcategory_id
@@ -960,6 +974,41 @@ export async function PATCH(req: Request) {
           `UPDATE ${table} SET verification_status = 'rejected', is_verified = FALSE, updated_at = NOW() WHERE id = $1`,
           [targetId]
         );
+      } else if (action === "toggle_finance_export" && type === "business") {
+        if (!isPlatformAdminUser(user)) {
+          return NextResponse.json({ error: "Forbidden: Platform Admin access required" }, { status: 403 });
+        }
+        await db.query(`ALTER TABLE institution_profiles ADD COLUMN IF NOT EXISTS allow_finance_export BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
+        const allowExport = Boolean(body.allowFinanceExport);
+        const instMatch = await db.query<{ resolved_id: number | null }>(
+          `SELECT COALESCE(
+            bp.institution_profile_id,
+            (
+              SELECT ip2.id FROM institution_profiles ip2
+              WHERE (NULLIF(TRIM(bp.slug), '') IS NOT NULL AND LOWER(ip2.slug) = LOWER(bp.slug))
+                 OR (ip2.created_by = bp.user_id AND LOWER(TRIM(ip2.name)) = LOWER(TRIM(bp.name)))
+              ORDER BY ip2.id DESC
+              LIMIT 1
+            )
+          ) AS resolved_id
+          FROM business_profiles bp
+          WHERE bp.id = $1
+          LIMIT 1`,
+          [targetId]
+        );
+        const resolvedInstId = instMatch.rows[0]?.resolved_id ?? null;
+        if (!resolvedInstId) {
+          return NextResponse.json({ error: "Linked institution profile not found for this business" }, { status: 404 });
+        }
+        await db.query(
+          `UPDATE institution_profiles SET allow_finance_export = $1, updated_at = NOW() WHERE id = $2`,
+          [allowExport, resolvedInstId]
+        );
+        return NextResponse.json({
+          success: true,
+          message: allowExport ? "Finance CSV Export approved for this business" : "Finance CSV Export revoked for this business",
+          allowFinanceExport: allowExport,
+        });
       } else if (action === "edit" && data) {
         const allowed = [
           "name", "about", "phone", "email", "city", "district", "state",

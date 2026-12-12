@@ -369,13 +369,15 @@ export function calculateDayTaskAttendance(
   tasks: any[],
   targetDateStr: string,
   shiftInput?: any,
-  holidayInfo?: { title: string } | null
+  holidayInfo?: { title: string } | null,
+  staffUserId?: number | string | null
 ): DayTaskAttendanceMetrics {
   const starts: number[] = [];
   const stops: number[] = [];
   const taskTitlesSet = new Set<string>();
   let totalActiveTaskSeconds = 0;
   let hasActiveTask = false;
+  const uidStr = staffUserId !== undefined && staffUserId !== null ? String(staffUserId) : null;
 
   const todayLocalStr = toLocalDateStr(new Date());
   const todayIsoStr = new Date().toISOString().split("T")[0];
@@ -391,7 +393,11 @@ export function calculateDayTaskAttendance(
       const eventsByEntity: Record<string, any[]> = {};
       t.history.forEach((evt: any) => {
         if (!evt.timestamp) return;
-        const key = evt.subtask_id ? `sub_${evt.subtask_id}` : `task_${t.id}`;
+        if (uidStr && evt.user_id !== undefined && evt.user_id !== null && String(evt.user_id) !== uidStr) {
+          return;
+        }
+        const actorKey = evt.user_id !== undefined && evt.user_id !== null ? `_u_${evt.user_id}` : "";
+        const key = `${evt.subtask_id ? `sub_${evt.subtask_id}` : `task_${t.id}`}${actorKey}`;
         if (!eventsByEntity[key]) eventsByEntity[key] = [];
         eventsByEntity[key].push(evt);
       });
@@ -481,9 +487,35 @@ export function calculateDayTaskAttendance(
       }
     }
 
-    // 3. Check subtasks
+    // 3. Check subtasks (prefer per-user session when staffUserId is given)
     if (Array.isArray(t.sub_tasks)) {
       t.sub_tasks.forEach((sub: any) => {
+        const userSess = uidStr && sub?.user_sessions && typeof sub.user_sessions === "object"
+          ? sub.user_sessions[uidStr]
+          : null;
+        if (userSess) {
+          if (userSess.started_at && isDateMatch(userSess.started_at, targetDateStr)) {
+            const startMs = new Date(userSess.started_at).getTime();
+            if (!isNaN(startMs)) {
+              starts.push(startMs);
+              taskHadActivityToday = true;
+            }
+            if (isTargetToday && userSess.is_running) {
+              hasActiveTask = true;
+            }
+          }
+          if (userSess.stopped_at && isDateMatch(userSess.stopped_at, targetDateStr)) {
+            const stopMs = new Date(userSess.stopped_at).getTime();
+            if (!isNaN(stopMs)) {
+              stops.push(stopMs);
+              taskHadActivityToday = true;
+            }
+          }
+          return;
+        }
+        if (uidStr && sub.started_by_id && String(sub.started_by_id) !== uidStr) {
+          return;
+        }
         if (sub.started_at && isDateMatch(sub.started_at, targetDateStr)) {
           const startMs = new Date(sub.started_at).getTime();
           if (!isNaN(startMs)) {

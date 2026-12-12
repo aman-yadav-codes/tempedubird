@@ -808,6 +808,8 @@ export async function ensureFinanceIncomeSchema(db: Queryable) {
         )
         ON CONFLICT (invoice_number) DO NOTHING;
 
+        ALTER TABLE institution_profiles
+          ADD COLUMN IF NOT EXISTS allow_finance_export BOOLEAN NOT NULL DEFAULT FALSE;
       `);
     })().catch((error) => {
       schemaReady = null;
@@ -1066,14 +1068,17 @@ export async function listFinanceIncomeCategories(
 ) {
   await ensureFinanceIncomeSchema(db);
   await ensureDefaultPaymentCategories(db, scopeType, institutionId);
-  const params = scopedParams({ scope_type: scopeType, institution_id: institutionId });
+  const whereSql = scopeType === "platform" || !institutionId
+    ? `fic.scope_type = 'platform'`
+    : `(fic.scope_type = 'platform' OR (fic.scope_type = 'institution' AND fic.institution_id = $1))`;
+  const params = scopeType === "platform" || !institutionId ? [] : [institutionId];
   const result = await db.query<FinanceIncomeCategoryRow>(`
-    SELECT DISTINCT ON (LOWER(fic.name))
-      id, scope_type, institution_id, name, is_active, created_at, updated_at
+    SELECT DISTINCT ON (LOWER(TRIM(fic.name)))
+      id, scope_type, institution_id, TRIM(fic.name) AS name, is_active, created_at, updated_at
     FROM finance_income_categories fic
-    WHERE ${scopePredicate("fic", { scope_type: scopeType, institution_id: institutionId })}
+    WHERE ${whereSql}
       AND fic.is_active = TRUE
-    ORDER BY LOWER(fic.name) ASC, fic.id ASC
+    ORDER BY LOWER(TRIM(fic.name)) ASC, (fic.scope_type = 'institution') DESC, fic.id ASC
   `, params);
   return result.rows;
 }
@@ -1313,8 +1318,8 @@ export async function createFinanceIncomeEntry(db: Queryable, input: FinanceInco
     WHERE fic.id = $1
       AND fic.is_active = TRUE
       AND (
-        ($2 = 'platform' AND fic.scope_type = 'platform')
-        OR (fic.scope_type = $2 AND COALESCE(fic.institution_id, 0) = COALESCE($3::int, 0))
+        fic.scope_type = 'platform'
+        OR ($2 = 'institution' AND fic.scope_type = 'institution' AND COALESCE(fic.institution_id, 0) = COALESCE($3::int, 0))
       )
     LIMIT 1
   `, [input.category_id, input.scope_type, input.institution_id]);
@@ -3327,78 +3332,121 @@ export type UnifiedFinanceCategory = {
   expense_id: number | null;
   recurring_id: number | null;
   is_active: boolean;
+  source: "platform" | "business";
+  is_inherited: boolean;
   created_at: string;
 };
 
-export async function listUnifiedFinanceCategories(db: Queryable, options: { scope_type: FinanceScope; institution_id: number | null }): Promise<UnifiedFinanceCategory[]> {
+async function findActiveDuplicateCategory(
+  db: Queryable,
+  options: { scope_type: FinanceScope; institution_id: number | null; name: string; excludeName?: string }
+): Promise<boolean> {
+  const cleanName = options.name.trim().toLowerCase();
+  const excludeLower = options.excludeName?.trim().toLowerCase() ?? null;
+  if (excludeLower && cleanName === excludeLower) return false;
+
+  const isInst = options.scope_type === "institution" && Boolean(options.institution_id);
+  const scopeFilter = isInst
+    ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $2))`
+    : `scope_type = 'platform'`;
+  const params = isInst ? [cleanName, options.institution_id] : [cleanName];
+
+  const tables = [
+    "finance_income_categories",
+    "finance_expense_categories",
+    "finance_recurring_expense_categories",
+  ];
+
+  const checks = await Promise.all(
+    tables.map((table) =>
+      db.query<{ id: number }>(
+        `SELECT id FROM ${table} WHERE is_active = TRUE AND LOWER(TRIM(name)) = $1 AND ${scopeFilter} LIMIT 1`,
+        params
+      )
+    )
+  );
+  return checks.some((res) => res.rows.length > 0);
+}
+
+export async function listUnifiedFinanceCategories(
+  db: Queryable,
+  options: { scope_type: FinanceScope; institution_id: number | null }
+): Promise<UnifiedFinanceCategory[]> {
   await ensureFinanceIncomeSchema(db);
-  const where = options.scope_type === "platform" ? "scope_type = 'platform'" : "scope_type = 'institution' AND institution_id = $1";
-  const params = options.scope_type === "platform" ? [] : [options.institution_id];
+  const isInst = options.scope_type === "institution" && Boolean(options.institution_id);
+  const where = isInst
+    ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $1))`
+    : `scope_type = 'platform'`;
+  const params = isInst ? [options.institution_id] : [];
+
+  type RawCatRow = {
+    id: number;
+    name: string;
+    scope_type: FinanceScope;
+    is_active: boolean;
+    created_at: string;
+  };
 
   const [incRes, expRes, recRes] = await Promise.all([
-    db.query<{ id: number; name: string; is_active: boolean; created_at: string }>(`SELECT id, name, is_active, created_at FROM finance_income_categories WHERE ${where} AND is_active = TRUE ORDER BY name ASC`, params),
-    db.query<{ id: number; name: string; is_active: boolean; created_at: string }>(`SELECT id, name, is_active, created_at FROM finance_expense_categories WHERE ${where} AND is_active = TRUE ORDER BY name ASC`, params),
-    db.query<{ id: number; name: string; is_active: boolean; created_at: string }>(`SELECT id, name, is_active, created_at FROM finance_recurring_expense_categories WHERE ${where} AND is_active = TRUE ORDER BY name ASC`, params),
+    db.query<RawCatRow>(
+      `SELECT id, TRIM(name) AS name, scope_type, is_active, created_at
+       FROM finance_income_categories
+       WHERE ${where} AND is_active = TRUE
+       ORDER BY (scope_type = 'platform') DESC, LOWER(TRIM(name)) ASC, id ASC`,
+      params
+    ),
+    db.query<RawCatRow>(
+      `SELECT id, TRIM(name) AS name, scope_type, is_active, created_at
+       FROM finance_expense_categories
+       WHERE ${where} AND is_active = TRUE
+       ORDER BY (scope_type = 'platform') DESC, LOWER(TRIM(name)) ASC, id ASC`,
+      params
+    ),
+    db.query<RawCatRow>(
+      `SELECT id, TRIM(name) AS name, scope_type, is_active, created_at
+       FROM finance_recurring_expense_categories
+       WHERE ${where} AND is_active = TRUE
+       ORDER BY (scope_type = 'platform') DESC, LOWER(TRIM(name)) ASC, id ASC`,
+      params
+    ),
   ]);
 
   const map = new Map<string, UnifiedFinanceCategory>();
 
-  for (const row of incRes.rows) {
-    const key = row.name.toLowerCase().trim();
-    if (!map.has(key)) {
-      map.set(key, {
-        name: row.name,
-        targets: ["income"],
-        income_id: row.id,
-        expense_id: null,
-        recurring_id: null,
-        is_active: row.is_active,
-        created_at: row.created_at,
-      });
-    } else {
-      const item = map.get(key)!;
-      if (!item.targets.includes("income")) item.targets.push("income");
-      item.income_id = row.id;
+  const applyRows = (rows: RawCatRow[], target: "income" | "expense" | "recurring") => {
+    for (const row of rows) {
+      const cleanName = row.name.trim();
+      const key = cleanName.toLowerCase();
+      const rowIsPlatform = row.scope_type === "platform";
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          name: cleanName,
+          targets: [target],
+          income_id: target === "income" ? row.id : null,
+          expense_id: target === "expense" ? row.id : null,
+          recurring_id: target === "recurring" ? row.id : null,
+          is_active: row.is_active,
+          source: rowIsPlatform ? "platform" : "business",
+          is_inherited: isInst && rowIsPlatform,
+          created_at: row.created_at,
+        });
+      } else {
+        if (!existing.targets.includes(target)) existing.targets.push(target);
+        if (target === "income" && (!rowIsPlatform || existing.income_id === null)) existing.income_id = row.id;
+        if (target === "expense" && (!rowIsPlatform || existing.expense_id === null)) existing.expense_id = row.id;
+        if (target === "recurring" && (!rowIsPlatform || existing.recurring_id === null)) existing.recurring_id = row.id;
+        if (!rowIsPlatform) {
+          existing.source = "business";
+          existing.is_inherited = false;
+        }
+      }
     }
-  }
+  };
 
-  for (const row of expRes.rows) {
-    const key = row.name.toLowerCase().trim();
-    if (!map.has(key)) {
-      map.set(key, {
-        name: row.name,
-        targets: ["expense"],
-        income_id: null,
-        expense_id: row.id,
-        recurring_id: null,
-        is_active: row.is_active,
-        created_at: row.created_at,
-      });
-    } else {
-      const item = map.get(key)!;
-      if (!item.targets.includes("expense")) item.targets.push("expense");
-      item.expense_id = row.id;
-    }
-  }
-
-  for (const row of recRes.rows) {
-    const key = row.name.toLowerCase().trim();
-    if (!map.has(key)) {
-      map.set(key, {
-        name: row.name,
-        targets: ["recurring"],
-        income_id: null,
-        expense_id: null,
-        recurring_id: row.id,
-        is_active: row.is_active,
-        created_at: row.created_at,
-      });
-    } else {
-      const item = map.get(key)!;
-      if (!item.targets.includes("recurring")) item.targets.push("recurring");
-      item.recurring_id = row.id;
-    }
-  }
+  applyRows(incRes.rows, "income");
+  applyRows(expRes.rows, "expense");
+  applyRows(recRes.rows, "recurring");
 
   return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -3415,6 +3463,15 @@ export async function createUnifiedFinanceCategory(db: Queryable, input: {
   if (!cleanName) throw new Error("Category name is required");
   if (!input.targets || input.targets.length === 0) throw new Error("Select at least one page for this category");
 
+  const duplicateExists = await findActiveDuplicateCategory(db, {
+    scope_type: input.scope_type,
+    institution_id: input.institution_id,
+    name: cleanName,
+  });
+  if (duplicateExists) {
+    throw new Error(`Category "${cleanName}" already exists. Duplicate categories are not allowed.`);
+  }
+
   for (const target of input.targets) {
     const table = target === "income"
       ? "finance_income_categories"
@@ -3423,7 +3480,7 @@ export async function createUnifiedFinanceCategory(db: Queryable, input: {
         : "finance_recurring_expense_categories";
 
     const check = await db.query<{ id: number }>(
-      `SELECT id FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(name) = LOWER($3) LIMIT 1`,
+      `SELECT id FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(TRIM(name)) = LOWER($3) LIMIT 1`,
       [input.scope_type, input.institution_id, cleanName]
     );
 
@@ -3458,11 +3515,35 @@ export async function updateUnifiedFinanceCategory(db: Queryable, input: {
     { target: "recurring", table: "finance_recurring_expense_categories" },
   ];
 
+  if (input.scope_type === "institution") {
+    const ownChecks = await Promise.all(
+      tables.map(({ table }) =>
+        db.query<{ id: number }>(
+          `SELECT id FROM ${table} WHERE scope_type = 'institution' AND institution_id = $1 AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`,
+          [input.institution_id, cleanOldName]
+        )
+      )
+    );
+    if (!ownChecks.some((r) => r.rows.length > 0)) {
+      throw new Error("Inherited Platform Admin categories can only be edited from Platform Admin.");
+    }
+  }
+
+  const duplicateRename = await findActiveDuplicateCategory(db, {
+    scope_type: input.scope_type,
+    institution_id: input.institution_id,
+    name: cleanNewName,
+    excludeName: cleanOldName,
+  });
+  if (duplicateRename) {
+    throw new Error(`Category "${cleanNewName}" already exists. Duplicate categories are not allowed.`);
+  }
+
   for (const { target, table } of tables) {
     const isTargetActive = input.targets.includes(target);
 
     const existing = await db.query<{ id: number; name: string }>(
-      `SELECT id, name FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND (LOWER(name) = LOWER($3) OR LOWER(name) = LOWER($4)) LIMIT 1`,
+      `SELECT id, name FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND (LOWER(TRIM(name)) = LOWER($3) OR LOWER(TRIM(name)) = LOWER($4)) LIMIT 1`,
       [input.scope_type, input.institution_id, cleanOldName, cleanNewName]
     );
 
@@ -3494,10 +3575,20 @@ export async function deleteUnifiedFinanceCategory(db: Queryable, input: {
 }) {
   await ensureFinanceIncomeSchema(db);
   const cleanName = input.name.trim();
+  if (input.scope_type === "institution") {
+    const ownChecks = await Promise.all([
+      db.query(`SELECT id FROM finance_income_categories WHERE scope_type = 'institution' AND COALESCE(institution_id, 0) = COALESCE($1, 0) AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`, [input.institution_id, cleanName]),
+      db.query(`SELECT id FROM finance_expense_categories WHERE scope_type = 'institution' AND COALESCE(institution_id, 0) = COALESCE($1, 0) AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`, [input.institution_id, cleanName]),
+      db.query(`SELECT id FROM finance_recurring_expense_categories WHERE scope_type = 'institution' AND COALESCE(institution_id, 0) = COALESCE($1, 0) AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`, [input.institution_id, cleanName]),
+    ]);
+    if (!ownChecks.some((r) => r.rows.length > 0)) {
+      throw new Error("Inherited Platform Admin categories cannot be deleted by individual businesses.");
+    }
+  }
   await Promise.all([
-    db.query(`UPDATE finance_income_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(name) = LOWER($3)`, [input.scope_type, input.institution_id, cleanName]),
-    db.query(`UPDATE finance_expense_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(name) = LOWER($3)`, [input.scope_type, input.institution_id, cleanName]),
-    db.query(`UPDATE finance_recurring_expense_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(name) = LOWER($3)`, [input.scope_type, input.institution_id, cleanName]),
+    db.query(`UPDATE finance_income_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(TRIM(name)) = LOWER($3)`, [input.scope_type, input.institution_id, cleanName]),
+    db.query(`UPDATE finance_expense_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(TRIM(name)) = LOWER($3)`, [input.scope_type, input.institution_id, cleanName]),
+    db.query(`UPDATE finance_recurring_expense_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(TRIM(name)) = LOWER($3)`, [input.scope_type, input.institution_id, cleanName]),
   ]);
 }
 

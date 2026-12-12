@@ -358,15 +358,21 @@ export async function GET(req: Request) {
       transactions = allRows.slice(offset, offset + limit);
     }
 
-    // Lookup options for forms (strictly scoped to active platform/institution without duplicates)
     const isPlatformScope = scope === "platform";
     const hasInstScope = scope === "institution" && Boolean(institutionId);
     const catWhereSql = isPlatformScope
       ? `scope_type = 'platform'`
       : hasInstScope
+        ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $1))`
+        : `scope_type = 'platform'`;
+    const catParams = isPlatformScope || !hasInstScope ? [] : [institutionId];
+
+    const payMethodWhereSql = isPlatformScope
+      ? `scope_type = 'platform'`
+      : hasInstScope
         ? `scope_type = 'institution' AND institution_id = $1`
         : `1=0`;
-    const catParams = isPlatformScope || !hasInstScope ? [] : [institutionId];
+    const payMethodParams = isPlatformScope || !hasInstScope ? [] : [institutionId];
 
     const clientWhereSql = hasInstScope
       ? `institution_id = $1 AND COALESCE(LOWER(status), 'active') != 'deleted'`
@@ -382,19 +388,22 @@ export async function GET(req: Request) {
         : `1=0`;
     const vendorParams = hasInstScope ? [institutionId] : [];
 
-    const [incCatRes, expCatRes, clientsRes, vendorsRes, inventoryRes, payMethodsRes] = await Promise.all([
+    const nowDate = new Date();
+    const todayDatePart = `${nowDate.getFullYear()}${String(nowDate.getMonth() + 1).padStart(2, "0")}${String(nowDate.getDate()).padStart(2, "0")}`;
+
+    const [incCatRes, expCatRes, clientsRes, vendorsRes, inventoryRes, payMethodsRes, exportFlagRes, nextSeqRes] = await Promise.all([
       db.query(
         `SELECT DISTINCT ON (LOWER(TRIM(name))) id, TRIM(name) AS name
          FROM finance_income_categories
          WHERE is_active = TRUE AND (${catWhereSql})
-         ORDER BY LOWER(TRIM(name)) ASC, id ASC`,
+         ORDER BY LOWER(TRIM(name)) ASC, (scope_type = 'institution') DESC, id ASC`,
         catParams
       ).catch(() => ({ rows: [] })),
       db.query(
         `SELECT DISTINCT ON (LOWER(TRIM(name))) id, TRIM(name) AS name
          FROM finance_expense_categories
          WHERE is_active = TRUE AND (${catWhereSql})
-         ORDER BY LOWER(TRIM(name)) ASC, id ASC`,
+         ORDER BY LOWER(TRIM(name)) ASC, (scope_type = 'institution') DESC, id ASC`,
         catParams
       ).catch(() => ({ rows: [] })),
       db.query(
@@ -435,14 +444,43 @@ export async function GET(req: Request) {
       db.query(
         `SELECT id, COALESCE(title, method_type, 'Payment Method') AS method_name, method_type AS method_key, method_type AS category
          FROM finance_payment_methods
-         WHERE is_active = TRUE AND (${catWhereSql})
+         WHERE is_active = TRUE AND (${payMethodWhereSql})
          ORDER BY id ASC`,
-        catParams
+        payMethodParams
       ).catch(() => ({ rows: [] })),
+      isPlatformScope
+        ? Promise.resolve({ rows: [{ allow_finance_export: true }] })
+        : hasInstScope
+          ? db.query<{ allow_finance_export: boolean }>(
+              `SELECT COALESCE(allow_finance_export, FALSE) AS allow_finance_export FROM institution_profiles WHERE id = $1 LIMIT 1`,
+              [institutionId]
+            ).catch(() => ({ rows: [{ allow_finance_export: false }] }))
+          : Promise.resolve({ rows: [{ allow_finance_export: false }] }),
+      db.query<{ next_seq: number }>(
+        `SELECT (COALESCE(MAX(id), 0) + 1)::int AS next_seq FROM finance_income_entries`
+      ).catch(() => ({ rows: [{ next_seq: 1 }] })),
     ]);
+
+    let candidateSeq = Number(nextSeqRes.rows[0]?.next_seq || 1);
+    let nextInvoiceNumber = `INV-${todayDatePart}-${String(candidateSeq).padStart(4, "0")}`;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const collision = await db
+        .query<{ id: number }>(
+          `SELECT id FROM finance_invoices WHERE LOWER(TRIM(invoice_number)) = LOWER($1) LIMIT 1`,
+          [nextInvoiceNumber]
+        )
+        .catch(() => ({ rows: [] }));
+      if (!collision.rows[0]) break;
+      candidateSeq += 1;
+      nextInvoiceNumber = `INV-${todayDatePart}-${String(candidateSeq).padStart(4, "0")}`;
+    }
+
+    const allowFinanceExport = Boolean(exportFlagRes.rows[0]?.allow_finance_export);
 
     return NextResponse.json({
       success: true,
+      allowFinanceExport,
+      nextInvoiceNumber,
       summary,
       transactions,
       pagination: {
@@ -498,6 +536,7 @@ export async function POST(req: Request) {
       customerPhone,
       customerEmail,
       customerAddress,
+      invoiceNumber: rawInvoiceNumber,
       // Expense specific
       vendorId,
       vendorName,
@@ -531,6 +570,21 @@ export async function POST(req: Request) {
     await client.query("BEGIN");
 
     if (type === "income") {
+      const customInvoiceNumber = typeof rawInvoiceNumber === "string" ? rawInvoiceNumber.trim() : "";
+      if (customInvoiceNumber) {
+        const dupInv = await client.query<{ id: number }>(
+          `SELECT id FROM finance_invoices WHERE LOWER(TRIM(invoice_number)) = LOWER($1) LIMIT 1`,
+          [customInvoiceNumber]
+        );
+        if (dupInv.rows[0]) {
+          await client.query("ROLLBACK");
+          return NextResponse.json(
+            { error: `Invoice number "${customInvoiceNumber}" already exists. Duplicates are not allowed.` },
+            { status: 409 }
+          );
+        }
+      }
+
       let finalCustomerId = customerId ? Number(customerId) : null;
       let finalCustomerName = customerName?.trim() || "";
       let finalCustomerPhone = customerPhone?.trim() || "";
@@ -601,10 +655,27 @@ export async function POST(req: Request) {
 
       const incomeId = incomeRes.rows[0].id;
 
-      // Mandatory Automatic Bill / Invoice Generation
-      const now = new Date();
-      const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-      const invoiceNumber = `INV-${datePart}-${String(incomeId).padStart(4, "0")}`;
+      // Mandatory Automatic Bill / Invoice Generation (supports custom non-duplicate invoice number or unique auto-generation)
+      let invoiceNumber = customInvoiceNumber;
+      if (!invoiceNumber) {
+        const refDate = transactionDate && /^\d{4}-\d{2}-\d{2}$/.test(String(transactionDate))
+          ? String(transactionDate).replace(/-/g, "")
+          : (() => {
+              const now = new Date();
+              return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+            })();
+        let seqNum = Number(incomeId);
+        invoiceNumber = `INV-${refDate}-${String(seqNum).padStart(4, "0")}`;
+        for (let attempt = 0; attempt < 25; attempt++) {
+          const dupCheck = await client.query<{ id: number }>(
+            `SELECT id FROM finance_invoices WHERE LOWER(TRIM(invoice_number)) = LOWER($1) LIMIT 1`,
+            [invoiceNumber]
+          );
+          if (!dupCheck.rows[0]) break;
+          seqNum += 1;
+          invoiceNumber = `INV-${refDate}-${String(seqNum).padStart(4, "0")}`;
+        }
+      }
 
       let catName = "Income";
       if (categoryId) {
@@ -641,7 +712,7 @@ export async function POST(req: Request) {
           $9, $10, $11, $12, $13,
           $14, $15, $16, $17,
           $18, $19, $20, $21, NOW(), NOW()
-        ) ON CONFLICT (invoice_number) DO UPDATE SET total_amount = EXCLUDED.total_amount`,
+        )`,
         [
           invoiceNumber, scope, institutionId, incomeId,
           finalCustomerName || "Customer", institutionName, catName, paymentMethod,

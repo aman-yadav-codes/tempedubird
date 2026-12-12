@@ -185,9 +185,11 @@ export async function POST(req: Request) {
     let categories: Array<{ id: number; name: string }> = [];
     try {
       const catRes = await db.query<{ id: number; name: string }>(
-        `SELECT id, name FROM ${catTable}
-         WHERE ($1::int IS NULL OR institution_id IS NULL OR institution_id = $1)
-         ORDER BY name ASC LIMIT 100`,
+        `SELECT DISTINCT ON (LOWER(TRIM(name))) id, TRIM(name) AS name FROM ${catTable}
+         WHERE is_active = TRUE
+           AND (scope_type = 'platform' OR ($1::int IS NOT NULL AND scope_type = 'institution' AND institution_id = $1))
+         ORDER BY LOWER(TRIM(name)) ASC, (scope_type = 'institution') DESC, id ASC
+         LIMIT 150`,
         [institutionId]
       );
       categories = catRes.rows;

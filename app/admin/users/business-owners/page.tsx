@@ -24,6 +24,7 @@ import {
   Eye,
   EyeOff,
   Lock,
+  FileSpreadsheet,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -64,6 +65,9 @@ type OwnerBusinessRef = {
   products_count?: number;
   services_count?: number;
   branches_count?: number;
+  institution_profile_id?: number | null;
+  listing_source?: "business" | "institution";
+  allow_finance_export?: boolean;
 };
 
 type BusinessOwner = {
@@ -165,6 +169,40 @@ export default function BusinessOwnerManagementPage() {
       fetchOwners();
       if (ownerDetail && ownerDetail.id === id) {
         setOwnerDetail({ ...ownerDetail, is_active: !currentStatus });
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Update failed");
+    }
+  };
+
+  const toggleBusinessExportAccess = async (biz: any) => {
+    const nextAllow = !Boolean(biz.allow_finance_export);
+    try {
+      const res = await fetch("/api/admin/business-owners", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({
+          action: "toggle_finance_export",
+          businessId: biz.id,
+          listingSource: biz.listing_source || (biz.business_type === "Educational / Academic Institution" ? "institution" : "business"),
+          allowFinanceExport: nextAllow,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to update export approval");
+      toast.success(nextAllow ? `Finance Export CSV approved for ${biz.name}` : `Finance Export CSV revoked for ${biz.name}`);
+      if (ownerDetail) {
+        setOwnerDetail({
+          ...ownerDetail,
+          businesses: ownerDetail.businesses.map((row) =>
+            row.id === biz.id && (row.listing_source || row.business_type) === (biz.listing_source || biz.business_type)
+              ? { ...row, allow_finance_export: nextAllow }
+              : row
+          ),
+        });
       }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Update failed");
@@ -572,10 +610,26 @@ Login URL: ${origin}/login`;
                           <p className="text-muted-foreground text-[11px]">
                             {b.business_type || "Business"} • {b.city || "Unknown City"}, {b.country_code || "IN"}
                           </p>
-                          <div className="flex items-center gap-3 text-[11px] text-muted-foreground pt-1">
-                            <span><Package className="size-3 inline mr-0.5 text-emerald-600" /> {b.products_count} Products</span>
-                            <span><Layers className="size-3 inline mr-0.5 text-teal-600" /> {b.services_count} Services</span>
-                            <span><GitBranch className="size-3 inline mr-0.5 text-indigo-600" /> {b.branches_count} Branches</span>
+                          <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                              <span><Package className="size-3 inline mr-0.5 text-emerald-600" /> {b.products_count} Products</span>
+                              <span><Layers className="size-3 inline mr-0.5 text-teal-600" /> {b.services_count} Services</span>
+                              <span><GitBranch className="size-3 inline mr-0.5 text-indigo-600" /> {b.branches_count} Branches</span>
+                            </div>
+                            <Button
+                              type="button"
+                              variant={b.allow_finance_export ? "default" : "outline"}
+                              size="sm"
+                              onClick={() => toggleBusinessExportAccess(b)}
+                              className={`h-6 px-2 text-[10px] gap-1 ${
+                                b.allow_finance_export
+                                  ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              <FileSpreadsheet className="size-3" />
+                              {b.allow_finance_export ? "CSV Export Approved" : "Approve CSV Export"}
+                            </Button>
                           </div>
                         </div>
                       ))

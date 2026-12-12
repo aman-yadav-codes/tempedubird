@@ -15,7 +15,12 @@ import {
   CheckCircle2,
   Image as ImageIcon,
   X,
+  Users,
+  ChevronDown,
+  Check,
 } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { MAX_TASK_ASSIGNEES, getSubtaskAssignees } from "@/lib/operations/work-for-helpers";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import {
@@ -36,7 +41,16 @@ export interface SubtaskModalDialogProps {
   onOpenChange: (open: boolean) => void;
   task: any | null;
   editingSubtask?: any | null; // When provided, dialog opens in EDIT mode
-  staffOptions?: Array<{ id: number | string; name: string; role?: string | null }>;
+  staffOptions?: Array<{
+    id: number | string;
+    user_id?: number | null;
+    entity_type?: string | null;
+    entity_id?: number | null;
+    work_for_key?: string | null;
+    name: string;
+    role?: string | null;
+    email?: string | null;
+  }>;
   isStaffViewer?: boolean;
   onSaved?: () => void | Promise<void>;
   onOpenHistory?: (task: any, subtask?: any) => void;
@@ -106,7 +120,8 @@ export function SubtaskModalDialog({
   const [title, setTitle] = useState("");
   const [deliverable, setDeliverable] = useState("");
   const [price, setPrice] = useState("5000");
-  const [staffId, setStaffId] = useState("none");
+  const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
+  const [assigneeDropdownOpen, setAssigneeDropdownOpen] = useState(false);
   const [cadence, setCadence] = useState("once");
   const [durationHours, setDurationHours] = useState("4");
   const [durationMinutes, setDurationMinutes] = useState("0");
@@ -127,49 +142,70 @@ export function SubtaskModalDialog({
   // Saving state
   const [saving, setSaving] = useState(false);
 
-  // Build effective staff options
+  // Build effective staff & Work For options
   const effectiveStaffOptions = useMemo(() => {
-    const list: Array<{ id: number | string; name: string; role?: string | null }> = [];
+    const list: Array<{
+      id: number | string;
+      user_id?: number | null;
+      entity_type?: string | null;
+      entity_id?: number | null;
+      work_for_key?: string | null;
+      name: string;
+      role?: string | null;
+      email?: string | null;
+    }> = [];
 
-    const addToList = (id: any, name: string, role?: string | null) => {
+    const addToList = (opt: any) => {
+      const id = opt?.work_for_key && !opt?.user_id ? opt.work_for_key : opt?.id;
       if (!id) return;
       if (!list.some((s) => String(s.id) === String(id))) {
-        list.push({ id, name: name || "Staff", role: role || null });
+        list.push({
+          ...opt,
+          id,
+          name: opt.name || "Member",
+          role: opt.role || null,
+        });
       }
     };
 
     if (staffOptions && staffOptions.length > 0) {
-      staffOptions.forEach((s) => addToList(s.id, s.name, s.role));
+      staffOptions.forEach(addToList);
     } else {
-      // Pull only members and clients assigned to this project
       if (Array.isArray(task?.assigned_employees)) {
         task.assigned_employees.forEach((e: any) => {
-          if (e && e.id) addToList(e.id, e.name || "Staff", e.role || null);
+          if (e && e.id) addToList({ id: e.id, name: e.name || "Staff", role: e.role || null, email: e.email || null });
         });
       }
       if (task?.assigned_employee_id) {
-        addToList(task.assigned_employee_id, task.assigned_employee_name || "Staff", task.assigned_employee_role || null);
+        addToList({ id: task.assigned_employee_id, name: task.assigned_employee_name || "Staff", role: task.assigned_employee_role || null });
       }
       if (task?.project_leader_id) {
-        addToList(task.project_leader_id, task.project_leader_name || "Project Leader", "Project Leader");
+        addToList({ id: task.project_leader_id, name: task.project_leader_name || "Work Leader", role: "Work Leader" });
       }
       if (Array.isArray(task?.assigned_clients)) {
         task.assigned_clients.forEach((c: any) => {
-          const cId = c.user_id || c.id;
-          if (cId) addToList(cId, c.company_name || c.name || "Client", "Client");
+          const wfKey = c.work_for_key || `${c.entity_type || "client"}:${c.entity_id ?? c.id}`;
+          addToList({
+            id: c.user_id || wfKey,
+            user_id: c.user_id || null,
+            entity_type: c.entity_type || "client",
+            entity_id: c.entity_id ?? c.id,
+            work_for_key: wfKey,
+            name: c.company_name || c.name || "Work For",
+            role: c.client_type || "Client",
+            email: c.email || null,
+          });
         });
       }
       if (task?.client_id && task?.client_name && task?.client_name !== "EduBird") {
-        addToList(task.client_id, task.client_name, "Client");
+        addToList({ id: task.client_id, name: task.client_name, role: "Client" });
       }
     }
 
-    if (editingSubtask?.assigned_employee_id) {
-      addToList(
-        editingSubtask.assigned_employee_id,
-        editingSubtask.assigned_employee_name || "Staff Member",
-        editingSubtask.assigned_employee_role || null
-      );
+    if (editingSubtask) {
+      for (const a of getSubtaskAssignees(editingSubtask)) {
+        addToList(a);
+      }
     }
 
     return list;
@@ -188,11 +224,11 @@ export function SubtaskModalDialog({
           ? String(editingSubtask.price)
           : "0"
       );
-      setStaffId(
-        editingSubtask.assigned_employee_id
-          ? String(editingSubtask.assigned_employee_id)
-          : "none"
-      );
+      const existingAssignees = getSubtaskAssignees(editingSubtask)
+        .slice(0, MAX_TASK_ASSIGNEES)
+        .map((a) => String(a.work_for_key && !a.user_id ? a.work_for_key : a.id));
+      setSelectedStaffIds(existingAssignees);
+      setAssigneeDropdownOpen(false);
       const isDaily = Boolean(editingSubtask.is_daily_recurring);
       setCadence(editingSubtask.cadence || (isDaily ? "daily" : "once"));
       setDurationHours(
@@ -226,8 +262,9 @@ export function SubtaskModalDialog({
       setTitle("");
       setDeliverable("");
       setPrice("5000");
-      const defaultStaff = effectiveStaffOptions.length === 1 ? String(effectiveStaffOptions[0].id) : "none";
-      setStaffId(defaultStaff);
+      const defaultStaff = effectiveStaffOptions.length === 1 ? [String(effectiveStaffOptions[0].id)] : [];
+      setSelectedStaffIds(defaultStaff);
+      setAssigneeDropdownOpen(false);
       setCadence(task?.is_daily_recurring ? "daily" : "once");
       setDurationHours("4");
       setDurationMinutes("0");
@@ -339,7 +376,19 @@ export function SubtaskModalDialog({
     if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
 
     const currentSubs: any[] = Array.isArray(task.sub_tasks) ? [...task.sub_tasks] : [];
-    const assignedStaff = effectiveStaffOptions.find((s) => String(s.id) === staffId);
+    const selectedAssignees = effectiveStaffOptions
+      .filter((s) => selectedStaffIds.includes(String(s.id)))
+      .slice(0, MAX_TASK_ASSIGNEES);
+    if (selectedStaffIds.length > MAX_TASK_ASSIGNEES) {
+      toast.error(`Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task`);
+      return;
+    }
+    const primaryAssignee = selectedAssignees[0] || null;
+    const primaryNumericId = primaryAssignee
+      ? (primaryAssignee.user_id || (Number.isFinite(Number(primaryAssignee.id)) ? Number(primaryAssignee.id) : null))
+      : null;
+    const combinedNames = selectedAssignees.map((s) => s.name).filter(Boolean).join(", ") || null;
+    const combinedRoles = selectedAssignees.map((s) => s.role).filter(Boolean).join(", ") || null;
     const parsedHours = Math.max(0, parseInt(durationHours, 10) || 0);
     const parsedMins = Math.max(0, Math.min(59, parseInt(durationMinutes, 10) || 0));
     const isDaily = cadence === "daily";
@@ -357,9 +406,11 @@ export function SubtaskModalDialog({
           id: `sub_${now}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
           title: name.trim(),
           price: 0,
-          assigned_employee_id: assignedStaff ? assignedStaff.id : (task.assigned_employee_id || currentUser?.id),
-          assigned_employee_name: assignedStaff ? assignedStaff.name : (task.assigned_employee_name || currentUser?.full_name),
-          assigned_employee_role: assignedStaff ? assignedStaff.role : (task.assigned_employee_role || null),
+          assigned_employees: selectedAssignees,
+          assigned_employee_id: primaryNumericId,
+          assigned_employee_name: combinedNames,
+          assigned_employee_role: combinedRoles,
+          assigned_employee_email: primaryAssignee?.email || null,
           duration_hours: 1,
           duration_minutes: 0,
           deadline_date: null,
@@ -416,9 +467,11 @@ export function SubtaskModalDialog({
             price: canModifyPriceAndPoints
               ? (parseFloat(price) || 0)
               : (editingSubtask?.price !== undefined ? parseFloat(String(editingSubtask.price)) || 0 : 0),
-            assigned_employee_id: assignedStaff ? assignedStaff.id : null,
-            assigned_employee_name: assignedStaff ? assignedStaff.name : null,
-            assigned_employee_role: assignedStaff ? assignedStaff.role : null,
+            assigned_employees: selectedAssignees,
+            assigned_employee_id: primaryNumericId,
+            assigned_employee_name: combinedNames,
+            assigned_employee_role: combinedRoles,
+            assigned_employee_email: primaryAssignee?.email || null,
             cadence,
             is_daily_recurring: isDaily,
             duration_hours: parsedHours,
@@ -442,9 +495,11 @@ export function SubtaskModalDialog({
           title: title.trim(),
           deliverable: deliverable.trim() || null,
           price: parseFloat(price) || 0,
-          assigned_employee_id: assignedStaff ? assignedStaff.id : (task.assigned_employee_id || currentUser?.id),
-          assigned_employee_name: assignedStaff ? assignedStaff.name : (task.assigned_employee_name || currentUser?.full_name),
-          assigned_employee_role: assignedStaff ? assignedStaff.role : (task.assigned_employee_role || null),
+          assigned_employees: selectedAssignees,
+          assigned_employee_id: primaryNumericId,
+          assigned_employee_name: combinedNames,
+          assigned_employee_role: combinedRoles,
+          assigned_employee_email: primaryAssignee?.email || null,
           cadence,
           is_daily_recurring: isDaily,
           duration_hours: parsedHours,
@@ -692,27 +747,72 @@ export function SubtaskModalDialog({
                     </div>
                   </div>
 
-                  <div className="sm:col-span-3 space-y-1">
+                  <div className="sm:col-span-3 space-y-1 relative">
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold truncate">Assign Staff Member</Label>
-                      {effectiveStaffOptions.length > 0 && (
-                        <span className="text-[9px] text-primary font-bold bg-primary/10 px-1 py-0.5 rounded">
-                          Project Team ({effectiveStaffOptions.length})
-                        </span>
-                      )}
+                      <Label className="text-xs font-semibold truncate">Assign Persons (Max {MAX_TASK_ASSIGNEES})</Label>
+                      <span className="text-[9px] text-primary font-bold bg-primary/10 px-1 py-0.5 rounded">
+                        {selectedStaffIds.length}/{MAX_TASK_ASSIGNEES}
+                      </span>
                     </div>
-                    <select
-                      value={staffId}
-                      onChange={(e) => setStaffId(e.target.value)}
-                      className="w-full h-9 text-xs bg-background rounded-md border border-input px-2 font-medium outline-none focus:ring-1 focus:ring-ring cursor-pointer text-foreground truncate"
+                    <button
+                      type="button"
+                      onClick={() => setAssigneeDropdownOpen((prev) => !prev)}
+                      className="w-full h-9 text-xs bg-background rounded-md border border-input px-2.5 font-medium flex items-center justify-between gap-1.5 cursor-pointer text-foreground hover:border-primary/50"
                     >
-                      <option value="none">-- Unassigned --</option>
-                      {effectiveStaffOptions.map((s) => (
-                        <option key={s.id} value={String(s.id)}>
-                          {s.name} {s.role ? `(${s.role})` : ""}
-                        </option>
-                      ))}
-                    </select>
+                      <span className="flex items-center gap-1.5 truncate">
+                        <Users className="w-3.5 h-3.5 text-primary shrink-0" />
+                        <span className="truncate">
+                          {selectedStaffIds.length === 0
+                            ? "-- Select up to 2 --"
+                            : effectiveStaffOptions
+                                .filter((s) => selectedStaffIds.includes(String(s.id)))
+                                .map((s) => s.name)
+                                .join(", ")}
+                        </span>
+                      </span>
+                      <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${assigneeDropdownOpen ? "rotate-180" : ""}`} />
+                    </button>
+                    {assigneeDropdownOpen && (
+                      <div className="absolute left-0 right-0 mt-1 p-2 rounded-xl border bg-popover text-popover-foreground shadow-xl space-y-1 z-50 max-h-52 overflow-y-auto">
+                        {effectiveStaffOptions.length === 0 ? (
+                          <p className="text-[11px] text-muted-foreground text-center py-2">
+                            No staff or Work For people assigned to this Work yet
+                          </p>
+                        ) : (
+                          effectiveStaffOptions.map((s) => {
+                            const idStr = String(s.id);
+                            const isChecked = selectedStaffIds.includes(idStr);
+                            const disabled = !isChecked && selectedStaffIds.length >= MAX_TASK_ASSIGNEES;
+                            return (
+                              <div
+                                key={idStr}
+                                onClick={() => {
+                                  if (isChecked) {
+                                    setSelectedStaffIds((prev) => prev.filter((id) => id !== idStr));
+                                  } else if (selectedStaffIds.length >= MAX_TASK_ASSIGNEES) {
+                                    toast.error(`Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task`);
+                                  } else {
+                                    setSelectedStaffIds((prev) => [...prev, idStr]);
+                                  }
+                                }}
+                                className={`flex items-center justify-between p-1.5 rounded-md text-xs ${
+                                  disabled ? "opacity-50 cursor-not-allowed" : "hover:bg-muted/80 cursor-pointer"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <Checkbox checked={isChecked} disabled={disabled} />
+                                  <span className="truncate font-medium">{s.name}</span>
+                                  {s.role && (
+                                    <span className="text-[10px] text-muted-foreground truncate">({s.role})</span>
+                                  )}
+                                </div>
+                                {isChecked && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="sm:col-span-3 space-y-1">

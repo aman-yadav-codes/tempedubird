@@ -17,6 +17,7 @@ export async function GET(req: Request) {
     // Drilldown details for a specific owner
     if (ownerId) {
       const oId = Number(ownerId);
+      await db.query(`ALTER TABLE institution_profiles ADD COLUMN IF NOT EXISTS allow_finance_export BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
       const [ownerRes, bizRes, instRes, invRes, subRes] = await Promise.all([
         db.query(
           `SELECT u.id, u.full_name, u.email, u.phone, u.avatar_url, u.is_active, u.created_at, u.last_login_at
@@ -25,18 +26,32 @@ export async function GET(req: Request) {
           [oId]
         ),
         db.query(
-          `SELECT bp.id, bp.name, bp.slug, bp.business_type, bp.city, bp.country_code, bp.is_verified, bp.verification_status, bp.is_active, bp.created_at,
+          `SELECT bp.id, bp.institution_profile_id, bp.name, bp.slug, bp.business_type, bp.city, bp.country_code, bp.is_verified, bp.verification_status, bp.is_active, bp.created_at,
+                  'business'::text AS listing_source,
+                  COALESCE(ip.allow_finance_export, FALSE) AS allow_finance_export,
                   (SELECT COUNT(*)::int FROM business_products bprod WHERE bprod.business_profile_id = bp.id OR bprod.business_id = bp.id) as products_count,
                   (SELECT COUNT(*)::int FROM business_services bserv WHERE bserv.business_id = bp.id) as services_count,
                   COALESCE(jsonb_array_length(bp.branches), 0) as branches_count
            FROM business_profiles bp
+           LEFT JOIN institution_profiles ip ON ip.id = COALESCE(
+             bp.institution_profile_id,
+             (
+               SELECT ip2.id FROM institution_profiles ip2
+               WHERE (NULLIF(TRIM(bp.slug), '') IS NOT NULL AND LOWER(ip2.slug) = LOWER(bp.slug))
+                  OR (ip2.created_by = bp.user_id AND LOWER(TRIM(ip2.name)) = LOWER(TRIM(bp.name)))
+               ORDER BY ip2.id DESC
+               LIMIT 1
+             )
+           )
            WHERE bp.user_id = $1
            ORDER BY bp.created_at DESC`,
           [oId]
         ),
         db.query(
-          `SELECT ip.id, ip.name, ip.slug, 'Educational / Academic Institution' as business_type, '' as city, 'IN' as country_code,
+          `SELECT ip.id, ip.id AS institution_profile_id, ip.name, ip.slug, 'Educational / Academic Institution' as business_type, '' as city, 'IN' as country_code,
+                  'institution'::text AS listing_source,
                   (ip.status = 'verified') as is_verified, ip.status as verification_status, ip.is_active, ip.created_at,
+                  COALESCE(ip.allow_finance_export, FALSE) AS allow_finance_export,
                   (SELECT COUNT(*)::int FROM products p WHERE p.institution_id = ip.id) as products_count,
                   0 as services_count,
                   0 as branches_count
@@ -167,7 +182,53 @@ export async function PATCH(req: Request) {
     }
 
     const body = await req.json();
-    const { ownerId, isActive } = body;
+    const { action, ownerId, isActive, businessId, listingSource, allowFinanceExport } = body;
+
+    if (action === "toggle_finance_export") {
+      if (!isPlatformAdminUser(user)) {
+        return NextResponse.json({ error: "Forbidden: Platform Admin access required" }, { status: 403 });
+      }
+      await db.query(`ALTER TABLE institution_profiles ADD COLUMN IF NOT EXISTS allow_finance_export BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {});
+      const numericBizId = Number(businessId);
+      if (!Number.isInteger(numericBizId) || numericBizId <= 0) {
+        return NextResponse.json({ error: "businessId is required" }, { status: 400 });
+      }
+
+      let resolvedInstId: number | null = listingSource === "institution" ? numericBizId : null;
+      if (!resolvedInstId) {
+        const lookup = await db.query<{ resolved_id: number | null }>(
+          `SELECT COALESCE(
+             bp.institution_profile_id,
+             (
+               SELECT ip2.id FROM institution_profiles ip2
+               WHERE (NULLIF(TRIM(bp.slug), '') IS NOT NULL AND LOWER(ip2.slug) = LOWER(bp.slug))
+                  OR (ip2.created_by = bp.user_id AND LOWER(TRIM(ip2.name)) = LOWER(TRIM(bp.name)))
+               ORDER BY ip2.id DESC
+               LIMIT 1
+             )
+           ) AS resolved_id
+           FROM business_profiles bp WHERE bp.id = $1 LIMIT 1`,
+          [numericBizId]
+        );
+        resolvedInstId = lookup.rows[0]?.resolved_id ?? null;
+      }
+
+      if (!resolvedInstId) {
+        return NextResponse.json({ error: "Linked institution profile not found" }, { status: 404 });
+      }
+
+      const allow = Boolean(allowFinanceExport);
+      await db.query(
+        `UPDATE institution_profiles SET allow_finance_export = $1, updated_at = NOW() WHERE id = $2`,
+        [allow, resolvedInstId]
+      );
+
+      return NextResponse.json({
+        success: true,
+        allowFinanceExport: allow,
+        message: allow ? "Finance CSV export approved" : "Finance CSV export revoked",
+      });
+    }
 
     if (!ownerId) {
       return NextResponse.json({ error: "ownerId is required" }, { status: 400 });

@@ -437,18 +437,6 @@ const navItems: SidebarItem[] = [
             { title: "Card Categories", url: "/platformadmin/master-data/card-categories", icon: LibraryBig },
             { title: "Card Templates", url: "/platformadmin/master-data/card-templates", icon: IdCard },
             { title: "Default Calendar", url: "/platformadmin/master-data/default-calendar", icon: CalendarDays },
-            { title: "Entrance Exams", url: "/platformadmin/master-data/exams", icon: GraduationCap },
-            { title: "Category Tree", url: "/platformadmin/content/tree", icon: FolderTree },
-            { title: "Manage Categories", url: "/platformadmin/content/categories", icon: Edit2 },
-            { title: "Boards", url: "/platformadmin/content/boards", icon: BookOpen },
-            { title: "Universities", url: "/platformadmin/content/universities", icon: Building2 },
-            { title: "Affiliated By / Certifications", url: "/platformadmin/content/certifications", icon: BadgeCheck },
-            { title: "Courses & Programs", url: "/platformadmin/content/courses", icon: BookCheck },
-            { title: "Assignments", url: "/admin/content/assignments", icon: ClipboardList },
-            { title: "Practice Exams", url: "/admin/content/practice-exams", icon: ClipboardCheck },
-            { title: "Government & Selection Exams", url: "/admin/content/exams", icon: Landmark },
-            { title: "Notes", url: "/admin/content/notes", icon: StickyNote },
-            { title: "Program & Service Types", url: "/admin/institutions/program-types", icon: BookOpen },
             { title: "Facility Types", url: "/admin/institutions/facility-types", icon: Building },
         ],
     },
@@ -477,6 +465,13 @@ const navItems: SidebarItem[] = [
             { title: "Hierarchy Relationships", url: "/platformadmin/education-master?section=hierarchy-links", icon: GitFork },
             { title: "Master Books", url: "/platformadmin/education-master?section=books-catalog", icon: LibraryBig },
             { title: "Book Academic Mappings", url: "/platformadmin/education-master?section=book-mappings", icon: Link2 },
+            { title: "Category Tree", url: "/platformadmin/content/tree", icon: FolderTree },
+            { title: "Manage Categories", url: "/platformadmin/content/categories", icon: Edit2 },
+            { title: "Affiliated By / Certifications", url: "/platformadmin/content/certifications", icon: BadgeCheck },
+            { title: "Assignments", url: "/admin/content/assignments", icon: ClipboardList },
+            { title: "Practice Exams", url: "/admin/content/practice-exams", icon: ClipboardCheck },
+            { title: "Notes", url: "/admin/content/notes", icon: StickyNote },
+            { title: "Program & Service Types", url: "/admin/institutions/program-types", icon: BookOpen },
         ],
     },
 
@@ -1260,7 +1255,18 @@ export function AppSidebar() {
                     if (item.title === "Operations" || item.url.startsWith("/admin/operations")) return [];
                     if (item.title === "My Profile" || item.url.startsWith("/admin/my-profile")) return [];
                     if (item.title === "Manage Staff" || item.url.startsWith("/admin/staff")) return [];
-                    if (item.title === "Finance" || item.url.startsWith("/admin/finance")) return [];
+                    if (item.title === "Finance" || item.url.startsWith("/admin/finance")) {
+                        return [{
+                            ...item,
+                            url: "/platformadmin/finance/categories",
+                            children: [
+                                { title: "Transactions", url: "/platformadmin/finance/transactions", icon: ArrowLeftRight },
+                                { title: "Finance Categories", url: "/platformadmin/finance/categories", icon: Tags },
+                                { title: "Financial Performance", url: "/platformadmin/finance/performance", icon: BarChart3 },
+                                { title: "Payment Methods", url: "/platformadmin/finance/payment-methods", icon: Landmark },
+                            ],
+                        }];
+                    }
                     if (item.title === "Marketing" || item.url.startsWith("/admin/marketing")) return [];
                     if (item.title === "Analytics" || item.url === "/admin/analytics") return [];
                     if (item.title === "Sales" || item.url.startsWith("/admin/sales")) {
