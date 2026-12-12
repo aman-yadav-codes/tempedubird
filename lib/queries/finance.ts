@@ -68,6 +68,7 @@ export type FinanceIncomeInput = {
   user_id: number;
   staff_id?: number | null;
   created_by_role?: string | null;
+  personal_user_id?: number | null;
 };
 
 export type FinanceIncomeListOptions = {
@@ -151,11 +152,13 @@ export type FinanceExpenseInput = {
   user_id: number;
   staff_id?: number | null;
   created_by_role?: string | null;
+  personal_user_id?: number | null;
 };
 
 export type FinanceExpenseListOptions = {
   scope_type: FinanceScope;
   institution_id: number | null;
+  personal_user_id?: number | null;
   search: string;
   payment_method: string;
   payment_status: string;
@@ -215,6 +218,7 @@ export type FinanceRecurringExpenseInput = {
   user_id: number;
   staff_id?: number | null;
   created_by_role?: string | null;
+  personal_user_id?: number | null;
 };
 
 export type FinanceRecurringExpenseHistoryRow = {
@@ -231,6 +235,7 @@ export type FinanceRecurringExpenseHistoryRow = {
 export type FinanceRecurringExpenseListOptions = {
   scope_type: FinanceScope;
   institution_id: number | null;
+  personal_user_id?: number | null;
   search: string;
   payment_method: string;
   frequency: string;
@@ -1440,7 +1445,11 @@ function recurringSnapshot(row: Record<string, unknown>) {
 
 export async function updateFinanceRecurringExpense(db: Queryable, input: RecurringExpenseUpdateInput) {
   await ensureFinanceIncomeSchema(db);
-  await ensureDefaultPaymentCategories(db, input.scope_type, input.institution_id);
+  await ensureDefaultPaymentCategories(
+    db,
+    input.personal_user_id ? "platform" : input.scope_type,
+    input.personal_user_id ? null : input.institution_id
+  );
   const title = input.title.trim();
   if (!title) throw new Error("Expense name is required");
   if (input.category_ids.length === 0) throw new Error("Select at least one expense category");
@@ -1451,19 +1460,34 @@ export async function updateFinanceRecurringExpense(db: Queryable, input: Recurr
     WHERE frec.id = ANY($1::int[])
       AND frec.is_active = TRUE
       AND (
-        ($2 = 'platform' AND frec.scope_type = 'platform')
-        OR (frec.scope_type = $2 AND COALESCE(frec.institution_id, 0) = COALESCE($3::int, 0))
+        frec.scope_type = 'platform'
+        OR (
+          $2 = 'institution'
+          AND frec.scope_type = 'institution'
+          AND (
+            ($4::int IS NOT NULL AND frec.institution_id IS NULL AND frec.created_by = $4::int)
+            OR ($4::int IS NULL AND COALESCE(frec.institution_id, 0) = COALESCE($3::int, 0))
+          )
+        )
       )
-  `, [input.category_ids, input.scope_type, input.institution_id]);
+  `, [input.category_ids, input.scope_type, input.institution_id, input.personal_user_id ?? null]);
   if (Number(validCategories.rows[0]?.count ?? 0) !== input.category_ids.length) {
     throw new Error("Select valid recurring categories");
   }
 
-  const scopeParams = expenseScopedParams({ scope_type: input.scope_type, institution_id: input.institution_id });
+  const scopeParams = expenseScopedParams({
+    scope_type: input.scope_type,
+    institution_id: input.institution_id,
+    personal_user_id: input.personal_user_id,
+  });
   const before = await db.query<Record<string, unknown>>(`
     SELECT *
     FROM finance_recurring_expenses fre
-    WHERE ${recurringScopePredicate("fre", { scope_type: input.scope_type, institution_id: input.institution_id })}
+    WHERE ${recurringScopePredicate("fre", {
+      scope_type: input.scope_type,
+      institution_id: input.institution_id,
+      personal_user_id: input.personal_user_id,
+    })}
       AND fre.id = $${scopeParams.length + 1}
     LIMIT 1
   `, [...scopeParams, input.id]);
@@ -1487,7 +1511,11 @@ export async function updateFinanceRecurringExpense(db: Queryable, input: Recurr
         description = $${scopeParams.length + 15},
         updated_by = $${scopeParams.length + 16},
         updated_at = CURRENT_TIMESTAMP
-    WHERE ${recurringScopePredicate("fre", { scope_type: input.scope_type, institution_id: input.institution_id })}
+    WHERE ${recurringScopePredicate("fre", {
+      scope_type: input.scope_type,
+      institution_id: input.institution_id,
+      personal_user_id: input.personal_user_id,
+    })}
       AND fre.id = $${scopeParams.length + 1}
     RETURNING fre.id::text
   `, [
@@ -1779,12 +1807,21 @@ export async function getInstitutionName(db: Queryable, institutionId: number) {
   return result.rows[0]?.name ?? null;
 }
 
-function expenseScopePredicate(alias: string, options: Pick<FinanceExpenseListOptions, "scope_type" | "institution_id">) {
+function expenseScopePredicate(
+  alias: string,
+  options: Pick<FinanceExpenseListOptions, "scope_type" | "institution_id"> & { personal_user_id?: number | null }
+) {
+  if (options.personal_user_id) {
+    return `(${alias}.scope_type = 'platform' OR (${alias}.scope_type = 'institution' AND ${alias}.institution_id IS NULL AND ${alias}.created_by = $1::int))`;
+  }
   if (options.scope_type === "platform") return `${alias}.scope_type = 'platform'`;
   return `${alias}.scope_type = 'institution' AND ${alias}.institution_id = $1::int`;
 }
 
-function expenseScopedParams(options: Pick<FinanceExpenseListOptions, "scope_type" | "institution_id">) {
+function expenseScopedParams(
+  options: Pick<FinanceExpenseListOptions, "scope_type" | "institution_id"> & { personal_user_id?: number | null }
+) {
+  if (options.personal_user_id) return [options.personal_user_id];
   return options.scope_type === "platform" ? [] : [options.institution_id];
 }
 
@@ -1810,17 +1847,31 @@ export async function listFinanceExpenseCategories(
 export async function listFinanceRecurringExpenseCategories(
   db: Queryable,
   scopeType: FinanceScope,
-  institutionId: number | null
+  institutionId: number | null,
+  personalUserId?: number | null
 ) {
   await ensureFinanceIncomeSchema(db);
-  await ensureDefaultPaymentCategories(db, scopeType, institutionId);
-  const params = expenseScopedParams({ scope_type: scopeType, institution_id: institutionId });
+  await ensureDefaultPaymentCategories(
+    db,
+    personalUserId ? "platform" : scopeType,
+    personalUserId ? null : institutionId
+  );
+  const params = expenseScopedParams({
+    scope_type: scopeType,
+    institution_id: institutionId,
+    personal_user_id: personalUserId,
+  });
   const result = await db.query<FinanceRecurringExpenseCategoryRow>(`
-    SELECT id, scope_type, institution_id, name, is_active, created_at, updated_at
+    SELECT DISTINCT ON (LOWER(TRIM(frec.name)))
+      id, scope_type, institution_id, name, is_active, created_at, updated_at
     FROM finance_recurring_expense_categories frec
-    WHERE ${expenseScopePredicate("frec", { scope_type: scopeType, institution_id: institutionId })}
+    WHERE ${expenseScopePredicate("frec", {
+      scope_type: scopeType,
+      institution_id: institutionId,
+      personal_user_id: personalUserId,
+    })}
       AND frec.is_active = TRUE
-    ORDER BY CASE WHEN frec.name = 'Others' THEN 1 ELSE 0 END, frec.name ASC
+    ORDER BY LOWER(TRIM(frec.name)) ASC, (frec.scope_type = 'institution') DESC, frec.id ASC
   `, params);
   return result.rows;
 }
@@ -2067,7 +2118,11 @@ function addExpenseFilters(baseIndex: number, options: FinanceExpenseListOptions
 
 export async function listFinanceExpense(db: Queryable, options: FinanceExpenseListOptions) {
   await ensureFinanceIncomeSchema(db);
-  await ensureDefaultPaymentCategories(db, options.scope_type, options.institution_id);
+  await ensureDefaultPaymentCategories(
+    db,
+    options.personal_user_id ? "platform" : options.scope_type,
+    options.personal_user_id ? null : options.institution_id
+  );
   const scopeParams = expenseScopedParams(options);
   const filters = addExpenseFilters(scopeParams.length, options);
   const baseSql = expenseRowsSql(options);
@@ -2119,7 +2174,13 @@ export async function listFinanceExpense(db: Queryable, options: FinanceExpenseL
   };
 }
 
-function recurringScopePredicate(alias: string, options: Pick<FinanceRecurringExpenseListOptions, "scope_type" | "institution_id">) {
+function recurringScopePredicate(
+  alias: string,
+  options: Pick<FinanceRecurringExpenseListOptions, "scope_type" | "institution_id" | "personal_user_id">
+) {
+  if (options.personal_user_id) {
+    return `${alias}.scope_type = 'institution' AND ${alias}.institution_id IS NULL AND ${alias}.created_by = $1::int`;
+  }
   if (options.scope_type === "platform") return `${alias}.scope_type = 'platform'`;
   return `${alias}.scope_type = 'institution' AND ${alias}.institution_id = $1`;
 }
@@ -2155,7 +2216,11 @@ function addRecurringExpenseFilters(baseIndex: number, options: FinanceRecurring
 
 export async function createFinanceRecurringExpense(db: Queryable, input: FinanceRecurringExpenseInput) {
   await ensureFinanceIncomeSchema(db);
-  await ensureDefaultPaymentCategories(db, input.scope_type, input.institution_id);
+  await ensureDefaultPaymentCategories(
+    db,
+    input.personal_user_id ? "platform" : input.scope_type,
+    input.personal_user_id ? null : input.institution_id
+  );
   const title = input.title.trim();
   if (!title) throw new Error("Expense name is required");
   if (input.category_ids.length === 0) throw new Error("Select at least one expense category");
@@ -2166,10 +2231,17 @@ export async function createFinanceRecurringExpense(db: Queryable, input: Financ
     WHERE frec.id = ANY($1::int[])
       AND frec.is_active = TRUE
       AND (
-        ($2 = 'platform' AND frec.scope_type = 'platform')
-        OR (frec.scope_type = $2 AND COALESCE(frec.institution_id, 0) = COALESCE($3::int, 0))
+        frec.scope_type = 'platform'
+        OR (
+          $2 = 'institution'
+          AND frec.scope_type = 'institution'
+          AND (
+            ($4::int IS NOT NULL AND frec.institution_id IS NULL AND frec.created_by = $4::int)
+            OR ($4::int IS NULL AND COALESCE(frec.institution_id, 0) = COALESCE($3::int, 0))
+          )
+        )
       )
-  `, [input.category_ids, input.scope_type, input.institution_id]);
+  `, [input.category_ids, input.scope_type, input.institution_id, input.personal_user_id ?? null]);
   if (Number(validCategories.rows[0]?.count ?? 0) !== input.category_ids.length) {
     throw new Error("Select valid recurring categories");
   }
@@ -2237,17 +2309,26 @@ export async function updateFinanceRecurringExpensePaymentStatus(
   input: {
     scope_type: FinanceScope;
     institution_id: number | null;
+    personal_user_id?: number | null;
     id: number;
     payment_status: "paid" | "due";
     user_id: number;
   }
 ) {
   await ensureFinanceIncomeSchema(db);
-  const params = expenseScopedParams({ scope_type: input.scope_type, institution_id: input.institution_id });
+  const params = expenseScopedParams({
+    scope_type: input.scope_type,
+    institution_id: input.institution_id,
+    personal_user_id: input.personal_user_id,
+  });
   const before = await db.query<Record<string, unknown>>(`
     SELECT *
     FROM finance_recurring_expenses fre
-    WHERE ${recurringScopePredicate("fre", { scope_type: input.scope_type, institution_id: input.institution_id })}
+    WHERE ${recurringScopePredicate("fre", {
+      scope_type: input.scope_type,
+      institution_id: input.institution_id,
+      personal_user_id: input.personal_user_id,
+    })}
       AND fre.id = $${params.length + 1}
     LIMIT 1
   `, [...params, input.id]);
@@ -2257,7 +2338,11 @@ export async function updateFinanceRecurringExpensePaymentStatus(
     SET payment_status = $${params.length + 2},
         updated_by = $${params.length + 3},
         updated_at = CURRENT_TIMESTAMP
-    WHERE ${recurringScopePredicate("fre", { scope_type: input.scope_type, institution_id: input.institution_id })}
+    WHERE ${recurringScopePredicate("fre", {
+      scope_type: input.scope_type,
+      institution_id: input.institution_id,
+      personal_user_id: input.personal_user_id,
+    })}
       AND fre.id = $${params.length + 1}
     RETURNING fre.id::text, fre.payment_status::text AS payment_status
   `, [...params, input.id, input.payment_status, input.user_id]);
@@ -2283,6 +2368,7 @@ export async function listFinanceRecurringExpenseHistory(
   options: {
     scope_type: FinanceScope;
     institution_id: number | null;
+    personal_user_id?: number | null;
     recurring_expense_id: number;
     limit?: number;
   }
@@ -2312,7 +2398,11 @@ export async function listFinanceRecurringExpenseHistory(
 
 export async function listFinanceRecurringExpenses(db: Queryable, options: FinanceRecurringExpenseListOptions) {
   await ensureFinanceIncomeSchema(db);
-  await ensureDefaultPaymentCategories(db, options.scope_type, options.institution_id);
+  await ensureDefaultPaymentCategories(
+    db,
+    options.personal_user_id ? "platform" : options.scope_type,
+    options.personal_user_id ? null : options.institution_id
+  );
   const scopeParams = expenseScopedParams(options);
   const filters = addRecurringExpenseFilters(scopeParams.length, options);
   const params = [...scopeParams, ...filters.params];
@@ -3111,8 +3201,19 @@ export async function deleteFinanceAllowanceEntry(db: Queryable, id: number) {
   await db.query(`DELETE FROM finance_allowance_entries WHERE id = $1`, [id]);
 }
 
-export async function deleteFinanceRecurringExpense(db: Queryable, id: number) {
+export async function deleteFinanceRecurringExpense(
+  db: Queryable,
+  id: number,
+  personalUserId?: number | null
+) {
   await ensureFinanceIncomeSchema(db);
+  if (personalUserId) {
+    await db.query(
+      `DELETE FROM finance_recurring_expenses WHERE id = $1 AND institution_id IS NULL AND created_by = $2`,
+      [id, personalUserId]
+    );
+    return;
+  }
   await db.query(`DELETE FROM finance_recurring_expenses WHERE id = $1`, [id]);
 }
 
@@ -3339,17 +3440,30 @@ export type UnifiedFinanceCategory = {
 
 async function findActiveDuplicateCategory(
   db: Queryable,
-  options: { scope_type: FinanceScope; institution_id: number | null; name: string; excludeName?: string }
+  options: {
+    scope_type: FinanceScope;
+    institution_id: number | null;
+    personal_user_id?: number | null;
+    name: string;
+    excludeName?: string;
+  }
 ): Promise<boolean> {
   const cleanName = options.name.trim().toLowerCase();
   const excludeLower = options.excludeName?.trim().toLowerCase() ?? null;
   if (excludeLower && cleanName === excludeLower) return false;
 
-  const isInst = options.scope_type === "institution" && Boolean(options.institution_id);
-  const scopeFilter = isInst
-    ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $2))`
-    : `scope_type = 'platform'`;
-  const params = isInst ? [cleanName, options.institution_id] : [cleanName];
+  const isPersonal = Boolean(options.personal_user_id);
+  const isInst = !isPersonal && options.scope_type === "institution" && Boolean(options.institution_id);
+  const scopeFilter = isPersonal
+    ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id IS NULL AND created_by = $2))`
+    : isInst
+      ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $2))`
+      : `scope_type = 'platform'`;
+  const params = isPersonal
+    ? [cleanName, options.personal_user_id]
+    : isInst
+      ? [cleanName, options.institution_id]
+      : [cleanName];
 
   const tables = [
     "finance_income_categories",
@@ -3370,14 +3484,17 @@ async function findActiveDuplicateCategory(
 
 export async function listUnifiedFinanceCategories(
   db: Queryable,
-  options: { scope_type: FinanceScope; institution_id: number | null }
+  options: { scope_type: FinanceScope; institution_id: number | null; personal_user_id?: number | null }
 ): Promise<UnifiedFinanceCategory[]> {
   await ensureFinanceIncomeSchema(db);
-  const isInst = options.scope_type === "institution" && Boolean(options.institution_id);
-  const where = isInst
-    ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $1))`
-    : `scope_type = 'platform'`;
-  const params = isInst ? [options.institution_id] : [];
+  const isPersonal = Boolean(options.personal_user_id);
+  const isInst = !isPersonal && options.scope_type === "institution" && Boolean(options.institution_id);
+  const where = isPersonal
+    ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id IS NULL AND created_by = $1))`
+    : isInst
+      ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $1))`
+      : `scope_type = 'platform'`;
+  const params = isPersonal ? [options.personal_user_id] : isInst ? [options.institution_id] : [];
 
   type RawCatRow = {
     id: number;
@@ -3428,7 +3545,7 @@ export async function listUnifiedFinanceCategories(
           recurring_id: target === "recurring" ? row.id : null,
           is_active: row.is_active,
           source: rowIsPlatform ? "platform" : "business",
-          is_inherited: isInst && rowIsPlatform,
+          is_inherited: (isInst || isPersonal) && rowIsPlatform,
           created_at: row.created_at,
         });
       } else {
@@ -3454,6 +3571,7 @@ export async function listUnifiedFinanceCategories(
 export async function createUnifiedFinanceCategory(db: Queryable, input: {
   scope_type: FinanceScope;
   institution_id: number | null;
+  personal_user_id?: number | null;
   name: string;
   targets: ("income" | "expense" | "recurring")[];
   user_id: number;
@@ -3466,6 +3584,7 @@ export async function createUnifiedFinanceCategory(db: Queryable, input: {
   const duplicateExists = await findActiveDuplicateCategory(db, {
     scope_type: input.scope_type,
     institution_id: input.institution_id,
+    personal_user_id: input.personal_user_id,
     name: cleanName,
   });
   if (duplicateExists) {
@@ -3479,17 +3598,22 @@ export async function createUnifiedFinanceCategory(db: Queryable, input: {
         ? "finance_expense_categories"
         : "finance_recurring_expense_categories";
 
-    const check = await db.query<{ id: number }>(
-      `SELECT id FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(TRIM(name)) = LOWER($3) LIMIT 1`,
-      [input.scope_type, input.institution_id, cleanName]
-    );
+    const check = input.personal_user_id
+      ? await db.query<{ id: number }>(
+          `SELECT id FROM ${table} WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2) LIMIT 1`,
+          [input.personal_user_id, cleanName]
+        )
+      : await db.query<{ id: number }>(
+          `SELECT id FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND LOWER(TRIM(name)) = LOWER($3) LIMIT 1`,
+          [input.scope_type, input.institution_id, cleanName]
+        );
 
     if (check.rows[0]) {
       await db.query(`UPDATE ${table} SET is_active = TRUE, name = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`, [cleanName, input.user_id, check.rows[0].id]);
     } else {
       await db.query(
         `INSERT INTO ${table} (scope_type, institution_id, name, is_active, created_by, updated_by) VALUES ($1, $2, $3, TRUE, $4, $4)`,
-        [input.scope_type, input.institution_id, cleanName, input.user_id]
+        [input.personal_user_id ? "institution" : input.scope_type, input.personal_user_id ? null : input.institution_id, cleanName, input.user_id]
       );
     }
   }
@@ -3498,6 +3622,7 @@ export async function createUnifiedFinanceCategory(db: Queryable, input: {
 export async function updateUnifiedFinanceCategory(db: Queryable, input: {
   scope_type: FinanceScope;
   institution_id: number | null;
+  personal_user_id?: number | null;
   oldName: string;
   name: string;
   targets: ("income" | "expense" | "recurring")[];
@@ -3515,7 +3640,19 @@ export async function updateUnifiedFinanceCategory(db: Queryable, input: {
     { target: "recurring", table: "finance_recurring_expense_categories" },
   ];
 
-  if (input.scope_type === "institution") {
+  if (input.personal_user_id) {
+    const ownChecks = await Promise.all(
+      tables.map(({ table }) =>
+        db.query<{ id: number }>(
+          `SELECT id FROM ${table} WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`,
+          [input.personal_user_id, cleanOldName]
+        )
+      )
+    );
+    if (!ownChecks.some((r) => r.rows.length > 0)) {
+      throw new Error("Inherited Platform Admin categories can only be edited from Platform Admin.");
+    }
+  } else if (input.scope_type === "institution") {
     const ownChecks = await Promise.all(
       tables.map(({ table }) =>
         db.query<{ id: number }>(
@@ -3532,6 +3669,7 @@ export async function updateUnifiedFinanceCategory(db: Queryable, input: {
   const duplicateRename = await findActiveDuplicateCategory(db, {
     scope_type: input.scope_type,
     institution_id: input.institution_id,
+    personal_user_id: input.personal_user_id,
     name: cleanNewName,
     excludeName: cleanOldName,
   });
@@ -3542,10 +3680,15 @@ export async function updateUnifiedFinanceCategory(db: Queryable, input: {
   for (const { target, table } of tables) {
     const isTargetActive = input.targets.includes(target);
 
-    const existing = await db.query<{ id: number; name: string }>(
-      `SELECT id, name FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND (LOWER(TRIM(name)) = LOWER($3) OR LOWER(TRIM(name)) = LOWER($4)) LIMIT 1`,
-      [input.scope_type, input.institution_id, cleanOldName, cleanNewName]
-    );
+    const existing = input.personal_user_id
+      ? await db.query<{ id: number; name: string }>(
+          `SELECT id, name FROM ${table} WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND (LOWER(TRIM(name)) = LOWER($2) OR LOWER(TRIM(name)) = LOWER($3)) LIMIT 1`,
+          [input.personal_user_id, cleanOldName, cleanNewName]
+        )
+      : await db.query<{ id: number; name: string }>(
+          `SELECT id, name FROM ${table} WHERE scope_type = $1 AND COALESCE(institution_id, 0) = COALESCE($2, 0) AND (LOWER(TRIM(name)) = LOWER($3) OR LOWER(TRIM(name)) = LOWER($4)) LIMIT 1`,
+          [input.scope_type, input.institution_id, cleanOldName, cleanNewName]
+        );
 
     if (existing.rows[0]) {
       if (isTargetActive) {
@@ -3562,7 +3705,7 @@ export async function updateUnifiedFinanceCategory(db: Queryable, input: {
     } else if (isTargetActive) {
       await db.query(
         `INSERT INTO ${table} (scope_type, institution_id, name, is_active, created_by, updated_by) VALUES ($1, $2, $3, TRUE, $4, $4)`,
-        [input.scope_type, input.institution_id, cleanNewName, input.user_id]
+        [input.personal_user_id ? "institution" : input.scope_type, input.personal_user_id ? null : input.institution_id, cleanNewName, input.user_id]
       );
     }
   }
@@ -3571,10 +3714,27 @@ export async function updateUnifiedFinanceCategory(db: Queryable, input: {
 export async function deleteUnifiedFinanceCategory(db: Queryable, input: {
   scope_type: FinanceScope;
   institution_id: number | null;
+  personal_user_id?: number | null;
   name: string;
 }) {
   await ensureFinanceIncomeSchema(db);
   const cleanName = input.name.trim();
+  if (input.personal_user_id) {
+    const ownChecks = await Promise.all([
+      db.query(`SELECT id FROM finance_income_categories WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`, [input.personal_user_id, cleanName]),
+      db.query(`SELECT id FROM finance_expense_categories WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`, [input.personal_user_id, cleanName]),
+      db.query(`SELECT id FROM finance_recurring_expense_categories WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`, [input.personal_user_id, cleanName]),
+    ]);
+    if (!ownChecks.some((r) => r.rows.length > 0)) {
+      throw new Error("Inherited Platform Admin categories cannot be deleted.");
+    }
+    await Promise.all([
+      db.query(`UPDATE finance_income_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2)`, [input.personal_user_id, cleanName]),
+      db.query(`UPDATE finance_expense_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2)`, [input.personal_user_id, cleanName]),
+      db.query(`UPDATE finance_recurring_expense_categories SET is_active = FALSE, updated_at = NOW() WHERE scope_type = 'institution' AND institution_id IS NULL AND created_by = $1 AND LOWER(TRIM(name)) = LOWER($2)`, [input.personal_user_id, cleanName]),
+    ]);
+    return;
+  }
   if (input.scope_type === "institution") {
     const ownChecks = await Promise.all([
       db.query(`SELECT id FROM finance_income_categories WHERE scope_type = 'institution' AND COALESCE(institution_id, 0) = COALESCE($1, 0) AND LOWER(TRIM(name)) = LOWER($2) AND is_active = TRUE LIMIT 1`, [input.institution_id, cleanName]),

@@ -1509,7 +1509,8 @@ async function assignScopedRole(
   }
 
   if (role.scope_code === "institution") {
-    if (role.code === "student") {
+    const roleCodeLower = String(role.code || "").toLowerCase();
+    if (roleCodeLower === "student" || roleCodeLower === "parent" || roleCodeLower === "guardian") {
       await insertUserRole(db, userId, role.id);
       return;
     }
@@ -2033,16 +2034,20 @@ export const createAdminUserWithDetails = async (
       `SELECT code FROM roles WHERE id = $1 LIMIT 1`,
       [roleId]
     );
-    const isStudentRole = roleCheck.rows[0]?.code === "student";
-    const existingUser = data.email
+    const roleCodeLower = String(roleCheck.rows[0]?.code || "").toLowerCase().trim();
+    const canReuseAcrossInstitutions =
+      roleCodeLower === "student" || roleCodeLower === "parent" || roleCodeLower === "guardian";
+    const existingUserByEmail = data.email
       ? await getUserByEmailQuery(client, data.email)
-      : (data.phone ? await getUserByPhoneQuery(client, data.phone) : null);
+      : null;
+    const existingUser = existingUserByEmail
+      || ((canReuseAcrossInstitutions || !data.email) && data.phone ? await getUserByPhoneQuery(client, data.phone) : null);
     let user: any;
 
 
     if (existingUser) {
-      if (isStudentRole) {
-        // Students can be enrolled in multiple institutions and courses using the same user account
+      if (canReuseAcrossInstitutions) {
+        // Students and Parents can belong to multiple businesses/institutions using the same user account
         user = existingUser;
         if (data.phone || data.full_name || data.avatar_url) {
           await client.query(

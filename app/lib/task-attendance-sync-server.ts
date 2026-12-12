@@ -90,6 +90,10 @@ export async function syncTaskAttendanceToDatabase(
                 OR elem::text = $2::text
            )
            OR EXISTS (
+             SELECT 1 FROM jsonb_array_elements(COALESCE(assigned_clients, '[]'::jsonb)) ac
+             WHERE (ac->>'user_id')::text = $2::text
+           )
+           OR EXISTS (
              SELECT 1 FROM jsonb_array_elements(COALESCE(sub_tasks, '[]'::jsonb)) st
              WHERE (st->>'assigned_employee_id')::text = $2::text
                 OR (st->'user_sessions' ? $2::text)

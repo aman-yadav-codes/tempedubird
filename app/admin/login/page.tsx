@@ -13,9 +13,6 @@ import {
   LockKeyhole,
   Sparkles,
   CheckCircle2,
-  GraduationCap,
-  Users,
-  Briefcase,
 } from "lucide-react";
 
 import { loginSchema, type LoginInput } from "@/lib/validations";
@@ -149,39 +146,6 @@ export default function AdminLoginPage() {
       router.replace(getRedirectPath(user));
     } catch {
       toast.error("Something went wrong");
-    } finally {
-      setIsPending(false);
-    }
-  }
-
-  async function handleDemoLogin(role: "student" | "guardian" | "professional" | "ramesh" | "platform_admin") {
-    setIsPending(true);
-    try {
-      const res = await fetch("/api/auth/demo-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Demo login failed");
-      }
-
-      setAuth(json.user, json.accessToken);
-      const roleLabel =
-        role === "student"
-          ? "Student"
-          : role === "guardian"
-          ? "Guardian"
-          : role === "ramesh" || role === "professional"
-          ? "Ramesh Kumar (Quality Specialist)"
-          : "Platform Admin";
-      toast.success(`Signed in as ${roleLabel}`);
-
-      router.replace(getRedirectPath(json.user));
-    } catch {
-      toast.error("Demo sign in failed");
     } finally {
       setIsPending(false);
     }
@@ -365,62 +329,6 @@ export default function AdminLoginPage() {
                 )}
               </Button>
             </form>
-
-            {/* Demo Quick Access */}
-            <div className="mt-6 pt-5 border-t border-zinc-900 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400 flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-red-500" />
-                  Try Demo Accounts
-                </span>
-                <span className="text-[10px] text-zinc-500 font-medium">1-Click Sign In</span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleDemoLogin("student")}
-                  className="flex flex-col items-center justify-center p-2 rounded-xl border border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-red-500/40 transition-all cursor-pointer group text-center"
-                >
-                  <GraduationCap className="h-4 w-4 text-red-400 mb-1 group-hover:scale-110 transition-transform" />
-                  <span className="text-xs font-semibold text-zinc-200 group-hover:text-white">Student</span>
-                  <span className="text-[9px] text-zinc-500 mt-0.5">Learner</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleDemoLogin("guardian")}
-                  className="flex flex-col items-center justify-center p-2 rounded-xl border border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-amber-500/40 transition-all cursor-pointer group text-center"
-                >
-                  <Users className="h-4 w-4 text-amber-400 mb-1 group-hover:scale-110 transition-transform" />
-                  <span className="text-xs font-semibold text-zinc-200 group-hover:text-white">Guardian</span>
-                  <span className="text-[9px] text-zinc-500 mt-0.5">Parent</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleDemoLogin("ramesh")}
-                  className="flex flex-col items-center justify-center p-2 rounded-xl border border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-blue-500/40 transition-all cursor-pointer group text-center"
-                >
-                  <Briefcase className="h-4 w-4 text-blue-400 mb-1 group-hover:scale-110 transition-transform" />
-                  <span className="text-xs font-semibold text-zinc-200 group-hover:text-white">Ramesh Kumar</span>
-                  <span className="text-[9px] text-zinc-500 mt-0.5">Quality Specialist</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleDemoLogin("platform_admin")}
-                  className="flex flex-col items-center justify-center p-2 rounded-xl border border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-purple-500/40 transition-all cursor-pointer group text-center"
-                >
-                  <ShieldCheck className="h-4 w-4 text-purple-400 mb-1 group-hover:scale-110 transition-transform" />
-                  <span className="text-xs font-semibold text-zinc-200 group-hover:text-white">Super Admin</span>
-                  <span className="text-[9px] text-zinc-500 mt-0.5">Full System</span>
-                </button>
-              </div>
-            </div>
 
             <Separator className="my-6 bg-zinc-900" />
 

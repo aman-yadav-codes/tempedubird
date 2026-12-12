@@ -4098,13 +4098,18 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                           <button
                                             key={member.id}
                                             type="button"
-                                            onClick={() =>
-                                              setSubTaskAssigneeIds((prev) =>
-                                                prev.includes(member.id)
-                                                  ? prev.filter((id) => id !== member.id)
-                                                  : [...prev, member.id],
-                                              )
-                                            }
+                                            onClick={() => {
+                                              setSubTaskAssigneeIds((prev) => {
+                                                if (prev.includes(member.id)) {
+                                                  return prev.filter((id) => id !== member.id);
+                                                }
+                                                if (prev.length >= 2) {
+                                                  toast.error("Maximum 2 persons can be assigned to one task");
+                                                  return prev;
+                                                }
+                                                return [...prev, member.id];
+                                              });
+                                            }}
                                             className={cn(
                                               "w-full px-2 py-1.5 flex items-center gap-1.5 text-left text-[11px] transition-colors cursor-pointer",
                                               isChecked

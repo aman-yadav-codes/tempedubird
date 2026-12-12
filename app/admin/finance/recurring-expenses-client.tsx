@@ -73,7 +73,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 
@@ -373,8 +373,9 @@ export function RecurringExpensesClient() {
   const { activeInstitutionId, activeInstitution } = useActiveInstitution();
   const isMobile = useIsMobile();
   const isPlatformAdmin = isPlatformAdminUser(user);
-  const isPlatformScope = isPlatformAdmin || hasPermission(user, "finance.recurring_expenses.view") || hasPermission(user, "finance.platform.recurring_expenses.view");
-  const targetInstitutionId = isPlatformScope ? null : activeInstitutionId;
+  const isPersonalFinance = isPersonalFinanceUser(user);
+  const isPlatformScope = !isPersonalFinance && (isPlatformAdmin || hasPermission(user, "finance.recurring_expenses.view") || hasPermission(user, "finance.platform.recurring_expenses.view"));
+  const targetInstitutionId = (isPlatformScope || isPersonalFinance) ? null : activeInstitutionId;
   const authHeader = useMemo(
     () => (accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     [accessToken]
@@ -442,7 +443,7 @@ export function RecurringExpensesClient() {
   }
 
   const isInstitutionAdmin = isInstitutionAdminUser(user);
-  const canCreate = isPlatformAdmin || isInstitutionAdmin || Boolean(targetInstitutionId) || (
+  const canCreate = isPersonalFinance || isPlatformAdmin || isInstitutionAdmin || Boolean(targetInstitutionId) || (
     isPlatformScope
       ? hasPermission(user, "finance.recurring_expenses.create") || hasPermission(user, "finance.recurring_expenses") || hasPermission(user, "finance.platform.recurring_expenses.create")
       : Boolean(
@@ -451,7 +452,7 @@ export function RecurringExpensesClient() {
              hasPermission(user, "finance.recurring_expenses", { institutionId: targetInstitutionId }))
         )
   );
-  const canEdit = isPlatformAdmin || isInstitutionAdmin || Boolean(targetInstitutionId) || (
+  const canEdit = isPersonalFinance || isPlatformAdmin || isInstitutionAdmin || Boolean(targetInstitutionId) || (
     isPlatformScope
       ? hasPermission(user, "finance.recurring_expenses.edit") || hasPermission(user, "finance.recurring_expenses") || hasPermission(user, "finance.platform.recurring_expenses.edit")
       : Boolean(
@@ -463,7 +464,7 @@ export function RecurringExpensesClient() {
 
   const fetchRecurring = useCallback(async () => {
     if (!isReady || !accessToken) return;
-    if (!isPlatformScope && !targetInstitutionId) {
+    if (!isPlatformScope && !isPersonalFinance && !targetInstitutionId) {
       setLoading(false);
       return;
     }
@@ -512,6 +513,7 @@ export function RecurringExpensesClient() {
     accessToken,
     authHeader,
     frequency,
+    isPersonalFinance,
     isPlatformScope,
     isReady,
     pagination.pageIndex,
@@ -812,7 +814,7 @@ export function RecurringExpensesClient() {
   if (!isReady) return null;
 
   const pageCount = Math.max(1, Math.ceil(totalRows / pagination.pageSize));
-  const scopeTitle = isPlatformScope ? "Platform Recurring" : `${activeInstitution?.name ?? "Institution"} Recurring`;
+  const scopeTitle = isPersonalFinance ? "Personal Recurring" : isPlatformScope ? "Platform Recurring" : `${activeInstitution?.name ?? "Institution"} Recurring`;
   const activeFilterCount = [
     paymentMethod !== "all",
     frequency !== "all",

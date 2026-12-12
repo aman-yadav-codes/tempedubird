@@ -39,9 +39,7 @@ import { RoleModuleAccessPanel } from "@/components/access-control/role-module-a
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 type ResourceKey =
-  | "permissions"
   | "roles"
-  | "role-permissions"
   | "role-access"
   | "institution-memberships"
   | "institution-role-permissions"
@@ -91,24 +89,6 @@ const defaultOptions: AccessOptions = {
 };
 
 const resources: Record<ResourceKey, ResourceConfig> = {
-  permissions: {
-    title: "Permissions",
-    description: "Manage permission codes used by APIs, menus, pages, and widgets.",
-    addLabel: "Add Permission",
-    searchKey: "code",
-    canEdit: true,
-    fields: [
-      { name: "code", label: "Code", type: "text", required: true },
-      { name: "name", label: "Name", type: "text", required: true },
-      { name: "description", label: "Description", type: "textarea" },
-    ],
-    columns: [
-      { key: "code", label: "Code", kind: "badge" },
-      { key: "name", label: "Name" },
-      { key: "description", label: "Description" },
-      { key: "created_at", label: "Created" },
-    ],
-  },
   roles: {
     title: "Roles",
     description: "Manage roles, permissions, and business-type availability.",
@@ -123,22 +103,6 @@ const resources: Record<ResourceKey, ResourceConfig> = {
     columns: [
       { key: "name", label: "Name" },
       { key: "code", label: "Code", kind: "badge" },
-    ],
-  },
-  "role-permissions": {
-    title: "Role Permissions",
-    description: "Manage default permission mappings for each role.",
-    addLabel: "Add Mapping",
-    searchKey: "role_name",
-    canEdit: true,
-    fields: [
-      { name: "role_id", label: "Role", type: "select", optionKey: "roles", required: true },
-      { name: "permission_ids", label: "Permissions", type: "multi-select", optionKey: "permissions", required: true },
-    ],
-    columns: [
-      { key: "role_name", label: "Role" },
-      { key: "role_code", label: "Role Code", kind: "badge" },
-      { key: "permission_count", label: "Permissions" },
     ],
   },
   "role-access": {
@@ -217,9 +181,7 @@ const institutionContextResources = new Set<ResourceKey>([
 
 const resourceOrder = Object.keys(resources) as ResourceKey[];
 const resourcePages: Record<ResourceKey, string> = {
-  permissions: "/admin/access-control/permissions",
   roles: "/admin/access-control/roles",
-  "role-permissions": "/admin/access-control/role-permissions",
   "role-access": "/admin/access-control/role-access",
   "institution-memberships": "/admin/access-control/institution-memberships",
   "institution-role-permissions": "/admin/access-control/institution-role-permissions",
@@ -227,9 +189,7 @@ const resourcePages: Record<ResourceKey, string> = {
 };
 
 const resourcePermissionModules: Record<ResourceKey, string> = {
-  permissions: "rolespermissions.permissions",
   roles: "rolespermissions.roles",
-  "role-permissions": "rolespermissions.rolepermissions",
   "role-access": "rolespermissions.roleaccess",
   "institution-memberships": "rolespermissions.institutionmemberships",
   "institution-role-permissions": "rolespermissions.institutionrolepermissions",
@@ -249,7 +209,7 @@ function getResourceOptionKeys(config: ResourceConfig) {
 function getResource(value: string | null): ResourceKey {
   return resourceOrder.includes(value as ResourceKey)
     ? (value as ResourceKey)
-    : "permissions";
+    : "roles";
 }
 
 function getRowId(row: AccessRow) {
@@ -579,7 +539,6 @@ function buildInitialForm(config: ResourceConfig, row: AccessRow | null) {
 function shouldLockFieldInEdit(config: ResourceConfig, field: Field, row: AccessRow | null) {
   if (!row) return false;
   if (config.title === "Roles") return field.name === "code";
-  if (config.title === "Role Permissions") return field.name === "role_id";
   if (config.title === "Business Role Permissions") return field.name === "institution_id" || field.name === "role_id";
   if (config.title === "Personal Permissions") return field.name === "institution_id" || field.name === "user_id";
   return false;
@@ -1458,7 +1417,6 @@ export default function AccessControlPage() {
         if (column.kind === "badge") return <Badge variant="outline">{formatValue(value)}</Badge>;
         if (column.key === "permission_count") {
           const shouldShowCoverage =
-            config.title === "Role Permissions" ||
             config.title === "Business Role Permissions" ||
             config.title === "Personal Permissions";
 
@@ -1509,7 +1467,7 @@ export default function AccessControlPage() {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>Actions</DropdownMenuLabel>
-            {(resource === "role-permissions" || resource === "institution-role-permissions" || resource === "personal-permissions") && (
+            {(resource === "institution-role-permissions" || resource === "personal-permissions") && (
               <>
                 <DropdownMenuItem onClick={() => setViewingPermissionsRow(row.original)}>
                   View permissions
@@ -1531,13 +1489,11 @@ export default function AccessControlPage() {
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className="text-destructive" onClick={() => deleteRecords([getRowId(row.original)])}>
-                  {resource === "role-permissions"
-                      ? "Delete all mappings"
-                      : resource === "institution-role-permissions"
-                        ? "Delete overrides"
-                        : resource === "personal-permissions"
-                          ? "Clear personal permissions"
-                        : "Delete"}
+                  {resource === "institution-role-permissions"
+                    ? "Delete overrides"
+                    : resource === "personal-permissions"
+                      ? "Clear personal permissions"
+                      : "Delete"}
                 </DropdownMenuItem>
               </>
             )}

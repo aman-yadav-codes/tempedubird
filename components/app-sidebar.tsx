@@ -308,12 +308,10 @@ const navItems: SidebarItem[] = [
     },
     {
         title: "Roles & Permissions",
-        url: "/admin/access-control",
+        url: "/admin/access-control?section=roles",
         icon: ShieldCheck,
         children: [
-            { title: "Permissions", url: "/admin/access-control?section=permissions", permissionPath: "/admin/access-control/permissions", icon: ShieldCheck },
             { title: "Roles", url: "/admin/access-control?section=roles", permissionPath: "/admin/access-control/roles", icon: UserCog },
-            { title: "Role Permissions", url: "/admin/access-control?section=role-permissions", permissionPath: "/admin/access-control/role-permissions", icon: ShieldCheck },
             { title: "Role Access", url: "/admin/access-control?section=role-access", permissionPath: "/admin/access-control/role-access", icon: SlidersHorizontal },
         ],
     },
@@ -510,6 +508,21 @@ const navItems: SidebarItem[] = [
                 url: "/admin/institutions/scholarships",
                 icon: Trophy,
             },
+            {
+                title: "Libraries",
+                url: "/admin/institutions/libraries",
+                icon: LibraryBig,
+            },
+        ],
+    },
+    {
+        title: "Library & Books",
+        url: "/admin/institutions/libraries",
+        icon: LibraryBig,
+        children: [
+            { title: "Digital & Central Libraries", url: "/admin/institutions/libraries", icon: LibraryBig },
+            { title: "Master Books", url: "/platformadmin/education-master?section=books-catalog", icon: BookOpen },
+            { title: "Book Academic Mappings", url: "/platformadmin/education-master?section=book-mappings", icon: BookCheck },
         ],
     },
     {
@@ -1163,12 +1176,12 @@ export function AppSidebar() {
             if (pathname === "/admin/categories" || pathname.startsWith("/admin/categories/")) return false;
             if (pathname === "/admin/catalog" || pathname.startsWith("/admin/catalog/")) return false;
             if (pathname === "/admin/locations" || pathname.startsWith("/admin/locations/")) return false;
-            if (pathname === "/admin/institutions" || pathname.startsWith("/admin/institutions/")) return false;
+            if ((pathname === "/admin/institutions" || pathname.startsWith("/admin/institutions/")) && !pathname.startsWith("/admin/institutions/libraries")) return false;
             if (pathname === "/admin/classroom" || pathname.startsWith("/admin/classroom/")) return false;
             if (pathname === "/admin/students" || pathname.startsWith("/admin/students/")) return false;
             return true;
         }
-        if (isCustomer) {
+        if (isCustomer || isClient) {
             const norm = normalizeAdminPath(pathname);
             return norm === "/admin" ||
                 norm.startsWith("/admin/enquiries") ||
@@ -1177,6 +1190,7 @@ export function AppSidebar() {
                 norm.startsWith("/admin/favorites") ||
                 norm.startsWith("/admin/finance") ||
                 norm.startsWith("/admin/my-profile") ||
+                norm.startsWith("/admin/operations/tasks") ||
                 norm.startsWith("/admin/work-chat") ||
                 norm.startsWith("/admin/operations/work-chat");
         }
@@ -1193,9 +1207,21 @@ export function AppSidebar() {
             isAdminPathVisibleForRole(user, pathname) &&
             hasAdminPagePermission(user, pathname)
         );
-    }, [user, isStudent, isParent, isInstitutionAdmin, isCustomer, isPlatformAdmin]);
+    }, [user, isStudent, isParent, isInstitutionAdmin, isCustomer, isClient, isPlatformAdmin]);
     const roleAwareNavItems = useMemo(
         () => {
+            const customerClientFinanceItem: SidebarItem = {
+                title: "Finance",
+                url: "/admin/finance/transactions",
+                icon: IndianRupee,
+                children: [
+                    { title: "Transactions", url: "/admin/finance/transactions", icon: ArrowLeftRight },
+                    { title: "Allowance", url: "/admin/finance/allowance", icon: BadgeDollarSign },
+                    { title: "Recurring Expenses", url: "/admin/finance/recurring-expenses", icon: CalendarDays },
+                    { title: "Financial Performance", url: "/admin/finance/performance", icon: BarChart3 },
+                    { title: "Finance Categories", url: "/admin/finance/categories", icon: Tags },
+                ],
+            };
             if (isCustomer) {
                 return [
                     {
@@ -1223,11 +1249,7 @@ export function AppSidebar() {
                         url: "/admin/favorites",
                         icon: Heart,
                     },
-                    {
-                        title: "Finance",
-                        url: "/admin/finance",
-                        icon: CreditCard,
-                    },
+                    customerClientFinanceItem,
                     {
                         title: "Work Chat",
                         url: "/admin/operations/work-chat",
@@ -1242,6 +1264,7 @@ export function AppSidebar() {
                         url: "/admin/operations/tasks",
                         icon: Briefcase,
                     },
+                    customerClientFinanceItem,
                     {
                         title: "My Profile",
                         url: "/admin/my-profile",
@@ -1594,6 +1617,9 @@ export function AppSidebar() {
             return roleAwareNavItems;
         }
 
+        if (isCustomer || isClient) {
+            return roleAwareNavItems;
+        }
         const disabledKeySet = new Set(disabledBusinessTypeKeys);
         const parentKeyByTitle: Record<string, string> = {
             Dashboard: "dashboard",
@@ -1618,6 +1644,7 @@ export function AppSidebar() {
             Finance: "finance",
             Sales: "sales",
             Institutions: "institutions",
+            "Library & Books": "library_books",
             Admin: "admin_general",
             "Details Information": "company_legal",
             "Company & Legal": "company_legal",
@@ -1740,7 +1767,7 @@ export function AppSidebar() {
                 return item;
             })
             .filter((item): item is SidebarItem => item !== null);
-    }, [isPlatformAdmin, pathname, activeInstitutionId, disabledBusinessTypeRoutes, disabledBusinessTypeKeys, addedListingTypes, roleAwareNavItems]);
+    }, [isPlatformAdmin, isCustomer, isClient, pathname, activeInstitutionId, disabledBusinessTypeRoutes, disabledBusinessTypeKeys, addedListingTypes, roleAwareNavItems]);
 
     const visibleNavItems = filterNavItems(
         businessTypeFilteredNavItems,

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
-import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { ensureFinanceIncomeSchema } from "@/lib/queries/finance";
 
 type CurrentUser = Awaited<ReturnType<typeof getAuthenticatedUser>>;
@@ -22,7 +22,13 @@ function userInstitutionIds(user: CurrentUser): Set<number> {
   return ids;
 }
 
-function resolveScope(user: CurrentUser, requestedInstitutionId?: number | null): { scope: "platform" | "institution"; institutionId: number | null } {
+function resolveScope(
+  user: CurrentUser,
+  requestedInstitutionId?: number | null
+): { scope: "platform" | "institution" | "personal"; institutionId: number | null } {
+  if (isPersonalFinanceUser(user)) {
+    return { scope: "personal", institutionId: null };
+  }
   const isPlatform = isPlatformAdminUser(user);
   const institutionIds = userInstitutionIds(user);
 
@@ -45,8 +51,11 @@ async function resolveEffectiveScope(
   queryable: Pick<typeof db, "query">,
   user: CurrentUser,
   requestedInstitutionId?: number | null
-): Promise<{ scope: "platform" | "institution"; institutionId: number | null }> {
+): Promise<{ scope: "platform" | "institution" | "personal"; institutionId: number | null }> {
   const resolved = resolveScope(user, requestedInstitutionId);
+  if (resolved.scope === "personal") {
+    return { scope: "personal", institutionId: null };
+  }
   let institutionId = resolved.institutionId;
 
   if (resolved.scope === "institution" && !institutionId && user?.id) {
@@ -101,13 +110,16 @@ export async function GET(req: Request) {
     const incomeParams: any[] = [];
     let pIdx = 1;
 
-    if (scope === "institution" && institutionId) {
+    if (scope === "personal") {
+      incomeConditions.push(`fie.institution_id IS NULL AND fie.created_by = $${pIdx++}`);
+      incomeParams.push(user.id);
+    } else if (scope === "institution" && institutionId) {
       incomeConditions.push(`fie.institution_id = $${pIdx++}`);
       incomeParams.push(institutionId);
     } else if (scope === "platform") {
       incomeConditions.push(`fie.scope_type = 'platform'`);
     } else {
-      incomeConditions.push(`(fie.institution_id IS NULL OR fie.created_by = $${pIdx++})`);
+      incomeConditions.push(`(fie.institution_id IS NULL AND fie.created_by = $${pIdx++})`);
       incomeParams.push(user.id);
     }
 
@@ -148,13 +160,16 @@ export async function GET(req: Request) {
     const expenseParams: any[] = [];
     let epIdx = 1;
 
-    if (scope === "institution" && institutionId) {
+    if (scope === "personal") {
+      expenseConditions.push(`fee.institution_id IS NULL AND fee.created_by = $${epIdx++}`);
+      expenseParams.push(user.id);
+    } else if (scope === "institution" && institutionId) {
       expenseConditions.push(`fee.institution_id = $${epIdx++}`);
       expenseParams.push(institutionId);
     } else if (scope === "platform") {
       expenseConditions.push(`fee.scope_type = 'platform'`);
     } else {
-      expenseConditions.push(`(fee.institution_id IS NULL OR fee.created_by = $${epIdx++})`);
+      expenseConditions.push(`(fee.institution_id IS NULL AND fee.created_by = $${epIdx++})`);
       expenseParams.push(user.id);
     }
 
@@ -197,7 +212,7 @@ export async function GET(req: Request) {
         COALESCE(SUM(COALESCE(fie.amount_received, fie.amount)), 0)::NUMERIC AS total_received,
         COALESCE(SUM(COALESCE(fie.pending_amount, 0)), 0)::NUMERIC AS total_pending
       FROM finance_income_entries fie
-      WHERE ${scope === "institution" && institutionId ? `fie.institution_id = ${institutionId}` : scope === "platform" ? "fie.scope_type = 'platform'" : `fie.created_by = ${user.id}`}
+      WHERE ${scope === "personal" ? `fie.institution_id IS NULL AND fie.created_by = ${user.id}` : scope === "institution" && institutionId ? `fie.institution_id = ${institutionId}` : scope === "platform" ? "fie.scope_type = 'platform'" : `fie.institution_id IS NULL AND fie.created_by = ${user.id}`}
         AND COALESCE(fie.transaction_status, 'completed') != 'cancelled'
     `;
 
@@ -208,7 +223,7 @@ export async function GET(req: Request) {
         COALESCE(SUM(COALESCE(fee.amount_paid, fee.amount)), 0)::NUMERIC AS total_paid,
         COALESCE(SUM(COALESCE(fee.outstanding_amount, 0)), 0)::NUMERIC AS total_outstanding
       FROM finance_expense_entries fee
-      WHERE ${scope === "institution" && institutionId ? `fee.institution_id = ${institutionId}` : scope === "platform" ? "fee.scope_type = 'platform'" : `fee.created_by = ${user.id}`}
+      WHERE ${scope === "personal" ? `fee.institution_id IS NULL AND fee.created_by = ${user.id}` : scope === "institution" && institutionId ? `fee.institution_id = ${institutionId}` : scope === "platform" ? "fee.scope_type = 'platform'" : `fee.institution_id IS NULL AND fee.created_by = ${user.id}`}
         AND COALESCE(fee.transaction_status, 'completed') != 'cancelled'
     `;
 
@@ -359,13 +374,16 @@ export async function GET(req: Request) {
     }
 
     const isPlatformScope = scope === "platform";
+    const isPersonalScope = scope === "personal";
     const hasInstScope = scope === "institution" && Boolean(institutionId);
     const catWhereSql = isPlatformScope
       ? `scope_type = 'platform'`
-      : hasInstScope
-        ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $1))`
-        : `scope_type = 'platform'`;
-    const catParams = isPlatformScope || !hasInstScope ? [] : [institutionId];
+      : isPersonalScope
+        ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id IS NULL AND created_by = $1))`
+        : hasInstScope
+          ? `(scope_type = 'platform' OR (scope_type = 'institution' AND institution_id = $1))`
+          : `scope_type = 'platform'`;
+    const catParams = isPersonalScope ? [user.id] : isPlatformScope || !hasInstScope ? [] : [institutionId];
 
     const payMethodWhereSql = isPlatformScope
       ? `scope_type = 'platform'`
@@ -551,6 +569,8 @@ export async function POST(req: Request) {
       user,
       reqInstitutionId ? Number(reqInstitutionId) : null
     );
+    const dbScope: "platform" | "institution" = scope === "personal" ? "institution" : scope;
+    const effectiveInstId = scope === "personal" ? null : institutionId;
     const receiverIdStr = String(body.paidTo || user.id);
     const receiverLabel = String(body.paidToLabel || (user as any)?.full_name || (user as any)?.email || "Admin").trim();
     const subtotal = Number(rawSubtotal || 0);
@@ -642,7 +662,7 @@ export async function POST(req: Request) {
           $24, $25, 'completed', $26, $26, NOW(), NOW()
         ) RETURNING id`,
         [
-          scope, institutionId, categoryId || null, paymentMethod, paymentStatus,
+          dbScope, effectiveInstId, categoryId || null, paymentMethod, paymentStatus,
           receiverIdStr, receiverLabel,
           finalCustomerId ? String(finalCustomerId) : (finalCustomerName || "Customer"),
           finalCustomerName || "Customer",
@@ -683,15 +703,15 @@ export async function POST(req: Request) {
         if (catRes.rows[0]) catName = catRes.rows[0].name;
       }
 
-      let institutionName = "EduBird Business";
+      let institutionName = scope === "personal" ? ((user as any)?.full_name || "Personal Account") : "EduBird Business";
       let institutionAddress = "";
-      if (institutionId) {
+      if (effectiveInstId) {
         const instRes = await client.query(
           `SELECT ip.name, COALESCE(loc.name, '') AS address, ip.phone, ip.email
            FROM institution_profiles ip
            LEFT JOIN locations loc ON loc.id = ip.location_id
            WHERE ip.id = $1 LIMIT 1`,
-          [institutionId]
+          [effectiveInstId]
         );
         if (instRes.rows[0]) {
           institutionName = instRes.rows[0].name || institutionName;
@@ -714,7 +734,7 @@ export async function POST(req: Request) {
           $18, $19, $20, $21, NOW(), NOW()
         )`,
         [
-          invoiceNumber, scope, institutionId, incomeId,
+          invoiceNumber, dbScope, effectiveInstId, incomeId,
           finalCustomerName || "Customer", institutionName, catName, paymentMethod,
           subtotal, tax, total, subtotal, discount,
           finalCustomerPhone || null, finalCustomerEmail || null, customerAddress || null, JSON.stringify(items || []),
@@ -799,7 +819,7 @@ export async function POST(req: Request) {
           $25, $26, 'completed', $27, $27, NOW(), NOW()
         ) RETURNING id`,
         [
-          scope, institutionId, categoryId || null, paymentMethod, paymentStatus,
+          dbScope, effectiveInstId, categoryId || null, paymentMethod, paymentStatus,
           receiverIdStr, receiverLabel,
           finalVendorId ? String(finalVendorId) : (finalVendorName || "Vendor"),
           finalVendorName || "Vendor",

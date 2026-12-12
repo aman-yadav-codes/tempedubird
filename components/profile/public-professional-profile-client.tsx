@@ -3,7 +3,6 @@
 import React, { useState, useMemo } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   UserCheck,
   Building2,
@@ -26,11 +25,8 @@ import {
   Heart,
   ChevronRight,
   Award,
-  Sparkles,
   Tag,
   BookOpen,
-  Loader2,
-  KeyRound,
   Search,
   X,
   ArrowUpDown,
@@ -76,7 +72,7 @@ export function PublicProfessionalProfileClient({
   associatedBusiness = null,
   reviews = [],
 }: ProfessionalProfileClientProps) {
-  const { user, setAuth } = useAuthStore();
+  const { user } = useAuthStore();
   const isOwner = useMemo(
     () =>
       isUserStoreOwner(user, professional) ||
@@ -87,30 +83,6 @@ export function PublicProfessionalProfileClient({
       ),
     [user, professional]
   );
-  const router = useRouter();
-  const [demoLoggingIn, setDemoLoggingIn] = useState(false);
-
-  async function handleDemoLogin() {
-    setDemoLoggingIn(true);
-    try {
-      const res = await fetch("/api/auth/demo-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: "ramesh" }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Demo login failed");
-      setAuth(data.user, data.accessToken);
-      toast.success(`Signed in as ${data.user?.full_name || professional.name}!`, {
-        description: "You now have access to Ramesh's professional controls.",
-      });
-      router.refresh();
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to demo login");
-    } finally {
-      setDemoLoggingIn(false);
-    }
-  }
 
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (services.length > 0) return "services";
@@ -490,37 +462,6 @@ export function PublicProfessionalProfileClient({
 
   return (
     <div className="min-h-screen bg-background pb-16">
-      {/* ================= DEMO TESTING HEADER BANNER ================= */}
-      {!isOwner && (
-        <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white px-4 py-2.5 text-xs font-medium shadow-sm flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="size-4 shrink-0 text-amber-300" />
-            <span>
-              Previewing <strong>{professional.name}</strong> ({professional.designation || "Quality Specialist"}).
-            </span>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleDemoLogin}
-            disabled={demoLoggingIn}
-            className="bg-white hover:bg-slate-100 text-emerald-800 font-bold h-7 px-3 text-[11px] rounded-lg shadow-xs cursor-pointer shrink-0"
-          >
-            {demoLoggingIn ? (
-              <>
-                <Loader2 className="size-3 animate-spin mr-1" />
-                Signing in...
-              </>
-            ) : (
-              <>
-                <KeyRound className="size-3 mr-1 text-emerald-600" />
-                1-Click Demo Login as Ramesh
-              </>
-            )}
-          </Button>
-        </div>
-      )}
-
       {/* ================= HERO HEADER & COVER BANNER ================= */}
       <div className="relative w-full h-56 sm:h-72 md:h-84 bg-muted overflow-hidden">
         <Image
@@ -678,7 +619,7 @@ export function PublicProfessionalProfileClient({
 
             {/* Right: Quick Action Buttons */}
             <div className="flex flex-col sm:flex-row md:flex-col lg:flex-row items-stretch sm:items-center gap-2.5 shrink-0 pt-2 md:pt-0">
-              {isOwner ? (
+              {isOwner && (
                 <Link
                   href="/workspace"
                   className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition-colors"
@@ -686,20 +627,6 @@ export function PublicProfessionalProfileClient({
                   <ShieldCheck className="size-4" />
                   <span>Manage Workspace</span>
                 </Link>
-              ) : (
-                <Button
-                  type="button"
-                  onClick={handleDemoLogin}
-                  disabled={demoLoggingIn}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
-                >
-                  {demoLoggingIn ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="size-4" />
-                  )}
-                  <span>Demo Login as {professional.name?.split(" ")[0] || "Ramesh"}</span>
-                </Button>
               )}
 
               {isOwner ? (

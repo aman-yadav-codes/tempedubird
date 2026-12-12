@@ -106,9 +106,18 @@ export default function FinanceSectionPage({ params }: FinanceSectionPageProps) 
   const router = useRouter();
 
   const isInstituteRoute = pathname?.startsWith("/instituteadmin");
+  const isWorkspaceRoute = pathname?.startsWith("/workspace");
+  const isCustomerRoute = pathname?.startsWith("/customer");
+  const isClientRoute = pathname?.startsWith("/client");
   const baseTransactionsPath = isInstituteRoute
     ? "/instituteadmin/finance/transactions"
-    : "/admin/finance/transactions";
+    : isWorkspaceRoute
+      ? "/workspace/finance/transactions"
+      : isCustomerRoute
+        ? "/customer/finance/transactions"
+        : isClientRoute
+          ? "/client/finance/transactions"
+          : "/admin/finance/transactions";
 
   useEffect(() => {
     if (section === "income") {

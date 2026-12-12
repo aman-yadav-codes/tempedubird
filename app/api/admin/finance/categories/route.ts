@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
-import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import {
   createUnifiedFinanceCategory,
@@ -51,7 +51,13 @@ function userInstitutionIds(user: CurrentUser) {
   return ids;
 }
 
-async function resolveScope(user: CurrentUser, institutionId: number | null): Promise<{ scope: FinanceScope; institutionId: number | null }> {
+async function resolveScope(
+  user: CurrentUser,
+  institutionId: number | null
+): Promise<{ scope: FinanceScope; institutionId: number | null; personalUserId: number | null }> {
+  if (isPersonalFinanceUser(user)) {
+    return { scope: "institution", institutionId: null, personalUserId: user.id };
+  }
   if (isPlatformAdminUser(user)) {
     if (institutionId) {
       let resolvedId = institutionId;
@@ -67,9 +73,9 @@ async function resolveScope(user: CurrentUser, institutionId: number | null): Pr
           .catch(() => ({ rows: [] }));
         if (!ipCheck.rows[0]) resolvedId = bpLink.rows[0].institution_profile_id;
       }
-      return { scope: "institution", institutionId: resolvedId };
+      return { scope: "institution", institutionId: resolvedId, personalUserId: null };
     }
-    return { scope: "platform", institutionId: null };
+    return { scope: "platform", institutionId: null, personalUserId: null };
   }
 
   const institutionIds = userInstitutionIds(user);
@@ -101,7 +107,7 @@ async function resolveScope(user: CurrentUser, institutionId: number | null): Pr
     throw new Error("Forbidden: Institution access required");
   }
 
-  return { scope: "institution", institutionId: targetId };
+  return { scope: "institution", institutionId: targetId, personalUserId: null };
 }
 
 export async function GET(req: NextRequest) {
@@ -110,7 +116,7 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const instParam = searchParams.get("institutionId");
     const rawInstitutionId = instParam ? Number(instParam) : null;
-    const { scope, institutionId } = await resolveScope(
+    const { scope, institutionId, personalUserId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );
@@ -118,6 +124,7 @@ export async function GET(req: NextRequest) {
     const data = await listUnifiedFinanceCategories(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
     });
 
     return NextResponse.json({ data });
@@ -131,7 +138,7 @@ export async function POST(req: NextRequest) {
     const user = await getAuthenticatedUser(req);
     const body = await req.json();
     const rawInstitutionId = body.institutionId ? Number(body.institutionId) : null;
-    const { scope, institutionId } = await resolveScope(
+    const { scope, institutionId, personalUserId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );
@@ -152,6 +159,7 @@ export async function POST(req: NextRequest) {
     await createUnifiedFinanceCategory(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
       name,
       targets,
       user_id: user.id,
@@ -160,6 +168,7 @@ export async function POST(req: NextRequest) {
     const data = await listUnifiedFinanceCategories(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
     });
 
     return NextResponse.json({ success: true, message: "Finance category created successfully", data });
@@ -173,7 +182,7 @@ export async function PUT(req: NextRequest) {
     const user = await getAuthenticatedUser(req);
     const body = await req.json();
     const rawInstitutionId = body.institutionId ? Number(body.institutionId) : null;
-    const { scope, institutionId } = await resolveScope(
+    const { scope, institutionId, personalUserId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );
@@ -195,6 +204,7 @@ export async function PUT(req: NextRequest) {
     await updateUnifiedFinanceCategory(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
       oldName,
       name,
       targets,
@@ -204,6 +214,7 @@ export async function PUT(req: NextRequest) {
     const data = await listUnifiedFinanceCategories(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
     });
 
     return NextResponse.json({ success: true, message: "Category updated successfully", data });
@@ -223,7 +234,7 @@ export async function DELETE(req: NextRequest) {
 
     const instParam = searchParams.get("institutionId");
     const rawInstitutionId = instParam ? Number(instParam) : null;
-    const { scope, institutionId } = await resolveScope(
+    const { scope, institutionId, personalUserId } = await resolveScope(
       user,
       Number.isInteger(rawInstitutionId) && (rawInstitutionId ?? 0) > 0 ? rawInstitutionId : null
     );
@@ -231,12 +242,14 @@ export async function DELETE(req: NextRequest) {
     await deleteUnifiedFinanceCategory(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
       name,
     });
 
     const data = await listUnifiedFinanceCategories(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
     });
 
     return NextResponse.json({ success: true, message: "Category deleted successfully", data });

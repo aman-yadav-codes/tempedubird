@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { isPlatformAdminUser, isInstitutionAdminUser, hasPermission } from "@/lib/auth/permissions";
 import { getAllowedInstitutionIds, getUserInstitutionIds } from "@/lib/auth/institution-scope";
+import { doesUserMatchSubtask, getSubtaskUserWorkedSeconds } from "@/lib/operations/work-for-helpers";
 
 export type StaffPerformanceRecord = {
   employee_id: number;
@@ -177,6 +178,14 @@ export async function GET(req: NextRequest) {
     // Filter by staffUserId if specified by admin or isolate to current user if non-privileged
     const staffUserIdParam = searchParams.get("staffUserId");
     const modeParam = searchParams.get("mode");
+    const selfScopedUserId =
+      modeParam === "self" && user?.id
+        ? Number(user.id)
+        : !canViewAllStaff && user?.id
+          ? Number(user.id)
+          : staffUserIdParam && /^\d+$/.test(staffUserIdParam)
+            ? Number(staffUserIdParam)
+            : null;
     if (modeParam === "self" && user?.id) {
       staffParams.push(user.id);
       staffWhereClause += ` AND u.id = $${staffParams.length}`;
@@ -424,6 +433,10 @@ export async function GET(req: NextRequest) {
       attParams.push(targetInstitutionId);
       attWhere += ` AND institution_id = $${attParams.length}`;
     }
+    if (selfScopedUserId) {
+      attParams.push(selfScopedUserId);
+      attWhere += ` AND staff_user_id = $${attParams.length}`;
+    }
 
     const attRes = await db.query(
       `
@@ -459,6 +472,10 @@ export async function GET(req: NextRequest) {
       commParams.push(targetInstitutionId);
       commWhere += ` AND sc.institution_id = $${commParams.length}`;
     }
+    if (selfScopedUserId) {
+      commParams.push(selfScopedUserId);
+      commWhere += ` AND sc.employee_id = $${commParams.length}`;
+    }
 
     const commRes = await db.query(
       `
@@ -489,6 +506,10 @@ export async function GET(req: NextRequest) {
       allowParams.push(targetInstitutionId);
       allowWhere += ` AND fae.institution_id = $${allowParams.length}`;
     }
+    if (selfScopedUserId) {
+      allowParams.push(selfScopedUserId);
+      allowWhere += ` AND fae.user_id = $${allowParams.length}`;
+    }
 
     const allowRes = await db.query(
       `
@@ -517,6 +538,10 @@ export async function GET(req: NextRequest) {
       pointsParams.push(targetInstitutionId);
       pointsWhere += ` AND spl.institution_id = $${pointsParams.length}`;
     }
+    if (selfScopedUserId) {
+      pointsParams.push(selfScopedUserId);
+      pointsWhere += ` AND spl.employee_id = $${pointsParams.length}`;
+    }
 
     const pointsRes = await db.query(
       `
@@ -541,6 +566,13 @@ export async function GET(req: NextRequest) {
     const pointsList = pointsRes.rows || [];
 
     // 7. Fetch Salary Payouts & Structures for Staff
+    const payoutParams: unknown[] = [];
+    const payoutWhere = selfScopedUserId
+      ? (() => {
+          payoutParams.push(selfScopedUserId);
+          return `WHERE staff_user_id = $${payoutParams.length}`;
+        })()
+      : "";
     const salaryPayoutsRes = await db.query(
       `
         SELECT 
@@ -553,19 +585,30 @@ export async function GET(req: NextRequest) {
           status,
           paid_at
         FROM staff_salary_payouts
+        ${payoutWhere}
         ORDER BY paid_at DESC, id DESC
-      `
+      `,
+      payoutParams
     ).catch(() => ({ rows: [] }));
     const salaryPayoutsList = salaryPayoutsRes.rows || [];
 
+    const structParams: unknown[] = [];
+    const structWhere = selfScopedUserId
+      ? (() => {
+          structParams.push(selfScopedUserId);
+          return `WHERE ssc.user_id = $${structParams.length}`;
+        })()
+      : "";
     const salaryStructuresRes = await db.query(
       `
         SELECT
           ssc.user_id,
           COALESCE(SUM(CASE WHEN COALESCE(ssc.component_type, 'EARNING') = 'DEDUCTION' THEN -ssc.amount ELSE ssc.amount END), 0)::numeric AS structure_base
         FROM staff_salary_components ssc
+        ${structWhere}
         GROUP BY ssc.user_id
-      `
+      `,
+      structParams
     ).catch(() => ({ rows: [] }));
     const salaryStructuresMap = new Map<number, number>();
     (salaryStructuresRes.rows || []).forEach((row: any) => {
@@ -577,18 +620,25 @@ export async function GET(req: NextRequest) {
       // Find subtasks or main tasks assigned to this staff member
       const userTasks: any[] = [];
       tasksList.forEach((t: any) => {
+        const hasSubTasks = Array.isArray(t.sub_tasks) && t.sub_tasks.length > 0;
         let isDirect = false;
-        if (Number(t.assigned_employee_id) === Number(staff.id) || Number(t.created_by) === Number(staff.id) || Number(t.project_leader_id) === Number(staff.id)) {
-          isDirect = true;
-        } else if (t.assigned_employee_name && t.assigned_employee_name.toLowerCase() === (staff.full_name || "").toLowerCase()) {
-          isDirect = true;
-        } else if (Array.isArray(t.assigned_employees)) {
-          isDirect = t.assigned_employees.some((ae: any) => {
-            if (typeof ae === "number") return ae === staff.id;
-            if (typeof ae === "string") return ae === String(staff.id) || ae.toLowerCase() === (staff.full_name || "").toLowerCase();
-            if (ae && typeof ae === "object") return Number(ae.id || ae.user_id) === Number(staff.id);
-            return false;
-          });
+        if (!(modeParam === "self" && hasSubTasks)) {
+          if (
+            Number(t.assigned_employee_id) === Number(staff.id) ||
+            (modeParam !== "self" && Number(t.created_by) === Number(staff.id)) ||
+            (modeParam !== "self" && Number(t.project_leader_id) === Number(staff.id))
+          ) {
+            isDirect = true;
+          } else if (t.assigned_employee_name && t.assigned_employee_name.toLowerCase() === (staff.full_name || "").toLowerCase()) {
+            isDirect = true;
+          } else if (Array.isArray(t.assigned_employees)) {
+            isDirect = t.assigned_employees.some((ae: any) => {
+              if (typeof ae === "number") return ae === staff.id;
+              if (typeof ae === "string") return ae === String(staff.id) || ae.toLowerCase() === (staff.full_name || "").toLowerCase();
+              if (ae && typeof ae === "object") return Number(ae.id || ae.user_id) === Number(staff.id);
+              return false;
+            });
+          }
         }
 
         const estH = Number(t.estimated_hours) || 0;
@@ -619,13 +669,24 @@ export async function GET(req: NextRequest) {
 
         if (Array.isArray(t.sub_tasks)) {
           t.sub_tasks.forEach((st: any) => {
-            if (
+            const matchedSubtask =
+              doesUserMatchSubtask(st, staff.id, staff.email) ||
               Number(st.assigned_employee_id) === Number(staff.id) ||
+              (typeof st.assigned_staff_ids === "string" &&
+                st.assigned_staff_ids
+                  .split(",")
+                  .map((s: string) => s.trim())
+                  .includes(String(staff.id))) ||
               (st.assigned_employee_name &&
-                st.assigned_employee_name.toLowerCase() === (staff.full_name || "").toLowerCase())
-            ) {
+                staff.full_name &&
+                st.assigned_employee_name.toLowerCase().trim() === staff.full_name.toLowerCase().trim());
+            if (matchedSubtask) {
               const sEst = Number(st.duration_hours || st.estimated_hours) || 0;
-              const sLog = Number(st.logged_hours) || 0;
+              const hasUserSessions =
+                st.user_sessions && typeof st.user_sessions === "object" && Object.keys(st.user_sessions).length > 0;
+              const sLog = hasUserSessions
+                ? Number((getSubtaskUserWorkedSeconds(st, staff.id) / 3600).toFixed(2))
+                : Number(st.logged_hours) || 0;
               const sCompleted = st.status === "completed";
               const sOverdue = !sCompleted && Boolean(st.deadline && new Date(st.deadline) < now);
               userTasks.push({

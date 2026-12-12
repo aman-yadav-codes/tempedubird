@@ -537,6 +537,32 @@ export function isClientUser(
   return Boolean(user?.role_codes?.includes("client"));
 }
 
+export function isPersonalFinanceUser(
+  user: {
+    role_codes?: string[];
+    roles?: string[];
+    permissions?: string[];
+    memberships?: InstitutionMembership[];
+    is_super_admin?: boolean;
+    has_business_profile?: boolean;
+    has_professional_profile?: boolean;
+    is_customer?: boolean;
+  } | null | undefined
+) {
+  if (!user) return false;
+  if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return false;
+  const hasTeamOrEduRole = (user.role_codes ?? []).some((code) =>
+    !["customer", "client", "guest"].includes(String(code).toLowerCase())
+  );
+  if (hasTeamOrEduRole) return false;
+  const hasTeamMembership = (user.memberships ?? []).some((m) => {
+    const mc = String(m.role_code ?? "").trim().toLowerCase();
+    return Boolean(mc && !["customer", "client", "guest"].includes(mc));
+  });
+  if (hasTeamMembership) return false;
+  return isCustomerUser(user) || isClientUser(user);
+}
+
 export const STAFF_ROLE_CODES = new Set([
   "staff",
   "teacher",
@@ -605,7 +631,10 @@ export function isStaffUser(
   if (
     user.memberships?.some((m) => {
       const mc = (m.role_code ?? "").toLowerCase().trim();
-      return STAFF_ROLE_CODES.has(mc) || (mc && mc !== "student" && mc !== "parent" && mc !== "customer");
+      return (
+        STAFF_ROLE_CODES.has(mc) ||
+        (mc && mc !== "student" && mc !== "parent" && mc !== "customer" && mc !== "client")
+      );
     })
   ) {
     return true;
@@ -631,7 +660,14 @@ export function isStaffUser(
   ) {
     return true;
   }
-  return Boolean(user.is_teacher || (user.under_institution_id && !user.role_codes?.includes("student") && !user.role_codes?.includes("parent")));
+  return Boolean(
+    user.is_teacher ||
+      (user.under_institution_id &&
+        !user.role_codes?.includes("student") &&
+        !user.role_codes?.includes("parent") &&
+        !user.role_codes?.includes("customer") &&
+        !user.role_codes?.includes("client"))
+  );
 }
 
 export function isCustomerUser(
@@ -764,7 +800,7 @@ export function isAdminPathVisibleForRole(
     if (normalized === "/admin/education-master" || normalized.startsWith("/admin/education-master/")) return false;
     if (normalized === "/admin/catalog" || normalized.startsWith("/admin/catalog/")) return false;
     if (normalized === "/admin/locations" || normalized.startsWith("/admin/locations/")) return false;
-    if (normalized === "/admin/institutions" || normalized.startsWith("/admin/institutions/")) return false;
+    if ((normalized === "/admin/institutions" || normalized.startsWith("/admin/institutions/")) && !normalized.startsWith("/admin/institutions/libraries")) return false;
     if (normalized === "/admin/classroom" || normalized.startsWith("/admin/classroom/")) return false;
     if (normalized === "/admin/students" || normalized.startsWith("/admin/students/")) return false;
     return true;
@@ -820,6 +856,8 @@ export function isAdminPathVisibleForRole(
     return (
       normalized === "/admin/operations/tasks" ||
       normalized.startsWith("/admin/operations/tasks/") ||
+      normalized === "/admin/finance" ||
+      normalized.startsWith("/admin/finance/") ||
       normalized === "/admin/my-profile" ||
       normalized.startsWith("/admin/my-profile/") ||
       normalized === "/admin/account" ||
@@ -1917,6 +1955,8 @@ export function hasAdminPagePermission(
     return (
       isPlatformAdminUser(user) ||
       isInstitutionAdminUser(user) ||
+      isCustomerUser(user) ||
+      isClientUser(user) ||
       isTeacherUser(user) ||
       Boolean(user?.role_codes?.includes("driver")) ||
       hasPermission(user, "finance.platform.allowance.view") ||
@@ -1926,6 +1966,19 @@ export function hasAdminPagePermission(
 
   if (normalized === "/admin/finance" || normalized.startsWith("/admin/finance/")) {
     if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return true;
+    if (
+      (isCustomerUser(user) || isClientUser(user)) &&
+      (normalized === "/admin/finance" ||
+        normalized === "/admin/finance/transactions" ||
+        normalized === "/admin/finance/allowance" ||
+        normalized === "/admin/finance/recurring-expenses" ||
+        normalized === "/admin/finance/performance" ||
+        normalized === "/admin/finance/categories" ||
+        normalized === "/admin/finance/income" ||
+        normalized === "/admin/finance/expense")
+    ) {
+      return true;
+    }
     if (normalized === "/admin/finance/transactions") return true;
     if (normalized === "/admin/finance/income") {
       return hasPermission(user, "finance.platform.income.view") || hasPermission(user, "finance.income.view");

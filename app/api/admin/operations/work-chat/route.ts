@@ -168,7 +168,7 @@ export async function GET(req: NextRequest) {
           team_members: teamMembers,
           chat_role: chatRole,
           can_send_message: chatRole !== "viewer",
-          can_add_subtask: isEditorRole && canUserAddSubTask(user),
+          can_add_subtask: isEditorRole && (Boolean(task.can_participate) || canUserAddSubTask(user)),
           can_edit_subtasks: isEditorRole,
           can_manage_all_deliverables: isEditorRole && isWorkOwnerOrAdmin(user, task),
           can_delete_work_subtasks:

@@ -64,6 +64,13 @@ export async function GET(req: NextRequest) {
         addTeamRole(emp?.id ?? emp?.employee_id ?? emp?.user_id, String(emp?.role || "Team"));
       }
     }
+    if (Array.isArray(task.assigned_clients)) {
+      for (const wf of task.assigned_clients as Array<Record<string, unknown>>) {
+        if (wf?.user_id) {
+          addTeamRole(wf.user_id, String(wf?.client_type || "Work For"));
+        }
+      }
+    }
     for (const st of normalizeWorkSubTasks(task.sub_tasks, task.created_at)) {
       addTeamRole(st.assigned_employee_id, "Assignee");
       if (Array.isArray(st.assigned_employees)) {
