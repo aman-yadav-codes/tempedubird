@@ -52,6 +52,8 @@ type CategoryRow = {
   expense_id: number | null;
   recurring_id: number | null;
   is_active: boolean;
+  source?: "platform" | "business";
+  is_inherited?: boolean;
   created_at: string;
 };
 
@@ -148,6 +150,13 @@ export function FinanceCategoriesClient() {
       toast.error("Select at least one page for this category (Income, Expense, or Recurring)");
       return;
     }
+    const isDuplicate = categories.some(
+      (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (isDuplicate) {
+      toast.error(`Category "${cleanName}" already exists. Duplicates are not allowed.`);
+      return;
+    }
 
     setAdding(true);
     try {
@@ -182,6 +191,15 @@ export function FinanceCategoriesClient() {
     }
     if (editTargets.length === 0) {
       toast.error("Select at least one page (Income, Expense, or Recurring)");
+      return;
+    }
+    const isDuplicate = categories.some(
+      (c) =>
+        c.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+        c.name.trim().toLowerCase() !== editingCategory.name.trim().toLowerCase()
+    );
+    if (isDuplicate) {
+      toast.error(`Category "${cleanName}" already exists. Duplicates are not allowed.`);
       return;
     }
 
@@ -359,8 +377,16 @@ export function FinanceCategoriesClient() {
                   key={category.name}
                   className="grid grid-cols-[1fr_auto_auto] items-center gap-4 px-5 py-3.5 transition-colors hover:bg-muted/20 text-sm"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex items-center gap-2">
                     <p className="font-semibold text-foreground truncate">{category.name}</p>
+                    {category.is_inherited && (
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] px-2 py-0 bg-blue-500/10 text-blue-600 border-blue-500/20 dark:text-blue-400 shrink-0"
+                      >
+                        Platform Default
+                      </Badge>
+                    )}
                   </div>
 
                   {/* Badges for targets */}
@@ -383,34 +409,38 @@ export function FinanceCategoriesClient() {
 
                   {/* Actions dropdown */}
                   <div className="flex justify-end">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm">
-                          <MoreHorizontal className="size-4" />
-                          <span className="sr-only">Open menu</span>
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setEditingCategory(category);
-                            setEditName(category.name);
-                            setEditTargets([...category.targets]);
-                          }}
-                          className="gap-2 cursor-pointer"
-                        >
-                          <Edit2 className="size-3.5" />
-                          Edit Category
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => setDeletingCategory(category)}
-                          className="gap-2 text-rose-600 focus:text-rose-600 cursor-pointer"
-                        >
-                          <Trash2 className="size-3.5" />
-                          Delete Category
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    {category.is_inherited && !isPlatformSection ? (
+                      <span className="text-[11px] text-muted-foreground font-medium px-2">Inherited</span>
+                    ) : (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon-sm">
+                            <MoreHorizontal className="size-4" />
+                            <span className="sr-only">Open menu</span>
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setEditingCategory(category);
+                              setEditName(category.name);
+                              setEditTargets([...category.targets]);
+                            }}
+                            className="gap-2 cursor-pointer"
+                          >
+                            <Edit2 className="size-3.5" />
+                            Edit Category
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => setDeletingCategory(category)}
+                            className="gap-2 text-rose-600 focus:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="size-3.5" />
+                            Delete Category
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </div>
                 </div>
               ))}

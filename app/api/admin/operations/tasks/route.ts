@@ -16,6 +16,21 @@ import {
   syncTaskActivityToWorkChat,
   type WorkTaskDetail,
 } from "@/lib/db/work-chat";
+import {
+  MAX_TASK_ASSIGNEES,
+  findSubtaskWithTooManyAssignees,
+  doesUserMatchSubtask,
+  isTaskAssignedInWorkFor,
+  isSubtaskRunningForUser,
+  getSubtaskAssignees,
+  startUserSessionOnSubtask,
+  stopUserSessionOnSubtask,
+} from "@/lib/operations/work-for-helpers";
+import {
+  fetchBusinessWorkForPeople,
+  resolveUserWorkForIdentity,
+  checkIsBusinessStaffMember,
+} from "@/lib/operations/work-for-server";
 
 function resolveChatActor(user: {
   id: number;
@@ -356,12 +371,37 @@ export async function GET(req: Request) {
     const isTaskManagementPage = referer.includes("/operations/tasks") || referer.includes("/tasks") || url.pathname.includes("/operations/tasks") || url.pathname.includes("/tasks");
     const isClient = !isTaskManagementPage && (userRole === "client" || user?.role_codes?.includes("client") || (user as any)?.roles?.some((r: any) => String(r).toLowerCase() === "client") || isClientRoute);
 
+    const [{ identity: workForIdentity, matchedInstitutionIds: workForInstIds }, { isStaffOfTargetOrg }] = await Promise.all([
+      resolveUserWorkForIdentity(db, user),
+      checkIsBusinessStaffMember(db, user, targetInstId),
+    ]);
+    const canCreateWork = Boolean(isPlatform || isStaffOfTargetOrg);
+    const isExternalWorkForOnly = Boolean(user && !isPlatform && !isStaffOfTargetOrg);
+
     const effectiveEmployeeId = isSelfScope ? (user?.id ? String(user.id) : "") : employeeId;
     // Organization scoping:
     // - A business sees strictly works belonging to its own business (created by its owner or staff).
-    // - Staff members can see all works of their business; tasks inside unassigned works are sanitized below.
+    // - External Work For users (Client / Vendor / Patient / Student) see only Works of their organization assigned to them.
     const defaultScopedInstId = targetInstId || envDefaultInstId || 1;
-    if (!isSelfScope && !isClient) {
+    if (isExternalWorkForOnly || isClient) {
+      const orgScopeIds = Array.from(
+        new Set(
+          [
+            ...(targetInstId ? [targetInstId] : []),
+            ...allowedInstIds,
+            ...workForInstIds,
+          ].filter((n) => Number.isInteger(n) && n > 0)
+        )
+      );
+      if (orgScopeIds.length > 0) {
+        params.push(orgScopeIds);
+        query += ` AND operations_tasks.institution_id = ANY($${params.length}::int[])`;
+      } else if (userInstId) {
+        params.push(userInstId);
+        query += ` AND operations_tasks.institution_id = $${params.length}`;
+      }
+    }
+    if (!isSelfScope && !isClient && !isExternalWorkForOnly) {
       if (!isPlatform) {
         if (requestedInstParam === "all" && allowedInstIds.length > 1) {
           params.push(allowedInstIds);
@@ -581,43 +621,43 @@ export async function GET(req: Request) {
       id DESC`;
     const res = await db.query(query, params);
     let tasks = res.rows;
+    if (isExternalWorkForOnly || isClient) {
+      tasks = tasks.filter((t: any) => {
+        if (user?.id && Number(t.created_by) === Number(user.id)) return true;
+        if (isTaskAssignedInWorkFor(t, workForIdentity)) return true;
+        if (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => doesUserMatchSubtask(st, user?.id, user?.email, workForIdentity))) {
+          return true;
+        }
+        if (Array.isArray(t.assigned_employees) && t.assigned_employees.some((e: any) => Number(e?.id || e?.user_id) === Number(user?.id))) {
+          return true;
+        }
+        return false;
+      });
+    }
     let clientsRows: any[] = [];
+    let workForOptionsRows: any[] = [];
     let finalStaffList: any[] = [];
     if (!isLite) {
-      // Fetch list of clients for picker
-      // Show all active clients associated with the logged-in institution / platform staff
-      const userMemberships = user?.memberships || [];
-      const userInstIds = userMemberships.map((m: any) => Number(m.institution_id)).filter(Boolean);
-      if (userInstId && !userInstIds.includes(Number(userInstId))) {
-        userInstIds.push(Number(userInstId));
-      }
-      const targetInst = targetInstId || userInstId || 1;
-      let clientsRes;
-      if (isClient && user) {
-        clientsRes = await db.query(
-          `SELECT id, name, company_name, email, phone, client_type, institution_id
-           FROM clients
-           WHERE id = ANY($1::int[]) OR user_id = $2::int
-           ORDER BY COALESCE(company_name, name) ASC`,
-          [allClientIds.length > 0 ? allClientIds : [-1], Number(user.id)]
-        );
-      } else {
-        clientsRes = await db.query(
-          `SELECT id, name, company_name, email, phone, client_type, institution_id
-           FROM clients
-           WHERE (status = 'active' OR status IS NULL)
-             AND (
-               $1::boolean = TRUE
-               OR institution_id = $2::int
-               OR institution_id = 1
-               OR institution_id IS NULL
-               OR institution_id = ANY($3::int[])
-             )
-           ORDER BY COALESCE(company_name, name) ASC`,
-          [Boolean(isPlatform), targetInst, userInstIds.length > 0 ? userInstIds : [1]]
-        );
-      }
-      clientsRows = clientsRes.rows;
+      // Fetch Work For options (Clients, Vendors, Patients, Students) scoped to logged-in user's business ID
+      const effectivePickerInstId = targetInstId || userInstId || workForInstIds[0] || null;
+      const includeAllPlatform = Boolean(isPlatform && !targetInstId);
+      const { people: workForPeople, clientsOnly } = await fetchBusinessWorkForPeople(
+        db,
+        effectivePickerInstId,
+        includeAllPlatform
+      );
+      workForOptionsRows = (isClient || isExternalWorkForOnly) && user
+        ? workForPeople.filter((p) =>
+            (p.user_id && Number(p.user_id) === Number(user.id)) ||
+            (p.entity_type === "client" && workForIdentity.clientIds.includes(Number(p.entity_id))) ||
+            (p.entity_type === "vendor" && workForIdentity.vendorIds.includes(Number(p.entity_id))) ||
+            (p.entity_type === "patient" && workForIdentity.patientIds.includes(Number(p.entity_id))) ||
+            (p.entity_type === "student" && workForIdentity.studentIds.includes(Number(p.entity_id)))
+          )
+        : workForPeople;
+      clientsRows = (isClient || isExternalWorkForOnly) && user
+        ? clientsOnly.filter((c: any) => workForIdentity.clientIds.includes(Number(c.id)) || Number(c.resolved_user_id) === Number(user.id))
+        : clientsOnly;
 
       // Fetch list of staff/employees for picker strictly filtered to staff belonging to the active organization/platform
       const staffRes = await db.query(
@@ -750,7 +790,7 @@ export async function GET(req: Request) {
       const countCheck = await db.query(`SELECT COUNT(*) as c FROM operations_tasks`);
       if (parseInt(countCheck.rows[0]?.c || "0") === 0) {
         const sampleStaff = staffRes.rows[0] || { id: 1, name: "Admin Lead", role: "platform_admin", email: "admin@edubird.net" };
-        const sampleClient = clientsRes.rows[0] || { id: 1, name: "Apex Global Technologies" };
+        const sampleClient = clientsRows[0] || { id: 1, name: "Apex Global Technologies" };
         const sampleTasks = [
           {
             title: "Corporate AWS & Cloud Batch Setup & Curriculum Alignment",
@@ -770,8 +810,8 @@ export async function GET(req: Request) {
           },
           {
             title: "Student Hostel Verification & Meal Plan Quality Audit",
-            client_id: clientsRes.rows[1]?.id || sampleClient.id,
-            client_name: clientsRes.rows[1]?.name || "Metro Student Living",
+            client_id: clientsRows[1]?.id || sampleClient.id,
+            client_name: clientsRows[1]?.name || "Metro Student Living",
             price: 18500.00,
             details: "Conduct on-site hygiene check and safety inspection for newly onboarded PG branch in Mahmoorganj.",
             assigned_employee_id: sampleStaff.id,
@@ -786,8 +826,8 @@ export async function GET(req: Request) {
           },
           {
             title: "Entrance Exam Mock Test Paper Review & Answer Key Verification",
-            client_id: clientsRes.rows[2]?.id || sampleClient.id,
-            client_name: clientsRes.rows[2]?.name || "Bright Futures Trust",
+            client_id: clientsRows[2]?.id || sampleClient.id,
+            client_name: clientsRows[2]?.name || "Bright Futures Trust",
             details: "Quality check 500 questions across Physics, Chemistry, and Math for the upcoming state scholarship mock test.",
             assigned_employee_id: sampleStaff.id,
             assigned_employee_name: sampleStaff.name,
@@ -856,15 +896,10 @@ export async function GET(req: Request) {
         (e?.user_id && String(e.user_id) === currentUserIdStr) ||
         (currentUserEmailLower && e?.email && String(e.email).toLowerCase().trim() === currentUserEmailLower)
       )) return true;
+      if (isTaskAssignedInWorkFor(t, workForIdentity)) return true;
       if (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => {
         if (st?.started_by_id && String(st.started_by_id) === currentUserIdStr) return true;
-        if (st?.assigned_employee_id && String(st.assigned_employee_id) === currentUserIdStr) return true;
-        if (currentUserEmailLower && st?.assigned_employee_email && String(st.assigned_employee_email).toLowerCase().trim() === currentUserEmailLower) return true;
-        if (Array.isArray(st?.assigned_employees) && st.assigned_employees.some((e: any) =>
-          (e?.id && String(e.id) === currentUserIdStr) ||
-          (e?.employee_id && String(e.employee_id) === currentUserIdStr) ||
-          (e?.user_id && String(e.user_id) === currentUserIdStr)
-        )) return true;
+        if (doesUserMatchSubtask(st, user?.id, user?.email, workForIdentity)) return true;
         if (typeof st?.assigned_staff_ids === "string" && st.assigned_staff_ids.split(",").map((x: string) => x.trim()).includes(currentUserIdStr)) return true;
         return false;
       })) return true;
@@ -1027,7 +1062,9 @@ export async function GET(req: Request) {
 
     // Mask task prices for staff members who are NOT the project leader and NOT business/platform admin.
     const sanitizedTasks = tasks.map((t: any) => {
-      const canViewTasks = isBusinessOwnerOrAdmin || isClient || isWorkAssignedToStaffMember(t);
+      const isWorkForMember = isTaskAssignedInWorkFor(t, workForIdentity);
+      const canViewTasks = isBusinessOwnerOrAdmin || isClient || isWorkForMember || isWorkAssignedToStaffMember(t);
+      const canEditWork = isBusinessOwnerOrAdmin || (!isExternalWorkForOnly && canCreateWork);
       const isTaskLeader = hasLeaderRole || Boolean(user && (
         (t.project_leader_id && String(t.project_leader_id) === currentUserIdStr) ||
         (t.project_leader_name && currentUserNameLower && t.project_leader_name.toLowerCase().trim() === currentUserNameLower) ||
@@ -1069,6 +1106,8 @@ export async function GET(req: Request) {
         ...t,
         shared_clients: sharedClientsByTask.get(Number(t.id)) || [],
         can_view_tasks: canViewTasks,
+        can_edit_work: canEditWork,
+        is_work_for_assignee: isWorkForMember,
         hidden_tasks_count: canViewTasks ? 0 : rawSubs.length,
         ...(canSeePrice ? {} : { price: null, cost: null, base_price: null, extra_cost: null }),
         sub_tasks: visibleSubs,
@@ -1171,8 +1210,16 @@ export async function GET(req: Request) {
       hasMore,
       totalCount: filteredForTab.length,
       clients: offsetNum === 0 ? clientsRows : undefined,
+      work_for_options: offsetNum === 0 ? workForOptionsRows : undefined,
       staff: offsetNum === 0 ? finalStaffList : undefined,
       configured_institution_id: targetInstId || envDefaultInstId || null,
+      capabilities: {
+        can_create_work: canCreateWork,
+        is_staff_member: !isExternalWorkForOnly,
+        is_work_for_external: isExternalWorkForOnly,
+        active_institution_id: targetInstId || userInstId || null,
+        work_for_identity: workForIdentity,
+      },
       stats: {
         totalTasks,
         pendingTasks,
@@ -1195,6 +1242,9 @@ export async function POST(req: Request) {
   try {
     await ensureFeatureSchema();
     const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const body = await req.json();
     const creatorRole = (user as any)?.role || (user as any)?.role_code || "";
     const isPlatformAdmin = user ? isPlatformAdminUser(user) : false;
@@ -1235,6 +1285,13 @@ export async function POST(req: Request) {
     const institutionId = isPlatformAdmin
       ? (bodyInstId !== null ? bodyInstId : (creatorInstId || 1))
       : (bodyInstId && creatorAllowedInstIds.includes(bodyInstId) ? bodyInstId : (creatorInstId || creatorAllowedInstIds[0] || null));
+    const { isStaffOfTargetOrg } = await checkIsBusinessStaffMember(db, user, institutionId);
+    if (!isPlatformAdmin && (!institutionId || !isStaffOfTargetOrg)) {
+      return NextResponse.json(
+        { error: "Only staff members belonging to this business can create works." },
+        { status: 403 }
+      );
+    }
     const todayDateStr = new Date().toISOString().split("T")[0];
     // Handle Bulk Task Creation
     const isBulk = body.bulk === true || Array.isArray(body.tasks);
@@ -1423,6 +1480,13 @@ export async function POST(req: Request) {
           penalty_points: isAdmin ? (parseFloat(s.penalty_points) || 10) : 10,
         }))
       : [];
+    const postTooManyAssignees = findSubtaskWithTooManyAssignees(finalSubTasks);
+    if (postTooManyAssignees) {
+      return NextResponse.json(
+        { error: `Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task ("${postTooManyAssignees.title}").` },
+        { status: 400 }
+      );
+    }
     // Compute aggregated price, hours, urgency, and status from subtasks
     const calcPrice = finalSubTasks.length > 0 
       ? finalSubTasks.reduce((sum: number, s: any) => sum + (parseFloat(s.price) || 0), 0)
@@ -1483,31 +1547,16 @@ export async function POST(req: Request) {
         });
       }
     }
-    const project_for = body.project_for === "client" ? "client" : "own_company";
-    const company_name = project_for === "own_company" ? (body.company_name?.trim() || "EduBird") : null;
     const assignedClients = Array.isArray(body.assigned_clients) ? [...body.assigned_clients] : [];
-    // If client created the task, link to their client record automatically
-    const isClientCreator = creatorRole === "client" || user?.role_codes?.includes("client") || (user as any)?.roles?.some((r: any) => String(r).toLowerCase() === "client");
-    if (isClientCreator && user?.id) {
-      const clientMatch = await db.query(
-        `SELECT id, name, company_name, email, phone FROM clients WHERE user_id = $1 OR (email IS NOT NULL AND lower(email) = lower($2)) LIMIT 1`,
-        [user.id, user.email || ""]
-      );
-      if (clientMatch.rows.length > 0) {
-        const clientObj = clientMatch.rows[0];
-        if (assignedClients.length === 0) {
-          assignedClients.push({
-            id: clientObj.id,
-            name: clientObj.name,
-            company_name: clientObj.company_name || clientObj.name,
-            email: clientObj.email,
-            phone: clientObj.phone,
-          });
-        }
-      }
-    }
-    const finalClientName = (project_for === "client" || isClientCreator) ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (client_name?.trim() || "Client")) : null;
-    const finalClientId = (project_for === "client" || isClientCreator) ? (client_id ? parseInt(String(client_id).replace("vendor_", "")) : (assignedClients.length > 0 && assignedClients[0]?.id ? parseInt(String(assignedClients[0].id)) : null)) : null;
+    const project_for = body.project_for === "client" || assignedClients.length > 0 ? "client" : "own_company";
+    const company_name = project_for === "own_company" ? (body.company_name?.trim() || "EduBird") : null;
+    const firstClientOnly = assignedClients.find((c: any) => !c?.entity_type || c.entity_type === "client");
+    const finalClientName = project_for === "client"
+      ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (client_name?.trim() || null))
+      : null;
+    const finalClientId = project_for === "client"
+      ? (client_id ? parseInt(String(client_id).replace("vendor_", "")) : (firstClientOnly?.entity_id || firstClientOnly?.id ? parseInt(String(firstClientOnly.entity_id || firstClientOnly.id)) : null))
+      : null;
     const projectLeaderId = body.project_leader_id ? parseInt(String(body.project_leader_id)) : Number(user.id);
     const projectLeaderName = body.project_leader_name?.trim() || (user as any).full_name || (user as any).email || "Creator";
     const currency = body.currency?.trim() || "INR";
@@ -1735,26 +1784,31 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
     const existingTask = existingRes.rows[0];
-    // Check if user is an assigned client
-    let isAssignedClient = false;
-    if (user?.id) {
-      const uId = Number(user.id);
-      const clientMatch = await db.query(
-        `SELECT id FROM clients WHERE user_id = $1 OR (email IS NOT NULL AND lower(email) = lower($2)) OR (phone IS NOT NULL AND phone = $3) LIMIT 1`,
-        [uId, user.email || "", user.phone || ""]
-      );
-      const matchedClientId = clientMatch.rows[0]?.id;
-      const assignedClientsList = Array.isArray(existingTask.assigned_clients) ? existingTask.assigned_clients : [];
-      isAssignedClient =
-        (matchedClientId && Number(existingTask.client_id) === Number(matchedClientId)) ||
-        Number(existingTask.client_id) === uId ||
-        assignedClientsList.some((c: any) =>
-          (matchedClientId && Number(c.id) === Number(matchedClientId)) ||
-          Number(c.id) === uId ||
-          Number(c.user_id) === uId ||
-          (user.email && c.email && c.email.toLowerCase().trim() === (user.email || "").toLowerCase().trim())
-        );
+    if (!user?.id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const taskInstId = existingTask.institution_id ? Number(existingTask.institution_id) : null;
+    const [{ identity: putWorkForIdentity }, { isStaffOfTargetOrg: isPutStaffOfOrg }] = await Promise.all([
+      resolveUserWorkForIdentity(db, user),
+      checkIsBusinessStaffMember(db, user, taskInstId),
+    ]);
+    const isPutPlatform = isPlatformAdminUser(user) || Boolean((user as any)?.is_super_admin);
+    const isAssignedClient = isTaskAssignedInWorkFor(existingTask, putWorkForIdentity);
+
+    if (!isPutPlatform && !isPutStaffOfOrg && !isAssignedClient) {
+      return NextResponse.json(
+        { error: "You can only access or modify works belonging to your organization or assigned to you." },
+        { status: 403 }
+      );
+    }
+
+    if (isAssignedClient && !isOwnerOrAdmin && !isPutStaffOfOrg && title !== undefined) {
+      return NextResponse.json(
+        { error: "Assigned Work For users can add/modify/assign tasks inside the work, but cannot edit Work details." },
+        { status: 403 }
+      );
+    }
+
     // For non-admin staff: verify they are assigned to this task or created it
     if (!isOwnerOrAdmin && !isAssignedClient && user?.id) {
       const uId = Number(user.id);
@@ -1766,7 +1820,7 @@ export async function PUT(req: Request) {
         (Array.isArray(existingTask.assigned_employees) &&
           existingTask.assigned_employees.some((e: any) => Number(e.id) === uId || Number(e.employee_id) === uId)) ||
         (Array.isArray(existingTask.sub_tasks) &&
-          existingTask.sub_tasks.some((st: any) => Number(st.assigned_employee_id) === uId));
+          existingTask.sub_tasks.some((st: any) => doesUserMatchSubtask(st, user.id, user.email, putWorkForIdentity)));
       if (!isAuthorizedForTask) {
         return NextResponse.json(
           { error: "You can only update tasks assigned to you or created by you." },
@@ -1881,13 +1935,8 @@ export async function PUT(req: Request) {
 
           for (const row of userActiveRes.rows) {
             const rowSubs = Array.isArray(row.sub_tasks) ? row.sub_tasks : [];
-            // Find only subtasks that were started by this specific user
-            const runningSubsOfThisUser = rowSubs.filter((s: any) =>
-              s.status === "in_progress" && (
-                String(s.started_by_id) === String(currentUserId) ||
-                (!s.started_by_id && String(s.assigned_employee_id) === String(currentUserId))
-              )
-            );
+            // Find only subtasks that were started by this specific user (supports concurrent 2-assignee user_sessions)
+            const runningSubsOfThisUser = rowSubs.filter((s: any) => isSubtaskRunningForUser(s, currentUserId));
 
             // Is the parent task itself directly started by this specific user?
             const isParentTaskOfThisUser = row.status === "in_progress" && (
@@ -1918,11 +1967,11 @@ export async function PUT(req: Request) {
               });
             }
 
-            // Only stop the subtasks that belong to THIS user! Leave other users' running subtasks untouched!
+            // Only stop THIS user's session on those subtasks; leave the other assignee's session untouched!
             const newSubs = rowSubs.map((s: any) => {
               const belongsToThisUser = runningSubsOfThisUser.some((us: any) => String(us.id) === String(s.id));
               if (!belongsToThisUser) return s;
-              return { ...s, status: "pending", stopped_at: stopTime, stopped_by_name: currentUserName, stopped_by_id: currentUserId };
+              return stopUserSessionOnSubtask(s, currentUserId || 0, currentUserName, stopTime, "pending");
             });
 
             // The parent task status stays 'in_progress' if ANY subtask from ANY user is still in_progress!
@@ -2161,6 +2210,13 @@ export async function PUT(req: Request) {
       let calcUrgency: string | null = null;
       if (sub_tasks !== undefined) {
         let subs = Array.isArray(sub_tasks) ? sub_tasks : [];
+        const tooMany = findSubtaskWithTooManyAssignees(subs);
+        if (tooMany) {
+          return NextResponse.json(
+            { error: `Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task ("${tooMany.title}" has ${tooMany.count}).` },
+            { status: 400 }
+          );
+        }
         const existingSubs = Array.isArray(existingTask.sub_tasks) ? existingTask.sub_tasks : [];
         const existingMap = new Map<string, any>(existingSubs.map((s: any) => [String(s.id), s]));
 
@@ -2185,23 +2241,24 @@ export async function PUT(req: Request) {
         ));
         const canModifyPriceAndPoints = isUserPlatformAdmin || isTaskLeader;
 
-        // Restrict starting a sub-task (In Progress) strictly to the logged-in assignee
+        // Restrict starting a sub-task (In Progress) strictly to the logged-in assignee(s) (up to 2)
+        const nowIso = new Date().toISOString();
+        const targetSubIdParam = body.subtask_id ? String(body.subtask_id) : null;
+        const detectSubStarting = (s: any, ex: any) => {
+          const isExplicitTargetStart = isExplicitStart && targetSubIdParam && String(s.id) === targetSubIdParam;
+          const isImplicitStart = !isExplicitStop && s.status === "in_progress" && (!ex || (!isSubtaskRunningForUser(ex, currentUserId) && ex.status !== "in_progress"));
+          return Boolean(isExplicitTargetStart || isImplicitStart);
+        };
+
         if (Array.isArray(subs)) {
           for (const s of subs as any[]) {
             const ex = existingMap.get(String(s.id));
-            const isStarting = s.status === "in_progress" && (!ex || ex.status !== "in_progress");
-            if (isStarting) {
+            if (detectSubStarting(s, ex)) {
               const target = ex || s;
-              const subAssignees = new Set<string>();
-              if (target.assigned_employee_id) subAssignees.add(String(target.assigned_employee_id));
-              if (Array.isArray(target.assigned_employees)) {
-                for (const emp of target.assigned_employees) {
-                  if (emp?.id) subAssignees.add(String(emp.id));
-                }
-              }
-              if (subAssignees.size > 0 && currentUserId && !subAssignees.has(String(currentUserId))) {
+              const assignees = getSubtaskAssignees(target);
+              if (assignees.length > 0 && currentUserId && !doesUserMatchSubtask(target, currentUserId, user?.email, putWorkForIdentity)) {
                 return NextResponse.json(
-                  { error: "Only the assigned person logged in can start this task (In Progress)." },
+                  { error: "Only an assigned person logged in can start this task (In Progress)." },
                   { status: 403 },
                 );
               }
@@ -2209,51 +2266,50 @@ export async function PUT(req: Request) {
           }
         }
 
-        // Determine which subtask is being started (if any) to auto-stop others
+        // Determine which subtask is being started (if any) to auto-stop THIS user's other running subtask
         const startingSubId = Array.isArray(subs)
-          ? subs.find((s: any) => {
-              const ex = existingMap.get(String(s.id));
-              return s.status === "in_progress" && (!ex || ex.status !== "in_progress");
-            })?.id
+          ? subs.find((s: any) => detectSubStarting(s, existingMap.get(String(s.id))))?.id ?? null
           : null;
 
-        // Map subtasks preserving existing uploads/work updates and recording timer starts/stops
+        // Map subtasks preserving existing uploads/work updates and tracking individual user sessions
         subs = subs.map((s: any) => {
           const ex = existingMap.get(String(s.id));
-          const isThisSubStarting = s.status === "in_progress" && (!ex || ex.status !== "in_progress");
-          // Only auto-stop another subtask if it was started by or assigned to the SAME current user
-          const wasStartedByCurrentUser = ex && (
-            (ex.started_by_id && String(ex.started_by_id) === String(currentUserId)) ||
-            (!ex.started_by_id && ex.assigned_employee_id && String(ex.assigned_employee_id) === String(currentUserId))
-          );
-          const isAutoStopped = Boolean(startingSubId && String(s.id) !== String(startingSubId) && ex && ex.status === "in_progress" && wasStartedByCurrentUser);
+          const isThisSubStarting = detectSubStarting(s, ex);
+          const wasRunningForCurrentUser = Boolean(ex && isSubtaskRunningForUser(ex, currentUserId));
+          const isAutoStopped = Boolean(startingSubId && String(s.id) !== String(startingSubId) && wasRunningForCurrentUser);
 
-          // Prevent non-owner from stopping someone else's running subtask
-          const isOwnedByCurrentUser = ex && (
-            (ex.started_by_id && String(ex.started_by_id) === String(currentUserId)) ||
-            (!ex.started_by_id && ex.assigned_employee_id && String(ex.assigned_employee_id) === String(currentUserId))
-          );
-          const isTryingToStopOthersSubtask =
+          const isExplicitTargetStop = isExplicitStop && targetSubIdParam && String(s.id) === targetSubIdParam;
+          const isStatusStoppingOthers =
             !isUserPlatformAdmin &&
             ex &&
             ex.status === "in_progress" &&
             s.status !== "in_progress" &&
-            !isOwnedByCurrentUser;
+            !wasRunningForCurrentUser &&
+            !isExplicitTargetStop;
 
-          if (isTryingToStopOthersSubtask) {
-            // Keep existing running subtask state intact!
-            s.status = "in_progress";
-            s.started_at = ex.started_at;
-            s.started_by_id = ex.started_by_id;
-            s.started_by_name = ex.started_by_name;
-          }
+          const baseMerged = ex
+            ? {
+                ...ex,
+                ...s,
+                price: canModifyPriceAndPoints ? (s.price !== undefined ? s.price : ex.price) : ex.price,
+                points: canModifyPriceAndPoints ? (s.points !== undefined ? s.points : ex.points) : (ex.points !== undefined ? ex.points : 20),
+                penalty_points: canModifyPriceAndPoints ? (s.penalty_points !== undefined ? s.penalty_points : ex.penalty_points) : (ex.penalty_points !== undefined ? ex.penalty_points : 10),
+                uploads: s.uploads !== undefined ? s.uploads : ex.uploads || [],
+                work_updates: s.work_updates !== undefined ? s.work_updates : ex.work_updates || [],
+                user_sessions: ex.user_sessions || s.user_sessions,
+              }
+            : {
+                ...s,
+                price: canModifyPriceAndPoints ? (s.price !== undefined ? parseFloat(String(s.price)) || 0 : 0) : 0,
+                points: canModifyPriceAndPoints ? (s.points !== undefined ? s.points : 20) : 20,
+                penalty_points: canModifyPriceAndPoints ? (s.penalty_points !== undefined ? s.penalty_points : 10) : 10,
+              };
 
-          const isThisSubStopping = isAutoStopped || (s.status === "pending" && ex && ex.status === "in_progress" && !isTryingToStopOthersSubtask);
           if (isAutoStopped) {
             taskHistory.push({
               id: `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
               action: "stopped",
-              timestamp: new Date().toISOString(),
+              timestamp: nowIso,
               user_id: currentUserId,
               user_name: currentUserName,
               user_role: currentUserRole,
@@ -2263,34 +2319,46 @@ export async function PUT(req: Request) {
               subtask_title: s.title || null,
               details: s.title ? `Deliverable "${s.title}" auto-stopped: deliverable "${body.subtask_title || 'another'}" started` : "Deliverable auto-stopped",
             });
+            return stopUserSessionOnSubtask(baseMerged, currentUserId || 0, currentUserName, nowIso, "pending");
           }
-          if (ex) {
+
+          if (isStatusStoppingOthers) {
             return {
-              ...ex,
-              ...s,
-              price: canModifyPriceAndPoints ? (s.price !== undefined ? s.price : ex.price) : ex.price,
-              points: canModifyPriceAndPoints ? (s.points !== undefined ? s.points : ex.points) : (ex.points !== undefined ? ex.points : 20),
-              penalty_points: canModifyPriceAndPoints ? (s.penalty_points !== undefined ? s.penalty_points : ex.penalty_points) : (ex.penalty_points !== undefined ? ex.penalty_points : 10),
-              status: isAutoStopped ? "pending" : (s.status || ex.status),
-              uploads: s.uploads !== undefined ? s.uploads : ex.uploads || [],
-              work_updates: s.work_updates !== undefined ? s.work_updates : ex.work_updates || [],
-              started_at: isThisSubStarting ? new Date().toISOString() : ex.started_at || null,
-              started_by_name: isThisSubStarting ? currentUserName : (ex.started_by_name || s.started_by_name || null),
-              started_by_id: isThisSubStarting ? currentUserId : (ex.started_by_id || s.started_by_id || null),
-              stopped_at: isThisSubStopping ? new Date().toISOString() : isThisSubStarting ? null : ex.stopped_at || null,
-              stopped_by_name: isThisSubStopping ? currentUserName : (ex.stopped_by_name || null),
+              ...baseMerged,
+              status: ex.status,
+              started_at: ex.started_at,
+              started_by_id: ex.started_by_id,
+              started_by_name: ex.started_by_name,
+              stopped_at: ex.stopped_at || null,
+              user_sessions: ex.user_sessions,
             };
           }
-          return {
-            ...s,
-            price: canModifyPriceAndPoints ? (s.price !== undefined ? parseFloat(String(s.price)) || 0 : 0) : 0,
-            points: canModifyPriceAndPoints ? (s.points !== undefined ? s.points : 20) : 20,
-            penalty_points: canModifyPriceAndPoints ? (s.penalty_points !== undefined ? s.penalty_points : 10) : 10,
-            started_at: isThisSubStarting ? new Date().toISOString() : null,
-            started_by_name: isThisSubStarting ? currentUserName : null,
-            started_by_id: isThisSubStarting ? currentUserId : null,
-            stopped_at: null,
-          };
+
+          if (isThisSubStarting && currentUserId) {
+            return startUserSessionOnSubtask(baseMerged, currentUserId, currentUserName, nowIso);
+          }
+
+          const isStoppingForMeOrAll =
+            (isExplicitTargetStop || (s.status !== "in_progress" && ex && ex.status === "in_progress")) &&
+            (wasRunningForCurrentUser || isUserPlatformAdmin || s.status === "completed" || s.status === "under_review");
+
+          if (isStoppingForMeOrAll && currentUserId) {
+            return stopUserSessionOnSubtask(baseMerged, currentUserId, currentUserName, nowIso, s.status || "pending");
+          }
+
+          if (ex) {
+            return {
+              ...baseMerged,
+              status: s.status || ex.status,
+              started_at: ex.started_at || null,
+              started_by_name: ex.started_by_name || null,
+              started_by_id: ex.started_by_id || null,
+              stopped_at: ex.stopped_at || null,
+              stopped_by_name: ex.stopped_by_name || null,
+              user_sessions: ex.user_sessions || s.user_sessions,
+            };
+          }
+          return baseMerged;
         });
         params.push(JSON.stringify(subs));
         updates.push(`sub_tasks = $${params.length}::jsonb`);
@@ -2395,10 +2463,23 @@ export async function PUT(req: Request) {
           console.error("Auto attendance sync error:", e)
         );
       }
-      if ((user as any)?.id && Number((user as any).id) !== Number(syncStaffId)) {
-        void syncTaskAttendanceToDatabase(db, (user as any).id, syncInstId).catch((e) =>
-          console.error("Auto attendance sync error for acting user:", e)
-        );
+      const syncedUsers = new Set<number>();
+      if (syncStaffId) syncedUsers.add(Number(syncStaffId));
+      if ((user as any)?.id) syncedUsers.add(Number((user as any).id));
+      if (Array.isArray(updatedTask.sub_tasks)) {
+        for (const st of updatedTask.sub_tasks) {
+          for (const a of getSubtaskAssignees(st)) {
+            const uid = Number(a.user_id || a.id);
+            if (Number.isInteger(uid) && uid > 0) syncedUsers.add(uid);
+          }
+        }
+      }
+      for (const uid of syncedUsers) {
+        if (uid !== Number(syncStaffId)) {
+          void syncTaskAttendanceToDatabase(db, uid, syncInstId).catch((e) =>
+            console.error("Auto attendance sync error for user", uid, e)
+          );
+        }
       }
       // If marked under review, notify admins
       if (markedUnderReview) {
@@ -2438,6 +2519,13 @@ export async function PUT(req: Request) {
       : (assignedEmployees.length > 0 && assignedEmployees[0]?.email ? assignedEmployees[0].email.trim() : existingTask.assigned_employee_email);
     let finalSubTasks = sub_tasks !== undefined ? (Array.isArray(sub_tasks) ? sub_tasks : []) : (existingTask.sub_tasks || []);
     if (sub_tasks !== undefined) {
+      const tooManyFull = findSubtaskWithTooManyAssignees(finalSubTasks);
+      if (tooManyFull) {
+        return NextResponse.json(
+          { error: `Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task ("${tooManyFull.title}").` },
+          { status: 400 }
+        );
+      }
       const existingSubs = Array.isArray(existingTask.sub_tasks) ? existingTask.sub_tasks : [];
       const existingMap = new Map<string, any>(existingSubs.map((s: any) => [String(s.id), s]));
       finalSubTasks = finalSubTasks.map((s: any) => {
@@ -2452,6 +2540,7 @@ export async function PUT(req: Request) {
             comments: s.comments !== undefined ? s.comments : ex.comments || [],
             status_history: s.status_history !== undefined ? s.status_history : ex.status_history || [],
             work_updates: s.work_updates !== undefined ? s.work_updates : ex.work_updates || [],
+            user_sessions: ex.user_sessions || s.user_sessions,
           };
         }
         return {
@@ -2514,9 +2603,12 @@ export async function PUT(req: Request) {
     const finalPipelinePhases = body.pipeline_phases !== undefined ? (Array.isArray(body.pipeline_phases) ? body.pipeline_phases : []) : (Array.isArray(existingTask.pipeline_phases) ? existingTask.pipeline_phases : []);
     const finalCurrentPhaseIndex = body.current_phase_index !== undefined ? Number(body.current_phase_index) || 0 : (existingTask.current_phase_index || 0);
 
+    const firstPutClientOnly = assignedClientsArr.find((c: any) => !c?.entity_type || c.entity_type === "client");
     const finalClientId = body.client_id !== undefined
       ? (body.client_id && body.client_id !== "none" ? parseInt(String(body.client_id).replace("vendor_", "")) : null)
-      : (assignedClientsArr.length > 0 && assignedClientsArr[0]?.id ? parseInt(String(assignedClientsArr[0].id)) : existingTask.client_id);
+      : (body.assigned_clients !== undefined
+          ? (firstPutClientOnly?.entity_id || firstPutClientOnly?.id ? parseInt(String(firstPutClientOnly.entity_id || firstPutClientOnly.id)) : null)
+          : existingTask.client_id);
     const finalClientName = body.client_name !== undefined
       ? (body.client_name?.trim() || null)
       : (assignedClientsArr.length > 0 ? assignedClientsArr.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : existingTask.client_name);

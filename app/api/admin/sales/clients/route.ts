@@ -1,7 +1,8 @@
 import { normalizeUrl } from "@/lib/utils";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
+import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 
@@ -124,7 +125,15 @@ export async function POST(req: Request) {
     const user = await getAuthenticatedUser(req);
     const userRole = (user as any)?.role || (user as any)?.role_code || "";
     const userInstId = (user as any)?.institution_id || user?.memberships?.[0]?.institution_id || null;
-    const isAllowed = isPlatformAdminUser(user) || userRole === "institution_admin" || Boolean(userInstId);
+    const dbInstIds = user?.id ? await getUserInstitutionIds(db, user.id).catch(() => []) : [];
+    const allowedInstIds = new Set<number>(
+      [
+        Number(userInstId),
+        ...((user?.memberships ?? []).map((m: any) => Number(m.institution_id))),
+        ...dbInstIds,
+      ].filter((id) => Number.isInteger(id) && id > 0)
+    );
+    const isAllowed = isPlatformAdminUser(user) || isInstitutionAdminUser(user) || ["institution_admin", "business_owner"].includes(userRole) || allowedInstIds.size > 0;
 
     if (!isAllowed) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
@@ -132,9 +141,26 @@ export async function POST(req: Request) {
 
     const body = await req.json();
 
+    const requestedInstId = body.institution_id && body.institution_id !== "none" ? Number(body.institution_id) : null;
+    let resolvedRequestedInstId = requestedInstId;
+    if (resolvedRequestedInstId && !allowedInstIds.has(resolvedRequestedInstId) && !isPlatformAdminUser(user)) {
+      const bpCheck = await db
+        .query<{ institution_profile_id: number | null }>(
+          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 AND user_id = $2 LIMIT 1`,
+          [resolvedRequestedInstId, user.id]
+        )
+        .catch(() => ({ rows: [] }));
+      if (bpCheck.rows[0]?.institution_profile_id) {
+        resolvedRequestedInstId = bpCheck.rows[0].institution_profile_id;
+        allowedInstIds.add(resolvedRequestedInstId);
+      }
+    }
+
     const targetInstitutionId = isPlatformAdminUser(user)
-      ? (body.institution_id && body.institution_id !== "none" ? Number(body.institution_id) : 1)
-      : userInstId;
+      ? (resolvedRequestedInstId || 1)
+      : (resolvedRequestedInstId && allowedInstIds.has(resolvedRequestedInstId)
+          ? resolvedRequestedInstId
+          : (Array.from(allowedInstIds)[0] ?? userInstId));
 
     // Handle Bulk Upload of Clients
     if (body.bulk && Array.isArray(body.clients)) {

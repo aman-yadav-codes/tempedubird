@@ -20,15 +20,12 @@ import {
   GitMerge,
   GraduationCap,
   Layers,
-  LayoutDashboard,
-  Library,
   Loader2,
   MoreHorizontal,
   Network,
   Plus,
   Power,
   PowerOff,
-  RefreshCw,
   School,
   Search,
   ShieldCheck,
@@ -100,21 +97,6 @@ function formatOptionLabel(item: Record<string, any>): string {
   const base = item.name || item.title || `#${item.id}`;
   const extras = [item.code, item.parent_group, item.level_group, item.isbn, item.state].filter(Boolean);
   return extras.length > 0 ? `${base} (${extras[0]})` : base;
-}
-
-function getGroupLabel(group: string): string {
-  switch (group) {
-    case "systems_boards":
-      return "Systems, Boards & Institutions";
-    case "academic":
-      return "Academic Structure";
-    case "coaching":
-      return "Coaching, Exams & Other";
-    case "books_relations":
-      return "Books & Academic Mappings";
-    default:
-      return "Overview";
-  }
 }
 
 export function EducationMasterHub() {
@@ -499,13 +481,6 @@ export function EducationMasterHub() {
     { label: "Competitive Examinations", count: s.total_competitive_examinations ?? 0, section: "competitive-examinations", icon: Trophy, tone: "text-orange-600 bg-orange-500/10" },
   ];
 
-  const groupedNav: Array<{ group: string; items: SectionConfig[] }> = [
-    { group: "systems_boards", items: EDUCATION_MASTER_SECTIONS.filter((x) => x.group === "systems_boards") },
-    { group: "academic", items: EDUCATION_MASTER_SECTIONS.filter((x) => x.group === "academic") },
-    { group: "coaching", items: EDUCATION_MASTER_SECTIONS.filter((x) => x.group === "coaching") },
-    { group: "books_relations", items: EDUCATION_MASTER_SECTIONS.filter((x) => x.group === "books_relations") },
-  ];
-
   const renderCell = (row: any, col: SectionConfig["columns"][number]) => {
     const val = row[col.key];
     if (col.renderType === "id") {
@@ -661,94 +636,10 @@ export function EducationMasterHub() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            variant={activeSectionId === "overview" ? "default" : "outline"}
-            size="sm"
-            onClick={() => selectSection("overview")}
-            className="gap-1.5 text-xs"
-          >
-            <LayoutDashboard className="size-3.5" />
-            Overview
-          </Button>
-          <Button
-            variant={activeSectionId === "book-mappings" ? "default" : "outline"}
-            size="sm"
-            onClick={() => selectSection("book-mappings")}
-            className="gap-1.5 text-xs"
-          >
-            <Library className="size-3.5" />
-            Book Academic Mappings
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              void loadOverview();
-              void loadOptions();
-              if (activeSection) void loadSectionRows();
-            }}
-            className="gap-1.5 text-xs"
-          >
-            <RefreshCw className="size-3.5" />
-            Refresh
-          </Button>
-        </div>
       </div>
 
-      {/* Main Split Shell */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Section Navigation */}
-        <Card className="lg:col-span-3 border-border/80">
-          <CardHeader className="p-4 pb-2">
-            <CardTitle className="text-sm font-bold">Master Sections</CardTitle>
-            <CardDescription className="text-xs">17 centralised categories</CardDescription>
-          </CardHeader>
-          <CardContent className="p-2 space-y-4">
-            <button
-              type="button"
-              onClick={() => selectSection("overview")}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                activeSectionId === "overview"
-                  ? "bg-primary text-primary-foreground"
-                  : "hover:bg-muted text-foreground"
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <LayoutDashboard className="size-3.5" />
-                Summary & Architecture
-              </span>
-            </button>
-
-            {groupedNav.map((grp) => (
-              <div key={grp.group} className="space-y-1">
-                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  {getGroupLabel(grp.group)}
-                </p>
-                {grp.items.map((sec) => {
-                  const isActive = activeSectionId === sec.id;
-                  return (
-                    <button
-                      key={sec.id}
-                      type="button"
-                      onClick={() => selectSection(sec.id)}
-                      className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium text-left transition-colors ${
-                        isActive
-                          ? "bg-primary/10 text-primary font-semibold"
-                          : "hover:bg-muted/80 text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <span className="truncate">{sec.shortTitle}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-
-        {/* Right Workspace Content */}
-        <div className="lg:col-span-9 space-y-6 min-w-0">
+      {/* Main Content */}
+      <div className="space-y-6 min-w-0">
           {activeSectionId === "overview" || !activeSection ? (
             <div className="space-y-6">
               {/* 8 KPI Summary Cards */}
@@ -1159,7 +1050,6 @@ export function EducationMasterHub() {
               </CardContent>
             </Card>
           )}
-        </div>
       </div>
 
       {/* Add / Edit Record Dialog */}

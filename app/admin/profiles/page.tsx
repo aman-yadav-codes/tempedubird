@@ -76,6 +76,7 @@ import {
   MoreHorizontal,
   MoreVertical,
   Landmark,
+  FileSpreadsheet,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -297,7 +298,10 @@ function PlatformListingsManagementPageContent() {
     try {
       const res = await fetch("/api/admin/profiles", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify({ type, id, action, ...payload }),
       });
       const json = await res.json();
@@ -676,6 +680,11 @@ function PlatformListingsManagementPageContent() {
                                   Pending
                                 </Badge>
                               )}
+                              {activeTab === "business" && item.allow_finance_export && (
+                                <Badge variant="outline" className="text-[9px] py-0 px-1 bg-emerald-50 text-emerald-700 border-emerald-200">
+                                  Export Approved
+                                </Badge>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -819,6 +828,24 @@ function PlatformListingsManagementPageContent() {
                                 {isVerified ? "Remove Verification" : "Mark Verified"}
                               </DropdownMenuItem>
                             ) : null}
+
+                            {isPlatformAdmin && activeTab === "business" && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  handleAction("business", item.id, "toggle_finance_export", {
+                                    allowFinanceExport: !Boolean(item.allow_finance_export),
+                                  })
+                                }
+                                className={`cursor-pointer text-xs ${
+                                  item.allow_finance_export
+                                    ? "text-amber-700 dark:text-amber-400"
+                                    : "text-emerald-700 dark:text-emerald-400 font-medium"
+                                }`}
+                              >
+                                <FileSpreadsheet className="size-3.5 mr-2" />
+                                {item.allow_finance_export ? "Revoke Finance CSV Export" : "Approve Finance CSV Export"}
+                              </DropdownMenuItem>
+                            )}
 
                             <DropdownMenuSeparator />
 

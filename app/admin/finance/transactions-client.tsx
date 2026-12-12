@@ -109,12 +109,20 @@ type LineItem = {
   id: string;
   name: string;
   quantity: number;
+  unit?: string;
   unitPrice: number;
   taxRate: number;
   discount: number;
   total: number;
   inventoryId?: number;
 };
+
+function buildSuggestedInvoiceNumber(dateStr?: string) {
+  const cleanDate = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+    ? dateStr.replace(/-/g, "")
+    : format(new Date(), "yyyyMMdd");
+  return `INV-${cleanDate}-0001`;
+}
 
 function formatCurrency(amount: number | string) {
   const num = Number(amount) || 0;
@@ -146,6 +154,17 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
   const [scanSummary, setScanSummary] = useState<{ income?: string; expense?: string }>({});
   const [customerSuggestionsOpen, setCustomerSuggestionsOpen] = useState(false);
   const [vendorSuggestionsOpen, setVendorSuggestionsOpen] = useState(false);
+  const [allowFinanceExport, setAllowFinanceExport] = useState(false);
+  const [nextInvoiceNumber, setNextInvoiceNumber] = useState("");
+  const [quickAddCustomerOpen, setQuickAddCustomerOpen] = useState(false);
+  const [savingQuickCustomer, setSavingQuickCustomer] = useState(false);
+  const [quickCustomerForm, setQuickCustomerForm] = useState({
+    name: "",
+    companyName: "",
+    phone: "",
+    email: "",
+    address: "",
+  });
   const incomeBillInputRef = useRef<HTMLInputElement | null>(null);
   const expenseBillInputRef = useRef<HTMLInputElement | null>(null);
   const customerInputContainerRef = useRef<HTMLDivElement | null>(null);
@@ -206,6 +225,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
   // Form states - Income
   const [incomeForm, setIncomeForm] = useState({
     date: new Date().toISOString().slice(0, 10),
+    invoiceNumber: "",
     customerId: "",
     customerName: "",
     customerPhone: "",
@@ -219,7 +239,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
     notes: "",
     documentUrl: "",
     items: [
-      { id: "1", name: "", quantity: 1, unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
+      { id: "1", name: "", quantity: 1, unit: "", unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
     ] as LineItem[],
   });
 
@@ -240,7 +260,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
     notes: "",
     documentUrl: "",
     items: [
-      { id: "1", name: "", quantity: 1, unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
+      { id: "1", name: "", quantity: 1, unit: "", unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
     ] as LineItem[],
   });
 
@@ -278,6 +298,8 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       const data = await res.json();
 
       setTransactions(data.transactions || []);
+      setAllowFinanceExport(Boolean(data.allowFinanceExport));
+      if (data.nextInvoiceNumber) setNextInvoiceNumber(String(data.nextInvoiceNumber));
       if (data.summary) setSummary(data.summary);
       if (data.pagination) setTotalPages(data.pagination.totalPages || 1);
 
@@ -362,6 +384,23 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
     [vendors, filterPartySuggestions, expenseForm.vendorName]
   );
 
+  const isDuplicateInvoiceNumber = useMemo(() => {
+    const clean = incomeForm.invoiceNumber.trim().toLowerCase();
+    if (!clean) return false;
+    return transactions.some(
+      (txn) => String(txn.bill_number || "").trim().toLowerCase() === clean
+    );
+  }, [incomeForm.invoiceNumber, transactions]);
+
+  useEffect(() => {
+    if (addIncomeOpen && !incomeForm.invoiceNumber.trim()) {
+      setIncomeForm((prev) => ({
+        ...prev,
+        invoiceNumber: nextInvoiceNumber || buildSuggestedInvoiceNumber(prev.date),
+      }));
+    }
+  }, [addIncomeOpen, incomeForm.invoiceNumber, nextInvoiceNumber]);
+
   // Line item calculations helper
   const calculateTotals = (items: LineItem[]) => {
     let subtotal = 0;
@@ -405,7 +444,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       ...prev,
       items: [
         ...prev.items,
-        { id: String(Date.now()), name: "", quantity: 1, unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
+        { id: String(Date.now()), name: "", quantity: 1, unit: "", unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
       ],
     }));
   };
@@ -438,7 +477,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       ...prev,
       items: [
         ...prev.items,
-        { id: String(Date.now()), name: "", quantity: 1, unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
+        { id: String(Date.now()), name: "", quantity: 1, unit: "", unitPrice: 0, taxRate: 0, discount: 0, total: 0 },
       ],
     }));
   };
@@ -617,9 +656,64 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
     }
   };
 
+  // Submit Quick Add Customer
+  const handleQuickAddCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = quickCustomerForm.name.trim();
+    if (!cleanName) {
+      toast.error("Customer name is required");
+      return;
+    }
+    try {
+      setSavingQuickCustomer(true);
+      const res = await fetch("/api/admin/sales/clients", {
+        method: "POST",
+        headers: {
+          ...authHeader,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: cleanName,
+          company_name: quickCustomerForm.companyName.trim() || null,
+          phone: quickCustomerForm.phone.trim() || null,
+          email: quickCustomerForm.email.trim() || null,
+          address: quickCustomerForm.address.trim() || null,
+          institution_id: activeInstitutionId || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add customer");
+
+      const created = data.client;
+      if (created) {
+        setCustomers((prev) => [created, ...prev]);
+        setIncomeForm((prev) => ({
+          ...prev,
+          customerId: String(created.id),
+          customerName: created.name || cleanName,
+          customerPhone: created.phone || prev.customerPhone,
+          customerEmail: created.email || prev.customerEmail,
+          customerAddress: created.address || prev.customerAddress,
+        }));
+        setCustomerSuggestionsOpen(false);
+      }
+      toast.success(`Customer "${cleanName}" added!`);
+      setQuickCustomerForm({ name: "", companyName: "", phone: "", email: "", address: "" });
+      setQuickAddCustomerOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to add customer");
+    } finally {
+      setSavingQuickCustomer(false);
+    }
+  };
+
   // Submit Income
   const handleSubmitIncome = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDuplicateInvoiceNumber) {
+      toast.error(`Invoice number "${incomeForm.invoiceNumber.trim()}" already exists. Use a unique number.`);
+      return;
+    }
     try {
       setSubmitting(true);
       const totalAmount = incomeCalculations.grandTotal;
@@ -628,6 +722,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       const payload = {
         type: "income",
         transactionDate: incomeForm.date,
+        invoiceNumber: incomeForm.invoiceNumber.trim() || undefined,
         customerId: incomeForm.customerId && incomeForm.customerId !== "new" ? incomeForm.customerId : null,
         customerName: incomeForm.customerName,
         customerPhone: incomeForm.customerPhone,
@@ -666,6 +761,23 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
       setIncomeFiles([]);
       setScanSummary((prev) => ({ ...prev, income: undefined }));
       setCustomerSuggestionsOpen(false);
+      setIncomeForm({
+        date: new Date().toISOString().slice(0, 10),
+        invoiceNumber: "",
+        customerId: "",
+        customerName: "",
+        customerPhone: "",
+        customerEmail: "",
+        customerAddress: "",
+        categoryId: "",
+        referenceNo: "",
+        description: "",
+        paymentMethod: "cash",
+        amountReceived: "",
+        notes: "",
+        documentUrl: "",
+        items: [{ id: "1", name: "", quantity: 1, unit: "", unitPrice: 0, taxRate: 0, discount: 0, total: 0 }],
+      });
       setAddIncomeOpen(false);
       fetchTransactions();
     } catch (err: any) {
@@ -781,8 +893,12 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
     }
   };
 
-  // Export CSV
+  // Export CSV (only enabled when approved by Platform Admin)
   const handleExportCSV = () => {
+    if (!allowFinanceExport) {
+      toast.error("CSV export requires Platform Admin approval for this business.");
+      return;
+    }
     if (!transactions.length) {
       toast.error("No transactions to export");
       return;
@@ -829,18 +945,24 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => fetchTransactions()} disabled={loading}>
-            <RefreshCw className={`size-4 mr-2 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleExportCSV}>
-            <FileSpreadsheet className="size-4 mr-2 text-emerald-600" />
-            Export CSV
-          </Button>
+          {allowFinanceExport && (
+            <Button variant="outline" size="sm" onClick={handleExportCSV}>
+              <FileSpreadsheet className="size-4 mr-2 text-emerald-600" />
+              Export CSV
+            </Button>
+          )}
           <Button
             size="sm"
             className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-sm"
-            onClick={() => setAddIncomeOpen(true)}
+            onClick={() => {
+              setIncomeForm((prev) => ({
+                ...prev,
+                invoiceNumber: prev.invoiceNumber.trim()
+                  ? prev.invoiceNumber
+                  : nextInvoiceNumber || buildSuggestedInvoiceNumber(prev.date),
+              }));
+              setAddIncomeOpen(true);
+            }}
           >
             <Plus className="size-4 mr-1.5" />
             Add Income
@@ -1262,7 +1384,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
           if (!open) setCustomerSuggestionsOpen(false);
         }}
       >
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-4xl sm:max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-6">
               <div>
@@ -1344,7 +1466,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
           </DialogHeader>
 
           <form onSubmit={handleSubmitIncome} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <Label className="text-xs font-semibold">Transaction Date *</Label>
                 <Input
@@ -1356,8 +1478,59 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                 />
               </div>
 
+              <div>
+                <div className="flex items-center justify-between gap-1">
+                  <Label className="text-xs font-semibold">Invoice Number *</Label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIncomeForm((prev) => ({
+                        ...prev,
+                        invoiceNumber: nextInvoiceNumber || buildSuggestedInvoiceNumber(prev.date),
+                      }))
+                    }
+                    className="text-[10px] font-semibold text-primary hover:underline cursor-pointer"
+                    title="Reset to auto-generated unique invoice number"
+                  >
+                    Auto-generate
+                  </button>
+                </div>
+                <Input
+                  required
+                  placeholder="e.g. INV-20261212-0001"
+                  value={incomeForm.invoiceNumber}
+                  onChange={(e) => setIncomeForm({ ...incomeForm, invoiceNumber: e.target.value })}
+                  className={`mt-1 h-9 text-sm font-mono ${isDuplicateInvoiceNumber ? "border-destructive focus-visible:ring-destructive" : ""}`}
+                />
+                {isDuplicateInvoiceNumber && (
+                  <p className="mt-1 text-[11px] font-medium text-destructive">
+                    Invoice number already exists. Duplicates are not allowed.
+                  </p>
+                )}
+              </div>
+
               <div ref={customerInputContainerRef} className="relative">
-                <Label className="text-xs font-semibold">Customer / Payer Name *</Label>
+                <div className="flex items-center justify-between gap-1">
+                  <Label className="text-xs font-semibold">Customer / Payer Name *</Label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickCustomerForm({
+                        name: incomeForm.customerName.trim(),
+                        companyName: "",
+                        phone: incomeForm.customerPhone.trim(),
+                        email: incomeForm.customerEmail.trim(),
+                        address: incomeForm.customerAddress.trim(),
+                      });
+                      setQuickAddCustomerOpen(true);
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer"
+                    title="Add new customer to clients list"
+                  >
+                    <Plus className="size-3" />
+                    Add Customer
+                  </button>
+                </div>
                 <div className="relative mt-1 flex items-center">
                   <Input
                     required
@@ -1468,7 +1641,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <Label className="text-xs font-semibold">Customer Phone</Label>
+                <Label className="text-xs font-semibold">Customer Phone (Optional)</Label>
                 <Input
                   placeholder="+91 9876543210"
                   value={incomeForm.customerPhone}
@@ -1477,7 +1650,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                 />
               </div>
               <div>
-                <Label className="text-xs font-semibold">Customer Email</Label>
+                <Label className="text-xs font-semibold">Customer Email (Optional)</Label>
                 <Input
                   type="email"
                   placeholder="customer@example.com"
@@ -1487,7 +1660,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                 />
               </div>
               <div>
-                <Label className="text-xs font-semibold">Income Category</Label>
+                <Label className="text-xs font-semibold">Income Category (Optional)</Label>
                 <Select
                   value={incomeForm.categoryId}
                   onValueChange={(val) => setIncomeForm({ ...incomeForm, categoryId: val })}
@@ -1507,75 +1680,119 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
             </div>
 
             {/* Products / Services Line Items */}
-            <div className="border rounded-lg p-3 bg-muted/20 space-y-3">
+            <div className="border rounded-lg p-3 bg-muted/20 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Products / Services / Line Items
                 </span>
-                <Button type="button" variant="outline" size="sm" onClick={addIncomeItem} className="h-7 text-xs">
-                  <Plus className="size-3 mr-1" /> Add Line Item
-                </Button>
               </div>
 
-              <div className="space-y-2">
+              <div className="hidden sm:grid sm:grid-cols-[minmax(0,2.2fr)_68px_88px_92px_78px_90px_32px] gap-2 px-0.5 text-[11px] font-semibold text-muted-foreground">
+                <span>Item / Service *</span>
+                <span className="text-right">Qty</span>
+                <span>Unit</span>
+                <span className="text-right">Price</span>
+                <span className="text-right">Tax %</span>
+                <span className="text-right pr-1">Total</span>
+                <span />
+              </div>
+
+              <div className="space-y-2.5 sm:space-y-2">
                 {incomeForm.items.map((item, idx) => (
-                  <div key={item.id} className="grid grid-cols-12 gap-2 items-center text-xs">
-                    <div className="col-span-4">
-                      <Input
-                        placeholder="Item / Service Name *"
-                        required
-                        value={item.name}
-                        onChange={(e) => updateIncomeItem(idx, "name", e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <Input
-                        type="number"
-                        min="1"
-                        placeholder="Qty"
-                        value={item.quantity}
-                        onChange={(e) => updateIncomeItem(idx, "quantity", Number(e.target.value))}
-                        className="h-8 text-xs text-right"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="Price"
-                        value={item.unitPrice || ""}
-                        onChange={(e) => updateIncomeItem(idx, "unitPrice", Number(e.target.value))}
-                        className="h-8 text-xs text-right"
-                      />
-                    </div>
-                    <div className="col-span-1">
-                      <Input
-                        type="number"
-                        min="0"
-                        placeholder="Tax%"
-                        value={item.taxRate || ""}
-                        onChange={(e) => updateIncomeItem(idx, "taxRate", Number(e.target.value))}
-                        className="h-8 text-xs text-right"
-                      />
-                    </div>
-                    <div className="col-span-2 font-mono font-bold text-right pr-2">
-                      {formatCurrency(item.total)}
-                    </div>
-                    <div className="col-span-1 text-center">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 text-muted-foreground hover:text-destructive"
-                        onClick={() => removeIncomeItem(idx)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
+                  <div
+                    key={item.id}
+                    className="rounded-md border bg-background/80 p-2.5 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0"
+                  >
+                    <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,2.2fr)_68px_88px_92px_78px_90px_32px] gap-2 items-center text-xs">
+                      <div className="col-span-2 sm:col-span-1">
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Item / Service Name *
+                        </span>
+                        <Input
+                          placeholder="Item / Service Name *"
+                          required
+                          value={item.name}
+                          onChange={(e) => updateIncomeItem(idx, "name", e.target.value)}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Qty
+                        </span>
+                        <Input
+                          type="number"
+                          min="1"
+                          placeholder="Qty"
+                          value={item.quantity}
+                          onChange={(e) => updateIncomeItem(idx, "quantity", Number(e.target.value))}
+                          className="h-8 text-xs text-left sm:text-right"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Unit
+                        </span>
+                        <Input
+                          placeholder="Unit (pcs)"
+                          value={item.unit || ""}
+                          onChange={(e) => updateIncomeItem(idx, "unit", e.target.value)}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Price
+                        </span>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Price"
+                          value={item.unitPrice || ""}
+                          onChange={(e) => updateIncomeItem(idx, "unitPrice", Number(e.target.value))}
+                          className="h-8 text-xs text-left sm:text-right"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Tax %
+                        </span>
+                        <Input
+                          type="number"
+                          min="0"
+                          placeholder="Tax %"
+                          value={item.taxRate || ""}
+                          onChange={(e) => updateIncomeItem(idx, "taxRate", Number(e.target.value))}
+                          className="h-8 text-xs text-left sm:text-right"
+                        />
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between pt-1.5 border-t sm:border-0 sm:pt-0 sm:contents">
+                        <div className="font-mono font-bold sm:text-right sm:pr-1 flex items-center gap-1.5 sm:block">
+                          <span className="sm:hidden text-[11px] font-sans font-medium text-muted-foreground">Total:</span>
+                          <span>{formatCurrency(item.total)}</span>
+                        </div>
+                        <div className="text-center flex justify-end sm:justify-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 text-muted-foreground hover:text-destructive"
+                            onClick={() => removeIncomeItem(idx)}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ))}
+              </div>
+
+              <div className="pt-1">
+                <Button type="button" variant="outline" size="sm" onClick={addIncomeItem} className="h-8 text-xs w-full sm:w-auto">
+                  <Plus className="size-3.5 mr-1" /> Add Line Item
+                </Button>
               </div>
 
               {/* Totals Summary */}
@@ -1658,7 +1875,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
               <Button type="button" variant="outline" onClick={() => setAddIncomeOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={submitting} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+              <Button type="submit" disabled={submitting || isDuplicateInvoiceNumber} className="bg-emerald-600 hover:bg-emerald-700 text-white">
                 {submitting ? <Loader2 className="size-4 animate-spin mr-2" /> : <Printer className="size-4 mr-2" />}
                 Save & Auto-Generate Invoice
               </Button>
@@ -1675,7 +1892,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
           if (!open) setVendorSuggestionsOpen(false);
         }}
       >
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-4xl sm:max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-6">
               <div>
@@ -1917,75 +2134,119 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
             </div>
 
             {/* Purchased Items Table */}
-            <div className="border rounded-lg p-3 bg-muted/20 space-y-3">
+            <div className="border rounded-lg p-3 bg-muted/20 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Purchased Products / Expenses Line Items
                 </span>
-                <Button type="button" variant="outline" size="sm" onClick={addExpenseItem} className="h-7 text-xs">
-                  <Plus className="size-3 mr-1" /> Add Line Item
-                </Button>
               </div>
 
-              <div className="space-y-2">
+              <div className="hidden sm:grid sm:grid-cols-[minmax(0,2.2fr)_68px_88px_92px_78px_90px_32px] gap-2 px-0.5 text-[11px] font-semibold text-muted-foreground">
+                <span>Item / Product *</span>
+                <span className="text-right">Qty</span>
+                <span>Unit</span>
+                <span className="text-right">Price</span>
+                <span className="text-right">Tax %</span>
+                <span className="text-right pr-1">Total</span>
+                <span />
+              </div>
+
+              <div className="space-y-2.5 sm:space-y-2">
                 {expenseForm.items.map((item, idx) => (
-                  <div key={item.id} className="grid grid-cols-12 gap-2 items-center text-xs">
-                    <div className="col-span-4">
-                      <Input
-                        placeholder="Item / Product Name *"
-                        required
-                        value={item.name}
-                        onChange={(e) => updateExpenseItem(idx, "name", e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <Input
-                        type="number"
-                        min="1"
-                        placeholder="Qty"
-                        value={item.quantity}
-                        onChange={(e) => updateExpenseItem(idx, "quantity", Number(e.target.value))}
-                        className="h-8 text-xs text-right"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="Unit Price"
-                        value={item.unitPrice || ""}
-                        onChange={(e) => updateExpenseItem(idx, "unitPrice", Number(e.target.value))}
-                        className="h-8 text-xs text-right"
-                      />
-                    </div>
-                    <div className="col-span-1">
-                      <Input
-                        type="number"
-                        min="0"
-                        placeholder="Tax%"
-                        value={item.taxRate || ""}
-                        onChange={(e) => updateExpenseItem(idx, "taxRate", Number(e.target.value))}
-                        className="h-8 text-xs text-right"
-                      />
-                    </div>
-                    <div className="col-span-2 font-mono font-bold text-right pr-2">
-                      {formatCurrency(item.total)}
-                    </div>
-                    <div className="col-span-1 text-center">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 text-muted-foreground hover:text-destructive"
-                        onClick={() => removeExpenseItem(idx)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
+                  <div
+                    key={item.id}
+                    className="rounded-md border bg-background/80 p-2.5 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0"
+                  >
+                    <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,2.2fr)_68px_88px_92px_78px_90px_32px] gap-2 items-center text-xs">
+                      <div className="col-span-2 sm:col-span-1">
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Item / Product Name *
+                        </span>
+                        <Input
+                          placeholder="Item / Product Name *"
+                          required
+                          value={item.name}
+                          onChange={(e) => updateExpenseItem(idx, "name", e.target.value)}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Qty
+                        </span>
+                        <Input
+                          type="number"
+                          min="1"
+                          placeholder="Qty"
+                          value={item.quantity}
+                          onChange={(e) => updateExpenseItem(idx, "quantity", Number(e.target.value))}
+                          className="h-8 text-xs text-left sm:text-right"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Unit
+                        </span>
+                        <Input
+                          placeholder="Unit (pcs)"
+                          value={item.unit || ""}
+                          onChange={(e) => updateExpenseItem(idx, "unit", e.target.value)}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Price
+                        </span>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Price"
+                          value={item.unitPrice || ""}
+                          onChange={(e) => updateExpenseItem(idx, "unitPrice", Number(e.target.value))}
+                          className="h-8 text-xs text-left sm:text-right"
+                        />
+                      </div>
+                      <div>
+                        <span className="sm:hidden block text-[10px] font-medium text-muted-foreground mb-1">
+                          Tax %
+                        </span>
+                        <Input
+                          type="number"
+                          min="0"
+                          placeholder="Tax %"
+                          value={item.taxRate || ""}
+                          onChange={(e) => updateExpenseItem(idx, "taxRate", Number(e.target.value))}
+                          className="h-8 text-xs text-left sm:text-right"
+                        />
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between pt-1.5 border-t sm:border-0 sm:pt-0 sm:contents">
+                        <div className="font-mono font-bold sm:text-right sm:pr-1 flex items-center gap-1.5 sm:block">
+                          <span className="sm:hidden text-[11px] font-sans font-medium text-muted-foreground">Total:</span>
+                          <span>{formatCurrency(item.total)}</span>
+                        </div>
+                        <div className="text-center flex justify-end sm:justify-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 text-muted-foreground hover:text-destructive"
+                            onClick={() => removeExpenseItem(idx)}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ))}
+              </div>
+
+              <div className="pt-1">
+                <Button type="button" variant="outline" size="sm" onClick={addExpenseItem} className="h-8 text-xs w-full sm:w-auto">
+                  <Plus className="size-3.5 mr-1" /> Add Line Item
+                </Button>
               </div>
 
               {/* Totals Summary */}
@@ -2153,7 +2414,10 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                       <tr key={i} className="border-b">
                         <td className="p-2 border">{i + 1}</td>
                         <td className="p-2 border font-medium">{it.name}</td>
-                        <td className="p-2 border text-right">{it.quantity || 1}</td>
+                        <td className="p-2 border text-right">
+                          {it.quantity || 1}
+                          {it.unit ? ` ${it.unit}` : ""}
+                        </td>
                         <td className="p-2 border text-right">{formatCurrency(it.unitPrice || it.unit_price || 0)}</td>
                         <td className="p-2 border text-right font-bold">{formatCurrency(it.total || it.line_total || (it.quantity * it.unitPrice))}</td>
                       </tr>
@@ -2390,6 +2654,86 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
               )}
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ======================= QUICK ADD CUSTOMER MODAL ======================= */}
+      <Dialog open={quickAddCustomerOpen} onOpenChange={setQuickAddCustomerOpen}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md sm:max-w-md p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-emerald-700">
+              <User className="size-4" />
+              Add New Customer
+            </DialogTitle>
+            <DialogDescription>
+              Save a customer to your clients list and select them for this invoice.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleQuickAddCustomer} className="space-y-3">
+            <div>
+              <Label className="text-xs font-semibold">Customer Name *</Label>
+              <Input
+                required
+                placeholder="e.g. Ramesh Kumar"
+                value={quickCustomerForm.name}
+                onChange={(e) => setQuickCustomerForm({ ...quickCustomerForm, name: e.target.value })}
+                className="mt-1 h-9 text-sm"
+              />
+            </div>
+            <div>
+              <Label className="text-xs font-semibold">Company / Business Name (Optional)</Label>
+              <Input
+                placeholder="e.g. Kumar Traders"
+                value={quickCustomerForm.companyName}
+                onChange={(e) => setQuickCustomerForm({ ...quickCustomerForm, companyName: e.target.value })}
+                className="mt-1 h-9 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs font-semibold">Phone (Optional)</Label>
+                <Input
+                  placeholder="+91 9876543210"
+                  value={quickCustomerForm.phone}
+                  onChange={(e) => setQuickCustomerForm({ ...quickCustomerForm, phone: e.target.value })}
+                  className="mt-1 h-9 text-sm"
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-semibold">Email (Optional)</Label>
+                <Input
+                  type="email"
+                  placeholder="client@example.com"
+                  value={quickCustomerForm.email}
+                  onChange={(e) => setQuickCustomerForm({ ...quickCustomerForm, email: e.target.value })}
+                  className="mt-1 h-9 text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <Label className="text-xs font-semibold">Address (Optional)</Label>
+              <Input
+                placeholder="Street, city..."
+                value={quickCustomerForm.address}
+                onChange={(e) => setQuickCustomerForm({ ...quickCustomerForm, address: e.target.value })}
+                className="mt-1 h-9 text-sm"
+              />
+            </div>
+            <DialogFooter className="gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setQuickAddCustomerOpen(false)}
+                disabled={savingQuickCustomer}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savingQuickCustomer} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                {savingQuickCustomer ? <Loader2 className="size-4 animate-spin mr-1.5" /> : <Plus className="size-4 mr-1.5" />}
+                Save Customer
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

@@ -3,6 +3,15 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import {
+  MAX_TASK_ASSIGNEES,
+  getSubtaskAssignees,
+  isSubtaskRunningForUser,
+  getActiveRunningSessions,
+  getSubtaskIndividualHoursList,
+  doesUserMatchSubtask,
+  type UserWorkForIdentity,
+} from "@/lib/operations/work-for-helpers";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -37,7 +46,17 @@ export interface SubtaskCardProps {
   index: number;
   currentUserId?: number | string | null;
   isClientView?: boolean;
-  staffOptions?: Array<{ id: number | string; name: string; role?: string | null }>;
+  workForIdentity?: UserWorkForIdentity | null;
+  staffOptions?: Array<{
+    id: number | string;
+    user_id?: number | null;
+    entity_type?: string | null;
+    entity_id?: number | null;
+    work_for_key?: string | null;
+    name: string;
+    role?: string | null;
+    email?: string | null;
+  }>;
   allowedStatuses?: Array<{ id: string; label: string }>;
   onUpdateSubtask: (task: any, subtaskId: string, updates: Record<string, any>) => Promise<void> | void;
   onDeleteSubtask: (task: any, subtaskId: string) => Promise<void> | void;
@@ -55,6 +74,7 @@ export function SubtaskCard({
   index,
   currentUserId,
   isClientView = false,
+  workForIdentity = null,
   staffOptions = [],
   allowedStatuses = [
     { id: "pending", label: "Pending" },
@@ -164,31 +184,38 @@ export function SubtaskCard({
   }, [subtask.price]);
 
   const isSubDone = subtask.status === "completed";
-  const isRunning = subtask.status === "in_progress";
+  const activeSessions = useMemo(() => getActiveRunningSessions(subtask), [subtask]);
+  const isRunning = subtask.status === "in_progress" || activeSessions.length > 0;
 
   const isStartedByMe = useMemo(() => {
     if (!currentUser) return false;
-    const uidStr = String(currentUser.id);
+    if (isSubtaskRunningForUser(subtask, currentUser.id)) return true;
     const uName = (((currentUser as any).full_name || (currentUser as any).name) || "").toLowerCase().trim();
-
-    if (subtask.started_by_id) {
-      return String(subtask.started_by_id) === uidStr;
-    }
-    if (subtask.started_by_name && uName) {
+    if (!subtask.user_sessions && subtask.status === "in_progress" && subtask.started_by_name && uName) {
       return String(subtask.started_by_name).toLowerCase().trim() === uName;
     }
-    if (!subtask.started_by_id && !subtask.started_by_name) {
-      if (subtask.assigned_employee_id) {
-        return String(subtask.assigned_employee_id) === uidStr;
-      }
-      if (Array.isArray(subtask.assigned_staff_ids) && subtask.assigned_staff_ids.some((id: any) => String(id) === uidStr)) {
-        return true;
-      }
-    }
     return false;
-  }, [currentUser, subtask.started_by_id, subtask.started_by_name, subtask.assigned_employee_id, subtask.assigned_staff_ids]);
+  }, [currentUser, subtask]);
 
-  const canStopSubtask = isStartedByMe || (isPlatformAdmin && !isClientView);
+  const activeOtherSessions = useMemo(() => {
+    const myId = currentUser?.id ? String(currentUser.id) : "";
+    return activeSessions.filter((s) => String(s.user_id) !== myId);
+  }, [activeSessions, currentUser?.id]);
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!isRunning) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isRunning]);
+
+  const individualHoursList = useMemo(
+    () => getSubtaskIndividualHoursList(subtask, nowMs),
+    [subtask, nowMs]
+  );
+
+  const canStopSubtask = isStartedByMe || (isRunning && activeOtherSessions.length > 0 && isPlatformAdmin && !isClientView);
 
   // Collect images from uploads / image_url
   const subImages: Array<{ url: string; name?: string }> = [];
@@ -217,28 +244,40 @@ export function SubtaskCard({
   // Count total uploads / deliverables
   const totalUploadsCount = Array.isArray(subtask.uploads) ? subtask.uploads.length : (subImages.length > 0 ? subImages.length : 0);
 
-  const isAssignedToUser =
-    !isClientView &&
-    currentUserId &&
-    subtask.assigned_employee_id &&
-    String(subtask.assigned_employee_id) === String(currentUserId);
+  const isAssignedToUser = doesUserMatchSubtask(
+    subtask,
+    currentUserId || currentUser?.id,
+    currentUser?.email,
+    workForIdentity
+  );
 
-  // Effective staff & client options strictly assigned to this project
-  const effectiveStaffOptions: Array<{ id: number | string; name: string; role?: string | null }> = [];
+  // Effective staff & Work For options strictly assigned to this work
+  const effectiveStaffOptions: Array<{
+    id: number | string;
+    user_id?: number | null;
+    entity_type?: string | null;
+    entity_id?: number | null;
+    work_for_key?: string | null;
+    name: string;
+    role?: string | null;
+    email?: string | null;
+  }> = [];
   if (staffOptions && staffOptions.length > 0) {
     staffOptions.forEach((s) => {
       const cleanName = s.name?.includes(",") ? s.name.split(",")[0].trim() : s.name;
       const cleanRole = s.role && s.role.includes(",") ? s.role.split(",")[0].trim() : s.role;
-      if (!effectiveStaffOptions.some((existing) => String(existing.id) === String(s.id))) {
+      const optId = s.work_for_key && !s.user_id ? s.work_for_key : s.id;
+      if (!effectiveStaffOptions.some((existing) => String(existing.id) === String(optId))) {
         effectiveStaffOptions.push({
-          id: s.id,
+          ...s,
+          id: optId,
           name: cleanName,
           role: cleanRole || null,
         });
       }
     });
   } else {
-    // Fallback: extract directly from project assigned employees and clients
+    // Fallback: extract directly from work assigned employees and Work For people
     if (Array.isArray(task.assigned_employees)) {
       task.assigned_employees.forEach((e: any) => {
         if (e && e.id && !effectiveStaffOptions.some((s) => String(s.id) === String(e.id))) {
@@ -246,7 +285,7 @@ export function SubtaskCard({
           const cleanName = rawName.includes(",") ? rawName.split(",")[0].trim() : rawName;
           const rawRole = e.role || null;
           const cleanRole = rawRole && rawRole.includes(",") ? rawRole.split(",")[0].trim() : rawRole;
-          effectiveStaffOptions.push({ id: e.id, name: cleanName, role: cleanRole });
+          effectiveStaffOptions.push({ id: e.id, name: cleanName, role: cleanRole, email: e.email || null });
         }
       });
     }
@@ -270,12 +309,18 @@ export function SubtaskCard({
     }
     if (Array.isArray(task.assigned_clients)) {
       task.assigned_clients.forEach((c: any) => {
-        const cId = c.user_id || c.id;
+        const wfKey = c.work_for_key || `${c.entity_type || "client"}:${c.entity_id ?? c.id}`;
+        const cId = c.user_id || wfKey;
         if (cId && !effectiveStaffOptions.some((s) => String(s.id) === String(cId))) {
           effectiveStaffOptions.push({
             id: cId,
-            name: c.company_name || c.name || "Client",
-            role: "Client",
+            user_id: c.user_id || null,
+            entity_type: c.entity_type || "client",
+            entity_id: c.entity_id ?? c.id,
+            work_for_key: wfKey,
+            name: c.company_name || c.name || "Work For",
+            role: c.client_type || "Client",
+            email: c.email || null,
           });
         }
       });
@@ -332,36 +377,52 @@ export function SubtaskCard({
     });
   };
 
-  // Multi-employee assignees support
+  // Multi-person assignees support (Max 2 assignees per task)
   const currentAssignedIds: string[] = React.useMemo(() => {
-    if (Array.isArray(subtask.assigned_employees) && subtask.assigned_employees.length > 0) {
-      return subtask.assigned_employees.map((e: any) => String(e.id || e.user_id));
+    const assignees = getSubtaskAssignees(subtask);
+    if (assignees.length > 0) {
+      return assignees.map((e) => {
+        const matched = effectiveStaffOptions.find(
+          (s) =>
+            String(s.id) === String(e.id) ||
+            (e.work_for_key && s.work_for_key === e.work_for_key) ||
+            (e.user_id && Number(s.user_id || s.id) === Number(e.user_id))
+        );
+        return String(matched ? matched.id : (e.work_for_key && !e.user_id ? e.work_for_key : e.id));
+      });
     }
     if (subtask.assigned_employee_name) {
       const names = subtask.assigned_employee_name.split(",").map((x: string) => x.trim().toLowerCase());
       const matched = effectiveStaffOptions.filter((s) => names.includes(s.name.toLowerCase()));
-      if (matched.length > 0) return matched.map((s) => String(s.id));
+      if (matched.length > 0) return matched.slice(0, MAX_TASK_ASSIGNEES).map((s) => String(s.id));
     }
     if (subtask.assigned_employee_id) return [String(subtask.assigned_employee_id)];
     return [];
-  }, [subtask.assigned_employees, subtask.assigned_employee_name, subtask.assigned_employee_id, effectiveStaffOptions]);
+  }, [subtask, effectiveStaffOptions]);
 
   const handleToggleAssignee = (empId: string) => {
     let nextIds: string[];
     if (currentAssignedIds.includes(empId)) {
       nextIds = currentAssignedIds.filter((id) => id !== empId);
     } else {
+      if (currentAssignedIds.length >= MAX_TASK_ASSIGNEES) {
+        toast.error(`Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task`);
+        return;
+      }
       nextIds = [...currentAssignedIds, empId];
     }
-    const selectedEmps = effectiveStaffOptions.filter((s) => nextIds.includes(String(s.id)));
+    const selectedEmps = effectiveStaffOptions
+      .filter((s) => nextIds.includes(String(s.id)))
+      .slice(0, MAX_TASK_ASSIGNEES);
     const names = selectedEmps.map((s) => s.name).join(", ");
-    const primaryId = selectedEmps[0] ? Number(selectedEmps[0].id) : null;
+    const firstNumericId = selectedEmps[0]?.user_id || (Number.isFinite(Number(selectedEmps[0]?.id)) ? Number(selectedEmps[0].id) : null);
     const primaryRole = selectedEmps[0]?.role || null;
     onUpdateSubtask(task, subtask.id, {
       assigned_employees: selectedEmps,
       assigned_employee_name: names || null,
-      assigned_employee_id: primaryId,
+      assigned_employee_id: firstNumericId,
       assigned_employee_role: primaryRole,
+      assigned_employee_email: selectedEmps[0]?.email || null,
     });
   };
 
@@ -560,28 +621,30 @@ export function SubtaskCard({
           {subtask.penalty_points ?? 10} pts
         </Badge>
 
-        {/* Multi-Employee Assignee Dropdown */}
+        {/* Multi-Person Assignee Dropdown (Max 2) */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="inline-flex items-center gap-1 h-6 text-[11px] font-semibold rounded-md border border-input bg-background/90 hover:bg-muted/40 px-2 outline-none cursor-pointer text-foreground max-w-[200px] truncate shadow-2xs shrink-0"
-              title="Assign one or multiple team members to this sub-task"
+              className="inline-flex items-center gap-1 h-6 text-[11px] font-semibold rounded-md border border-input bg-background/90 hover:bg-muted/40 px-2 outline-none cursor-pointer text-foreground max-w-[220px] truncate shadow-2xs shrink-0"
+              title={`Assign up to ${MAX_TASK_ASSIGNEES} persons to this task`}
             >
               <Users className="w-3.5 h-3.5 text-primary shrink-0" />
               <span className="truncate">
                 {currentAssignedIds.length === 0
                   ? "-- Unassigned --"
                   : currentAssignedIds.length === 1
-                  ? (effectiveStaffOptions.find((s) => String(s.id) === currentAssignedIds[0])?.name || subtask.assigned_employee_name || "1 staff")
-                  : `${currentAssignedIds.length} Team Members (${effectiveStaffOptions.filter((s) => currentAssignedIds.includes(String(s.id))).map((s) => s.name).join(", ")})`}
+                  ? (effectiveStaffOptions.find((s) => String(s.id) === currentAssignedIds[0])?.name || subtask.assigned_employee_name || "1 person")
+                  : `${currentAssignedIds.length}/${MAX_TASK_ASSIGNEES} (${effectiveStaffOptions.filter((s) => currentAssignedIds.includes(String(s.id))).map((s) => s.name).join(", ")})`}
               </span>
               <ChevronDown className="w-2.5 h-2.5 opacity-60 shrink-0 ml-0.5" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64 p-2 space-y-1.5 z-50">
             <div className="flex items-center justify-between border-b pb-1 px-1">
-              <span className="text-[11px] font-bold text-foreground">Assign Work Team</span>
+              <span className="text-[11px] font-bold text-foreground">
+                Assign Task ({currentAssignedIds.length}/{MAX_TASK_ASSIGNEES} Max)
+              </span>
               {currentAssignedIds.length > 0 && (
                 <button
                   type="button"
@@ -598,6 +661,7 @@ export function SubtaskCard({
               ) : (
                 effectiveStaffOptions.map((emp) => {
                   const isChecked = currentAssignedIds.includes(String(emp.id));
+                  const isLimitReached = !isChecked && currentAssignedIds.length >= MAX_TASK_ASSIGNEES;
                   return (
                     <div
                       key={emp.id}
@@ -605,10 +669,14 @@ export function SubtaskCard({
                         e.preventDefault();
                         handleToggleAssignee(String(emp.id));
                       }}
-                      className="flex items-center justify-between p-1.5 rounded-md hover:bg-muted/80 cursor-pointer text-xs transition-colors"
+                      className={`flex items-center justify-between p-1.5 rounded-md text-xs transition-colors ${
+                        isLimitReached
+                          ? "opacity-50 cursor-not-allowed"
+                          : "hover:bg-muted/80 cursor-pointer"
+                      }`}
                     >
                       <div className="flex items-center gap-2 truncate">
-                        <Checkbox checked={isChecked} onCheckedChange={() => handleToggleAssignee(String(emp.id))} />
+                        <Checkbox checked={isChecked} disabled={isLimitReached} onCheckedChange={() => handleToggleAssignee(String(emp.id))} />
                         <span className="font-medium text-foreground truncate">{emp.name}</span>
                         {emp.role && <span className="text-[10px] text-muted-foreground truncate">({emp.role})</span>}
                       </div>
@@ -629,10 +697,32 @@ export function SubtaskCard({
           </span>
         )}
 
-        {/* Logged Time */}
-        <span className="text-[10px] text-muted-foreground font-mono ml-auto shrink-0">
-          {subtask.logged_minutes ? `${subtask.logged_minutes}m taken` : "0m taken"}
-        </span>
+        {/* Individual Working Hours per Assignee */}
+        <div className="flex items-center gap-1.5 ml-auto flex-wrap justify-end">
+          {individualHoursList.length > 0 ? (
+            individualHoursList.map((entry) => (
+              <span
+                key={entry.key}
+                className={`inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
+                  entry.is_running
+                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 font-semibold"
+                    : "bg-muted/40 text-muted-foreground border-border/60"
+                }`}
+                title={`Individual worked time for ${entry.name}: ${entry.formatted}`}
+              >
+                {entry.is_running && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                )}
+                <span className="truncate max-w-[90px]">{entry.name.split(" ")[0]}:</span>
+                <span className="font-bold">{entry.formatted}</span>
+              </span>
+            ))
+          ) : (
+            <span className="text-[10px] text-muted-foreground font-mono shrink-0">
+              {subtask.logged_minutes ? `${subtask.logged_minutes}m taken` : "0m taken"}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* ================= Line 3: Status, Start/Stop (hidden on client), Deadline, Task and updates ================= */}
@@ -653,10 +743,10 @@ export function SubtaskCard({
             ))}
           </select>
 
-          {/* Start / Stop Button: only owner (or platform admin) can stop */}
-          {isRunning ? (
-            canStopSubtask ? (
-              <div className="flex items-center gap-1">
+          {/* Concurrent Start / Stop Controls (supports up to 2 assignees running & timing individually) */}
+          {!isSubDone && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {isStartedByMe ? (
                 <Button
                   type="button"
                   size="sm"
@@ -670,43 +760,46 @@ export function SubtaskCard({
                   <Square className="w-3 h-3 fill-current text-rose-600" />
                   <span>Stop</span>
                 </Button>
-                {subtask.started_by_name && (
-                  <span
-                    className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-1.5 py-0.5 rounded truncate max-w-[120px]"
-                    title={`Running by ${subtask.started_by_name}`}
-                  >
-                    {subtask.started_by_name}
+              ) : (isAssignedToUser || currentAssignedIds.length === 0) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    if (onStart) onStart(task, subtask);
+                    else handleStatusSelect("in_progress");
+                  }}
+                  className="h-7 px-2.5 text-xs font-bold gap-1 bg-blue-600 hover:bg-blue-700 text-white cursor-pointer shadow-2xs rounded-md"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  <span>Start</span>
+                </Button>
+              ) : null}
+
+              {activeOtherSessions.length > 0 && (
+                <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 dark:bg-emerald-950/40 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 shadow-2xs select-none">
+                  <span className="relative flex h-2 w-2 shrink-0">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                   </span>
-                )}
-              </div>
-            ) : (
-              <div
-                className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 dark:bg-emerald-950/40 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 shadow-2xs select-none"
-                title={`Running by ${subtask.started_by_name || 'team member'}. Only they can stop it.`}
-              >
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-                <span className="text-[11px] font-semibold truncate max-w-[150px]">
-                  {subtask.started_by_name ? `Running (${subtask.started_by_name})` : "In Progress"}
-                </span>
-              </div>
-            )
-          ) : !isSubDone ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                if (onStart) onStart(task, subtask);
-                else handleStatusSelect("in_progress");
-              }}
-              className="h-7 px-2.5 text-xs font-bold gap-1 bg-blue-600 hover:bg-blue-700 text-white cursor-pointer shadow-2xs rounded-md"
-            >
-              <Play className="w-3 h-3 fill-current" />
-              <span>Start</span>
-            </Button>
-          ) : null}
+                  <span className="text-[11px] font-semibold truncate max-w-[160px]">
+                    Running: {activeOtherSessions.map((s) => s.user_name).join(", ")}
+                  </span>
+                  {isPlatformAdmin && !isClientView && !isStartedByMe && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onStop) onStop(task, subtask);
+                        else handleStatusSelect("pending");
+                      }}
+                      className="text-[10px] text-rose-600 hover:underline font-bold ml-1 cursor-pointer"
+                    >
+                      Force Stop
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Deliverable : show here */}

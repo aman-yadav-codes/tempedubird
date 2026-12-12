@@ -74,7 +74,7 @@ export async function syncTaskAttendanceToDatabase(
       effectiveInstId = mRes.rows[0]?.institution_id || 1;
     }
 
-    // Fetch user's tasks (including individual assigned, team assigned, and subtask assigned)
+    // Fetch user's tasks (including individual assigned, team assigned, and multi-assignee subtasks)
     const tasksRes = await dbInstance.query(
       `SELECT * FROM operations_tasks
        WHERE (institution_id = $1 OR institution_id IS NULL OR $1 = 0 OR $1 IS NULL)
@@ -92,13 +92,18 @@ export async function syncTaskAttendanceToDatabase(
            OR EXISTS (
              SELECT 1 FROM jsonb_array_elements(COALESCE(sub_tasks, '[]'::jsonb)) st
              WHERE (st->>'assigned_employee_id')::text = $2::text
+                OR (st->'user_sessions' ? $2::text)
+                OR EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(COALESCE(st->'assigned_employees', '[]'::jsonb)) se
+                  WHERE (se->>'id')::text = $2::text OR (se->>'user_id')::text = $2::text
+                )
            )
          )`,
       [effectiveInstId, staffUserId]
     );
 
     const tasks = tasksRes.rows || [];
-    const metrics = calculateDayTaskAttendance(tasks, targetDate, shiftTiming, holidayInfo);
+    const metrics = calculateDayTaskAttendance(tasks, targetDate, shiftTiming, holidayInfo, staffUserId);
 
     if (metrics.checkInCount === 0 && !metrics.earliestStart) {
       if (holidayTitle) {
