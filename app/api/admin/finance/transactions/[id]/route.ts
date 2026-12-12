@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isPersonalFinanceUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 
 export async function GET(
@@ -20,6 +21,8 @@ export async function GET(
     if (isNaN(rawId)) {
       return NextResponse.json({ error: "Invalid transaction ID format" }, { status: 400 });
     }
+
+    const isPersonal = isPersonalFinanceUser(user);
 
     if (isIncome) {
       const res = await db.query(
@@ -62,8 +65,8 @@ export async function GET(
         LEFT JOIN finance_invoices inv ON inv.income_id = fie.id
         LEFT JOIN users u ON u.id = fie.created_by
         LEFT JOIN institution_profiles ip ON ip.id = fie.institution_id
-        WHERE fie.id = $1`,
-        [rawId]
+        WHERE fie.id = $1${isPersonal ? ` AND fie.institution_id IS NULL AND fie.created_by = $2` : ""}`,
+        isPersonal ? [rawId, user.id] : [rawId]
       );
 
       if (!res.rows[0]) {
@@ -123,8 +126,8 @@ export async function GET(
         LEFT JOIN finance_expense_categories fec ON fec.id = fee.category_id
         LEFT JOIN users u ON u.id = fee.created_by
         LEFT JOIN institution_profiles ip ON ip.id = fee.institution_id
-        WHERE fee.id = $1`,
-        [rawId]
+        WHERE fee.id = $1${isPersonal ? ` AND fee.institution_id IS NULL AND fee.created_by = $2` : ""}`,
+        isPersonal ? [rawId, user.id] : [rawId]
       );
 
       if (!res.rows[0]) {
@@ -187,12 +190,13 @@ export async function POST(
     }
 
     await client.query("BEGIN");
+    const isPersonal = isPersonalFinanceUser(user);
 
     if (isIncome) {
       const incRes = await client.query(
         `SELECT id, amount, COALESCE(amount_received, amount) AS amount_received, COALESCE(pending_amount, 0) AS pending_amount
-         FROM finance_income_entries WHERE id = $1 FOR UPDATE`,
-        [rawId]
+         FROM finance_income_entries WHERE id = $1${isPersonal ? ` AND institution_id IS NULL AND created_by = $2` : ""} FOR UPDATE`,
+        isPersonal ? [rawId, user.id] : [rawId]
       );
 
       if (!incRes.rows[0]) {
@@ -241,8 +245,8 @@ export async function POST(
     } else if (isExpense) {
       const expRes = await client.query(
         `SELECT id, amount, COALESCE(amount_paid, amount) AS amount_paid, COALESCE(outstanding_amount, 0) AS outstanding_amount
-         FROM finance_expense_entries WHERE id = $1 FOR UPDATE`,
-        [rawId]
+         FROM finance_expense_entries WHERE id = $1${isPersonal ? ` AND institution_id IS NULL AND created_by = $2` : ""} FOR UPDATE`,
+        isPersonal ? [rawId, user.id] : [rawId]
       );
 
       if (!expRes.rows[0]) {
@@ -309,13 +313,19 @@ export async function DELETE(
     const isExpense = id.startsWith("TXN-EXP-");
     const rawId = parseInt(id.replace("TXN-INC-", "").replace("TXN-EXP-", ""), 10);
 
+    const isPersonal = isPersonalFinanceUser(user);
+
     if (isIncome) {
-      await db.query(
+      const delRes = await db.query(
         `UPDATE finance_income_entries
          SET transaction_status = 'cancelled', payment_status = 'cancelled', updated_at = NOW(), updated_by = $1
-         WHERE id = $2`,
+         WHERE id = $2${isPersonal ? ` AND institution_id IS NULL AND created_by = $1` : ""}
+         RETURNING id`,
         [user.id, rawId]
       );
+      if (!delRes.rows[0]) {
+        return NextResponse.json({ error: "Transaction not found or forbidden" }, { status: 404 });
+      }
       await db.query(
         `UPDATE finance_invoices
          SET status = 'cancelled', updated_at = NOW()
@@ -324,12 +334,16 @@ export async function DELETE(
       );
       return NextResponse.json({ success: true, message: "Income transaction cancelled successfully" });
     } else if (isExpense) {
-      await db.query(
+      const delRes = await db.query(
         `UPDATE finance_expense_entries
          SET transaction_status = 'cancelled', payment_status = 'cancelled', updated_at = NOW(), updated_by = $1
-         WHERE id = $2`,
+         WHERE id = $2${isPersonal ? ` AND institution_id IS NULL AND created_by = $1` : ""}
+         RETURNING id`,
         [user.id, rawId]
       );
+      if (!delRes.rows[0]) {
+        return NextResponse.json({ error: "Transaction not found or forbidden" }, { status: 404 });
+      }
       return NextResponse.json({ success: true, message: "Expense transaction cancelled successfully" });
     } else {
       return NextResponse.json({ error: "Invalid transaction ID format" }, { status: 400 });

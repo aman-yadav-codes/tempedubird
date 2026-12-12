@@ -118,6 +118,8 @@ import {
   getWorkForKey,
   getWorkForBadgeLabel,
   isSubtaskRunningForUser,
+  isTaskAssignedInWorkFor,
+  doesUserMatchSubtask,
   startUserSessionOnSubtask,
   stopUserSessionOnSubtask,
   type UserWorkForIdentity,
@@ -2305,49 +2307,25 @@ export default function OperationsTasksPage() {
   const isTaskDirectlyAssignedToMe = useCallback(
     (task: OperationTask) => {
       if (!user?.id) return false;
-      if (isClientRole) {
-        const currentUserId = Number(user.id);
-        const currentUserEmail = (user.email || "").toLowerCase().trim();
-        const currentUserName = ((user as any).full_name || (user as any).name || "").toLowerCase().trim();
-        if (task.created_by && Number(task.created_by) === currentUserId) return true;
-        if (task.client_id && Number(task.client_id) === currentUserId) return true;
-        if (task.client_name && currentUserName && task.client_name.toLowerCase().trim() === currentUserName) return true;
-        if (Array.isArray(task.assigned_clients)) {
-          const clientMatch = task.assigned_clients.some(
-            (c: any) =>
-              (c.id && Number(c.id) === currentUserId) ||
-              (c.user_id && Number(c.user_id) === currentUserId) ||
-              (currentUserEmail && c.email && c.email.toLowerCase().trim() === currentUserEmail) ||
-              (currentUserName && c.name && c.name.toLowerCase().trim() === currentUserName) ||
-              (currentUserName && c.company_name && c.company_name.toLowerCase().trim() === currentUserName)
-          );
-          if (clientMatch) return true;
-        }
-        if (Array.isArray(task.sub_tasks)) {
-          const subMatch = task.sub_tasks.some(
-            (st: any) =>
-              (st.client_id && Number(st.client_id) === currentUserId) ||
-              (Array.isArray(st.uploads) && st.uploads.some((up: any) => up.uploaded_by_id && Number(up.uploaded_by_id) === currentUserId))
-          );
-          if (subMatch) return true;
-        }
-        return false;
-      }
-
       const currentUserId = Number(user.id);
       const currentUserEmail = (user.email || "").toLowerCase().trim();
-      const currentUserName = (user.full_name || "").toLowerCase().trim();
+      const currentUserName = ((user as any).full_name || (user as any).name || "").toLowerCase().trim();
 
-      // Check client assignment
+      if (task.is_work_for_assignee) return true;
+      if (isTaskAssignedInWorkFor(task, workCapabilities?.work_for_identity)) return true;
+
+      // Check Work For assignment across client/vendor/patient/student
       if (task.client_id && Number(task.client_id) === currentUserId) return true;
       if (Array.isArray(task.assigned_clients)) {
-        const clientMatch = task.assigned_clients.some(
+        const wfMatch = task.assigned_clients.some(
           (c: any) =>
             (c.id && Number(c.id) === currentUserId) ||
             (c.user_id && Number(c.user_id) === currentUserId) ||
-            (currentUserEmail && c.email && c.email.toLowerCase().trim() === currentUserEmail)
+            (currentUserEmail && c.email && c.email.toLowerCase().trim() === currentUserEmail) ||
+            (currentUserName && c.name && c.name.toLowerCase().trim() === currentUserName) ||
+            (currentUserName && c.company_name && c.company_name.toLowerCase().trim() === currentUserName)
         );
-        if (clientMatch) return true;
+        if (wfMatch) return true;
       }
 
       if (task.assigned_employee_id && Number(task.assigned_employee_id) === currentUserId) return true;
@@ -2366,15 +2344,15 @@ export default function OperationsTasksPage() {
 
       if (Array.isArray(task.sub_tasks)) {
         return task.sub_tasks.some(
-          (st) =>
-            (st.assigned_employee_id && Number(st.assigned_employee_id) === currentUserId) ||
-            (currentUserEmail && st.assigned_employee_email && st.assigned_employee_email.toLowerCase().trim() === currentUserEmail) ||
-            (currentUserName && currentUserName.length > 2 && currentUserName !== "admin" && st.assigned_employee_name && st.assigned_employee_name.toLowerCase().trim() === currentUserName)
+          (st: any) =>
+            doesUserMatchSubtask(st, user.id, user.email, workCapabilities?.work_for_identity) ||
+            (currentUserName && currentUserName.length > 2 && currentUserName !== "admin" && st.assigned_employee_name && st.assigned_employee_name.toLowerCase().trim() === currentUserName) ||
+            (Array.isArray(st.uploads) && st.uploads.some((up: any) => up.uploaded_by_id && Number(up.uploaded_by_id) === currentUserId))
         );
       }
       return false;
     },
-    [user, isClientRole]
+    [user, workCapabilities]
   );
 
   const isTaskAssignedToMe = useCallback(

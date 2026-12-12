@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
-import { canAccessAdminArea, hasAdminPagePermission } from "@/lib/auth/permissions";
+import { canAccessAdminArea, hasAdminPagePermission, isClientUser, isCustomerUser } from "@/lib/auth/permissions";
 import { matchesDisabledBusinessRoute, resolveRouteAccessLevel, type RouteAccessLevel } from "@/lib/auth/route-access";
 import { shouldUseRoleRoutePrefix, toCanonicalAdminPath, toRoleRoutePath } from "@/lib/auth/role-routes";
 
@@ -17,13 +17,16 @@ export function useAdminGuard() {
   const hasAdminAccess = canAccessAdminArea(user);
   const isPublicPage = !canonicalPathname.startsWith("/admin");
   const isSelfServicePage = canonicalPathname === "/admin/account";
+  const isCustomerOrClientFinance =
+    (isCustomerUser(user) || isClientUser(user)) &&
+    (canonicalPathname === "/admin/finance" || canonicalPathname.startsWith("/admin/finance/"));
   const disabledBusinessTypeRoutes = useAuthStore((s) => s.disabledBusinessTypeRoutes) || [];
   const routeAccessLevels = useAuthStore((s) => s.routeAccessLevels) || {};
   const isPlatformAdmin = Boolean(user?.role_codes?.includes("platform_admin") || user?.is_super_admin);
   const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
 
   const sectionAccessLevel: RouteAccessLevel =
-    isPlatformAdminPanel || isSelfServicePage || isPublicPage
+    isPlatformAdminPanel || isSelfServicePage || isPublicPage || isCustomerOrClientFinance
       ? "edit"
       : resolveRouteAccessLevel(canonicalPathname, searchParams, routeAccessLevels, disabledBusinessTypeRoutes);
 
@@ -31,6 +34,7 @@ export function useAdminGuard() {
   const isRouteBlockedByBusinessType =
     !isPlatformAdminPanel &&
     !isSelfServicePage &&
+    !isCustomerOrClientFinance &&
     (sectionAccessLevel === "none" ||
       disabledBusinessTypeRoutes.some((dr) =>
         matchesDisabledBusinessRoute(canonicalPathname, dr, searchParams),

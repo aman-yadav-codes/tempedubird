@@ -40,7 +40,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { useAuthStore } from "@/store";
 
 type CategoryTarget = "income" | "expense" | "recurring";
@@ -86,8 +86,9 @@ export function FinanceCategoriesClient() {
   const { accessToken, user } = useAuthStore();
   const { activeInstitutionId, activeInstitution } = useActiveInstitution();
   const isPlatformAdmin = isPlatformAdminUser(user);
+  const isPersonalFinance = isPersonalFinanceUser(user);
   const isPlatformSection = pathname?.startsWith("/platformadmin");
-  const targetInstitutionId = isPlatformSection ? null : activeInstitutionId;
+  const targetInstitutionId = (isPlatformSection || isPersonalFinance) ? null : activeInstitutionId;
 
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -110,9 +111,11 @@ export function FinanceCategoriesClient() {
 
   const authHeader = useMemo(() => (accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), [accessToken]);
 
-  const scopeBadgeText = isPlatformSection || !targetInstitutionId
-    ? "Platform finance categories"
-    : `${activeInstitution?.name ?? "Institution"} finance categories`;
+  const scopeBadgeText = isPersonalFinance
+    ? "Personal finance categories"
+    : isPlatformSection || !targetInstitutionId
+      ? "Platform finance categories"
+      : `${activeInstitution?.name ?? "Institution"} finance categories`;
 
   const fetchCategories = useCallback(async () => {
     if (!isReady || !accessToken) return;

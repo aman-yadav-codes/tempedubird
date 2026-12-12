@@ -38,7 +38,7 @@ import {
 } from "@/components/ui/select";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { useAuthStore } from "@/store";
 
 type PerformanceData = {
@@ -73,8 +73,9 @@ export function PerformanceClient() {
   const { user, accessToken } = useAuthStore();
   const { activeInstitution } = useActiveInstitution();
   const isPlatformAdmin = isPlatformAdminUser(user);
+  const isPersonalFinance = isPersonalFinanceUser(user);
   const isPlatformSection = pathname?.startsWith("/platformadmin");
-  const targetInstitutionId = isPlatformSection ? null : activeInstitution?.id;
+  const targetInstitutionId = (isPlatformSection || isPersonalFinance) ? null : activeInstitution?.id;
 
   const [timeframe, setTimeframe] = useState<"weekly" | "monthly" | "yearly">("monthly");
   const [data, setData] = useState<PerformanceData | null>(null);
@@ -157,7 +158,7 @@ export function PerformanceClient() {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight text-foreground">Financial Performance & P&L Audit</h1>
             <Badge variant="outline" className="text-xs uppercase font-bold tracking-wider">
-              {isPlatformSection || !targetInstitutionId ? "Platform Overview" : (activeInstitution?.name ?? "Institution Scope")}
+              {isPersonalFinance ? "Personal Scope" : isPlatformSection || !targetInstitutionId ? "Platform Overview" : (activeInstitution?.name ?? "Institution Scope")}
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground mt-1">

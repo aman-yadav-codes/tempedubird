@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import type { Pool, PoolClient } from "pg";
 
-import { requireAdmin } from "@/lib/auth/auth";
-import { assertCanAccessInstitution } from "@/lib/auth/institution-scope";
+import { getAuthenticatedUser, requireAdmin } from "@/lib/auth/auth";
+import {
+  assertCanAccessInstitution,
+  canAccessInstitution,
+  getUserInstitutionIds,
+} from "@/lib/auth/institution-scope";
 import {
   hasPermission,
   isInstitutionAdminUser,
@@ -417,6 +421,7 @@ async function listSelfAttendance(queryable: Queryable, institutionId: number, u
   const result = await queryable.query(
     `
       SELECT
+        staff_user_id,
         attendance_date,
         status,
         check_in_time,
@@ -534,15 +539,23 @@ async function listAttendanceHistory(
 
 export async function GET(req: Request) {
   try {
-    const currentUser = await requireAdmin(req);
+    const url = new URL(req.url);
+    const mode = url.searchParams.get("mode") === "self" ? "self" : "admin";
+    const currentUser =
+      mode === "self" ? await getAuthenticatedUser(req) : await requireAdmin(req);
     await ensureStaffAttendanceSchemaOnce();
 
-    const url = new URL(req.url);
     const rawInstId = url.searchParams.get("institutionId") || url.searchParams.get("institution_id");
-    const mode = url.searchParams.get("mode") === "self" ? "self" : "admin";
     let institutionId = positive(rawInstId);
     if (!institutionId && mode === "self") {
-      institutionId = currentUser.memberships?.find((m: any) => m.institution_id)?.institution_id || 1;
+      institutionId =
+        currentUser.memberships?.find((m: any) => m.institution_id)?.institution_id ||
+        positive(currentUser.under_institution_id) ||
+        null;
+      if (!institutionId) {
+        const userInstIds = await getUserInstitutionIds(db, currentUser.id).catch(() => [] as number[]);
+        institutionId = userInstIds[0] || null;
+      }
     }
     const action = url.searchParams.get("action") || "list";
     const date = isoDate(url.searchParams.get("date"));
@@ -553,10 +566,19 @@ export async function GET(req: Request) {
     const limit = Math.min(Math.max(positive(url.searchParams.get("limit")) || 10, 1), 50);
 
     if (!institutionId) {
-      return NextResponse.json({ staff: [], attendance: [], leaves: [] });
+      return NextResponse.json({ staff: [], attendance: [], leaves: [], holidays: [] });
     }
 
-    assertCanAccessInstitution(currentUser, institutionId);
+    if (mode === "self") {
+      if (!canAccessInstitution(currentUser, institutionId)) {
+        const userInstIds = await getUserInstitutionIds(db, currentUser.id).catch(() => [] as number[]);
+        if (!userInstIds.includes(institutionId)) {
+          return NextResponse.json({ error: "Forbidden: Institution access denied" }, { status: 403 });
+        }
+      }
+    } else {
+      assertCanAccessInstitution(currentUser, institutionId);
+    }
 
     if (mode === "self") {
       const requestedStaffUserId = positive(url.searchParams.get("staffUserId"));

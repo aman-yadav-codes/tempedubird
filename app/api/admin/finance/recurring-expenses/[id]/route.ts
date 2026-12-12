@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isPersonalFinanceUser } from "@/lib/auth/permissions";
 import { deleteFinanceRecurringExpense, updateFinanceRecurringExpense } from "@/lib/queries/finance";
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -12,11 +13,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       return NextResponse.json({ error: "Invalid recurring expense record ID" }, { status: 400 });
     }
 
+    const isPersonal = isPersonalFinanceUser(user);
     const body = await req.json();
     await updateFinanceRecurringExpense(db, {
       id: expenseId,
-      scope_type: body.scope_type || "institution",
-      institution_id: body.institution_id ? Number(body.institution_id) : null,
+      scope_type: isPersonal ? "institution" : (body.scope_type || "institution"),
+      institution_id: isPersonal ? null : (body.institution_id ? Number(body.institution_id) : null),
+      personal_user_id: isPersonal ? user.id : null,
       title: body.title,
       category_ids: body.category_ids || [],
       payment_method: body.payment_method || "net_banking",
@@ -42,14 +45,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
+    const isPersonal = isPersonalFinanceUser(user);
     const { id } = await params;
     const expenseId = Number(id);
     if (!Number.isInteger(expenseId) || expenseId <= 0) {
       return NextResponse.json({ error: "Invalid recurring expense record ID" }, { status: 400 });
     }
 
-    await deleteFinanceRecurringExpense(db, expenseId);
+    await deleteFinanceRecurringExpense(db, expenseId, isPersonal ? user.id : null);
     return NextResponse.json({ success: true, message: "Recurring expense deleted successfully" });
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Failed to delete recurring expense" }, { status: 500 });

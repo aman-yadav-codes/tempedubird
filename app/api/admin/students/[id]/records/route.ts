@@ -270,19 +270,31 @@ async function resolveGuardianUser(
   const passwordHash = guardian.password ? await hashPassword(guardian.password) : null;
 
   let userId = guardian.guardian_user_id ?? null;
+  let matchedByPhoneOnly = false;
   if (!userId) {
-    const existing = await client.query<{ id: number }>(
-      `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`,
-      [email]
+    const existing = await client.query<{ id: number; email: string | null }>(
+      `SELECT id, email
+       FROM users
+       WHERE COALESCE(is_deleted, FALSE) = FALSE
+         AND (
+           ($1 <> '' AND LOWER(email) = LOWER($1))
+           OR ($2 <> '' AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g'), 10) = $2)
+         )
+       ORDER BY CASE WHEN ($1 <> '' AND LOWER(email) = LOWER($1)) THEN 0 ELSE 1 END, id DESC
+       LIMIT 1`,
+      [email, phone]
     );
-    userId = existing.rows[0]?.id ?? null;
+    if (existing.rows[0]) {
+      userId = existing.rows[0].id;
+      matchedByPhoneOnly = Boolean(existing.rows[0].email && existing.rows[0].email.toLowerCase() !== email);
+    }
   }
 
   if (userId) {
     const fields = [
-      "full_name = $1",
-      "email = $2",
-      "phone = $3",
+      "full_name = COALESCE(NULLIF($1, ''), full_name)",
+      matchedByPhoneOnly ? "email = COALESCE(email, $2)" : "email = $2",
+      "phone = COALESCE(NULLIF($3, ''), phone)",
       "is_active = TRUE",
       "is_verified = TRUE",
       "updated_by = $4",

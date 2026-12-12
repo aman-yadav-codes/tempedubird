@@ -334,6 +334,59 @@ export async function resolveUserWorkForIdentity(
   };
 }
 
+export async function enrichWorkForAssigneesWithUserIds(
+  db: any,
+  items: any[]
+): Promise<any[]> {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const enriched: any[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") continue;
+    let resolvedUserId: number | null =
+      raw.user_id && Number.isInteger(Number(raw.user_id)) && Number(raw.user_id) > 0
+        ? Number(raw.user_id)
+        : null;
+
+    const entityType = String(raw.entity_type || "client").toLowerCase();
+    const entityId = Number(raw.entity_id ?? raw.id);
+    const email = String(raw.email || "").trim().toLowerCase();
+    const phoneDigits = normalizePhoneDigits(raw.phone);
+
+    if (!resolvedUserId && entityType === "client" && Number.isInteger(entityId) && entityId > 0) {
+      const cRes = await db
+        .query(`SELECT user_id FROM clients WHERE id = $1 LIMIT 1`, [entityId])
+        .catch(() => ({ rows: [] as any[] }));
+      if (cRes.rows[0]?.user_id) {
+        resolvedUserId = Number(cRes.rows[0].user_id);
+      }
+    }
+
+    if (!resolvedUserId && (email || phoneDigits)) {
+      const uRes = await db
+        .query(
+          `SELECT id FROM users
+           WHERE COALESCE(is_deleted, FALSE) = FALSE
+             AND (
+               ($1 <> '' AND LOWER(email) = $1)
+               OR ($2 <> '' AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g'), 10) = $2)
+             )
+           ORDER BY id ASC LIMIT 1`,
+          [email, phoneDigits]
+        )
+        .catch(() => ({ rows: [] as any[] }));
+      if (uRes.rows[0]?.id) {
+        resolvedUserId = Number(uRes.rows[0].id);
+      }
+    }
+
+    enriched.push({
+      ...raw,
+      ...(resolvedUserId ? { user_id: resolvedUserId } : {}),
+    });
+  }
+  return enriched;
+}
+
 export async function checkIsBusinessStaffMember(
   db: any,
   user: any,

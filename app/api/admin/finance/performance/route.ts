@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 
 export async function GET(req: Request) {
   try {
@@ -10,20 +10,36 @@ export async function GET(req: Request) {
     const timeframe = searchParams.get("timeframe") || "monthly"; // "weekly" | "monthly" | "yearly"
     const institutionIdParam = searchParams.get("institution_id");
 
-    const isPlatformAdmin = user ? isPlatformAdminUser(user) : true;
+    const isPlatformAdmin = user ? isPlatformAdminUser(user) : false;
+    const isPersonal = user ? isPersonalFinanceUser(user) : false;
 
     // Determine target institution ID (if applicable)
     let targetInstitutionId: number | null = null;
-    if (user && !isPlatformAdmin) {
+    if (user && isPersonal) {
+      targetInstitutionId = null;
+    } else if (user && !isPlatformAdmin) {
       targetInstitutionId = user.memberships?.find(m => m.institution_id)?.institution_id || (user as any).under_institution_id || null;
     } else if (institutionIdParam && institutionIdParam !== "all") {
       targetInstitutionId = Number(institutionIdParam) || null;
     }
 
-    // 1. Fetch Income Records from DB (Manual entries + Student Fee Payments / Subscriptions)
+    // 1. Fetch Income Records from DB (Personal / Institution / Platform)
     let incomeQuery = "";
     const incomeParams: any[] = [];
-    if (targetInstitutionId) {
+    if (user && isPersonal) {
+      incomeParams.push(user.id);
+      incomeQuery = `
+        SELECT 
+          fie.amount::numeric AS amount,
+          fie.income_date::date AS date,
+          COALESCE(fic.name, 'Personal Income') AS category_name
+        FROM finance_income_entries fie
+        LEFT JOIN finance_income_categories fic ON fic.id = fie.category_id
+        WHERE fie.institution_id IS NULL
+          AND fie.created_by = $1
+          AND COALESCE(fie.transaction_status, 'completed') != 'cancelled'
+      `;
+    } else if (targetInstitutionId) {
       incomeParams.push(targetInstitutionId);
       incomeQuery = `
         SELECT 
@@ -74,10 +90,32 @@ export async function GET(req: Request) {
       category_name: r.category_name || "General Income",
     }));
 
-    // 2. Fetch Expense Records from DB (Manual entries + Allowances Distributed)
+    // 2. Fetch Expense Records from DB (Personal / Institution / Platform)
     let expenseQuery = "";
     const expenseParams: any[] = [];
-    if (targetInstitutionId) {
+    if (user && isPersonal) {
+      expenseParams.push(user.id);
+      expenseQuery = `
+        SELECT 
+          fee.amount::numeric AS amount,
+          fee.expense_date::date AS date,
+          COALESCE(fec.name, 'Personal Expense') AS category_name
+        FROM finance_expense_entries fee
+        LEFT JOIN finance_expense_categories fec ON fec.id = fee.category_id
+        WHERE fee.institution_id IS NULL
+          AND fee.created_by = $1
+          AND COALESCE(fee.transaction_status, 'completed') != 'cancelled'
+
+        UNION ALL
+
+        SELECT 
+          fase.amount::numeric AS amount,
+          fase.spend_date::date AS date,
+          'Allowance Spend' AS category_name
+        FROM finance_allowance_spend_entries fase
+        WHERE fase.user_id = $1
+      `;
+    } else if (targetInstitutionId) {
       expenseParams.push(targetInstitutionId);
       expenseQuery = `
         SELECT 

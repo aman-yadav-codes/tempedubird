@@ -52,33 +52,51 @@ export async function GET(req: Request) {
       targetInstitutionId = accessibleIds[0] ?? null;
     }
 
-    // Build date filters + business transaction filter
-    let dateFilterSql = "";
+    // Build date filters + business transaction filter with configurable start placeholder index
     const filterParams: any[] = [];
+    const filterClauses: Array<(startIdx: number) => string> = [];
 
     if (targetInstitutionId) {
       filterParams.push(targetInstitutionId);
-      dateFilterSql += ` AND (t.institution_id = $${filterParams.length} OR t.institution_id IS NULL)`;
+      const pOffset = filterParams.length - 1;
+      filterClauses.push(
+        (startIdx) => ` AND (t.institution_id = $${startIdx + pOffset} OR t.institution_id IS NULL)`
+      );
     }
 
     const now = new Date();
     if (timeframe === "today") {
       filterParams.push(now.toISOString().substring(0, 10));
-      dateFilterSql += ` AND t.transaction_date::date = $${filterParams.length}::date`;
+      const pOffset = filterParams.length - 1;
+      filterClauses.push(
+        (startIdx) => ` AND t.transaction_date::date = $${startIdx + pOffset}::date`
+      );
     } else if (timeframe === "this_week") {
-      dateFilterSql += ` AND t.transaction_date >= date_trunc('week', NOW())`;
+      filterClauses.push(() => ` AND t.transaction_date >= date_trunc('week', NOW())`);
     } else if (timeframe === "this_month") {
-      dateFilterSql += ` AND t.transaction_date >= date_trunc('month', NOW())`;
+      filterClauses.push(() => ` AND t.transaction_date >= date_trunc('month', NOW())`);
     } else if (timeframe === "last_month") {
-      dateFilterSql += ` AND t.transaction_date >= date_trunc('month', NOW() - INTERVAL '1 month') 
-                       AND t.transaction_date < date_trunc('month', NOW())`;
+      filterClauses.push(
+        () => ` AND t.transaction_date >= date_trunc('month', NOW() - INTERVAL '1 month') 
+                       AND t.transaction_date < date_trunc('month', NOW())`
+      );
     } else if (timeframe === "this_year") {
-      dateFilterSql += ` AND t.transaction_date >= date_trunc('year', NOW())`;
+      filterClauses.push(() => ` AND t.transaction_date >= date_trunc('year', NOW())`);
     } else if (startDateParam && endDateParam) {
       filterParams.push(startDateParam);
+      const p1Offset = filterParams.length - 1;
       filterParams.push(endDateParam);
-      dateFilterSql += ` AND t.transaction_date::date BETWEEN $${filterParams.length - 1}::date AND $${filterParams.length}::date`;
+      const p2Offset = filterParams.length - 1;
+      filterClauses.push(
+        (startIdx) =>
+          ` AND t.transaction_date::date BETWEEN $${startIdx + p1Offset}::date AND $${startIdx + p2Offset}::date`
+      );
     }
+
+    const buildDateFilterSql = (startIdx: number) =>
+      filterClauses.map((fn) => fn(startIdx)).join("");
+    const dateFilterSql = buildDateFilterSql(1);
+    const empDateFilterSql = buildDateFilterSql(2);
 
     const buildEmployeeMembershipWhere = (instPlaceholder: string) => `
       (
@@ -161,7 +179,7 @@ export async function GET(req: Request) {
           COALESCE(SUM(net_points), 0) AS net,
           COUNT(id) AS activities_count
         FROM employee_performance_transactions t
-        WHERE t.employee_id = $1 ${dateFilterSql}
+        WHERE t.employee_id = $1 ${empDateFilterSql}
         GROUP BY category
       `, [empId, ...filterParams]);
 
@@ -173,7 +191,7 @@ export async function GET(req: Request) {
           COALESCE(SUM(net_points), 0) AS net_points,
           COUNT(id) AS total_activities
         FROM employee_performance_transactions t
-        WHERE t.employee_id = $1 ${dateFilterSql}
+        WHERE t.employee_id = $1 ${empDateFilterSql}
       `, [empId, ...filterParams]);
 
       // Previous month performance for comparison
@@ -196,7 +214,7 @@ export async function GET(req: Request) {
       `, prevParams);
 
       // Recent transactions (filtered if private: only show if requesting user is this employee OR admin)
-      const isSelf = user.id === empId;
+      const isSelf = Number(user.id) === empId;
       const isAdmin = (user as any).role?.toLowerCase().includes("admin") ||
         (user as any).role_codes?.some((r: string) => r.toLowerCase().includes("admin"));
 
@@ -207,7 +225,7 @@ export async function GET(req: Request) {
                  net_points, calc_type, original_amount, applied_rate, reference_module,
                  reference_record_id, performed_by, transaction_date, transaction_status
           FROM employee_performance_transactions t
-          WHERE t.employee_id = $1 ${dateFilterSql}
+          WHERE t.employee_id = $1 ${empDateFilterSql}
           ORDER BY transaction_date DESC
           LIMIT 100
         `, [empId, ...filterParams]);

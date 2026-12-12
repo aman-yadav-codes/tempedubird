@@ -8,6 +8,13 @@ import {
   isPlatformAdminUser,
   type InstitutionMembership,
 } from "@/lib/auth/permissions";
+import {
+  MAX_TASK_ASSIGNEES,
+  doesUserMatchSubtask,
+  startUserSessionOnSubtask,
+  stopUserSessionOnSubtask,
+} from "@/lib/operations/work-for-helpers";
+import { resolveUserWorkForIdentity } from "@/lib/operations/work-for-server";
 
 export interface WorkSubTaskUpdateItem {
   id: string;
@@ -719,8 +726,11 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
   const uidStr = String(user.id);
 
   let clientIds: number[] = [];
+  let vendorIds: number[] = [];
+  let patientIds: number[] = [];
+  let studentIds: number[] = [];
   try {
-    const [bpRes, imRes, cRes] = await Promise.all([
+    const [bpRes, imRes, workForResolved] = await Promise.all([
       db.query<{ id: number; institution_profile_id: number | null }>(
         `SELECT id, institution_profile_id FROM business_profiles WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE`,
         [user.id],
@@ -729,12 +739,7 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
         `SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND is_active = TRUE AND COALESCE(is_deleted, FALSE) = FALSE`,
         [user.id],
       ),
-      isInstAdmin
-        ? Promise.resolve({ rows: [] as Array<{ id: number }> })
-        : db.query<{ id: number }>(
-            `SELECT id FROM clients WHERE user_id = $1 OR ($2 <> '' AND lower(email) = lower($2))`,
-            [user.id, user.email || ""],
-          ),
+      resolveUserWorkForIdentity(db, user),
     ]);
     for (const r of bpRes.rows) {
       if (r.id > 0) instIds.push(Number(r.id));
@@ -743,7 +748,13 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     for (const r of imRes.rows) {
       if (r.institution_id > 0) instIds.push(Number(r.institution_id));
     }
-    clientIds = cRes.rows.map((r) => Number(r.id)).filter((n) => Number.isInteger(n) && n > 0);
+    for (const iid of workForResolved.matchedInstitutionIds) {
+      if (iid > 0) instIds.push(iid);
+    }
+    clientIds = workForResolved.identity.clientIds;
+    vendorIds = workForResolved.identity.vendorIds;
+    patientIds = workForResolved.identity.patientIds;
+    studentIds = workForResolved.identity.studentIds;
   } catch {
     clientIds = [];
   }
@@ -758,6 +769,9 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     uniqueInstIds.length > 0 ? uniqueInstIds : [-1],
     clientIds.length > 0 ? clientIds : [-1],
     userEmailLower,
+    vendorIds.length > 0 ? vendorIds : [-1],
+    patientIds.length > 0 ? patientIds : [-1],
+    studentIds.length > 0 ? studentIds : [-1],
   ];
 
   const participantPredicate = `(
@@ -775,12 +789,33 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
          OR st::text LIKE '%"id":' || $2 || '%'
          OR st::text LIKE '%"id": ' || $2 || '%'
          OR st::text LIKE '%"user_id":' || $2 || '%'
+         OR ($5 <> '' AND st::text ILIKE '%' || $5 || '%')
          OR COALESCE(st->>'assigned_staff_ids', '') LIKE '%' || $2 || '%'
     )
     OR EXISTS (
       SELECT 1 FROM jsonb_array_elements(COALESCE(t.assigned_clients, '[]'::jsonb)) ac
       WHERE ac->>'user_id' = $2
-         OR ((ac->>'id') ~ '^[0-9]+$' AND (ac->>'id')::int = ANY($4::int[]))
+         OR ($5 <> '' AND LOWER(TRIM(COALESCE(ac->>'email', ''))) = $5)
+         OR (
+           COALESCE(ac->>'entity_type', 'client') = 'client'
+           AND (COALESCE(ac->>'entity_id', ac->>'id') ~ '^[0-9]+$')
+           AND (COALESCE(ac->>'entity_id', ac->>'id'))::int = ANY($4::int[])
+         )
+         OR (
+           ac->>'entity_type' = 'vendor'
+           AND (COALESCE(ac->>'entity_id', ac->>'id') ~ '^[0-9]+$')
+           AND (COALESCE(ac->>'entity_id', ac->>'id'))::int = ANY($6::int[])
+         )
+         OR (
+           ac->>'entity_type' = 'patient'
+           AND (COALESCE(ac->>'entity_id', ac->>'id') ~ '^[0-9]+$')
+           AND (COALESCE(ac->>'entity_id', ac->>'id'))::int = ANY($7::int[])
+         )
+         OR (
+           ac->>'entity_type' = 'student'
+           AND (COALESCE(ac->>'entity_id', ac->>'id') ~ '^[0-9]+$')
+           AND (COALESCE(ac->>'entity_id', ac->>'id'))::int = ANY($8::int[])
+         )
     )
   )`;
 
@@ -1378,6 +1413,25 @@ export async function getWorkTeamMembers(task: WorkTaskDetail): Promise<WorkTeam
     }
   }
 
+  if (Array.isArray(task.assigned_clients)) {
+    for (const wf of task.assigned_clients) {
+      if (wf && typeof wf === "object") {
+        const rec = wf as Record<string, unknown>;
+        let uid = Number(rec.user_id);
+        const emailStr = typeof rec.email === "string" ? rec.email.trim().toLowerCase() : "";
+        if ((!Number.isInteger(uid) || uid <= 0) && emailStr) {
+          const uRes = await db
+            .query<{ id: number }>(`SELECT id FROM users WHERE LOWER(email) = $1 AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`, [emailStr])
+            .catch(() => ({ rows: [] as Array<{ id: number }> }));
+          if (uRes.rows[0]?.id) uid = Number(uRes.rows[0].id);
+        }
+        if (Number.isInteger(uid) && uid > 0) {
+          addMember(uid, rec.name ?? rec.company_name, rec.client_type || "Work For", rec.email);
+        }
+      }
+    }
+  }
+
   for (const st of normalizeWorkSubTasks(task.sub_tasks, task.created_at)) {
     if (Array.isArray(st.assigned_employees) && st.assigned_employees.length > 0) {
       for (const emp of st.assigned_employees) {
@@ -1452,6 +1506,7 @@ export async function appendWorkSubTask(input: {
     if (!m || !Number.isInteger(m.id) || m.id <= 0 || seenIds.has(m.id)) continue;
     seenIds.add(m.id);
     dedupedAssignees.push(m);
+    if (dedupedAssignees.length >= MAX_TASK_ASSIGNEES) break;
   }
   const primaryAssignee = dedupedAssignees[0] || null;
   const combinedAssigneeNames = dedupedAssignees.map((a) => a.name).join(", ") || null;
@@ -1578,20 +1633,22 @@ export async function addWorkSubTaskUpdate(input: {
   const existingUpdates = Array.isArray(targetSub.work_updates) ? targetSub.work_updates : [];
   const prevStatus = typeof targetSub.status === "string" && targetSub.status ? targetSub.status : "pending";
 
-  if (requestedStatus === "in_progress" && prevStatus !== "in_progress") {
-    const assignedIds = new Set<number>();
-    if (targetSub.assigned_employee_id && Number(targetSub.assigned_employee_id) > 0) {
-      assignedIds.add(Number(targetSub.assigned_employee_id));
-    }
-    if (Array.isArray(targetSub.assigned_employees)) {
-      for (const emp of targetSub.assigned_employees) {
-        if (emp && typeof emp === "object" && Number((emp as { id?: unknown }).id) > 0) {
-          assignedIds.add(Number((emp as { id?: unknown }).id));
-        }
-      }
-    }
-    if (assignedIds.size > 0 && !assignedIds.has(Number(input.authorId))) {
-      throw new Error("Only the assigned person logged in can start this task (In Progress).");
+  if (requestedStatus === "in_progress") {
+    const authorUserRes = await db
+      .query<{ id: number; email: string | null; phone: string | null }>(
+        `SELECT id, email, phone FROM users WHERE id = $1 LIMIT 1`,
+        [input.authorId],
+      )
+      .catch(() => ({ rows: [] as Array<{ id: number; email: string | null; phone: string | null }> }));
+    const authorIdentity = authorUserRes.rows[0]
+      ? (await resolveUserWorkForIdentity(db, authorUserRes.rows[0])).identity
+      : null;
+    const hasAssignees = Boolean(
+      (targetSub.assigned_employee_id && Number(targetSub.assigned_employee_id) > 0) ||
+      (Array.isArray(targetSub.assigned_employees) && targetSub.assigned_employees.length > 0),
+    );
+    if (hasAssignees && !doesUserMatchSubtask(targetSub, input.authorId, authorIdentity?.email, authorIdentity)) {
+      throw new Error("Only an assigned person logged in can start this task (In Progress).");
     }
   }
 
@@ -1616,31 +1673,24 @@ export async function addWorkSubTaskUpdate(input: {
       ]
     : existingUpdates;
 
-  const isStartingSub = requestedStatus === "in_progress" && prevStatus !== "in_progress";
+  const isStartingSub = requestedStatus === "in_progress";
   const isStoppingSub =
     prevStatus === "in_progress" &&
     Boolean(requestedStatus) &&
     requestedStatus !== "in_progress";
 
-  rawSubs[subIdx] = {
+  let updatedTargetSub: Record<string, unknown> = {
     ...targetSub,
-    status: requestedStatus || prevStatus,
-    ...(isStartingSub
-      ? {
-          started_at: nowIso,
-          started_by_id: input.authorId,
-          started_by_name: input.authorName,
-          stopped_at: null,
-        }
-      : isStoppingSub
-        ? {
-            stopped_at: nowIso,
-            stopped_by_id: input.authorId,
-            stopped_by_name: input.authorName,
-          }
-        : {}),
     work_updates: nextUpdates,
   };
+  if (isStartingSub) {
+    updatedTargetSub = startUserSessionOnSubtask(updatedTargetSub, input.authorId, input.authorName, nowIso);
+  } else if (isStoppingSub && requestedStatus) {
+    updatedTargetSub = stopUserSessionOnSubtask(updatedTargetSub, input.authorId, input.authorName, nowIso, requestedStatus);
+  } else if (requestedStatus) {
+    updatedTargetSub.status = requestedStatus;
+  }
+  rawSubs[subIdx] = updatedTargetSub;
 
   const detailText = noteInput || (requestedStatus ? `Status changed to ${requestedStatus.replace(/_/g, " ")}` : "");
   const currentHistory = Array.isArray(row.history) ? [...row.history] : [];

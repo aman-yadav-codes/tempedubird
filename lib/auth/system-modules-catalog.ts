@@ -1378,6 +1378,15 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
     display_order: 13,
     description: "Manage official social profile links",
   },
+  {
+    module_key: "company_libraries",
+    module_name: "Libraries",
+    parent_key: "company_legal",
+    route: "/admin/company?tab=libraries",
+    icon: "LibraryBig",
+    display_order: 14,
+    description: "Manage campus libraries, digital titles, and reading rooms",
+  },
 
   // 14. Roles & Permissions (id=22)
   {
@@ -1399,15 +1408,6 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
     description: "Manage permission scope types",
   },
   {
-    module_key: "roles_permissions_list",
-    module_name: "Permissions",
-    parent_key: "roles_permissions",
-    route: "/admin/access-control?section=permissions",
-    icon: "ShieldCheck",
-    display_order: 2,
-    description: "View system permission definitions",
-  },
-  {
     module_key: "roles_roles_list",
     module_name: "Roles",
     parent_key: "roles_permissions",
@@ -1415,15 +1415,6 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
     icon: "UserCog",
     display_order: 3,
     description: "Create and manage roles",
-  },
-  {
-    module_key: "roles_role_permissions",
-    module_name: "Role Permissions",
-    parent_key: "roles_permissions",
-    route: "/admin/access-control?section=role-permissions",
-    icon: "ShieldCheck",
-    display_order: 4,
-    description: "Assign permissions to roles",
   },
   {
     module_key: "roles_memberships",
@@ -2267,6 +2258,71 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
     display_order: 6,
     description: "Manage scholarships and financial aid",
   },
+  {
+    module_key: "inst_libraries",
+    module_name: "Libraries",
+    parent_key: "institutions",
+    route: "/admin/institutions/libraries",
+    icon: "LibraryBig",
+    display_order: 7,
+    description: "Manage digital & central libraries",
+  },
+
+  // Library & Books Management
+  {
+    module_key: "library_books",
+    module_name: "Library & Books",
+    parent_key: null,
+    route: "/admin/institutions/libraries",
+    icon: "LibraryBig",
+    display_order: 17,
+    description: "Libraries, book catalogs, academic book mappings, and digital reading resources",
+  },
+  {
+    module_key: "library_books_libraries",
+    module_name: "Digital & Central Libraries",
+    parent_key: "library_books",
+    route: "/admin/institutions/libraries",
+    icon: "LibraryBig",
+    display_order: 1,
+    description: "Manage libraries, seating capacity, journals, lending rules, and digital titles",
+  },
+  {
+    module_key: "library_books_company",
+    module_name: "Business Profile Libraries",
+    parent_key: "library_books",
+    route: "/admin/company?tab=libraries",
+    icon: "BookOpen",
+    display_order: 2,
+    description: "Manage library facilities and reading halls in business details",
+  },
+  {
+    module_key: "library_books_master_books",
+    module_name: "Master Books Catalog",
+    parent_key: "library_books",
+    route: "/platformadmin/education-master?section=books-catalog",
+    icon: "BookOpen",
+    display_order: 3,
+    description: "Canonical global master books catalog (ISBN, authors, publishers, editions)",
+  },
+  {
+    module_key: "library_books_mappings",
+    module_name: "Book Academic Mappings",
+    parent_key: "library_books",
+    route: "/platformadmin/education-master?section=book-mappings",
+    icon: "BookCheck",
+    display_order: 4,
+    description: "Map books to boards, universities, courses, classes, subjects, and competitive exams",
+  },
+  {
+    module_key: "library_books_public",
+    module_name: "Public Digital Libraries",
+    parent_key: "library_books",
+    route: "/libraries",
+    icon: "Globe",
+    display_order: 5,
+    description: "Browse public digital & campus library directory",
+  },
 
   // 22. Settings (id=20)
   {
@@ -2612,6 +2668,15 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
     icon: "Image",
     display_order: 16,
     description: "Show Photo Gallery tab on storefront",
+  },
+  {
+    module_key: "storefront_libraries",
+    module_name: "Storefront: Libraries & Books",
+    parent_key: "storefront",
+    route: "/storefront?tab=libraries",
+    icon: "LibraryBig",
+    display_order: 17,
+    description: "Show Libraries & Books tab on storefront",
   },
 ];
 

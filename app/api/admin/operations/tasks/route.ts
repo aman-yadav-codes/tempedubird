@@ -30,6 +30,7 @@ import {
   fetchBusinessWorkForPeople,
   resolveUserWorkForIdentity,
   checkIsBusinessStaffMember,
+  enrichWorkForAssigneesWithUserIds,
 } from "@/lib/operations/work-for-server";
 
 function resolveChatActor(user: {
@@ -401,6 +402,23 @@ export async function GET(req: Request) {
         query += ` AND operations_tasks.institution_id = $${params.length}`;
       }
     }
+    if (isSelfScope && !isClient && !isExternalWorkForOnly && targetInstId && requestedInstParam && requestedInstParam !== "all") {
+      params.push(targetInstId);
+      const instIdx = params.length;
+      query += ` AND (
+        operations_tasks.institution_id = $${instIdx}
+        OR (operations_tasks.institution_id IS NULL AND operations_tasks.created_by IN (
+          SELECT im.user_id FROM institution_memberships im
+          WHERE im.institution_id = $${instIdx} AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
+          UNION
+          SELECT bp.user_id FROM business_profiles bp
+          WHERE bp.institution_profile_id = $${instIdx} AND COALESCE(bp.is_active, TRUE) = TRUE
+          UNION
+          SELECT ip.created_by FROM institution_profiles ip
+          WHERE ip.id = $${instIdx} AND ip.created_by IS NOT NULL
+        ))
+      )`;
+    }
     if (!isSelfScope && !isClient && !isExternalWorkForOnly) {
       if (!isPlatform) {
         if (requestedInstParam === "all" && allowedInstIds.length > 1) {
@@ -569,21 +587,54 @@ export async function GET(req: Request) {
         const empId = effectiveEmployeeId || String(user.id);
         params.push(empId);
         const uidParam = params.length;
+        const userEmailLower = (user.email || "").toLowerCase().trim();
+        let emailSqlSub = "";
+        let emailSqlEmp = "";
+        if (userEmailLower) {
+          params.push(userEmailLower);
+          const emailParam = params.length;
+          emailSqlSub = `
+               OR LOWER(COALESCE(elem->>'assigned_employee_email', '')) = $${emailParam}
+               OR EXISTS (
+                 SELECT 1 FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(elem->'assigned_employees') = 'array' THEN elem->'assigned_employees' ELSE '[]'::jsonb END
+                 ) st_em
+                 WHERE LOWER(COALESCE(st_em->>'email', '')) = $${emailParam}
+               )`;
+          emailSqlEmp = `
+               OR LOWER(COALESCE(ae->>'email', '')) = $${emailParam}`;
+        }
         query += ` AND (
           assigned_employee_id::text = $${uidParam}
           OR project_leader_id = $${uidParam}::int
           OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(COALESCE(sub_tasks, '[]'::jsonb)) elem 
             WHERE elem->>'assigned_employee_id' = $${uidParam}
-               OR elem::text LIKE '%"id":' || $${uidParam} || '%'
-               OR elem::text LIKE '%"id": ' || $${uidParam} || '%'
-               OR elem::text LIKE '%"user_id":' || $${uidParam} || '%'
                OR elem->>'started_by_id' = $${uidParam}
-               OR elem->>'assigned_staff_ids' LIKE '%' || $${uidParam} || '%'
+               OR string_to_array(regexp_replace(COALESCE(elem->>'assigned_staff_ids', ''), '\\s+', '', 'g'), ',') @> ARRAY[$${uidParam}]::text[]
+               OR EXISTS (
+                 SELECT 1 FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(elem->'assigned_employees') = 'array' THEN elem->'assigned_employees' ELSE '[]'::jsonb END
+                 ) st_emp
+                 WHERE st_emp->>'id' = $${uidParam}
+                    OR st_emp->>'user_id' = $${uidParam}
+                    OR st_emp->>'employee_id' = $${uidParam}
+               )${emailSqlSub}
           )
           OR EXISTS (
-            SELECT 1 FROM jsonb_array_elements(COALESCE(assigned_employees, '[]'::jsonb)) elem 
-            WHERE elem->>'id' = $${uidParam} OR elem->>'employee_id' = $${uidParam} OR elem #>> '{}' = $${uidParam} OR elem::text = $${uidParam} OR elem::text LIKE '%"id":' || $${uidParam} || '%'
+            SELECT 1 FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(assigned_employees) = 'array' THEN assigned_employees ELSE '[]'::jsonb END
+            ) ae
+            WHERE ae->>'id' = $${uidParam}
+               OR ae->>'employee_id' = $${uidParam}
+               OR ae->>'user_id' = $${uidParam}
+               OR (jsonb_typeof(ae) IN ('number', 'string') AND ae #>> '{}' = $${uidParam})${emailSqlEmp}
+          )
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(assigned_clients) = 'array' THEN assigned_clients ELSE '[]'::jsonb END
+            ) ac
+            WHERE ac->>'user_id' = $${uidParam} OR ac->>'id' = $${uidParam}
           )
         )`;
       } else if (effectiveEmployeeId && effectiveEmployeeId !== "all") {
@@ -596,15 +647,31 @@ export async function GET(req: Request) {
           OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(COALESCE(sub_tasks, '[]'::jsonb)) elem 
             WHERE elem->>'assigned_employee_id' = $${empParam}
-               OR elem::text LIKE '%"id":' || $${empParam} || '%'
-               OR elem::text LIKE '%"id": ' || $${empParam} || '%'
-               OR elem::text LIKE '%"user_id":' || $${empParam} || '%'
                OR elem->>'started_by_id' = $${empParam}
-               OR elem->>'assigned_staff_ids' LIKE '%' || $${empParam} || '%'
+               OR string_to_array(regexp_replace(COALESCE(elem->>'assigned_staff_ids', ''), '\\s+', '', 'g'), ',') @> ARRAY[$${empParam}]::text[]
+               OR EXISTS (
+                 SELECT 1 FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(elem->'assigned_employees') = 'array' THEN elem->'assigned_employees' ELSE '[]'::jsonb END
+                 ) st_emp
+                 WHERE st_emp->>'id' = $${empParam}
+                    OR st_emp->>'user_id' = $${empParam}
+                    OR st_emp->>'employee_id' = $${empParam}
+               )
           )
           OR EXISTS (
-            SELECT 1 FROM jsonb_array_elements(COALESCE(assigned_employees, '[]'::jsonb)) elem 
-            WHERE elem->>'id' = $${empParam} OR elem->>'employee_id' = $${empParam} OR elem #>> '{}' = $${empParam} OR elem::text = $${empParam} OR elem::text LIKE '%"id":' || $${empParam} || '%'
+            SELECT 1 FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(assigned_employees) = 'array' THEN assigned_employees ELSE '[]'::jsonb END
+            ) ae
+            WHERE ae->>'id' = $${empParam}
+               OR ae->>'employee_id' = $${empParam}
+               OR ae->>'user_id' = $${empParam}
+               OR (jsonb_typeof(ae) IN ('number', 'string') AND ae #>> '{}' = $${empParam})
+          )
+          OR EXISTS (
+            SELECT 1 FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(assigned_clients) = 'array' THEN assigned_clients ELSE '[]'::jsonb END
+            ) ac
+            WHERE ac->>'user_id' = $${empParam} OR ac->>'id' = $${empParam}
           )
         )`;
       }
@@ -1060,59 +1127,78 @@ export async function GET(req: Request) {
       }
     }
 
+    const doesSubtaskBelongToCurrentUser = (st: any) =>
+      Boolean(
+        user?.id &&
+          (doesUserMatchSubtask(st, user.id, user.email, workForIdentity) ||
+            (st?.started_by_id && String(st.started_by_id) === currentUserIdStr) ||
+            (typeof st?.assigned_staff_ids === "string" &&
+              st.assigned_staff_ids
+                .split(",")
+                .map((x: string) => x.trim())
+                .includes(currentUserIdStr)))
+      );
+
     // Mask task prices for staff members who are NOT the project leader and NOT business/platform admin.
-    const sanitizedTasks = tasks.map((t: any) => {
-      const isWorkForMember = isTaskAssignedInWorkFor(t, workForIdentity);
-      const canViewTasks = isBusinessOwnerOrAdmin || isClient || isWorkForMember || isWorkAssignedToStaffMember(t);
-      const canEditWork = isBusinessOwnerOrAdmin || (!isExternalWorkForOnly && canCreateWork);
-      const isTaskLeader = hasLeaderRole || Boolean(user && (
-        (t.project_leader_id && String(t.project_leader_id) === currentUserIdStr) ||
-        (t.project_leader_name && currentUserNameLower && t.project_leader_name.toLowerCase().trim() === currentUserNameLower) ||
-        (t.project_leader_email && currentUserEmailLower && t.project_leader_email.toLowerCase().trim() === currentUserEmailLower)
-      ));
-      const canSeePrice = isUserPlatformAdmin || isTaskLeader;
-      const rawSubs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
-      const getSubTs = (st: any): number => {
-        if (st?.created_at) {
-          const parsed = Date.parse(String(st.created_at));
-          if (Number.isFinite(parsed)) return parsed;
-        }
-        const m = String(st?.id || "").match(/^(?:sub|st|task)_(\d{13})(?:_|$)/);
-        if (m) return Number(m[1]) || 0;
-        return 0;
-      };
-      const sortUploadsNewestFirst = (st: any) => {
-        if (!Array.isArray(st?.uploads) || st.uploads.length <= 1) return st;
-        const sortedUploads = [...st.uploads].sort((a: any, b: any) => {
-          const ta = Date.parse(String(a?.uploaded_at || ""));
-          const tb = Date.parse(String(b?.uploaded_at || ""));
-          if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+    const sanitizedTasks = tasks
+      .map((t: any) => {
+        const isWorkForMember = isTaskAssignedInWorkFor(t, workForIdentity);
+        const canViewTasks = isBusinessOwnerOrAdmin || isClient || isWorkForMember || isWorkAssignedToStaffMember(t);
+        const canEditWork = isBusinessOwnerOrAdmin || (!isExternalWorkForOnly && canCreateWork);
+        const isTaskLeader = hasLeaderRole || Boolean(user && (
+          (t.project_leader_id && String(t.project_leader_id) === currentUserIdStr) ||
+          (t.project_leader_name && currentUserNameLower && t.project_leader_name.toLowerCase().trim() === currentUserNameLower) ||
+          (t.project_leader_email && currentUserEmailLower && t.project_leader_email.toLowerCase().trim() === currentUserEmailLower)
+        ));
+        const canSeePrice = isUserPlatformAdmin || isTaskLeader;
+        const rawSubs = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
+        const getSubTs = (st: any): number => {
+          if (st?.created_at) {
+            const parsed = Date.parse(String(st.created_at));
+            if (Number.isFinite(parsed)) return parsed;
+          }
+          const m = String(st?.id || "").match(/^(?:sub|st|task)_(\d{13})(?:_|$)/);
+          if (m) return Number(m[1]) || 0;
           return 0;
-        });
-        return { ...st, uploads: sortedUploads };
-      };
-      const orderedSubs = [...rawSubs]
-        .map(sortUploadsNewestFirst)
-        .sort((a: any, b: any) => {
-          const ta = getSubTs(a);
-          const tb = getSubTs(b);
-          if (ta !== tb) return tb - ta;
-          return 0;
-        });
-      const visibleSubs = canViewTasks
-        ? (canSeePrice ? orderedSubs : orderedSubs.map((st: any) => ({ ...st, price: null })))
-        : [];
-      return {
-        ...t,
-        shared_clients: sharedClientsByTask.get(Number(t.id)) || [],
-        can_view_tasks: canViewTasks,
-        can_edit_work: canEditWork,
-        is_work_for_assignee: isWorkForMember,
-        hidden_tasks_count: canViewTasks ? 0 : rawSubs.length,
-        ...(canSeePrice ? {} : { price: null, cost: null, base_price: null, extra_cost: null }),
-        sub_tasks: visibleSubs,
-      };
-    });
+        };
+        const sortUploadsNewestFirst = (st: any) => {
+          if (!Array.isArray(st?.uploads) || st.uploads.length <= 1) return st;
+          const sortedUploads = [...st.uploads].sort((a: any, b: any) => {
+            const ta = Date.parse(String(a?.uploaded_at || ""));
+            const tb = Date.parse(String(b?.uploaded_at || ""));
+            if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+            return 0;
+          });
+          return { ...st, uploads: sortedUploads };
+        };
+        const orderedSubs = [...rawSubs]
+          .map(sortUploadsNewestFirst)
+          .sort((a: any, b: any) => {
+            const ta = getSubTs(a);
+            const tb = getSubTs(b);
+            if (ta !== tb) return tb - ta;
+            return 0;
+          });
+        const scopedOrderedSubs = isSelfScope
+          ? orderedSubs.filter(doesSubtaskBelongToCurrentUser)
+          : orderedSubs;
+        const visibleSubs = canViewTasks
+          ? (canSeePrice ? scopedOrderedSubs : scopedOrderedSubs.map((st: any) => ({ ...st, price: null })))
+          : [];
+        return {
+          ...t,
+          shared_clients: sharedClientsByTask.get(Number(t.id)) || [],
+          can_view_tasks: canViewTasks,
+          can_edit_work: canEditWork,
+          is_work_for_assignee: isWorkForMember,
+          hidden_tasks_count: canViewTasks ? 0 : scopedOrderedSubs.length,
+          ...(canSeePrice ? {} : { price: null, cost: null, base_price: null, extra_cost: null }),
+          sub_tasks: visibleSubs,
+          _hasUnassignedRawSubtasksOnly: isSelfScope && rawSubs.length > 0 && scopedOrderedSubs.length === 0,
+        };
+      })
+      .filter((t: any) => !t._hasUnassignedRawSubtasksOnly)
+      .map(({ _hasUnassignedRawSubtasksOnly, ...rest }: any) => rest);
 
     // Compute Metrics Summary from visible sanitized tasks
     const totalTasks = sanitizedTasks.length;
@@ -1140,8 +1226,9 @@ export async function GET(req: Request) {
     const myAssignedTasks = currentUserIdStr ? tasks.filter(t => 
       String(t.assigned_employee_id) === currentUserIdStr ||
       String(t.created_by) === currentUserIdStr ||
+      isTaskAssignedInWorkFor(t, workForIdentity) ||
       (Array.isArray(t.assigned_employees) && t.assigned_employees.some((e: any) => String(e.id) === currentUserIdStr || String(e.employee_id) === currentUserIdStr)) ||
-      (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => String(st.assigned_employee_id) === currentUserIdStr))
+      (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => doesUserMatchSubtask(st, user?.id, user?.email, workForIdentity)))
     ).length : 0;
 
     const normalizeTabStatus = (s?: string | null): string => {
@@ -1305,7 +1392,10 @@ export async function POST(req: Request) {
       const failedTasks: { index: number; title: string; error: string }[] = [];
       const project_for = shared.project_for === "client" ? "client" : "own_company";
       const company_name = project_for === "own_company" ? (shared.company_name?.trim() || "EduBird") : null;
-      const assignedClients = Array.isArray(shared.assigned_clients) ? [...shared.assigned_clients] : [];
+      const assignedClients = await enrichWorkForAssigneesWithUserIds(
+        db,
+        Array.isArray(shared.assigned_clients) ? shared.assigned_clients : []
+      );
       const finalClientName = project_for === "client" ? (assignedClients.length > 0 ? assignedClients.map((c: any) => c.company_name || c.name).filter(Boolean).join(", ") : (shared.client_name?.trim() || "Client")) : null;
       const finalClientId = project_for === "client" ? (shared.client_id ? parseInt(String(shared.client_id).replace("vendor_", "")) : (assignedClients.length > 0 && assignedClients[0]?.id ? parseInt(String(assignedClients[0].id)) : null)) : null;
       const currency = shared.currency?.trim() || "INR";
@@ -1440,7 +1530,7 @@ export async function POST(req: Request) {
               null,
               null,
               JSON.stringify(Array.isArray(item.attachments) ? item.attachments : (Array.isArray(body.shared?.attachments) ? body.shared.attachments : [])),
-              JSON.stringify(Array.isArray(shared.assigned_clients) ? shared.assigned_clients : []),
+              JSON.stringify(assignedClients),
             ]
           );
           if (res.rows && res.rows[0]) {
@@ -1547,7 +1637,10 @@ export async function POST(req: Request) {
         });
       }
     }
-    const assignedClients = Array.isArray(body.assigned_clients) ? [...body.assigned_clients] : [];
+    const assignedClients = await enrichWorkForAssigneesWithUserIds(
+      db,
+      Array.isArray(body.assigned_clients) ? body.assigned_clients : []
+    );
     const project_for = body.project_for === "client" || assignedClients.length > 0 ? "client" : "own_company";
     const company_name = project_for === "own_company" ? (body.company_name?.trim() || "EduBird") : null;
     const firstClientOnly = assignedClients.find((c: any) => !c?.entity_type || c.entity_type === "client");
@@ -1657,7 +1750,7 @@ export async function POST(req: Request) {
         agreementDocUrl,
         agreementDocName,
         JSON.stringify(Array.isArray(body.attachments) ? body.attachments : []),
-        JSON.stringify(Array.isArray(body.assigned_clients) ? body.assigned_clients : []),
+        JSON.stringify(assignedClients),
         projectTypeId,
         projectTypeName,
         pipelineId,
@@ -2166,7 +2259,10 @@ export async function PUT(req: Request) {
         updates.push(`attachments = $${params.length}::jsonb`);
       }
       if (body.assigned_clients !== undefined) {
-        const assignedClientsArr = Array.isArray(body.assigned_clients) ? body.assigned_clients : [];
+        const assignedClientsArr = await enrichWorkForAssigneesWithUserIds(
+          db,
+          Array.isArray(body.assigned_clients) ? body.assigned_clients : []
+        );
         params.push(JSON.stringify(assignedClientsArr));
         updates.push(`assigned_clients = $${params.length}::jsonb`);
         if (assignedClientsArr.length > 0) {
@@ -2555,7 +2651,10 @@ export async function PUT(req: Request) {
       : existingTask.institution_id;
 
     const assignedClientsArr = body.assigned_clients !== undefined
-      ? (Array.isArray(body.assigned_clients) ? body.assigned_clients : [])
+      ? await enrichWorkForAssigneesWithUserIds(
+          db,
+          Array.isArray(body.assigned_clients) ? body.assigned_clients : []
+        )
       : (existingTask.assigned_clients || []);
     const finalProjectFor = body.project_for !== undefined ? body.project_for : (existingTask.project_for || (assignedClientsArr.length > 0 ? "client" : "own_company"));
     const finalCompanyName = body.company_name !== undefined ? body.company_name : existingTask.company_name;

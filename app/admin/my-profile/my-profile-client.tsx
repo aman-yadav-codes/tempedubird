@@ -13,6 +13,7 @@ import {
   evaluateComplianceAndDedication,
   type DedicationTier,
 } from "@/app/lib/task-attendance-sync";
+import { doesUserMatchSubtask } from "@/lib/operations/work-for-helpers";
 import { TaskHistoryDialog } from "../operations/tasks/task-history-dialog";
 import { SubTaskUploadDialog } from "../operations/tasks/subtask-upload-dialog";
 import { SubTaskWorkUpdateDialog } from "../operations/tasks/subtask-work-update-dialog";
@@ -916,6 +917,52 @@ export function MyProfileClient() {
     toast.success("Active task stopped and moved back to Pending.");
   };
 
+  const isSubtaskAssignedToMe = useCallback(
+    (st: any) => {
+      if (!user?.id || !st) return false;
+      const currentUserId = Number(user.id);
+      const currentUserEmail = (user.email || "").toLowerCase().trim();
+      const currentUserName = ((user as any).full_name || (user as any).name || "").toLowerCase().trim();
+      if (doesUserMatchSubtask(st, user.id, user.email)) return true;
+      if (st.started_by_id && Number(st.started_by_id) === currentUserId) return true;
+      if (st.assigned_employee_id && Number(st.assigned_employee_id) === currentUserId) return true;
+      if (currentUserEmail && st.assigned_employee_email && st.assigned_employee_email.toLowerCase().trim() === currentUserEmail) return true;
+      if (
+        currentUserName &&
+        currentUserName.length > 2 &&
+        currentUserName !== "admin" &&
+        st.assigned_employee_name &&
+        st.assigned_employee_name.toLowerCase().trim() === currentUserName
+      ) {
+        return true;
+      }
+      if (
+        Array.isArray(st.assigned_employees) &&
+        st.assigned_employees.some(
+          (e: any) =>
+            Number(e?.id) === currentUserId ||
+            Number(e?.user_id) === currentUserId ||
+            Number(e?.employee_id) === currentUserId ||
+            (currentUserEmail && e?.email && e.email.toLowerCase().trim() === currentUserEmail)
+        )
+      ) {
+        return true;
+      }
+      if (
+        typeof st.assigned_staff_ids === "string" &&
+        st.assigned_staff_ids
+          .split(",")
+          .map((s: string) => s.trim())
+          .includes(String(currentUserId))
+      ) {
+        return true;
+      }
+      if (st.client_id && Number(st.client_id) === currentUserId) return true;
+      return false;
+    },
+    [user]
+  );
+
   const isTaskAssignedToMe = useCallback(
     (task: any) => {
       if (!user?.id) return false;
@@ -923,12 +970,17 @@ export function MyProfileClient() {
       const currentUserEmail = (user.email || "").toLowerCase().trim();
       const currentUserName = ((user as any).full_name || (user as any).name || "").toLowerCase().trim();
 
-      // Direct assignment on task
+      const subs: any[] = Array.isArray(task.sub_tasks) ? task.sub_tasks : [];
+      if (subs.length > 0) {
+        return subs.some((st: any) => isSubtaskAssignedToMe(st));
+      }
+
+      // Direct assignment on standalone task (no subtasks)
       if (task.assigned_employee_id && Number(task.assigned_employee_id) === currentUserId) return true;
       if (task.assigned_employee_email && currentUserEmail && task.assigned_employee_email.toLowerCase().trim() === currentUserEmail) return true;
       if (task.project_leader_id && Number(task.project_leader_id) === currentUserId) return true;
 
-      // Client assignment
+      // Client / Work For assignment
       if (task.client_id && Number(task.client_id) === currentUserId) return true;
       if (Array.isArray(task.assigned_clients)) {
         const clientMatch = task.assigned_clients.some(
@@ -945,6 +997,7 @@ export function MyProfileClient() {
         const match = task.assigned_employees.some(
           (emp: any) =>
             (emp.id && Number(emp.id) === currentUserId) ||
+            (emp.user_id && Number(emp.user_id) === currentUserId) ||
             (emp.employee_id && Number(emp.employee_id) === currentUserId) ||
             (currentUserEmail && emp.email && emp.email.toLowerCase().trim() === currentUserEmail) ||
             (currentUserName && currentUserName.length > 2 && currentUserName !== "admin" && emp.name && emp.name.toLowerCase().trim() === currentUserName)
@@ -952,27 +1005,23 @@ export function MyProfileClient() {
         if (match) return true;
       }
 
-      // Subtasks assignment
-      if (Array.isArray(task.sub_tasks)) {
-        return task.sub_tasks.some((st: any) => {
-          if (st.assigned_employee_id && Number(st.assigned_employee_id) === currentUserId) return true;
-          if (currentUserEmail && st.assigned_employee_email && st.assigned_employee_email.toLowerCase().trim() === currentUserEmail) return true;
-          if (currentUserName && currentUserName.length > 2 && currentUserName !== "admin" && st.assigned_employee_name && st.assigned_employee_name.toLowerCase().trim() === currentUserName) return true;
-          if (Array.isArray(st.assigned_employees) && st.assigned_employees.some((e: any) => Number(e.id) === currentUserId || (currentUserEmail && e.email && e.email.toLowerCase().trim() === currentUserEmail))) return true;
-          if (typeof st.assigned_staff_ids === "string" && st.assigned_staff_ids.split(",").map((s: string) => s.trim()).includes(String(currentUserId))) return true;
-          if (st.client_id && Number(st.client_id) === currentUserId) return true;
-          return false;
-        });
-      }
-
       return false;
     },
-    [user]
+    [user, isSubtaskAssignedToMe]
   );
 
   const myAssignedTasks = useMemo(() => {
-    return tasks.filter((t) => isTaskAssignedToMe(t));
-  }, [tasks, isTaskAssignedToMe]);
+    return tasks
+      .filter((t) => isTaskAssignedToMe(t))
+      .map((t) => {
+        const rawSubs: any[] = Array.isArray(t.sub_tasks) ? t.sub_tasks : [];
+        if (rawSubs.length === 0) return t;
+        return {
+          ...t,
+          sub_tasks: rawSubs.filter((st: any) => isSubtaskAssignedToMe(st)),
+        };
+      });
+  }, [tasks, isTaskAssignedToMe, isSubtaskAssignedToMe]);
 
   const getTaskTabCount = (tabId: string) => {
     let count = 0;
@@ -1990,7 +2039,7 @@ export function MyProfileClient() {
       const dateFormatted = dayHoliday ? `${baseDateFormatted} • 🏖️ ${dayHoliday.title}` : baseDateFormatted;
 
       // Calculate task-based metrics for dateStr using employee's assigned shift
-      const metrics = calculateDayTaskAttendance(tasks, dateStr, userShift, dayHoliday);
+      const metrics = calculateDayTaskAttendance(myAssignedTasks, dateStr, userShift, dayHoliday, user?.id);
 
       if (metrics.checkInCount > 0 || metrics.earliestStart !== null) {
         // Check in: FIRST task start time on that day

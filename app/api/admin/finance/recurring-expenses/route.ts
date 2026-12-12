@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { syncRecurringExpenseReminderJob } from "@/lib/scheduled-jobs";
 import {
@@ -38,17 +38,23 @@ function userInstitutionIds(user: CurrentUser) {
   );
 }
 
-function resolveScope(user: CurrentUser, requestedInstitutionId?: number | null): { scope: FinanceScope; institutionId: number | null } {
+function resolveScope(
+  user: CurrentUser,
+  requestedInstitutionId?: number | null
+): { scope: FinanceScope; institutionId: number | null; personalUserId: number | null } {
+  if (isPersonalFinanceUser(user)) {
+    return { scope: "institution", institutionId: null, personalUserId: user.id };
+  }
   const isPlatform = isPlatformAdminUser(user) || hasPermission(user, "finance.recurring_expenses.view") || hasPermission(user, "finance.platform.recurring_expenses.view");
   const isInstitution = isInstitutionAdminUser(user) || hasPermission(user, "finance.recurring_expenses.view");
   const institutionIds = userInstitutionIds(user);
 
   if (isPlatform && requestedInstitutionId) {
-    return { scope: "institution", institutionId: requestedInstitutionId };
+    return { scope: "institution", institutionId: requestedInstitutionId, personalUserId: null };
   }
 
   if (isPlatform) {
-    return { scope: "platform", institutionId: null };
+    return { scope: "platform", institutionId: null, personalUserId: null };
   }
 
   if (isInstitution) {
@@ -58,7 +64,7 @@ function resolveScope(user: CurrentUser, requestedInstitutionId?: number | null)
     if (!institutionId) {
       throw new Error("No active institution found for recurring expenses");
     }
-    return { scope: "institution", institutionId };
+    return { scope: "institution", institutionId, personalUserId: null };
   }
 
   throw new Error("Forbidden: You do not have permission to access recurring expense records");
@@ -169,12 +175,13 @@ export async function GET(req: Request) {
     const requestedInstitutionId = Number.isInteger(institutionIdRaw) && institutionIdRaw > 0
       ? institutionIdRaw
       : null;
-    const { scope, institutionId } = resolveScope(user, requestedInstitutionId);
+    const { scope, institutionId, personalUserId } = resolveScope(user, requestedInstitutionId);
     const historyFor = Number(url.searchParams.get("historyFor"));
     if (Number.isInteger(historyFor) && historyFor > 0) {
       const history = await listFinanceRecurringExpenseHistory(db, {
         scope_type: scope,
         institution_id: institutionId,
+        personal_user_id: personalUserId,
         recurring_expense_id: historyFor,
       });
       return NextResponse.json({ data: history });
@@ -184,6 +191,7 @@ export async function GET(req: Request) {
     const result = await listFinanceRecurringExpenses(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
       search: url.searchParams.get("search") ?? "",
       payment_method: url.searchParams.get("paymentMethod") ?? "all",
       frequency: url.searchParams.get("frequency") ?? "all",
@@ -191,10 +199,18 @@ export async function GET(req: Request) {
       limit,
       offset: (page - 1) * limit,
     });
-    const categoriesPromise = listFinanceRecurringExpenseCategories(db, scope, institutionId);
-    const employeesPromise = listFinanceEmployeeOptions(db, scope, institutionId);
-    const adminNamePromise = institutionId ? getInstitutionAdminName(db, institutionId) : Promise.resolve(user.full_name);
-    const paymentMethodsPromise = listFinancePaymentMethods(db, { scope_type: scope, institution_id: institutionId });
+    const categoriesPromise = listFinanceRecurringExpenseCategories(db, scope, institutionId, personalUserId);
+    const employeesPromise = personalUserId
+      ? Promise.resolve([])
+      : listFinanceEmployeeOptions(db, scope, institutionId);
+    const adminNamePromise = personalUserId
+      ? Promise.resolve(user.full_name || "Personal Account")
+      : institutionId
+        ? getInstitutionAdminName(db, institutionId)
+        : Promise.resolve(user.full_name);
+    const paymentMethodsPromise = personalUserId
+      ? Promise.resolve([])
+      : listFinancePaymentMethods(db, { scope_type: scope, institution_id: institutionId });
     const [categories, employees, adminName, paymentMethods] = await Promise.all([
       categoriesPromise,
       employeesPromise,
@@ -202,15 +218,17 @@ export async function GET(req: Request) {
       paymentMethodsPromise,
     ]);
 
-    const basePaidByOptions = scope === "platform"
-      ? [
-          { value: "platform_account", label: "Platform Account" },
-          { value: "admin", label: user.full_name || "Platform Admin" },
-        ]
-      : [
-          { value: "institution_account", label: "Institution Account" },
-          { value: "admin", label: adminName },
-        ];
+    const basePaidByOptions = personalUserId
+      ? [{ value: String(user.id), label: user.full_name || "Personal Account" }]
+      : scope === "platform"
+        ? [
+            { value: "platform_account", label: "Platform Account" },
+            { value: "admin", label: user.full_name || "Platform Admin" },
+          ]
+        : [
+            { value: "institution_account", label: "Institution Account" },
+            { value: "admin", label: adminName },
+          ];
 
     const employeePaidByOptions = employees.map((emp) => ({
       value: String(emp.id),
@@ -246,9 +264,9 @@ export async function POST(req: Request) {
     const requestedInstitutionId = Number.isInteger(institutionIdRaw) && institutionIdRaw > 0
       ? institutionIdRaw
       : null;
-    const { scope, institutionId } = resolveScope(user, requestedInstitutionId);
+    const { scope, institutionId, personalUserId } = resolveScope(user, requestedInstitutionId);
     const permission = "finance.recurring_expenses.create";
-    if (!hasPermission(user, permission, { institutionId })) {
+    if (!personalUserId && !hasPermission(user, permission, { institutionId })) {
       throw new Error("Forbidden: You do not have permission to add recurring expenses");
     }
 
@@ -257,10 +275,17 @@ export async function POST(req: Request) {
     const created = await createFinanceRecurringExpense(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
       ...parsed,
       user_id: user.id,
       staff_id: user.id,
-      created_by_role: isPlatformAdminUser(user) ? "Platform Admin" : isInstitutionAdminUser(user) ? "Institution Admin" : "Staff",
+      created_by_role: personalUserId
+        ? "Personal"
+        : isPlatformAdminUser(user)
+          ? "Platform Admin"
+          : isInstitutionAdminUser(user)
+            ? "Institution Admin"
+            : "Staff",
     });
     await syncReminderJob(Number(created.id), user.id);
 
@@ -278,9 +303,9 @@ export async function PATCH(req: Request) {
     const requestedInstitutionId = Number.isInteger(institutionIdRaw) && institutionIdRaw > 0
       ? institutionIdRaw
       : null;
-    const { scope, institutionId } = resolveScope(user, requestedInstitutionId);
+    const { scope, institutionId, personalUserId } = resolveScope(user, requestedInstitutionId);
     const permission = "finance.recurring_expenses.edit";
-    if (!hasPermission(user, permission, { institutionId })) {
+    if (!personalUserId && !hasPermission(user, permission, { institutionId })) {
       throw new Error("Forbidden: You do not have permission to update recurring expenses");
     }
 
@@ -291,6 +316,7 @@ export async function PATCH(req: Request) {
       const updated = await updateFinanceRecurringExpense(db, {
         scope_type: scope,
         institution_id: institutionId,
+        personal_user_id: personalUserId,
         id,
         ...parsed,
         user_id: user.id,
@@ -305,6 +331,7 @@ export async function PATCH(req: Request) {
     const updated = await updateFinanceRecurringExpensePaymentStatus(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
       id,
       payment_status: paymentStatus as "paid" | "due",
       user_id: user.id,
