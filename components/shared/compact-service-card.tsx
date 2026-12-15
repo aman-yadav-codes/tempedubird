@@ -93,6 +93,7 @@ export function CompactServiceCard({
   };
 
   const handleBook = (e: React.MouseEvent) => {
+    e.preventDefault();
     e.stopPropagation();
     if (!checkAuthOrPrompt("Please sign in to book services", e)) {
       return;
