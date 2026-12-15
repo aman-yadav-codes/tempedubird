@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,6 +9,8 @@ import { toast } from "sonner";
 
 export default function EditSubtypePage() {
     const router = useRouter();
+    const pathname = usePathname();
+    const portalBase = pathname?.startsWith("/platformadmin") ? "/platformadmin" : pathname?.startsWith("/workspace") ? "/workspace" : "/admin";
     const params = useParams();
     const id = params.id as string;
 
@@ -46,7 +47,7 @@ export default function EditSubtypePage() {
             const json = await res.json();
             if (res.ok) {
                 toast.success("Updated");
-                router.push('/admin/institutions/subtypes');
+                router.push(`${portalBase}/institutions/subtypes`);
             } else {
                 toast.error(json.error ?? "Failed");
             }

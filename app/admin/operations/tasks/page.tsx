@@ -108,6 +108,7 @@ import { toast } from "sonner";
 import { useProgressiveSave } from "@/hooks/use-progressive-save";
 import { ProgressiveSaveIndicator } from "@/components/shared/progressive-save-indicator";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { TaskHistoryDialog } from "./task-history-dialog";
 import { SubTaskUploadDialog } from "./subtask-upload-dialog";
@@ -879,8 +880,9 @@ export default function OperationsTasksPage() {
   const addClientUrl = useMemo(() => {
     if (pathname?.startsWith("/platformadmin")) return "/platformadmin/sales/clients";
     if (pathname?.startsWith("/instituteadmin")) return "/instituteadmin/sales/clients";
-    return "/admin/sales/clients";
-  }, [pathname]);
+    if (pathname?.startsWith("/workspace")) return "/workspace/sales/clients";
+    return toRoleRoutePath("/admin/sales/clients", user);
+  }, [pathname, user]);
 
   const effectiveWorkForList = useMemo<WorkForPerson[]>(() => {
     if (workForOptions.length > 0) return workForOptions;
@@ -4392,7 +4394,7 @@ export default function OperationsTasksPage() {
                   Work Type
                 </Label>
                 <Link
-                  href="/admin/operations/project-types"
+                  href={toRoleRoutePath("/admin/operations/project-types", user)}
                   target="_blank"
                   className="text-[10px] text-primary hover:underline font-medium shrink-0"
                 >
@@ -4440,7 +4442,7 @@ export default function OperationsTasksPage() {
                   Pipeline Template
                 </Label>
                 <Link
-                  href="/admin/operations/project-pipelines"
+                  href={toRoleRoutePath("/admin/operations/project-pipelines", user)}
                   target="_blank"
                   className="text-[10px] text-primary hover:underline font-medium shrink-0"
                 >

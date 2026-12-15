@@ -1,1 +1,5 @@
-export { default } from "@/app/admin/staff/drivers/page";
+import { redirect } from "next/navigation";
+
+export default function WorkspaceStaffDriversRedirectPage() {
+  redirect("/workspace/staff");
+}

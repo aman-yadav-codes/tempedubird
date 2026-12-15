@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 
 export type TeamMember = {
@@ -208,10 +209,10 @@ export default function TeamManagementPage() {
             asChild
             className="rounded-xl h-10 px-4 font-semibold gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
           >
-            <a href="/admin/staff">
+            <Link href={toRoleRoutePath("/admin/staff", user)}>
               <Users className="w-4 h-4" />
               Manage in All Staff
-            </a>
+            </Link>
           </Button>
         </div>
       </div>
@@ -370,9 +371,9 @@ export default function TeamManagementPage() {
               : "No employees are currently marked to show in the Internal Team. Go to the All Staff section and select 'Show in Team' in any staff member's action menu to feature them here."}
           </p>
           <Button asChild className="mt-2 text-xs font-semibold gap-1.5 rounded-xl">
-            <a href="/admin/staff">
+            <Link href={toRoleRoutePath("/admin/staff", user)}>
               <Users className="w-4 h-4" /> Go to All Staff Section
-            </a>
+            </Link>
           </Button>
         </Card>
       ) : viewMode === "cards" ? (

@@ -417,8 +417,8 @@ export async function PATCH(req: NextRequest) {
           const normalizedNext = status.trim().toLowerCase();
           activityText =
             normalizedNext === "completed" || normalizedNext === "passed"
-              ? `Deliverable "${res.fileName}" marked as Done ✓`
-              : `Deliverable "${res.fileName}" marked as Pending`;
+              ? `Deliverable "${res.fileName}" marked as Done by ${authorName} ✓`
+              : `Deliverable "${res.fileName}" marked as Pending by ${authorName}`;
         }
       } else if (action === "delete_deliverable") {
         result = await deleteWorkSubTaskDeliverable({

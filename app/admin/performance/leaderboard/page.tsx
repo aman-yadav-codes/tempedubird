@@ -45,6 +45,7 @@ import { usePathname } from "next/navigation";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 interface LeaderboardEntry {
   employee_id: number;
@@ -277,7 +278,7 @@ export default function PerformanceLeaderboardPage() {
           </Button>
 
           <Button asChild size="sm" className="gap-1.5 text-xs bg-primary font-bold">
-            <Link href="/admin/my-profile?tab=leaderboard">
+            <Link href={toRoleRoutePath("/admin/my-profile?tab=leaderboard", user)}>
               <User className="w-3.5 h-3.5" />
               My Performance
             </Link>

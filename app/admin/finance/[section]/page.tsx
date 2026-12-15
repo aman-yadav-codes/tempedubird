@@ -60,6 +60,11 @@ const FINANCE_SECTIONS = {
     description: "View and print automatically generated invoices and receipts.",
     icon: FileText,
   },
+  invoices: {
+    title: "Invoice",
+    description: "View and print automatically generated invoices and receipts.",
+    icon: FileText,
+  },
   allowance: {
     title: "Allowance",
     description: "Manage allowances and approved payout records.",
@@ -170,7 +175,7 @@ export default function FinanceSectionPage({ params }: FinanceSectionPageProps) 
     return <TransactionsClient initialType="expense" />;
   }
 
-  if (section === "invoice") {
+  if (section === "invoice" || section === "invoices") {
     return <InvoicesClient />;
   }
 

@@ -2,6 +2,8 @@
 
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
+import { toast } from "sonner";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { useAuthStore } from "./auth.store";
 
 export interface CartItem {
@@ -142,6 +144,10 @@ export const useCartStore = create<CartState>()(
         const auth = useAuthStore.getState();
         if (!auth.isAuthenticated || !auth.user) {
           auth.setAuthModalOpen(true, "Please sign in to add items to your cart or purchase products.");
+          return false;
+        }
+        if (isPlatformAdminRestrictedUser(auth.user)) {
+          toast.error("Platform Admin Restriction: Platform Admin accounts cannot add items to cart or place orders.");
           return false;
         }
 

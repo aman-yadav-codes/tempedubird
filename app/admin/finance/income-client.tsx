@@ -92,6 +92,7 @@ import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 
@@ -899,7 +900,7 @@ export function IncomeClient() {
               </>
             ) : row.original.source_type === "fee_payment" ? (
               <DropdownMenuItem asChild>
-                <Link href="/admin/students/fee-management">View in Fees</Link>
+                <Link href={toRoleRoutePath("/admin/students/fee-management", user)}>View in Fees</Link>
               </DropdownMenuItem>
             ) : null}
             {row.original.invoice_url ? (
@@ -1142,7 +1143,7 @@ export function IncomeClient() {
                   </button>
                   <span className="text-muted-foreground">•</span>
                   <Link
-                    href={isPlatformSection ? "/platformadmin/finance/categories" : "/admin/finance/categories"}
+                    href={isPlatformSection ? "/platformadmin/finance/categories" : toRoleRoutePath("/admin/finance/categories", user)}
                     target="_blank"
                     className="text-xs text-muted-foreground hover:underline inline-flex items-center gap-1 font-medium"
                   >
@@ -1204,7 +1205,7 @@ export function IncomeClient() {
               <div className="flex items-center justify-between">
                 <Label>Payment Method <span className="text-rose-500">*</span></Label>
                 <Link
-                  href="/admin/finance/payment-methods"
+                  href={toRoleRoutePath("/admin/finance/payment-methods", user)}
                   target="_blank"
                   className="text-xs text-primary hover:underline inline-flex items-center gap-1 font-medium"
                 >

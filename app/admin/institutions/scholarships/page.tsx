@@ -26,6 +26,7 @@ import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { AiContentPreview } from "@/components/shared/ai-content-preview";
 import { AsyncSearchPopover } from "@/components/shared/async-search-popover";
 import { Button } from "@/components/ui/button";
@@ -139,9 +140,9 @@ export default function ScholarshipsAdminPage() {
     const redirectToAiSettings = useCallback((message = "Add API key first") => {
         toast.error(message);
         window.setTimeout(() => {
-            window.location.href = "/admin/ai-settings";
+            window.location.href = toRoleRoutePath("/admin/ai-settings", user);
         }, 450);
-    }, []);
+    }, [user]);
 
     useEffect(() => {
         if (!editorOpen) {

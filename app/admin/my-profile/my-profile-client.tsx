@@ -1,8 +1,9 @@
-"use client"; ``
+"use client";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { captureBrowserLocation, requireBrowserLocation } from "@/app/lib/geolocation";
 import { DailyGeoAttendanceHistoryDialog } from "@/components/daily-geo-attendance-history-dialog";
@@ -2706,7 +2707,7 @@ export function MyProfileClient() {
                         <p className="text-xs font-semibold text-foreground">Advanced Profile & Bio Editor</p>
                         <p className="text-[11px] text-muted-foreground">Manage certifications, experience, education, and social links.</p>
                       </div>
-                      <Button variant="outline" size="sm" onClick={() => router.push('/admin/account')} className="gap-1.5 text-xs shadow-xs shrink-0">
+                      <Button variant="outline" size="sm" onClick={() => router.push(toRoleRoutePath('/admin/account', user))} className="gap-1.5 text-xs shadow-xs shrink-0">
                         <ExternalLink className="h-3.5 w-3.5" /> Full Account Editor
                       </Button>
                     </div>

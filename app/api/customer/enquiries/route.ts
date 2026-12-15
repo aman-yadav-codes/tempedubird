@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser, getAuthUser } from "@/lib/auth/auth";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { resolveEnquiryTargetScope } from "@/lib/tenancy/resolve-enquiry-scope";
 import { ensurePlatformActivitiesTable } from "@/lib/queries/platform-activities";
 import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
@@ -52,6 +53,12 @@ export async function POST(req: NextRequest) {
   try {
     await ensurePlatformActivitiesTable();
     const user = await getAuthUser(req);
+    if (isPlatformAdminRestrictedUser(user)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot send enquiries." },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
 
     const productId = body.productId ? Number(body.productId) : null;

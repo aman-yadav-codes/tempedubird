@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, checkBuyerActionAllowed } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -222,7 +222,7 @@ export function PublicDishDetailView({ dish, restaurant }: Props) {
               <Button
                 size="lg"
                 onClick={(e) => {
-                  if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", e)) return;
+                  if (!checkBuyerActionAllowed("Please sign in to order or enquire about this dish", "place orders or enquiries", e)) return;
                   setOrderModalOpen(true);
                 }}
                 className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md h-12 gap-2"

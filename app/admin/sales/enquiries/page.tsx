@@ -66,6 +66,7 @@ import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { readJsonResponse } from "@/lib/api/read-json-response";
+import { isCustomerUser, isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 
 export type MarketingPackage = {
     id: number;
@@ -192,21 +193,30 @@ export default function SalesEnquiriesPage() {
     const isPlatformSide = useMemo(() => {
         if (pathname.includes("/platformadmin")) return true;
         if (pathname.includes("/workspace")) return false;
-        if (!activeInstitution || activeInstitution.name?.toLowerCase().includes("edubird")) return true;
-        const roles = (user as any)?.role_codes || user?.roles || [];
-        return roles.some((r: string) =>
-            String(r).toLowerCase().includes("platform") ||
-            String(r).toLowerCase().includes("super_admin") ||
-            String(r).toLowerCase() === "admin"
-        );
-    }, [pathname, activeInstitution, user]);
+        return isPlatformAdminUser(user);
+    }, [pathname, user]);
+
+    const isCustomerOnly = useMemo(
+        () => Boolean(user && !isPlatformSide && (isPortalUserWithoutBusiness(user) || isCustomerUser(user))),
+        [user, isPlatformSide]
+    );
 
     const [enquiries, setEnquiries] = useState<EnquiryRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
     const [statusFilter, setStatusFilter] = useState<string>("all");
     const [scopeFilter, setScopeFilter] = useState<string>("all");
-    const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(isPlatformSide ? "all" : "received");
+    const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(
+        isPlatformSide ? "all" : isCustomerOnly ? "sent" : "received"
+    );
+
+    useEffect(() => {
+        if (isPlatformSide) {
+            setDirectionFilter("all");
+        } else if (isCustomerOnly) {
+            setDirectionFilter("sent");
+        }
+    }, [isPlatformSide, isCustomerOnly]);
     const [timeframeFilter, setTimeframeFilter] = useState<string>("all");
     const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 20 });
     const [totalRows, setTotalRows] = useState(0);
@@ -302,9 +312,9 @@ export default function SalesEnquiriesPage() {
     const [updating, setUpdating] = useState(false);
 
     const scopedBizId = useMemo(() => {
-        if (isPlatformSide) return "";
+        if (isPlatformSide || isCustomerOnly) return "";
         return String(activeInstitutionId || defaultEnvInstitutionId || "");
-    }, [isPlatformSide, activeInstitutionId, defaultEnvInstitutionId]);
+    }, [isPlatformSide, isCustomerOnly, activeInstitutionId, defaultEnvInstitutionId]);
 
     const fetchEnquiries = useCallback(async () => {
         if (!accessToken) return;
@@ -845,16 +855,24 @@ export default function SalesEnquiriesPage() {
             <div className="space-y-6">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                        <h1 className="text-2xl font-bold tracking-tight">Sales — Enquiries</h1>
-                        <p className="text-muted-foreground">Track enquiries received for your business and enquiries you have sent to other stores.</p>
+                        <h1 className="text-2xl font-bold tracking-tight">
+                            {isCustomerOnly ? "My Enquiries" : "Sales — Enquiries"}
+                        </h1>
+                        <p className="text-muted-foreground">
+                            {isCustomerOnly
+                                ? "View all enquiries you have submitted to businesses and service providers."
+                                : "Track enquiries received for your business and enquiries you have sent to other stores."}
+                        </p>
                     </div>
-                    <Button onClick={() => setCreateOpen(true)} className="gap-2 bg-rose-600 hover:bg-rose-700 text-white">
-                        <Plus className="size-4" />
-                        + Record New Enquiry
-                    </Button>
+                    {!isCustomerOnly && !isPlatformSide && (
+                        <Button onClick={() => setCreateOpen(true)} className="gap-2 bg-rose-600 hover:bg-rose-700 text-white">
+                            <Plus className="size-4" />
+                            + Record New Enquiry
+                        </Button>
+                    )}
                 </div>
 
-                {!isPlatformSide && (
+                {!isPlatformSide && !isCustomerOnly && (
                     <SalesDirectionTabs
                         value={directionFilter}
                         onChange={(next) => {

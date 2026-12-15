@@ -14,7 +14,15 @@ interface AdminSalesTabsProps {
 export function AdminSalesTabs({ className, scope = "admin" }: AdminSalesTabsProps) {
   const pathname = usePathname();
   const isWorkspace = scope === "workspace" || pathname?.startsWith("/workspace");
-  const base = isWorkspace ? "/workspace/sales" : "/admin/sales";
+  const base = pathname?.startsWith("/platformadmin")
+    ? "/platformadmin/sales"
+    : pathname?.startsWith("/customer")
+      ? "/customer/sales"
+      : pathname?.startsWith("/client")
+        ? "/client/sales"
+        : isWorkspace
+          ? "/workspace/sales"
+          : "/admin/sales";
 
   const tabs = [
     {

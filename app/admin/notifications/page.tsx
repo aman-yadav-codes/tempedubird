@@ -30,6 +30,7 @@ import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { formatIndianRelativeTime } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 type NotificationItem = {
   recipient_id: string;
@@ -118,7 +119,7 @@ async function readJson(res: Response) {
 
 export default function NotificationsPage() {
   const { isReady } = useAdminGuard();
-  const { accessToken } = useAuthStore();
+  const { accessToken, user } = useAuthStore();
   const router = useRouter();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [preferences, setPreferences] = useState<NotificationPreference[]>([]);
@@ -680,7 +681,7 @@ export default function NotificationsPage() {
                   <Button
                     type="button"
                     onClick={() => {
-                      const href = notificationHref(selectedNotification);
+                      const href = toRoleRoutePath(notificationHref(selectedNotification), user);
                       setSelectedNotification(null);
                       router.push(href);
                     }}

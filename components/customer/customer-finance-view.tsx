@@ -155,7 +155,7 @@ export function CustomerFinanceView() {
             </Link>
           </Button>
           <Button asChild size="sm" variant="outline" className="h-9 text-xs">
-            <Link href="/admin/orders">
+            <Link href="/customer/sales/orders">
               <ShoppingCart className="size-3.5 mr-1.5" /> View My Orders
             </Link>
           </Button>
@@ -308,7 +308,7 @@ export function CustomerFinanceView() {
                         {rec.invoiceNumber}
                       </TableCell>
                       <TableCell className="text-xs text-primary font-medium whitespace-nowrap">
-                        <Link href={`/admin/orders?order=${rec.orderNumber}`} className="hover:underline">
+                        <Link href={rec.receiptUrl || `/customer/sales/orders?order=${rec.orderNumber}`} className="hover:underline">
                           {rec.orderNumber}
                         </Link>
                       </TableCell>

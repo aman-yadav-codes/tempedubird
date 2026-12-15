@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, checkBuyerActionAllowed } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -280,7 +280,7 @@ export function PublicCourseDetailView({
                 <div className="space-y-2.5">
                   <Button
                     onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to enquire or apply for admission", e)) return;
+                      if (!checkBuyerActionAllowed("Please sign in to enquire or apply for admission", "submit enquiries or bookings", e)) return;
                       setEnquiryOpen(true);
                     }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-[#d9232e] hover:bg-[#b81d26] text-white shadow-sm"

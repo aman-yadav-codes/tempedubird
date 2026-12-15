@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { buildBookingSourceUrl, createServiceBooking, ensureServiceBookingsTable } from "@/lib/queries/bookings";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
@@ -152,6 +153,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const user = await requireBusinessOrPlatformAdmin(req);
+    if (isPlatformAdminRestrictedUser(user)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot create bookings." },
+        { status: 403 }
+      );
+    }
     await ensureServiceBookingsTable();
 
     const businessScope = await resolveBusinessScopeContext(db);

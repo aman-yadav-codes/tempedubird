@@ -58,6 +58,7 @@ import {
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 export type StaffDocType =
   | "experience_letter"
@@ -558,7 +559,7 @@ export function StaffDocumentGeneratorClient({
           {canManageAllDocuments && (
             <>
               <Button asChild variant="outline" size="sm">
-                <Link href="/admin/master-data/card-templates">Templates Library</Link>
+                <Link href={toRoleRoutePath("/admin/master-data/card-templates", user)}>Templates Library</Link>
               </Button>
               <Button
                 size="sm"
@@ -813,7 +814,7 @@ export function StaffDocumentGeneratorClient({
                     Add card templates under &quot;{entityName}&quot; category in Master Data.
                   </p>
                   <Button asChild size="sm" variant="outline">
-                    <Link href="/admin/master-data/card-templates">Go to Card Templates</Link>
+                    <Link href={toRoleRoutePath("/admin/master-data/card-templates", user)}>Go to Card Templates</Link>
                   </Button>
                 </div>
               ) : (

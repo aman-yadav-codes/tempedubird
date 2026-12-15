@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, checkBuyerActionAllowed } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -255,7 +255,7 @@ export function PublicJobDetailView({ job, employer }: Props) {
                 <div className="space-y-2.5">
                   <Button
                     onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to apply for this position", e)) return;
+                      if (!checkBuyerActionAllowed("Please sign in to apply for this position", "apply for jobs or submit bookings", e)) return;
                       setApplyOpen(true);
                     }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white shadow-sm"

@@ -41,6 +41,7 @@ import {
   Store,
 } from "lucide-react";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -387,7 +388,7 @@ export function UnifiedDashboardView({
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-              <Link href="/admin/profiles">
+              <Link href={toRoleRoutePath("/admin/profiles", user)}>
                 <Button size="sm" variant="outline" className="text-xs font-semibold gap-1.5">
                   <Settings className="size-3.5 text-muted-foreground" />
                   Manage Profile
@@ -467,7 +468,7 @@ export function UnifiedDashboardView({
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-              <Link href="/admin/profiles">
+              <Link href={toRoleRoutePath("/admin/profiles", user)}>
                 <Button size="sm" variant="outline" className="text-xs font-semibold gap-1.5">
                   <Settings className="size-3.5 text-muted-foreground" />
                   Manage Profile
@@ -528,7 +529,7 @@ export function UnifiedDashboardView({
             {/* ACTION BUTTONS */}
             <div className="flex flex-wrap items-center gap-3 shrink-0">
               {primaryButtonText && (
-                <Link href={primaryButtonHref}>
+                <Link href={toRoleRoutePath(primaryButtonHref, user)}>
                   <Button
                     size="lg"
                     className="font-bold text-xs gap-2 bg-primary text-white hover:bg-primary/90 shadow-md cursor-pointer border border-white/20"
@@ -539,7 +540,7 @@ export function UnifiedDashboardView({
                 </Link>
               )}
               {secondaryButtonText && (
-                <Link href={secondaryButtonHref}>
+                <Link href={toRoleRoutePath(secondaryButtonHref, user)}>
                   <Button
                     size="lg"
                     variant="secondary"
@@ -704,7 +705,7 @@ export function UnifiedDashboardView({
                 )}
               </div>
 
-              <Link href="/admin/sales/leads" className="w-full">
+              <Link href={toRoleRoutePath("/admin/sales/leads", user)} className="w-full">
                 <Button size="sm" variant="outline" className="w-full text-xs font-bold gap-1.5 border-amber-500/30 hover:bg-amber-500/10 text-amber-700 dark:text-amber-400 cursor-pointer">
                   <span>Respond on Leads Desk</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -746,7 +747,7 @@ export function UnifiedDashboardView({
                 )}
               </div>
 
-              <Link href="/admin/students" className="w-full">
+              <Link href={toRoleRoutePath("/admin/students", user)} className="w-full">
                 <Button size="sm" variant="outline" className="w-full text-xs font-bold gap-1.5 border-blue-500/30 hover:bg-blue-500/10 text-blue-700 dark:text-blue-400 cursor-pointer">
                   <span>Verify in Student Desk</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -787,7 +788,7 @@ export function UnifiedDashboardView({
                 )}
               </div>
 
-              <Link href="/admin/support/tickets" className="w-full">
+              <Link href={toRoleRoutePath("/admin/support", user)} className="w-full">
                 <Button size="sm" variant="outline" className="w-full text-xs font-bold gap-1.5 border-rose-500/30 hover:bg-rose-500/10 text-rose-700 dark:text-rose-400 cursor-pointer">
                   <span>Reply in Helpdesk</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -811,7 +812,7 @@ export function UnifiedDashboardView({
                 Latest student records admitted into your campus academic programs.
               </p>
             </div>
-            <Link href="/admin/students">
+            <Link href={toRoleRoutePath("/admin/students", user)}>
               <Button variant="ghost" size="sm" className="text-xs font-bold text-primary gap-1">
                 <span>View All Students</span> <ArrowRight className="h-3.5 w-3.5" />
               </Button>
@@ -887,13 +888,13 @@ export function UnifiedDashboardView({
                 </div>
 
                 <div className="pt-3 border-t border-border flex items-center justify-between gap-2">
-                  <Link href={item.primaryActionHref}>
+                  <Link href={toRoleRoutePath(item.primaryActionHref, user)}>
                     <Button size="sm" variant="ghost" className="text-xs font-bold gap-1 text-primary p-0 h-auto hover:bg-transparent cursor-pointer">
                       <FileText className="h-3.5 w-3.5" /> {item.primaryActionLabel}
                     </Button>
                   </Link>
 
-                  <Link href={item.secondaryActionHref}>
+                  <Link href={toRoleRoutePath(item.secondaryActionHref, user)}>
                     <Button size="sm" variant="outline" className="text-xs font-bold gap-1 cursor-pointer">
                       <CheckSquare className="h-3.5 w-3.5" /> {item.secondaryActionLabel}
                     </Button>
@@ -914,7 +915,7 @@ export function UnifiedDashboardView({
             {quickShortcuts.map((sc, idx) => {
               const IconComp = sc.icon;
               return (
-                <Link key={idx} href={sc.href}>
+                <Link key={idx} href={toRoleRoutePath(sc.href, user)}>
                   <Card className="p-5 hover:border-primary/60 transition-all hover:-translate-y-0.5 cursor-pointer shadow-2xs space-y-2 group h-full flex flex-col justify-between">
                     <div className="space-y-2">
                       <div className={`p-3 rounded-2xl ${sc.colorBg} ${sc.colorText} w-fit group-hover:scale-110 transition-transform`}>

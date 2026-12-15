@@ -62,6 +62,9 @@ export interface WorkSubTaskDeliverableItem {
   uploaded_at: string;
   uploaded_by_id: number | string;
   uploaded_by_name: string;
+  status_modified_at?: string | null;
+  status_modified_by_id?: number | string | null;
+  status_modified_by_name?: string | null;
   status_history: WorkDeliverableHistoryItem[];
   comments: WorkDeliverableCommentItem[];
 }
@@ -596,6 +599,30 @@ export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown)
         }))
         .filter((c) => Boolean(c.comment.trim()));
 
+      const normalizedDelivStatus =
+        typeof dRec.status === "string" && dRec.status.trim() ? dRec.status.trim() : "pending";
+      const latestStatusHist = statusHistory
+        .slice()
+        .reverse()
+        .find(
+          (h) =>
+            h.action === "status_changed" &&
+            (!h.status || h.status.toLowerCase() === normalizedDelivStatus.toLowerCase()),
+        );
+      const statusModifiedByName =
+        typeof dRec.status_modified_by_name === "string" && dRec.status_modified_by_name.trim()
+          ? dRec.status_modified_by_name.trim()
+          : latestStatusHist?.changed_by_name || null;
+      const statusModifiedById =
+        typeof dRec.status_modified_by_id === "number" ||
+        typeof dRec.status_modified_by_id === "string"
+          ? dRec.status_modified_by_id
+          : latestStatusHist?.changed_by_id ?? null;
+      const statusModifiedAt =
+        typeof dRec.status_modified_at === "string" && dRec.status_modified_at
+          ? dRec.status_modified_at
+          : latestStatusHist?.changed_at || null;
+
       deliverables.push({
         id: dRec.id != null ? String(dRec.id) : `deliv-${deliverables.length + 1}`,
         file_name: fName || "Deliverable",
@@ -603,7 +630,7 @@ export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown)
         file_type: typeof dRec.file_type === "string" ? dRec.file_type : null,
         file_size: typeof dRec.file_size === "number" ? dRec.file_size : undefined,
         notes: typeof dRec.notes === "string" && dRec.notes.trim() ? dRec.notes.trim() : null,
-        status: typeof dRec.status === "string" && dRec.status.trim() ? dRec.status.trim() : "pending",
+        status: normalizedDelivStatus,
         uploaded_at:
           typeof dRec.uploaded_at === "string" && dRec.uploaded_at
             ? dRec.uploaded_at
@@ -616,6 +643,9 @@ export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown)
           typeof dRec.uploaded_by_name === "string" && dRec.uploaded_by_name.trim()
             ? dRec.uploaded_by_name.trim()
             : "Team Member",
+        status_modified_at: statusModifiedAt,
+        status_modified_by_id: statusModifiedById,
+        status_modified_by_name: statusModifiedByName,
         status_history: statusHistory,
         comments,
       });
@@ -812,6 +842,7 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
   const uniqueInstIds = Array.from(new Set(instIds.filter((n) => Number.isInteger(n) && n > 0)));
 
   const userEmailLower = String(user.email || "").trim().toLowerCase();
+  const userPhoneDigits = String((user as { phone?: string | null }).phone || "").replace(/[^0-9]/g, "");
 
   const params: unknown[] = [
     Number(user.id),
@@ -822,6 +853,7 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     vendorIds.length > 0 ? vendorIds : [-1],
     patientIds.length > 0 ? patientIds : [-1],
     studentIds.length > 0 ? studentIds : [-1],
+    userPhoneDigits,
   ];
 
   const participantPredicate = `(
@@ -846,6 +878,7 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
       SELECT 1 FROM jsonb_array_elements(COALESCE(t.assigned_clients, '[]'::jsonb)) ac
       WHERE ac->>'user_id' = $2
          OR ($5 <> '' AND LOWER(TRIM(COALESCE(ac->>'email', ''))) = $5)
+         OR ($9 <> '' AND LENGTH($9) >= 7 AND REGEXP_REPLACE(COALESCE(ac->>'phone', ''), '[^0-9]', '', 'g') = $9)
          OR (
            COALESCE(ac->>'entity_type', 'client') = 'client'
            AND (COALESCE(ac->>'entity_id', ac->>'id') ~ '^[0-9]+$')
@@ -882,9 +915,10 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
     )
   )`;
 
+  // Only surface pending invites or requests explicitly tied to this logged-in user;
+  // never expose unrelated platform/business chats globally.
   const discoverablePredicate = `(
-    COALESCE(wcas.access_mode, 'assigned_only') IN ('approval_required', 'anyone_with_link')
-    OR EXISTS (
+    EXISTS (
       SELECT 1 FROM work_chat_access_requests wcar_any
       WHERE wcar_any.task_id = t.id AND wcar_any.user_id = $1
     )
@@ -905,17 +939,6 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
   }
 
   const participateSql = `(${participantPredicate} OR ${approvedPredicate})`;
-
-  if (uniqueInstIds.length > 0) {
-    const instScope = isBusinessScoped
-      ? `(t.institution_id = ANY($3::int[]) OR t.institution_id IS NULL)`
-      : `t.institution_id = ANY($3::int[])`;
-    return {
-      whereSql: `((${instScope} AND (${participateSql} OR ${discoverablePredicate})) OR ${participateSql})`,
-      participateSql,
-      params,
-    };
-  }
 
   return {
     whereSql: `(COALESCE(CARDINALITY($3::int[]), 0) >= 0 AND (${participateSql} OR ${discoverablePredicate}))`,

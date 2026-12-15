@@ -85,9 +85,10 @@ import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-
 import { StorefrontProductCard } from "@/components/profile/storefront-product-card";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
-import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
 import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
-import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 import { useUserCountry, getCatalogCountryMeta } from "@/hooks/use-user-country";
 import { useUserLocation } from "@/hooks/use-user-location";
@@ -879,6 +880,10 @@ export function PublicBusinessProfileClient({
   }
 
   function handleOrderProduct(prod: any) {
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot place orders.");
+      return;
+    }
     const itemPrice = Number(prod.discounted_price || prod.regular_price || prod.suggested_price || prod.price || 0);
     setCheckoutItem({
       id: prod.id,
@@ -898,6 +903,10 @@ export function PublicBusinessProfileClient({
   }
 
   function handleBookService(srv: any) {
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot make bookings.");
+      return;
+    }
     if (isOwner) {
       toast.error("You cannot book appointments on your own business storefront.");
       return;
@@ -950,6 +959,10 @@ export function PublicBusinessProfileClient({
 
   async function handleSendEnquiry(e: React.FormEvent) {
     e.preventDefault();
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot send enquiries.");
+      return;
+    }
     if (!enquiryForm.name || !enquiryForm.phone) {
       toast.error("Please provide your name and phone number");
       return;
@@ -1496,7 +1509,7 @@ export function PublicBusinessProfileClient({
               <Button
                 type="button"
                 onClick={(e) => {
-                  if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                  if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
                   setEnquiryOpen(true);
                 }}
                 className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
@@ -1592,7 +1605,7 @@ export function PublicBusinessProfileClient({
               </div>
             </div>
             <Link
-              href="/admin/my-profile"
+              href={toRoleRoutePath("/admin/my-profile", user)}
               className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition-colors shrink-0"
             >
               Manage Store Profile

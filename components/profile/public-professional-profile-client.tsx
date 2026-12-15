@@ -50,8 +50,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { OrderCheckoutDialog, type CheckoutItem } from "@/components/checkout/order-checkout-dialog";
 import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-dialog";
-import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
-import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
+import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { CartConflictDialog } from "@/components/checkout/cart-conflict-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
@@ -316,6 +317,10 @@ export function PublicProfessionalProfileClient({
   }
 
   function handleBookService(srv: any) {
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot make bookings.");
+      return;
+    }
     if (isOwner) {
       toast.error("You cannot book appointments on your own professional profile.");
       return;
@@ -373,6 +378,10 @@ export function PublicProfessionalProfileClient({
   }
 
   function handleOrderProduct(prod: any) {
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot place orders.");
+      return;
+    }
     const itemPrice = Number(prod.discounted_price || prod.regular_price || prod.suggested_price || prod.price || 0);
 
     const openProductCheckout = () => {
@@ -423,6 +432,10 @@ export function PublicProfessionalProfileClient({
 
   async function handleSendEnquiry(e: React.FormEvent) {
     e.preventDefault();
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot send enquiries.");
+      return;
+    }
     if (!enquiryForm.name || !enquiryForm.phone) {
       toast.error("Please provide your name and phone number");
       return;
@@ -630,7 +643,7 @@ export function PublicProfessionalProfileClient({
 
               {isOwner ? (
                 <Link
-                  href="/admin/my-profile"
+                  href={toRoleRoutePath("/admin/my-profile", user)}
                   className="inline-flex items-center justify-center bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-md gap-2 text-xs h-10 px-4 rounded-md transition-colors"
                 >
                   <ShieldCheck className="size-4" />
@@ -640,7 +653,7 @@ export function PublicProfessionalProfileClient({
                 <Button
                   type="button"
                   onClick={(e) => {
-                    if (!checkAuthOrPrompt("Please sign in to book a consultation", e)) return;
+                    if (!checkBuyerActionAllowed("Please sign in to book a consultation", "make bookings or send enquiries", e)) return;
                     setEnquiryOpen(true);
                   }}
                   className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
@@ -707,7 +720,7 @@ export function PublicProfessionalProfileClient({
               </div>
             </div>
             <Link
-              href="/admin/my-profile"
+              href={toRoleRoutePath("/admin/my-profile", user)}
               className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition-colors shrink-0"
             >
               Manage Profile

@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, checkBuyerActionAllowed } from "@/store";
 import { buildDiscoverySeoUrl, slugify } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -312,7 +312,7 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
                 <div className="space-y-2.5">
                   <Button
                     onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to book a test drive or enquire", e)) return;
+                      if (!checkBuyerActionAllowed("Please sign in to book a test drive or enquire", "make bookings or send enquiries", e)) return;
                       setEnquiryOpen(true);
                     }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white shadow-sm"

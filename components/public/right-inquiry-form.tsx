@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 
 type RightInquiryFormProps = {
   title?: string;
@@ -62,6 +63,10 @@ export function RightInquiryForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot submit enquiries.");
+      return;
+    }
     if (!name.trim() || !email.trim() || !phone.trim()) {
       toast.error("Please fill in all required fields (Name, Email, Phone).");
       return;

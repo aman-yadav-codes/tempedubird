@@ -68,6 +68,7 @@ import { useProgressiveSave } from "@/hooks/use-progressive-save";
 import { ProgressiveSaveIndicator } from "@/components/shared/progressive-save-indicator";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import { isCustomerUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 import type { SalesOrder, SalesOrderItem } from "@/lib/queries/orders";
 
 type Stats = {
@@ -86,6 +87,9 @@ type InstitutionOption = {
 export default function SalesOrdersPage() {
   const { user, accessToken } = useAuthStore();
   const isPlatformAdmin = Boolean(user?.role_codes?.includes("platform_admin") || user?.is_super_admin);
+  const isCustomerOnly = Boolean(
+    user && !isPlatformAdmin && (isPortalUserWithoutBusiness(user) || isCustomerUser(user))
+  );
 
   const [orders, setOrders] = useState<SalesOrder[]>([]);
   const [stats, setStats] = useState<Stats>({
@@ -99,9 +103,19 @@ export default function SalesOrdersPage() {
   const [search, setSearch] = useState("");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState("all");
   const [fulfillmentStatusFilter, setFulfillmentStatusFilter] = useState("all");
-  const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(isPlatformAdmin ? "all" : "received");
+  const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(
+    isPlatformAdmin ? "all" : isCustomerOnly ? "sent" : "received"
+  );
   const [selectedInstId, setSelectedInstId] = useState<string>("all");
   const [institutions, setInstitutions] = useState<InstitutionOption[]>([]);
+
+  useEffect(() => {
+    if (isPlatformAdmin) {
+      setDirectionFilter((prev) => (prev === "received" ? "all" : prev));
+    } else if (isCustomerOnly) {
+      setDirectionFilter("sent");
+    }
+  }, [isPlatformAdmin, isCustomerOnly]);
 
   // Dialogs
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -403,25 +417,29 @@ export default function SalesOrdersPage() {
             <span>Sales & Commerce</span>
           </div>
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl text-foreground">
-            Sales Orders & Invoices
+            {isCustomerOnly ? "My Orders & Purchases" : "Sales Orders & Invoices"}
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            Track student store purchases, course booksets, identity kits, merchandise, and payment receipts.
+            {isCustomerOnly
+              ? "View all orders you have placed across stores, payment status, and order details."
+              : "Track student store purchases, course booksets, identity kits, merchandise, and payment receipts."}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            onClick={() => setCreateDialogOpen(true)}
-            size="sm"
-            className="h-9 gap-1.5 text-xs font-bold shadow-xs"
-          >
-            <Plus className="size-3.5" />
-            New Order
-          </Button>
-        </div>
+        {!isCustomerOnly && !isPlatformAdmin && (
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={() => setCreateDialogOpen(true)}
+              size="sm"
+              className="h-9 gap-1.5 text-xs font-bold shadow-xs"
+            >
+              <Plus className="size-3.5" />
+              New Order
+            </Button>
+          </div>
+        )}
       </div>
 
-      {!isPlatformAdmin && (
+      {!isPlatformAdmin && !isCustomerOnly && (
         <SalesDirectionTabs
           value={directionFilter}
           onChange={setDirectionFilter}

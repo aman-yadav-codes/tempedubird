@@ -24,8 +24,10 @@ export async function GET(req: Request) {
     if (url.searchParams.get("refresh") === "1") {
       invalidateUserActivityCountsCache(user.id);
     }
+    const instParam = url.searchParams.get("institutionId") || req.headers.get("x-institution-id");
+    const requestedInstitutionId = instParam && /^\d+$/.test(instParam) ? Number(instParam) : null;
 
-    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user));
+    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user), requestedInstitutionId);
     const counts = await getUserActivityCounts(db, scope);
 
     return NextResponse.json({
@@ -79,8 +81,10 @@ export async function POST(req: Request) {
     if (url.searchParams.get("refresh") === "1") {
       invalidateUserActivityCountsCache(user.id);
     }
+    const instParam = url.searchParams.get("institutionId") || req.headers.get("x-institution-id");
+    const requestedInstitutionId = instParam && /^\d+$/.test(instParam) ? Number(instParam) : null;
 
-    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user));
+    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user), requestedInstitutionId);
     const counts = await getUserActivityCounts(db, scope);
 
     return NextResponse.json({

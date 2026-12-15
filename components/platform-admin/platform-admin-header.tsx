@@ -1026,16 +1026,20 @@ export function PlatformAdminHeader() {
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
                     <Link
-                      href="/workspace"
+                      href={toRoleRoutePath("/admin", user)}
                       className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
                     >
                       <Store className="size-4 text-sky-500" />
-                      <span>My Store</span>
+                      <span>{user?.has_business_profile || user?.has_professional_profile ? "My Workspace" : "My Dashboard"}</span>
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
                     <Link
-                      href="/platformadmin/my-profile"
+                      href={
+                        user?.is_super_admin || user?.role_codes?.includes("platform_admin")
+                          ? "/platformadmin/account"
+                          : toRoleRoutePath("/admin/my-profile", user)
+                      }
                       className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
                     >
                       <User className="size-4 text-sky-500" />
@@ -1044,7 +1048,11 @@ export function PlatformAdminHeader() {
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
                     <Link
-                      href="/workspace/settings"
+                      href={
+                        user?.role_codes?.includes("customer") && !user?.has_business_profile
+                          ? "/customer/my-profile?tab=account"
+                          : toRoleRoutePath("/admin/settings", user)
+                      }
                       className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
                     >
                       <Settings className="size-4 text-sky-500" />
@@ -1315,7 +1323,7 @@ export function PlatformAdminHeader() {
 
             <div className="pt-2 border-t space-y-2">
               <Link
-                href="/admin/profiles"
+                href={toRoleRoutePath(user?.has_business_profile || user?.has_professional_profile ? "/admin/profiles" : "/admin/company?tab=contact-branches&mode=create", user)}
                 onClick={() => setMobileNavOpen(false)}
                 className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-primary text-primary-foreground font-bold text-xs shadow-xs"
               >

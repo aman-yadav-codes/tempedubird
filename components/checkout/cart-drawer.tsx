@@ -24,7 +24,7 @@ import {
   UnifiedActionDialog,
   UnifiedActionItem,
 } from "@/components/checkout/unified-action-dialog";
-import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 
 export function CartDrawer() {
   const {
@@ -53,6 +53,7 @@ export function CartDrawer() {
       .map((item) => item.id)
   );
   const hasOwnStoreItems = ownStoreItemIds.size > 0;
+  const isPlatformAdmin = isPlatformAdminRestrictedUser(user);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -67,6 +68,10 @@ export function CartDrawer() {
     }
     if (!user) {
       setAuthModalOpen(true);
+      return;
+    }
+    if (isPlatformAdmin) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot place orders or bookings.");
       return;
     }
     if (hasOwnStoreItems) {
@@ -163,6 +168,15 @@ export function CartDrawer() {
               </div>
             ) : (
               <div className="space-y-3.5">
+                {isPlatformAdmin && (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 flex items-start gap-2.5 text-xs">
+                    <span className="font-bold shrink-0">Platform Admin Restriction:</span>
+                    <span>
+                      Platform Admin accounts cannot place orders or make bookings.
+                    </span>
+                  </div>
+                )}
+
                 {hasOwnStoreItems && (
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 flex items-start gap-2.5 text-xs">
                     <span className="font-bold shrink-0">Owner Restriction:</span>
@@ -285,7 +299,7 @@ export function CartDrawer() {
               </div>
               <Button
                 onClick={handleProceedToCheckout}
-                disabled={hasOwnStoreItems}
+                disabled={hasOwnStoreItems || isPlatformAdmin}
                 className="bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs h-9 px-4 gap-1.5 cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Proceed to Checkout ({totalCount}) <ArrowRight className="size-3.5" />

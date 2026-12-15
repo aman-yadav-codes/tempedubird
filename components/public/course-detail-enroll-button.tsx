@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ProgramEnrollmentDialog, type ProgramEnrollmentTarget } from "@/components/public/program-enrollment-dialog";
 import { CourseEnquiryDialog, type CourseEnquiryTarget } from "@/components/public/course-enquiry-dialog";
 import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
 
 interface CourseDetailEnrollButtonProps {
   course: {
@@ -91,7 +91,7 @@ export function CourseDetailEnrollButton({ course }: CourseDetailEnrollButtonPro
   };
 
   const handleEnquiryClick = () => {
-    if (!checkAuthOrPrompt("Please sign in to send your course enquiry")) return;
+    if (!checkBuyerActionAllowed("Please sign in to send your course enquiry", "send enquiries")) return;
     setEnquiryOpen(true);
   };
 
@@ -101,7 +101,7 @@ export function CourseDetailEnrollButton({ course }: CourseDetailEnrollButtonPro
         {/* Enroll Button */}
         <Button
           onClick={() => {
-            if (!checkAuthOrPrompt("Please sign in to enroll in this course")) return;
+            if (!checkBuyerActionAllowed("Please sign in to enroll in this course", "enroll or make bookings")) return;
             setEnrollOpen(true);
           }}
           className="w-full font-extrabold shadow-md gap-2 h-11 text-sm bg-primary hover:bg-primary/95 text-primary-foreground cursor-pointer"

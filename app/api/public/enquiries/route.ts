@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { resolveEnquiryTargetScope } from "@/lib/tenancy/resolve-enquiry-scope";
 import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
@@ -36,6 +37,12 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     const authUser = await getAuthUser(req);
+    if (isPlatformAdminRestrictedUser(authUser)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot submit enquiries." },
+        { status: 403 }
+      );
+    }
     let userId = body.user_id ? Number(body.user_id) : (authUser ? authUser.id : null);
 
     const studentName = String(body.student_name || body.full_name || authUser?.full_name || "Student").trim();

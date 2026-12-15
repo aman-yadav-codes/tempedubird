@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -127,10 +128,14 @@ const MODULE_TABS = [
 
 export default function DailyWorkLogsPage() {
   const pathname = usePathname();
-  const { accessToken } = useAuthStore();
+  const { accessToken, user } = useAuthStore();
   const { activeInstitutionId } = useActiveInstitution();
   const isPlatformRoute = Boolean(pathname?.startsWith("/platformadmin"));
-  const tasksUrl = isPlatformRoute ? "/platformadmin/operations/tasks" : "/admin/operations/tasks";
+  const tasksUrl = isPlatformRoute
+    ? "/platformadmin/operations/tasks"
+    : pathname?.startsWith("/workspace")
+      ? "/workspace/operations/tasks"
+      : toRoleRoutePath("/admin/operations/tasks", user);
 
   const todayStr = useMemo(() => getTodayKolkata(), []);
   const [fromDate, setFromDate] = useState<string>(todayStr);

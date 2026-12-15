@@ -36,7 +36,7 @@ import {
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
-import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import {
   STANDARD_WEIGHT_OPTIONS,
@@ -486,6 +486,8 @@ function UnifiedActionDialogInner({
   const activeModeObj = cfg.modes.find((m) => m.value === selectedMode) || cfg.modes[0];
   const needsAddress = Boolean(activeModeObj.requiresAddress);
 
+  const isPlatformAdmin = isPlatformAdminRestrictedUser(user);
+
   const isOwner = isUserStoreOwner(user, {
     institution_id: item.institutionId,
     institution_profile_id: item.institutionId,
@@ -497,6 +499,10 @@ function UnifiedActionDialogInner({
     e.preventDefault();
     if (!user) {
       setAuthModalOpen(true);
+      return;
+    }
+    if (isPlatformAdmin) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot place orders, make bookings, or apply.");
       return;
     }
     if (isOwner) {
@@ -525,6 +531,10 @@ function UnifiedActionDialogInner({
   const handleConfirmSubmit = async () => {
     if (!user) {
       setAuthModalOpen(true);
+      return;
+    }
+    if (isPlatformAdmin) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot place orders, make bookings, or apply.");
       return;
     }
     if (isOwner) {
@@ -714,6 +724,26 @@ function UnifiedActionDialogInner({
                   className="bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs h-9 px-6 gap-1.5 cursor-pointer"
                 >
                   Sign In / Register to Continue
+                </Button>
+              </div>
+            ) : isPlatformAdmin ? (
+              <div className="py-8 px-4 text-center space-y-4">
+                <div className="size-16 rounded-2xl bg-amber-500/10 text-amber-600 mx-auto flex items-center justify-center">
+                  <Lock className="size-8" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-base font-bold text-foreground">Platform Admin Restriction</h4>
+                  <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+                    Platform Admin accounts cannot place orders, make bookings, or submit enquiries. Please sign in with a customer or buyer account to continue.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => onOpenChange(false)}
+                  className="text-xs font-bold h-9 px-6 cursor-pointer"
+                >
+                  Close
                 </Button>
               </div>
             ) : step === 1 ? (

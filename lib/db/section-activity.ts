@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
-import { NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
+import { NON_STAFF_PORTAL_ROLE_CODES, NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
 
 export type ActivityGroupKey = "operations" | "manage_staff" | "sales" | "settings";
 
@@ -98,8 +98,12 @@ export interface SectionScopeIds {
 
 export async function resolveUserActivityScope(
   db: Pool,
-  user: { id: number; memberships?: Array<{ institution_id?: number | null }> },
-  isPlatformAdmin: boolean
+  user: {
+    id: number;
+    memberships?: Array<{ institution_id?: number | null; role_code?: string | null }>;
+  },
+  isPlatformAdmin: boolean,
+  requestedInstitutionId?: number | null
 ): Promise<SectionScopeIds> {
   const [scope, bpRes, ppRes, instRes] = await Promise.all([
     resolveBusinessScopeContext(db),
@@ -112,9 +116,15 @@ export async function resolveUserActivityScope(
       [user.id]
     ).catch(() => ({ rows: [] })),
     db.query<{ inst_id: number }>(
-      `SELECT institution_id AS inst_id FROM institution_memberships WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE
+      `SELECT im.institution_id AS inst_id
+       FROM institution_memberships im
+       INNER JOIN roles r ON r.id = im.role_id
+       WHERE im.user_id = $1
+         AND COALESCE(im.is_active, TRUE) = TRUE
+         AND COALESCE(im.is_deleted, FALSE) = FALSE
+         AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
        UNION
-       SELECT id AS inst_id FROM institution_profiles WHERE user_id = $1`,
+       SELECT id AS inst_id FROM institution_profiles WHERE created_by = $1`,
       [user.id]
     ).catch(() => ({ rows: [] })),
   ]);
@@ -131,23 +141,42 @@ export async function resolveUserActivityScope(
     };
   }
 
-  const businessIds = Array.from(
+  const staffMembershipInstIds = (user.memberships || [])
+    .filter((m) => {
+      const code = String(m.role_code || "").toLowerCase().trim();
+      return !code || (!NON_STAFF_PORTAL_ROLE_CODES.has(code) && code !== "guest");
+    })
+    .map((m) => Number(m.institution_id))
+    .filter((n) => n > 0);
+
+  let businessIds = Array.from(
     new Set([
       ...(isScopedBusinessMode && scope.businessId ? [scope.businessId] : []),
       ...bpRes.rows.map((r) => Number(r.id)).filter((n) => n > 0),
     ])
   );
 
-  const institutionIds = Array.from(
+  let institutionIds = Array.from(
     new Set([
       ...(isScopedBusinessMode
         ? [scope.institutionId, ...scope.scopeIds].filter((n): n is number => Boolean(n && n > 0))
         : []),
       ...bpRes.rows.map((r) => Number(r.institution_profile_id)).filter((n) => n > 0),
       ...instRes.rows.map((r) => Number(r.inst_id)).filter((n) => n > 0),
-      ...(user.memberships || []).map((m) => Number(m.institution_id)).filter((n) => n > 0),
+      ...staffMembershipInstIds,
     ])
   );
+
+  if (requestedInstitutionId && Number.isInteger(requestedInstitutionId) && requestedInstitutionId > 0) {
+    if (institutionIds.includes(requestedInstitutionId)) {
+      institutionIds = [requestedInstitutionId];
+      const matchingBps = bpRes.rows
+        .filter((r) => Number(r.institution_profile_id) === requestedInstitutionId)
+        .map((r) => Number(r.id))
+        .filter((n) => n > 0);
+      if (matchingBps.length > 0) businessIds = matchingBps;
+    }
+  }
 
   const professionalIds = Array.from(
     new Set(ppRes.rows.map((r) => Number(r.id)).filter((n) => n > 0))
@@ -408,11 +437,13 @@ async function computeUserActivityCounts(
     // Manage Staff
     safeCount(
       db,
-      `SELECT COUNT(*)::int AS cnt FROM institution_memberships im
+      `SELECT COUNT(DISTINCT im.user_id)::int AS cnt FROM institution_memberships im
+       INNER JOIN users u ON u.id = im.user_id
        INNER JOIN roles r ON r.id = im.role_id
        WHERE COALESCE(im.updated_at, im.created_at) > $1::timestamptz
          AND im.is_active = TRUE
          AND COALESCE(im.is_deleted, FALSE) = FALSE
+         AND COALESCE(u.is_deleted, FALSE) = FALSE
          AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
          AND ${instFilter("im.institution_id", 2)}`,
       g ? [since("staff.all")] : [since("staff.all"), instIds]
@@ -693,7 +724,7 @@ async function computeUserActivityCounts(
                 (SELECT COUNT(*)::int FROM operations_tasks) AS op_tasks,
                 (SELECT COUNT(*)::int FROM operations_project_types) AS op_types,
                 (SELECT COUNT(*)::int FROM penalty_rules) AS op_penalty,
-                (SELECT COUNT(*)::int FROM institution_memberships im INNER JOIN roles r ON r.id = im.role_id WHERE im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})) AS staff_all,
+                (SELECT COUNT(DISTINCT im.user_id)::int FROM institution_memberships im INNER JOIN users u ON u.id = im.user_id INNER JOIN roles r ON r.id = im.role_id WHERE im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE AND COALESCE(u.is_deleted, FALSE) = FALSE AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})) AS staff_all,
                 (SELECT COUNT(*)::int FROM institution_news WHERE COALESCE(is_deleted, FALSE) = FALSE) AS noticeboard,
                 (SELECT COUNT(*)::int FROM institution_complaints) AS complaints,
                 (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'enquiry') AS enquiries,
@@ -720,7 +751,7 @@ async function computeUserActivityCounts(
                 (SELECT COUNT(*)::int FROM operations_tasks WHERE institution_id = ANY($2::int[])) AS op_tasks,
                 (SELECT COUNT(*)::int FROM operations_project_types WHERE institution_id = ANY($2::int[])) AS op_types,
                 (SELECT COUNT(*)::int FROM penalty_rules WHERE institution_id = ANY($2::int[])) AS op_penalty,
-                (SELECT COUNT(*)::int FROM institution_memberships im INNER JOIN roles r ON r.id = im.role_id WHERE im.institution_id = ANY($2::int[]) AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})) AS staff_all,
+                (SELECT COUNT(DISTINCT im.user_id)::int FROM institution_memberships im INNER JOIN users u ON u.id = im.user_id INNER JOIN roles r ON r.id = im.role_id WHERE im.institution_id = ANY($2::int[]) AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE AND COALESCE(u.is_deleted, FALSE) = FALSE AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})) AS staff_all,
                 (SELECT COUNT(*)::int FROM institution_news WHERE institution_id = ANY($2::int[]) AND COALESCE(is_deleted, FALSE) = FALSE) AS noticeboard,
                 (SELECT COUNT(*)::int FROM institution_complaints WHERE institution_id = ANY($2::int[])) AS complaints,
                 (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'enquiry' AND (user_id = $1 OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))) AS enquiries,

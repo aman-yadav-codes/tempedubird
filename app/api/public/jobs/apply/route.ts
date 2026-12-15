@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthUser } from "@/lib/auth/auth";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { db } from "@/lib/db/db";
 import { createJobApplication, getJobById } from "@/lib/queries/jobs";
 import { createServiceBooking } from "@/lib/queries/bookings";
@@ -11,6 +12,12 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: "Login required. Please sign in or register before applying for jobs." },
         { status: 401 }
+      );
+    }
+    if (isPlatformAdminRestrictedUser(authUser)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot apply for jobs or submit bookings." },
+        { status: 403 }
       );
     }
 

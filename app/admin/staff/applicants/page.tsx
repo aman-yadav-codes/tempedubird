@@ -58,6 +58,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import type { StaffJobApplication } from "@/lib/queries/jobs";
 
 type Stats = {
@@ -242,7 +243,7 @@ export default function StaffApplicantsPage() {
           </Button>
 
           <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 text-xs font-bold">
-            <Link href="/admin/staff/jobs">
+            <Link href={toRoleRoutePath("/admin/staff/jobs", user)}>
               <Briefcase className="size-3.5 text-primary" />
               Manage Jobs
             </Link>
@@ -403,7 +404,7 @@ export default function StaffApplicantsPage() {
             No candidate applications match your filter criteria. Publish active jobs to attract top educators and professionals.
           </p>
           <Button asChild size="sm" className="gap-1.5 text-xs font-bold">
-            <Link href="/admin/staff/jobs">
+            <Link href={toRoleRoutePath("/admin/staff/jobs", user)}>
               <Briefcase className="size-3.5" />
               View Job Openings
             </Link>

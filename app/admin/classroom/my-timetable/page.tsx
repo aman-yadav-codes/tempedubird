@@ -26,6 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { PageHeader, PageContainer } from "@/components/shared/page-shell";
 
 type TimetableScope = {
@@ -202,8 +203,8 @@ export default function MyTimetablePage() {
             : "Your weekly class schedule, subjects, and teachers across terms."
         }
         backLink={{
-          href: isStudentRole ? "/student/dashboard" : "/admin",
-          label: isStudentRole ? "Back to Student Dashboard" : "Back to Admin Dashboard",
+          href: isStudentRole ? "/student/dashboard" : toRoleRoutePath("/admin", user),
+          label: isStudentRole ? "Back to Student Dashboard" : "Back to Dashboard",
         }}
         actions={
           <Button

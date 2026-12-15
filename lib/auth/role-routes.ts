@@ -82,11 +82,15 @@ const PUBLIC_TOP_LEVEL_SEGMENTS = new Set([
 ]);
 const ADMIN_CHILD_SEGMENTS = new Set([
   "access-control",
+  "academics",
+  "administration",
   "affiliate",
   "account",
   "ai-settings",
   "analytics",
+  "approvals",
   "bookings",
+  "business-records",
   "business-type-access",
   "categories",
   "catalog",
@@ -109,17 +113,22 @@ const ADMIN_CHILD_SEGMENTS = new Set([
   "locations",
   "marketing",
   "master-data",
+  "medical-staff",
+  "my-profile",
+  "my-program",
   "noticeboard",
   "notifications",
   "operations",
   "orders",
-  "my-profile",
+  "performance",
   "profile",
   "profiles",
   "reviews",
   "sales",
   "seo-locations",
   "seo-links",
+  "seo-schema",
+  "subscribers",
   "text-content",
   "settings",
   "staff",
@@ -127,6 +136,7 @@ const ADMIN_CHILD_SEGMENTS = new Set([
   "support",
   "team",
   "tracker",
+  "transactions",
   "users",
   "vendors",
   "work-chat",
@@ -241,7 +251,25 @@ export function toCanonicalAdminPath(pathname: string) {
   const parts = pathOnly.split("/").filter(Boolean);
   const firstSegment = parts[0];
 
-  if (!firstSegment || firstSegment === "admin" || firstSegment === "workspace" || firstSegment === "platformadmin" || firstSegment === "instituteadmin" || firstSegment === "institutionadmin" || firstSegment === "staff" || firstSegment === "client" || firstSegment === "customer") {
+  if (
+    !firstSegment ||
+    firstSegment === "admin" ||
+    firstSegment === "workspace" ||
+    firstSegment === "platformadmin" ||
+    firstSegment === "instituteadmin" ||
+    firstSegment === "institutionadmin" ||
+    firstSegment === "staff" ||
+    firstSegment === "teacher" ||
+    firstSegment === "student" ||
+    firstSegment === "students" ||
+    firstSegment === "parent" ||
+    firstSegment === "parents" ||
+    firstSegment === "driver" ||
+    firstSegment === "accountant" ||
+    firstSegment === "guest" ||
+    firstSegment === "client" ||
+    firstSegment === "customer"
+  ) {
     const rest = parts.slice(1).join("/");
     return `/admin${rest ? `/${rest}` : ""}${query ? `?${query}` : ""}`;
   }
@@ -290,6 +318,7 @@ export function toRoleRoutePath(pathname: string, user: RoleRouteUser) {
 
   if (base === "/workspace") {
     if (canonical === "/admin") return "/workspace";
+    if (canonical === "/admin/settings/packages") return "/workspace/subscription";
     if (canonical.startsWith("/admin/")) return `/workspace${canonical.slice("/admin".length)}`;
     return canonical;
   }

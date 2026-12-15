@@ -3,6 +3,7 @@
 import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { CustomerFinanceView } from "@/components/customer/customer-finance-view";
 
@@ -20,9 +21,9 @@ export default function FinancePage() {
 
   useEffect(() => {
     if (isReady && !isCustomer) {
-      router.replace("/admin/finance/transactions");
+      router.replace(toRoleRoutePath("/admin/finance/transactions", user));
     }
-  }, [isReady, isCustomer, router]);
+  }, [isReady, isCustomer, router, user]);
 
   if (!isReady) {
     return <div className="p-8 text-center text-xs text-muted-foreground">Loading finance records...</div>;

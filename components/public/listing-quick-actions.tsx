@@ -3,8 +3,8 @@
 import React from "react";
 import { Check, Mail, MessageCircle, Phone, Send, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
-import { checkAuthOrPrompt, useAuthStore, useCartStore } from "@/store";
-import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { checkAuthOrPrompt, checkBuyerActionAllowed, useAuthStore, useCartStore } from "@/store";
+import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { cn } from "@/lib/utils";
 
 export interface ListingQuickActionCartItem {
@@ -75,7 +75,7 @@ export function ListingQuickActions({
 
   const handleAddToCart = (e: React.MouseEvent) => {
     handleStop(e);
-    if (!checkAuthOrPrompt("Please sign in to add items to your cart", e)) return;
+    if (!checkBuyerActionAllowed("Please sign in to add items to your cart", "place orders or make bookings", e)) return;
 
     if (
       isUserStoreOwner(user, {
@@ -200,7 +200,7 @@ export function ListingQuickActions({
           type="button"
           onClick={(e) => {
             handleStop(e);
-            if (!checkAuthOrPrompt("Please sign in to send an email enquiry", e)) return;
+            if (!checkBuyerActionAllowed("Please sign in to send an email enquiry", "send enquiries", e)) return;
             onEnquiryEmailFallback();
           }}
           className="inline-flex items-center justify-center p-2 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors cursor-pointer"
@@ -228,7 +228,8 @@ export function ListingQuickActions({
           type="button"
           onClick={(e) => {
             handleStop(e);
-            if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+            if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
+            if (isPlatformAdminRestrictedUser(user)) return;
             (onEnquiry ?? onEnquiryEmailFallback)?.();
           }}
           className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"

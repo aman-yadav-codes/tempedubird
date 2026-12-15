@@ -23,6 +23,7 @@ import {
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { hasPermission, isInstitutionAdminUser, NON_STAFF_PORTAL_ROLE_CODES } from "@/lib/auth/permissions";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { getApiErrorMessage, readJsonResponse } from "@/lib/auth/client-permission-errors";
 import type { AdminUserDetails } from "@/lib/queries/user";
 import { AddUserDialog, type RoleOption } from "@/app/admin/users/add-user-dialog";
@@ -618,9 +619,9 @@ ${lines.join("\n\n")}`;
         },
         removalLabel: "Remove staff member",
         entityLabel: "Staff member",
-        basePrefix: typeof window !== "undefined" && window.location.pathname.startsWith("/platformadmin") ? "/platformadmin" : "/admin",
+        basePrefix: toRoleRoutePath("/admin", currentUser),
       }),
-    [handleChangeEmploymentStatus, handleToggleShowInTeam, handleEditUser, handleViewProfile, currentUser?.id]
+    [handleChangeEmploymentStatus, handleToggleShowInTeam, handleEditUser, handleViewProfile, currentUser]
   );
 
   if (loading && !hasLoadedStaff) {

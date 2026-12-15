@@ -1276,11 +1276,11 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                           }
                         >
                           {txn.payment_status === "paid" && <CheckCircle2 className="size-3 mr-1" />}
-                          {txn.payment_status.replace("_", " ").toUpperCase()}
+                          {(txn.payment_status || "unpaid").replace(/_/g, " ").toUpperCase()}
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-center text-xs uppercase font-medium text-muted-foreground">
-                        {txn.payment_method.replace("_", " ")}
+                        {(txn.payment_method || "cash").replace(/_/g, " ")}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <DropdownMenu>
@@ -1304,7 +1304,10 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                             )}
 
                             {/* Record Partial Payment */}
-                            {txn.payment_status !== "paid" && txn.payment_status !== "cancelled" && (
+                            {!txn.transaction_id.startsWith("TXN-ORD-") &&
+                              !txn.transaction_id.startsWith("TXN-BKG-") &&
+                              txn.payment_status !== "paid" &&
+                              txn.payment_status !== "cancelled" && (
                               <DropdownMenuItem
                                 onClick={() => {
                                   setSelectedTxn(txn);
@@ -1331,7 +1334,9 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                               </DropdownMenuItem>
                             )}
 
-                            {txn.transaction_status !== "cancelled" && (
+                            {!txn.transaction_id.startsWith("TXN-ORD-") &&
+                              !txn.transaction_id.startsWith("TXN-BKG-") &&
+                              txn.transaction_status !== "cancelled" && (
                               <DropdownMenuItem
                                 onClick={() => handleCancelTransaction(txn)}
                                 className="text-destructive focus:text-destructive"
