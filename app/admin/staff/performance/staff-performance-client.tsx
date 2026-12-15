@@ -70,6 +70,8 @@ import {
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
+import { matchesDisabledBusinessRoute, resolveRouteAccessLevel } from "@/lib/auth/route-access";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 import type { StaffPerformanceRecord } from "@/app/api/admin/staff/performance/route";
@@ -98,8 +100,23 @@ type ApiResponse = {
 
 export function StaffPerformanceClient() {
   const pathname = usePathname();
-  const { isReady, isForbidden } = useAdminGuard();
+  const { isReady, isForbidden, sectionAccessLevel } = useAdminGuard();
   const { user, accessToken } = useAuthStore();
+  const routeAccessLevels = useAuthStore((s) => s.routeAccessLevels) || {};
+  const disabledBusinessTypeRoutes = useAuthStore((s) => s.disabledBusinessTypeRoutes) || [];
+  const canEdit = sectionAccessLevel === "edit";
+  const canAccessRulesSettings = (() => {
+    const level = resolveRouteAccessLevel(
+      "/admin/settings/performance",
+      undefined,
+      routeAccessLevels,
+      disabledBusinessTypeRoutes
+    );
+    const disabled = disabledBusinessTypeRoutes.some((dr) =>
+      matchesDisabledBusinessRoute("/admin/settings/performance", dr)
+    );
+    return level !== "none" && !disabled;
+  })();
   const { activeInstitution, activeInstitutionId } = useActiveInstitution();
   const isPlatformAdmin = isPlatformAdminUser(user);
   const isPlatformSection = Boolean(pathname?.startsWith("/platformadmin"));
@@ -139,8 +156,16 @@ export function StaffPerformanceClient() {
           params.set("institution_id", String(effectiveInstitutionId));
         }
 
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${accessToken}`,
+          "x-workspace-scope": "1",
+        };
+        if (!isPlatformPanel && effectiveInstitutionId) {
+          headers["x-institution-id"] = String(effectiveInstitutionId);
+        }
+
         const res = await fetch(`/api/admin/staff/performance?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
+          headers,
         });
         const json = await res.json();
 
@@ -221,6 +246,8 @@ export function StaffPerformanceClient() {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${accessToken}`,
+          "x-workspace-scope": "1",
+          ...(!isPlatformPanel && effectiveInstitutionId ? { "x-institution-id": String(effectiveInstitutionId) } : {}),
         },
         body: JSON.stringify({
           employee_id: adjustPointsStaff.employee_id,
@@ -486,18 +513,20 @@ export function StaffPerformanceClient() {
           </Button>
 
           <Button asChild size="sm" className="h-9 gap-1.5 text-xs font-bold bg-primary shadow-xs">
-            <Link href="/admin/performance/leaderboard">
+            <Link href={toRoleRoutePath("/admin/performance/leaderboard", user)}>
               <Trophy className="w-3.5 h-3.5" />
               Leaderboard
             </Link>
           </Button>
 
-          <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 text-xs font-semibold">
-            <Link href="/admin/settings/performance">
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Rules Settings
-            </Link>
-          </Button>
+          {canAccessRulesSettings && (
+            <Button asChild variant="outline" size="sm" className="h-9 gap-1.5 text-xs font-semibold">
+              <Link href={toRoleRoutePath("/admin/settings/performance", user)}>
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Rules Settings
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1218,14 +1247,16 @@ export function StaffPerformanceClient() {
                     </div>
                   </div>
 
-                  <Button
-                    size="sm"
-                    onClick={() => handleOpenAdjustPoints(selectedStaff)}
-                    className="h-8 text-xs font-bold gap-1.5 bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>➕ / ➖ Adjust Points</span>
-                  </Button>
+                  {canEdit && (
+                    <Button
+                      size="sm"
+                      onClick={() => handleOpenAdjustPoints(selectedStaff)}
+                      className="h-8 text-xs font-bold gap-1.5 bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>➕ / ➖ Adjust Points</span>
+                    </Button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">

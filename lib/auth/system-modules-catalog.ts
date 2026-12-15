@@ -548,12 +548,21 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
     description: "Manage storefront & newsletter subscribers",
   },
   {
+    module_key: "sales_favorites",
+    module_name: "Favorites",
+    parent_key: "sales",
+    route: "/admin/favorites",
+    icon: "Heart",
+    display_order: 5,
+    description: "View and manage customer saved favorites",
+  },
+  {
     module_key: "sales_pipeline",
-    module_name: "Pipeline",
+    module_name: "Sales Pipeline",
     parent_key: "sales",
     route: "/admin/sales/pipeline",
     icon: "TrendingUp",
-    display_order: 5,
+    display_order: 6,
     description: "Track deals in sales pipeline",
   },
   {
@@ -730,6 +739,15 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
     description: "Create dynamic SEO tag pages",
   },
   {
+    module_key: "seo_schema",
+    module_name: "Structured Data & Schema",
+    parent_key: "seo_marketing",
+    route: "/platformadmin/seo-schema",
+    icon: "Code2",
+    display_order: 4,
+    description: "Manage Schema.org JSON-LD and rich result validation",
+  },
+  {
     module_key: "seo_ads",
     module_name: "Advertisements",
     parent_key: "seo_marketing",
@@ -787,7 +805,7 @@ export const SYSTEM_MODULES_CATALOG: SystemModuleSeedItem[] = [
   },
   {
     module_key: "finance_invoice_builder",
-    module_name: "Invoice Generator",
+    module_name: "Invoice",
     parent_key: "finance",
     route: "/admin/finance/invoice",
     icon: "FileText",
@@ -2707,11 +2725,21 @@ export async function ensureSystemModulesSynced(db: Queryable, force = false): P
         );
       }
 
-      // Rename legacy "Company & Legal" parent label to match "Details Information" sidebar tab
+      // Rename legacy labels to match current sidebar tabs cleanly
       await db.query(
         `UPDATE system_modules
          SET module_name = 'Details Information', updated_at = NOW()
          WHERE module_key = 'company_legal' AND module_name = 'Company & Legal'`,
+      );
+      await db.query(
+        `UPDATE system_modules
+         SET module_name = 'Sales Pipeline', updated_at = NOW()
+         WHERE module_key = 'sales_pipeline' AND module_name = 'Pipeline'`,
+      );
+      await db.query(
+        `UPDATE system_modules
+         SET module_name = 'Invoice', updated_at = NOW()
+         WHERE module_key = 'finance_invoice_builder' AND module_name = 'Invoice Generator'`,
       );
 
       const keyRows = await db.query<{ id: number; module_key: string }>(

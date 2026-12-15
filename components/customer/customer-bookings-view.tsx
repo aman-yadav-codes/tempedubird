@@ -19,6 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { OpenSalesChatButton } from "@/components/sales/open-sales-chat-button";
 import {
   Table,
   TableBody,
@@ -273,14 +274,24 @@ export function CustomerBookingsView() {
                     </TableCell>
                     <TableCell>{getStatusBadge(item.status)}</TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 text-xs text-primary hover:text-primary"
-                        onClick={() => setSelectedBooking(item)}
-                      >
-                        View Details
-                      </Button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <OpenSalesChatButton
+                          sourceType="booking"
+                          sourceId={item.id}
+                          size="sm"
+                          variant="outline"
+                          label="Chat"
+                          className="h-7 px-2 text-xs"
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs text-primary hover:text-primary"
+                          onClick={() => setSelectedBooking(item)}
+                        >
+                          View Details
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -361,14 +372,24 @@ export function CustomerBookingsView() {
             ) : (
               <div />
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-xs"
-              onClick={() => setSelectedBooking(null)}
-            >
-              Close
-            </Button>
+            <div className="flex items-center gap-1.5">
+              {selectedBooking?.id && (
+                <OpenSalesChatButton
+                  sourceType="booking"
+                  sourceId={selectedBooking.id}
+                  label="Open Work Chat"
+                  className="h-8 text-xs"
+                />
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs"
+                onClick={() => setSelectedBooking(null)}
+              >
+                Close
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

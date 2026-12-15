@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
-import { resolveScopedCompanyBusinessId } from "@/lib/auth/company-business-scope";
+import {
+  resolveScopedCompanyBusinessContext,
+  userOwnsOrBelongsToCompanyBusiness,
+} from "@/lib/auth/company-business-scope";
 
 async function ensureBranchColumns() {
   await db.query(`
@@ -21,21 +24,53 @@ async function ensureBranchColumns() {
   `);
 }
 
-async function syncHeadquartersToCompanyInfo(bizId: number | null) {
+async function canModifyCompanyBranches(
+  user: any,
+  instId: number | null,
+  bpId: number | null,
+  bizId: number | null
+): Promise<boolean> {
+  if (!user) return false;
+  if (
+    isPlatformAdminUser(user) ||
+    isInstitutionAdminUser(user) ||
+    hasPermission(user, "company") ||
+    hasPermission(user, "admin")
+  ) {
+    return true;
+  }
+  const candidate = instId ?? bpId ?? bizId;
+  if (user.id && candidate) {
+    return userOwnsOrBelongsToCompanyBusiness(Number(user.id), candidate);
+  }
+  return false;
+}
+
+async function syncHeadquartersToCompanyInfo(
+  instId: number | null,
+  bpId: number | null,
+  bizId: number | null
+) {
   try {
-    const hqRes = bizId
+    const scopeId = instId ?? bpId ?? bizId;
+    const hqRes = scopeId
       ? await db.query(
           `SELECT branch_name, city, state, locality, pincode, address, phone, email
            FROM platform_branches
-           WHERE (business_id = $1 OR institution_id = $1) AND status = 'active'
+           WHERE status = 'active'
+             AND (
+               ($1::integer IS NOT NULL AND (institution_id = $1 OR business_id = $1))
+               OR ($2::integer IS NOT NULL AND business_id = $2)
+               OR ($3::integer IS NOT NULL AND (business_id = $3 OR institution_id = $3))
+             )
            ORDER BY is_headquarters DESC, id ASC
            LIMIT 1`,
-          [bizId]
+          [instId, bpId, bizId]
         )
       : await db.query(
           `SELECT branch_name, city, state, locality, pincode, address, phone, email
            FROM platform_branches
-           WHERE business_id IS NULL AND status = 'active'
+           WHERE business_id IS NULL AND institution_id IS NULL AND status = 'active'
            ORDER BY is_headquarters DESC, id ASC
            LIMIT 1`
         );
@@ -43,7 +78,7 @@ async function syncHeadquartersToCompanyInfo(bizId: number | null) {
     const hq = hqRes.rows[0];
     if (!hq) return;
 
-    if (bizId) {
+    if (scopeId) {
       await db.query(
         `UPDATE platform_company_info
          SET headquarters_address = COALESCE(NULLIF(TRIM($1), ''), headquarters_address),
@@ -53,8 +88,10 @@ async function syncHeadquartersToCompanyInfo(bizId: number | null) {
              phone = COALESCE(NULLIF(TRIM($5), ''), phone),
              support_email = COALESCE(NULLIF(TRIM($6), ''), support_email),
              updated_at = timezone('Asia/Kolkata', NOW())
-         WHERE business_id = $7 OR institution_id = $7`,
-        [hq.address, hq.city, hq.state, hq.pincode, hq.phone, hq.email, bizId]
+         WHERE ($7::integer IS NOT NULL AND (institution_id = $7 OR business_id = $7))
+            OR ($8::integer IS NOT NULL AND business_id = $8)
+            OR ($9::integer IS NOT NULL AND (business_id = $9 OR institution_id = $9))`,
+        [hq.address, hq.city, hq.state, hq.pincode, hq.phone, hq.email, instId, bpId, bizId]
       );
       await db.query(
         `UPDATE business_profiles
@@ -66,8 +103,9 @@ async function syncHeadquartersToCompanyInfo(bizId: number | null) {
              phone = COALESCE(NULLIF(TRIM($6), ''), phone),
              email = COALESCE(NULLIF(TRIM($7), ''), email),
              updated_at = NOW()
-         WHERE id = $8 OR institution_profile_id = $8`,
-        [hq.address, hq.locality, hq.city, hq.state, hq.pincode, hq.phone, hq.email, bizId]
+         WHERE ($8::integer IS NOT NULL AND institution_profile_id = $8)
+            OR ($9::integer IS NOT NULL AND id = $9)`,
+        [hq.address, hq.locality, hq.city, hq.state, hq.pincode, hq.phone, hq.email, instId, bpId]
       );
     } else {
       await db.query(
@@ -88,32 +126,42 @@ async function syncHeadquartersToCompanyInfo(bizId: number | null) {
   }
 }
 
-async function syncBusinessBranches(bizId: number) {
+async function syncBusinessBranches(
+  instId: number | null,
+  bpId: number | null,
+  bizId: number | null
+) {
   try {
     const branchesRes = await db.query(
       `SELECT id, branch_name as name, city, state, locality, pincode as postal_code, COALESCE(NULLIF(TRIM(country_code), ''), 'IN') as country_code, address, latitude, longitude, map_url, phone, email, manager_name, branch_type, is_headquarters as is_main
-       FROM platform_branches WHERE (business_id = $1 OR institution_id = $1) AND status = 'active'
+       FROM platform_branches
+       WHERE status = 'active'
+         AND (
+           ($1::integer IS NOT NULL AND (institution_id = $1 OR business_id = $1))
+           OR ($2::integer IS NOT NULL AND business_id = $2)
+           OR ($3::integer IS NOT NULL AND (business_id = $3 OR institution_id = $3))
+         )
        ORDER BY is_headquarters DESC, id ASC`,
-      [bizId]
+      [instId, bpId, bizId]
     );
     await db.query(
-      `UPDATE business_profiles SET branches = $1, updated_at = NOW() WHERE id = $2 OR institution_profile_id = $2`,
-      [JSON.stringify(branchesRes.rows), bizId]
+      `UPDATE business_profiles
+       SET branches = $1, updated_at = NOW()
+       WHERE ($2::integer IS NOT NULL AND institution_profile_id = $2)
+          OR ($3::integer IS NOT NULL AND id = $3)`,
+      [JSON.stringify(branchesRes.rows), instId, bpId]
     );
 
-    // Also synchronize into institution_branches
-    const instCheck = await db.query(
-      `SELECT institution_profile_id FROM business_profiles WHERE id = $1`,
-      [bizId]
-    );
-    const instId = instCheck.rows[0]?.institution_profile_id || bizId;
-    if (instId) {
+    const targetInstId = instId ?? (bpId
+      ? (await db.query(`SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`, [bpId])).rows[0]?.institution_profile_id
+      : null);
+    if (targetInstId) {
       for (const b of branchesRes.rows) {
         const phonesJson = b.phone ? JSON.stringify([{ id: "1", title: "Phone", phone: b.phone, type: "phone" }]) : JSON.stringify([]);
         const emailsJson = b.email ? JSON.stringify([{ id: "1", title: "Email", email: b.email }]) : JSON.stringify([]);
         const exists = await db.query(
           `SELECT id FROM institution_branches WHERE institution_id = $1 AND (LOWER(TRIM(branch_name)) = LOWER(TRIM($2)) OR (is_primary = TRUE AND $3 = TRUE)) LIMIT 1`,
-          [instId, b.name, Boolean(b.is_main)]
+          [targetInstId, b.name, Boolean(b.is_main)]
         );
         if (exists.rows.length > 0) {
           await db.query(
@@ -126,13 +174,13 @@ async function syncBusinessBranches(bizId: number) {
           await db.query(
             `INSERT INTO institution_branches (institution_id, branch_name, address, city, state, pincode, phones, emails, is_primary, is_active, created_at, updated_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, TRUE, NOW(), NOW())`,
-            [instId, b.name, b.address, b.city, b.state, b.postal_code, phonesJson, emailsJson, Boolean(b.is_main)]
+            [targetInstId, b.name, b.address, b.city, b.state, b.postal_code, phonesJson, emailsJson, Boolean(b.is_main)]
           );
         }
       }
     }
   } catch (err) {
-    console.error("Failed to sync business branches:", err);
+    console.warn("Failed to sync business branches:", err);
   }
 }
 
@@ -142,19 +190,28 @@ export async function GET(req: Request) {
     await ensureBranchColumns();
 
     const user = await getAuthenticatedUser(req).catch(() => null);
-    const { businessId: activeBizId, isWorkspaceRequest } = await resolveScopedCompanyBusinessId(req, user);
+    const {
+      businessId: activeBizId,
+      institutionId: scopedInstId,
+      businessProfileId: scopedBpId,
+      isWorkspaceRequest,
+    } = await resolveScopedCompanyBusinessContext(req, user);
 
     let res;
-    if (activeBizId) {
+    if (activeBizId || scopedInstId || scopedBpId) {
       res = await db.query(
-        `SELECT * FROM platform_branches WHERE business_id = $1 OR institution_id = $1 ORDER BY is_headquarters DESC, id ASC`,
-        [activeBizId]
+        `SELECT * FROM platform_branches
+         WHERE ($1::integer IS NOT NULL AND (institution_id = $1 OR business_id = $1))
+            OR ($2::integer IS NOT NULL AND business_id = $2)
+            OR ($3::integer IS NOT NULL AND (business_id = $3 OR institution_id = $3))
+         ORDER BY is_headquarters DESC, id ASC`,
+        [scopedInstId, scopedBpId, activeBizId]
       );
-      if (res.rows.length === 0) {
-        // Auto-seed from institution_branches or business_profiles
+      if (res.rows.length === 0 && (scopedInstId || activeBizId)) {
+        const lookupInstId = scopedInstId || activeBizId;
         const ibRes = await db.query(
           `SELECT * FROM institution_branches WHERE institution_id = $1 ORDER BY is_primary DESC, id ASC`,
-          [activeBizId]
+          [lookupInstId]
         );
         if (ibRes.rows.length > 0) {
           for (const ib of ibRes.rows) {
@@ -173,14 +230,18 @@ export async function GET(req: Request) {
                 pPhone,
                 pEmail,
                 Boolean(ib.is_primary),
-                activeBizId,
-                activeBizId,
+                scopedBpId || lookupInstId,
+                lookupInstId,
               ]
             );
           }
           res = await db.query(
-            `SELECT * FROM platform_branches WHERE business_id = $1 OR institution_id = $1 ORDER BY is_headquarters DESC, id ASC`,
-            [activeBizId]
+            `SELECT * FROM platform_branches
+             WHERE ($1::integer IS NOT NULL AND (institution_id = $1 OR business_id = $1))
+                OR ($2::integer IS NOT NULL AND business_id = $2)
+                OR ($3::integer IS NOT NULL AND (business_id = $3 OR institution_id = $3))
+             ORDER BY is_headquarters DESC, id ASC`,
+            [scopedInstId, scopedBpId, activeBizId]
           );
         }
       }
@@ -205,12 +266,16 @@ export async function POST(req: Request) {
     await ensureFeatureSchema();
     await ensureBranchColumns();
     const user = await getAuthenticatedUser(req);
-    if (!isPlatformAdminUser(user) && !isInstitutionAdminUser(user)) {
+    const body = await req.json();
+    const {
+      businessId: activeBizId,
+      institutionId: scopedInstId,
+      businessProfileId: scopedBpId,
+    } = await resolveScopedCompanyBusinessContext(req, user, body);
+
+    if (!(await canModifyCompanyBranches(user, scopedInstId, scopedBpId, activeBizId))) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
     }
-
-    const body = await req.json();
-    const { businessId: activeBizId } = await resolveScopedCompanyBusinessId(req, user, body);
 
     const {
       branch_name,
@@ -235,19 +300,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Branch name, city, and address are required" }, { status: 400 });
     }
 
+    const instId = scopedInstId ?? activeBizId;
+    const targetBizId = scopedBpId ?? instId;
+
     if (is_headquarters) {
-      if (activeBizId) {
-        await db.query(`UPDATE platform_branches SET is_headquarters = FALSE WHERE is_headquarters = TRUE AND (business_id = $1 OR institution_id = $1)`, [activeBizId]);
+      if (targetBizId || instId) {
+        await db.query(
+          `UPDATE platform_branches SET is_headquarters = FALSE
+           WHERE is_headquarters = TRUE
+             AND (
+               ($1::integer IS NOT NULL AND (institution_id = $1 OR business_id = $1))
+               OR ($2::integer IS NOT NULL AND business_id = $2)
+             )`,
+          [instId, scopedBpId]
+        );
       } else {
         await db.query(`UPDATE platform_branches SET is_headquarters = FALSE WHERE is_headquarters = TRUE AND business_id IS NULL`);
-      }
-    }
-
-    let instId = activeBizId;
-    if (activeBizId) {
-      const instCheck = await db.query(`SELECT institution_profile_id FROM business_profiles WHERE id = $1`, [activeBizId]);
-      if (instCheck.rows[0]?.institution_profile_id) {
-        instId = instCheck.rows[0].institution_profile_id;
       }
     }
 
@@ -274,15 +342,15 @@ export async function POST(req: Request) {
         branch_type || "Branch Office",
         Boolean(is_headquarters),
         status,
-        activeBizId,
+        targetBizId,
         instId,
       ]
     );
 
-    if (activeBizId) {
-      await syncBusinessBranches(activeBizId);
+    if (instId || targetBizId) {
+      await syncBusinessBranches(instId, scopedBpId, targetBizId);
     }
-    await syncHeadquartersToCompanyInfo(activeBizId);
+    await syncHeadquartersToCompanyInfo(instId, scopedBpId, targetBizId);
 
     return NextResponse.json({ branch: res.rows[0], message: "Branch added successfully" });
   } catch (error: any) {
@@ -296,12 +364,16 @@ export async function PUT(req: Request) {
     await ensureFeatureSchema();
     await ensureBranchColumns();
     const user = await getAuthenticatedUser(req);
-    if (!isPlatformAdminUser(user) && !isInstitutionAdminUser(user)) {
+    const body = await req.json();
+    const {
+      businessId: activeBizId,
+      institutionId: scopedInstId,
+      businessProfileId: scopedBpId,
+    } = await resolveScopedCompanyBusinessContext(req, user, body);
+
+    if (!(await canModifyCompanyBranches(user, scopedInstId, scopedBpId, activeBizId))) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
     }
-
-    const body = await req.json();
-    const { businessId: activeBizId } = await resolveScopedCompanyBusinessId(req, user, body);
 
     const {
       id,
@@ -327,9 +399,36 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Branch ID is required" }, { status: 400 });
     }
 
+    const isPlatformAdmin = isPlatformAdminUser(user);
+    if (!isPlatformAdmin) {
+      const ownedBranch = await db.query(
+        `SELECT id FROM platform_branches
+         WHERE id = $1
+           AND (
+             ($2::integer IS NOT NULL AND (institution_id = $2 OR business_id = $2))
+             OR ($3::integer IS NOT NULL AND business_id = $3)
+             OR ($4::integer IS NOT NULL AND (business_id = $4 OR institution_id = $4))
+           )
+         LIMIT 1`,
+        [id, scopedInstId, scopedBpId, activeBizId]
+      );
+      if (ownedBranch.rows.length === 0) {
+        return NextResponse.json({ error: "Branch not found for active business" }, { status: 404 });
+      }
+    }
+
     if (is_headquarters) {
-      if (activeBizId) {
-        await db.query(`UPDATE platform_branches SET is_headquarters = FALSE WHERE id <> $1 AND (business_id = $2 OR institution_id = $2)`, [id, activeBizId]);
+      if (activeBizId || scopedInstId || scopedBpId) {
+        await db.query(
+          `UPDATE platform_branches SET is_headquarters = FALSE
+           WHERE id <> $1
+             AND (
+               ($2::integer IS NOT NULL AND (institution_id = $2 OR business_id = $2))
+               OR ($3::integer IS NOT NULL AND business_id = $3)
+               OR ($4::integer IS NOT NULL AND (business_id = $4 OR institution_id = $4))
+             )`,
+          [id, scopedInstId, scopedBpId, activeBizId]
+        );
       } else {
         await db.query(`UPDATE platform_branches SET is_headquarters = FALSE WHERE id <> $1 AND business_id IS NULL`, [id]);
       }
@@ -381,10 +480,10 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Branch not found" }, { status: 404 });
     }
 
-    if (activeBizId) {
-      await syncBusinessBranches(activeBizId);
+    if (activeBizId || scopedInstId || scopedBpId) {
+      await syncBusinessBranches(scopedInstId, scopedBpId, activeBizId);
     }
-    await syncHeadquartersToCompanyInfo(activeBizId);
+    await syncHeadquartersToCompanyInfo(scopedInstId, scopedBpId, activeBizId);
 
     return NextResponse.json({ branch: res.rows[0], message: "Branch updated successfully" });
   } catch (error: any) {
@@ -397,11 +496,15 @@ export async function DELETE(req: Request) {
   try {
     await ensureFeatureSchema();
     const user = await getAuthenticatedUser(req);
-    if (!isPlatformAdminUser(user) && !isInstitutionAdminUser(user)) {
+    const {
+      businessId: activeBizId,
+      institutionId: scopedInstId,
+      businessProfileId: scopedBpId,
+    } = await resolveScopedCompanyBusinessContext(req, user);
+
+    if (!(await canModifyCompanyBranches(user, scopedInstId, scopedBpId, activeBizId))) {
       return NextResponse.json({ error: "Unauthorized. Admin access required." }, { status: 403 });
     }
-
-    const { businessId: activeBizId } = await resolveScopedCompanyBusinessId(req, user);
 
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
@@ -410,12 +513,29 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Branch ID is required" }, { status: 400 });
     }
 
-    await db.query(`DELETE FROM platform_branches WHERE id = $1`, [id]);
-
-    if (activeBizId) {
-      await syncBusinessBranches(activeBizId);
+    if (isPlatformAdminUser(user)) {
+      await db.query(`DELETE FROM platform_branches WHERE id = $1`, [id]);
+    } else {
+      const delRes = await db.query(
+        `DELETE FROM platform_branches
+         WHERE id = $1
+           AND (
+             ($2::integer IS NOT NULL AND (institution_id = $2 OR business_id = $2))
+             OR ($3::integer IS NOT NULL AND business_id = $3)
+             OR ($4::integer IS NOT NULL AND (business_id = $4 OR institution_id = $4))
+           )
+         RETURNING id`,
+        [id, scopedInstId, scopedBpId, activeBizId]
+      );
+      if (delRes.rows.length === 0) {
+        return NextResponse.json({ error: "Branch not found for active business" }, { status: 404 });
+      }
     }
-    await syncHeadquartersToCompanyInfo(activeBizId);
+
+    if (activeBizId || scopedInstId || scopedBpId) {
+      await syncBusinessBranches(scopedInstId, scopedBpId, activeBizId);
+    }
+    await syncHeadquartersToCompanyInfo(scopedInstId, scopedBpId, activeBizId);
 
     return NextResponse.json({ message: "Branch deleted successfully" });
   } catch (error: any) {

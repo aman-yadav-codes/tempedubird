@@ -2,6 +2,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicPropertyDetailView } from "@/components/public/public-property-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -170,7 +172,37 @@ export default async function PropertyAliasOrListingPage({
   // 1. Check if this is a single property detail view
   const data = await fetchPropertyRecord(rawId);
   if (data?.property) {
-    return <PublicPropertyDetailView property={data.property} owner={data.owner} />;
+    const prop = data.property;
+    const canonical = `/properties/${prop.slug || rawId}`;
+    return (
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "property",
+            url: canonical,
+            property: prop,
+            owner: data.owner,
+            breadcrumbs: [
+              { name: "Properties", url: "/properties" },
+              ...(prop.category_name
+                ? [
+                    {
+                      name: prop.category_name,
+                      url: buildDiscoverySeoUrl({
+                        type: "property",
+                        category: prop.category_slug || prop.category_name,
+                        location: prop.city,
+                      }),
+                    },
+                  ]
+                : []),
+              { name: prop.name || prop.title, url: canonical },
+            ],
+          }}
+        />
+        <PublicPropertyDetailView property={prop} owner={data.owner} />
+      </>
+    );
   }
 
   // 2. Otherwise treat as a category/location filter alias

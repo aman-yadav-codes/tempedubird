@@ -1,8 +1,19 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { resolveUserRouteAccessLevel } from "@/lib/auth/api-module-map";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
+
+function resolveSettingsInstitutionId(req: Request, user: { memberships?: Array<{ institution_id?: number }> }) {
+  const url = new URL(req.url);
+  const raw =
+    req.headers.get("x-institution-id") ||
+    url.searchParams.get("institutionId") ||
+    url.searchParams.get("institution_id");
+  const parsed = raw && /^\d+$/.test(raw) ? Number(raw) : null;
+  return parsed ?? user.memberships?.[0]?.institution_id ?? null;
+}
 
 export async function GET(req: Request) {
   try {
@@ -14,8 +25,24 @@ export async function GET(req: Request) {
 
     const isPlatform = isPlatformAdminUser(user);
     const isInst = isInstitutionAdminUser(user);
-    if (!isPlatform && !isInst) {
-      return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+    const institutionId = resolveSettingsInstitutionId(req, user);
+    const routeAccess = await resolveUserRouteAccessLevel(db, user, {
+      routes: ["/admin/settings/performance"],
+      institutionId,
+    });
+    const canView =
+      isPlatform ||
+      isInst ||
+      hasPermission(user, "settings.performance.view", { institutionId }) ||
+      hasPermission(user, "settings.performance.edit", { institutionId }) ||
+      routeAccess === "view" ||
+      routeAccess === "edit";
+
+    if (!canView || routeAccess === "none") {
+      return NextResponse.json(
+        { error: "You do not have permission to view performance settings" },
+        { status: 403 }
+      );
     }
 
     // 1. Fetch rules
@@ -50,8 +77,10 @@ export async function GET(req: Request) {
       history: historyRes.rows,
     });
   } catch (err: any) {
-    console.error("[Performance Settings GET] Error:", err);
-    return NextResponse.json({ error: err.message || "Failed to load settings" }, { status: 500 });
+    const msg = err?.message || "Failed to load settings";
+    const status = msg.includes("Forbidden") ? 403 : msg === "Unauthorized" ? 401 : 500;
+    if (status === 500) console.error("[Performance Settings GET] Error:", err);
+    return NextResponse.json({ error: msg }, { status });
   }
 }
 
@@ -65,8 +94,22 @@ export async function PUT(req: Request) {
 
     const isPlatform = isPlatformAdminUser(user);
     const isInst = isInstitutionAdminUser(user);
-    if (!isPlatform && !isInst) {
-      return NextResponse.json({ error: "Forbidden: Administrator access required to modify performance settings" }, { status: 403 });
+    const institutionId = resolveSettingsInstitutionId(req, user);
+    const routeAccess = await resolveUserRouteAccessLevel(db, user, {
+      routes: ["/admin/settings/performance"],
+      institutionId,
+    });
+    const canEdit =
+      isPlatform ||
+      isInst ||
+      hasPermission(user, "settings.performance.edit", { institutionId }) ||
+      routeAccess === "edit";
+
+    if (!canEdit || routeAccess === "none" || routeAccess === "view") {
+      return NextResponse.json(
+        { error: "Forbidden: Edit access required to modify performance settings" },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();
@@ -154,8 +197,10 @@ export async function PUT(req: Request) {
 
     return NextResponse.json({ success: true, message: "Performance rules updated successfully" });
   } catch (err: any) {
-    console.error("[Performance Settings PUT] Error:", err);
-    return NextResponse.json({ error: err.message || "Failed to update settings" }, { status: 500 });
+    const msg = err?.message || "Failed to update settings";
+    const status = msg.includes("Forbidden") ? 403 : msg === "Unauthorized" ? 401 : 500;
+    if (status === 500) console.error("[Performance Settings PUT] Error:", err);
+    return NextResponse.json({ error: msg }, { status });
   }
 }
 

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/get-auth-user";
-import { isPlatformAdminUser, isInstitutionAdminUser, hasPermission } from "@/lib/auth/permissions";
+import { isPlatformAdminUser, isInstitutionAdminUser, hasPermission, NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
+import { resolveUserRouteAccessLevel } from "@/lib/auth/api-module-map";
 import { getAllowedInstitutionIds, getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { doesUserMatchSubtask, getSubtaskUserWorkedSeconds } from "@/lib/operations/work-for-helpers";
 
@@ -162,9 +163,22 @@ export async function GET(req: NextRequest) {
         )
       : false;
 
+    const perfModuleAccess = await resolveUserRouteAccessLevel(db, user, {
+      routes: ["/admin/staff/performance"],
+      institutionId: targetInstitutionId,
+    });
+    if (perfModuleAccess === "none") {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You do not have access to this section." },
+        { status: 403 }
+      );
+    }
+
     const canViewAllStaff =
       isPlatformAdmin ||
       isInstAdmin ||
+      perfModuleAccess === "view" ||
+      perfModuleAccess === "edit" ||
       Boolean(user && hasPermission(user, "managestaff.performance", { institutionId: targetInstitutionId || undefined })) ||
       Boolean(user && hasPermission(user, "managestaff.performance.view_all", { institutionId: targetInstitutionId || undefined })) ||
       Boolean(user && hasPermission(user, "managestaff.allstaff.view", { institutionId: targetInstitutionId || undefined }));
@@ -210,9 +224,9 @@ export async function GET(req: NextRequest) {
               AND im_filter.institution_id = ${instParam}
               AND im_filter.is_active = TRUE
               AND COALESCE(im_filter.is_deleted, FALSE) = FALSE
-              AND LOWER(COALESCE(r_filter.code, '')) NOT IN ('student', 'parent', 'guardian', 'customer')
+              AND LOWER(COALESCE(r_filter.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           )
-          -- Profile assigned under this business (excluding learners/customers)
+          -- Profile assigned under this business (excluding learners/customers/clients)
           OR (
             up.under_institution_id = ${instParam}
             AND NOT EXISTS (
@@ -222,7 +236,13 @@ export async function GET(req: NextRequest) {
                 AND im_ex.institution_id = ${instParam}
                 AND im_ex.is_active = TRUE
                 AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
-                AND LOWER(COALESCE(r_ex.code, '')) IN ('student', 'parent', 'guardian', 'customer')
+                AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM user_roles ur_ex
+              INNER JOIN roles r_ex ON r_ex.id = ur_ex.role_id
+              WHERE ur_ex.user_id = u.id
+                AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
             )
           )
           -- Business / Institution owners linked to this profile
@@ -282,19 +302,28 @@ export async function GET(req: NextRequest) {
             WHERE im2.user_id = u.id
               AND im2.is_active = TRUE
               AND COALESCE(im2.is_deleted, FALSE) = FALSE
-              AND LOWER(r2.code) NOT IN ('student', 'parent', 'guardian')
+              AND LOWER(COALESCE(r2.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           )
           OR EXISTS (
             SELECT 1 FROM user_roles ur2
             INNER JOIN roles r2 ON r2.id = ur2.role_id
             WHERE ur2.user_id = u.id
-              AND LOWER(r2.code) NOT IN ('student', 'parent', 'guardian')
+              AND LOWER(COALESCE(r2.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           )
           OR (
             NOT EXISTS (
               SELECT 1 FROM institution_memberships im_ex
               INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
-              WHERE im_ex.user_id = u.id AND LOWER(COALESCE(r_ex.code, '')) IN ('student', 'parent', 'guardian')
+              WHERE im_ex.user_id = u.id
+                AND im_ex.is_active = TRUE
+                AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+                AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM user_roles ur_ex
+              INNER JOIN roles r_ex ON r_ex.id = ur_ex.role_id
+              WHERE ur_ex.user_id = u.id
+                AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
             )
           )
         )
@@ -1077,7 +1106,7 @@ export async function GET(req: NextRequest) {
         SELECT id, name, code 
         FROM roles 
         WHERE COALESCE(is_deleted, false) = false 
-          AND LOWER(code) NOT IN ('student', 'parent', 'guardian')
+          AND LOWER(code) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
         ORDER BY name ASC
       `
       )

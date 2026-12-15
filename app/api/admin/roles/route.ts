@@ -4,6 +4,7 @@ import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { listRolesQuery } from "@/lib/queries/user";
+import { resolveInstitutionBusinessCategoryScope } from "@/lib/auth/category-business-type-roles";
 
 function getErrorMessage(err: unknown) {
   return err instanceof Error ? err.message : "Something went wrong";
@@ -29,38 +30,29 @@ export async function GET(req: Request) {
       institutionId = dbInstitutionIds[0] ?? null;
     }
 
-    // Fallback: if the business/institution profile lacks institution_type_id, match from business_profiles.business_type / category
-    if (!businessTypeId && institutionId) {
-      const instTypeRes = await db.query<{ institution_type_id: number | null; matched_type_id: number | null }>(
-        `
-          SELECT
-            ip.institution_type_id,
-            (
-              SELECT it.id
-              FROM business_profiles bp
-              LEFT JOIN categories c ON c.id = bp.category_id
-              INNER JOIN institution_types it
-                ON LOWER(TRIM(it.name)) = LOWER(TRIM(COALESCE(NULLIF(bp.business_type, ''), c.name)))
-                OR LOWER(TRIM(it.slug)) = LOWER(TRIM(COALESCE(c.slug, '')))
-              WHERE bp.institution_profile_id = ip.id
-                AND COALESCE(bp.is_active, TRUE) = TRUE
-                AND COALESCE(it.is_deleted, FALSE) = FALSE
-              ORDER BY bp.id DESC
-              LIMIT 1
-            ) AS matched_type_id
-          FROM institution_profiles ip
-          WHERE ip.id = $1
-          LIMIT 1
-        `,
-        [institutionId]
-      );
-      const row = instTypeRes.rows[0];
-      if (row && !row.institution_type_id && row.matched_type_id) {
-        businessTypeId = row.matched_type_id;
+    const categoryIdParam = url.searchParams.get("categoryId");
+    const subcategoryIdParam = url.searchParams.get("subcategoryId");
+    let categoryId = categoryIdParam ? Number(categoryIdParam) : null;
+    let subcategoryId = subcategoryIdParam ? Number(subcategoryIdParam) : null;
+
+    // Resolve businessTypeId + category/subcategory scope from business_profiles / institution_profiles
+    if (institutionId && (!businessTypeId || categoryId == null)) {
+      const scope = await resolveInstitutionBusinessCategoryScope(db, institutionId);
+      if (!businessTypeId && scope.businessTypeId) {
+        businessTypeId = scope.businessTypeId;
+      }
+      if (categoryId == null && scope.categoryId) {
+        categoryId = scope.categoryId;
+      }
+      if (subcategoryId == null && scope.subcategoryId) {
+        subcategoryId = scope.subcategoryId;
       }
     }
 
-    const roles = await listRolesQuery(db, institutionId, businessTypeId);
+    const roles = await listRolesQuery(db, institutionId, businessTypeId, {
+      categoryId,
+      subcategoryId,
+    });
     const canAssignPlatformAdmin = isPlatformAdminUser(currentUser);
     const canAssignInstitutionRoles =
       canAssignPlatformAdmin ||

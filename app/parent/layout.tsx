@@ -38,8 +38,11 @@ import {
   MessageSquareHeart,
   Gift,
   Heart,
+  ArrowLeftRight,
+  ShoppingCart,
+  CalendarCheck2,
 } from "lucide-react";
-import { useAuthStore } from "@/store";
+import { useAuthStore, useCartStore } from "@/store";
 import { clearBrowserSessionData } from "@/lib/auth/clear-browser-session";
 import {
   getStoredActiveStudentEnrollmentId,
@@ -66,6 +69,7 @@ import { AdminAcademicSessionSelector } from "@/components/admin-academic-sessio
 import { AdminNotificationCenter } from "@/components/admin-notification-center";
 import { AdminThemeToggle } from "@/components/admin-theme-toggle";
 import { AccountSwitcherDialog } from "@/components/auth/account-switcher-dialog";
+import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -97,6 +101,7 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
   const pathname = usePathname();
   const router = useRouter();
   const { user, accessToken, clearAuth } = useAuthStore();
+  const { getTotalCount, toggleCart } = useCartStore();
   const [mounted, setMounted] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -177,6 +182,9 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
       title: "Platform",
       items: [
         { label: "My Children", href: "/parent/children", icon: Users, badge: hasLinkedChildren ? `${childrenList.length}` : undefined },
+        { label: "Transactions", href: "/parent/finance/transactions", icon: ArrowLeftRight },
+        { label: "My Orders", href: "/parent/orders", icon: ShoppingCart },
+        { label: "My Bookings", href: "/parent/bookings", icon: CalendarCheck2 },
         { label: "Affiliate & Earn", href: "/parent/affiliate", icon: Gift, badge: "Earn" },
         ...(hasLinkedChildren
           ? [
@@ -621,6 +629,22 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
               </Button>
             </Link>
 
+            {/* Shopping Cart */}
+            <button
+              type="button"
+              onClick={toggleCart}
+              title="Shopping Cart"
+              aria-label="Shopping Cart"
+              className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+            >
+              <ShoppingCart className="h-4 w-4" />
+              {mounted && getTotalCount() > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 bg-rose-600 text-white text-[10px] font-bold h-4 min-w-[16px] px-1 rounded-full flex items-center justify-center">
+                  {getTotalCount()}
+                </span>
+              )}
+            </button>
+
             {/* Notification Center */}
             <AdminNotificationCenter />
 
@@ -694,6 +718,8 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
           open={switchAccountOpen}
           onOpenChange={setSwitchAccountOpen}
         />
+
+        <CartDrawer />
       </div>
     </div>
   );

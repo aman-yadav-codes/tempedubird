@@ -2,6 +2,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicVehicleDetailView } from "@/components/public/public-vehicle-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -158,7 +160,37 @@ export default async function VehicleAliasOrListingPage({
   // 1. Check if this is a single vehicle detail view
   const data = await fetchVehicleRecord(rawId);
   if (data?.vehicle) {
-    return <PublicVehicleDetailView vehicle={data.vehicle} owner={data.owner} />;
+    const veh = data.vehicle;
+    const vehUrl = `/vehicles/${veh.slug || rawId}`;
+    return (
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "vehicle",
+            url: vehUrl,
+            vehicle: veh,
+            owner: data.owner,
+            breadcrumbs: [
+              { name: "Vehicles", url: "/vehicles" },
+              ...(veh.category_name
+                ? [
+                    {
+                      name: veh.category_name,
+                      url: buildDiscoverySeoUrl({
+                        type: "vehicle",
+                        category: veh.category_name,
+                        location: veh.city,
+                      }),
+                    },
+                  ]
+                : []),
+              { name: veh.title || veh.name, url: vehUrl },
+            ],
+          }}
+        />
+        <PublicVehicleDetailView vehicle={veh} owner={data.owner} />
+      </>
+    );
   }
 
   // 2. Otherwise treat as a category/location filter alias

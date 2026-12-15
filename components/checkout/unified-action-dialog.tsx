@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Dialog,
@@ -37,6 +37,7 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import {
   STANDARD_WEIGHT_OPTIONS,
   calculateWeightPrice,
@@ -83,6 +84,8 @@ export interface UnifiedActionItem {
   sourceUrl?: string | null;
   cartItems?: UnifiedCartLineItem[];
   defaultNotes?: string;
+  defaultDate?: string;
+  defaultTime?: string;
 }
 
 interface ModeOption {
@@ -339,7 +342,7 @@ export function UnifiedActionDialog({
   country = "IN",
   onSuccess,
 }: UnifiedActionDialogProps) {
-  const { user } = useAuthStore();
+  const { user, accessToken } = useAuthStore();
   if (!open || !item) return null;
 
   return (
@@ -367,7 +370,7 @@ function UnifiedActionDialogInner({
   country?: string;
   onSuccess?: (result: unknown) => void;
 }) {
-  const { user } = useAuthStore();
+  const { user, accessToken } = useAuthStore();
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -381,9 +384,9 @@ function UnifiedActionDialogInner({
   const [selectedMode, setSelectedMode] = useState<string>(cfg.modes[0].value);
   const [quantity, setQuantity] = useState<number>(1);
   const [attendeesOrGuests, setAttendeesOrGuests] = useState<number>(vType === "room" ? 2 : 1);
-  const [scheduledDate, setScheduledDate] = useState<string>(() => getOffsetIsoDate(1));
+  const [scheduledDate, setScheduledDate] = useState<string>(() => item.defaultDate || getOffsetIsoDate(1));
   const [checkOutDate, setCheckOutDate] = useState<string>(() => getOffsetIsoDate(2));
-  const [scheduledTime, setScheduledTime] = useState<string>("11:00 AM - 01:00 PM");
+  const [scheduledTime, setScheduledTime] = useState<string>(() => item.defaultTime || "11:00 AM - 01:00 PM");
 
   // Weight options for weight-priced products
   const [selectedWeightKey, setSelectedWeightKey] = useState<string>(() =>
@@ -396,6 +399,15 @@ function UnifiedActionDialogInner({
   const [customerName, setCustomerName] = useState<string>(() => user?.full_name || "");
   const [customerPhone, setCustomerPhone] = useState<string>(() => user?.phone || "");
   const customerEmail = user?.email || "";
+
+  useEffect(() => {
+    if (!open) return;
+    if (item.defaultDate) setScheduledDate(item.defaultDate);
+    if (item.defaultTime) setScheduledTime(item.defaultTime);
+    if (!user) return;
+    setCustomerName((prev) => prev || user.full_name || "");
+    setCustomerPhone((prev) => prev || user.phone || "");
+  }, [open, user, item.defaultDate, item.defaultTime]);
   const [address, setAddress] = useState<string>("");
   const [city, setCity] = useState<string>("");
   const [postalCode, setPostalCode] = useState<string>("");
@@ -529,7 +541,10 @@ function UnifiedActionDialogInner({
       if (cfg.actionKind === "job") {
         const res = await fetch("/api/public/jobs/apply", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
           body: JSON.stringify({
             job_id: Number(item.id),
             applicant_name: customerName.trim(),
@@ -606,7 +621,10 @@ function UnifiedActionDialogInner({
 
       const res = await fetch("/api/orders/checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -626,9 +644,9 @@ function UnifiedActionDialogInner({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-lg p-0 overflow-hidden rounded-2xl gap-0 border">
+        <DialogContent className="max-w-lg p-0 flex flex-col max-h-[90dvh] overflow-hidden rounded-2xl gap-0 border">
           {/* UNIFIED HEADER */}
-          <div className="bg-gradient-to-r from-sky-600 to-indigo-700 text-white p-4 sm:p-5">
+          <div className="shrink-0 bg-gradient-to-r from-sky-600 to-indigo-700 text-white p-4 sm:p-5 pr-11">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <Badge className="bg-white/20 text-white border-0 text-[10px] font-bold uppercase tracking-wider">
@@ -678,7 +696,7 @@ function UnifiedActionDialogInner({
           </div>
 
           {/* BODY */}
-          <div className="p-4 sm:p-6 max-h-[75vh] overflow-y-auto">
+          <div className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto">
             {!user ? (
               <div className="py-8 px-4 text-center space-y-4">
                 <div className="size-16 rounded-2xl bg-sky-500/10 text-sky-600 mx-auto flex items-center justify-center">
@@ -1138,7 +1156,13 @@ function UnifiedActionDialogInner({
                     className="bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs h-9 gap-1.5"
                     onClick={() => onOpenChange(false)}
                   >
-                    <Link href={cfg.successLinkHref}>
+                    <Link
+                      href={
+                        cfg.actionKind === "job"
+                          ? cfg.successLinkHref
+                          : toRoleRoutePath(cfg.actionKind === "order" ? "/admin/orders" : "/admin/bookings", user)
+                      }
+                    >
                       <Receipt className="size-3.5" /> {cfg.successLinkLabel}
                     </Link>
                   </Button>

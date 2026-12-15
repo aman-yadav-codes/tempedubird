@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
-import { hasPermission, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, NON_STAFF_PORTAL_ROLE_CODES } from "@/lib/auth/permissions";
 import { getApiErrorMessage, readJsonResponse } from "@/lib/auth/client-permission-errors";
 import type { AdminUserDetails } from "@/lib/queries/user";
 import { AddUserDialog, type RoleOption } from "@/app/admin/users/add-user-dialog";
@@ -240,10 +240,13 @@ export function StaffProfileList() {
       const json = await readJsonResponse(res);
       const standardRoles: RoleOption[] = json?.data ?? [];
 
-      // Deduplicate roles by ID to prevent key/value collisions
+      // Deduplicate roles by ID to prevent key/value collisions and exclude non-staff portal roles
+      const excludedCodes = new Set<string>(NON_STAFF_PORTAL_ROLE_CODES);
       const seenIds = new Set<number>();
       const uniqueRoles: RoleOption[] = [];
       for (const role of standardRoles) {
+        const codeLower = String(role?.code || "").toLowerCase().trim();
+        if (excludedCodes.has(codeLower)) continue;
         if (role && typeof role.id === "number" && !seenIds.has(role.id)) {
           seenIds.add(role.id);
           uniqueRoles.push(role);

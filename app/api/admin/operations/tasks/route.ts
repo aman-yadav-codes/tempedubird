@@ -17,9 +17,8 @@ import {
   type WorkTaskDetail,
 } from "@/lib/db/work-chat";
 import {
-  MAX_TASK_ASSIGNEES,
-  findSubtaskWithTooManyAssignees,
   doesUserMatchSubtask,
+  getActiveRunningSessions,
   isTaskAssignedInWorkFor,
   isSubtaskRunningForUser,
   getSubtaskAssignees,
@@ -369,13 +368,45 @@ export async function GET(req: Request) {
     }
     const referer = req.headers.get("referer") || "";
     const isClientRoute = referer.includes("/client/") || referer.endsWith("/client") || url.pathname.includes("/client/");
-    const isTaskManagementPage = referer.includes("/operations/tasks") || referer.includes("/tasks") || url.pathname.includes("/operations/tasks") || url.pathname.includes("/tasks");
+    const isTaskManagementPage =
+      referer.includes("/operations/tasks") ||
+      referer.includes("/operations/work") ||
+      referer.includes("/tasks") ||
+      url.pathname.includes("/operations/tasks") ||
+      url.pathname.includes("/operations/work") ||
+      url.pathname.includes("/tasks");
     const isClient = !isTaskManagementPage && (userRole === "client" || user?.role_codes?.includes("client") || (user as any)?.roles?.some((r: any) => String(r).toLowerCase() === "client") || isClientRoute);
 
-    const [{ identity: workForIdentity, matchedInstitutionIds: workForInstIds }, { isStaffOfTargetOrg }] = await Promise.all([
+    const userEmailLowerForChat = String(user?.email || "").trim().toLowerCase();
+    const [{ identity: workForIdentity, matchedInstitutionIds: workForInstIds }, { isStaffOfTargetOrg }, approvedChatReqRes, acceptedChatInvRes] = await Promise.all([
       resolveUserWorkForIdentity(db, user),
       checkIsBusinessStaffMember(db, user, targetInstId),
+      user?.id
+        ? db
+            .query<{ task_id: number }>(
+              `SELECT task_id FROM work_chat_access_requests WHERE user_id = $1 AND status = 'approved'`,
+              [user.id]
+            )
+            .catch(() => ({ rows: [] as Array<{ task_id: number }> }))
+        : Promise.resolve({ rows: [] as Array<{ task_id: number }> }),
+      user?.id
+        ? db
+            .query<{ task_id: number }>(
+              `SELECT task_id FROM work_chat_invites
+               WHERE status = 'accepted'
+                 AND (user_id = $1 OR ($2 <> '' AND LOWER(TRIM(COALESCE(email, ''))) = $2))`,
+              [user.id, userEmailLowerForChat]
+            )
+            .catch(() => ({ rows: [] as Array<{ task_id: number }> }))
+        : Promise.resolve({ rows: [] as Array<{ task_id: number }> }),
     ]);
+    const workChatGrantedIds = new Set<number>(
+      [
+        ...approvedChatReqRes.rows.map((r) => Number(r.task_id)),
+        ...acceptedChatInvRes.rows.map((r) => Number(r.task_id)),
+      ].filter((n) => Number.isInteger(n) && n > 0)
+    );
+    const workChatGrantedIdArr = Array.from(workChatGrantedIds);
     const canCreateWork = Boolean(isPlatform || isStaffOfTargetOrg);
     const isExternalWorkForOnly = Boolean(user && !isPlatform && !isStaffOfTargetOrg);
 
@@ -534,11 +565,20 @@ export async function GET(req: Request) {
       const userEmailParam = params.length;
       params.push(clientNames.length > 0 ? clientNames : ["__none__"]);
       const clientNamesParam = params.length;
+      params.push(workChatGrantedIdArr.length > 0 ? workChatGrantedIdArr : [-1]);
+      const workChatGrantedParam = params.length;
+      params.push(String(user.id));
+      const userIdStrParam = params.length;
 
-      // In client portal or for client role: MUST ONLY SEE PROJECTS ASSOCIATED WITH THIS CLIENT
+      // In client portal or for client role: include works linked to client OR approved in Work Chat
       query += ` AND (
-        client_id = ANY($${clientIdsParam}::int[])
+        id = ANY($${workChatGrantedParam}::int[])
+        OR client_id = ANY($${clientIdsParam}::int[])
         OR created_by = $${userIdParam}
+        OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements(COALESCE(assigned_employees, '[]'::jsonb)) ae
+          WHERE ae->>'id' = $${userIdStrParam} OR ae->>'user_id' = $${userIdStrParam} OR ae->>'employee_id' = $${userIdStrParam}
+        )
         OR EXISTS (
           SELECT 1 FROM jsonb_array_elements(COALESCE(assigned_clients, '[]'::jsonb)) elem 
           WHERE (
@@ -690,6 +730,7 @@ export async function GET(req: Request) {
     let tasks = res.rows;
     if (isExternalWorkForOnly || isClient) {
       tasks = tasks.filter((t: any) => {
+        if (workChatGrantedIds.has(Number(t.id))) return true;
         if (user?.id && Number(t.created_by) === Number(user.id)) return true;
         if (isTaskAssignedInWorkFor(t, workForIdentity)) return true;
         if (Array.isArray(t.sub_tasks) && t.sub_tasks.some((st: any) => doesUserMatchSubtask(st, user?.id, user?.email, workForIdentity))) {
@@ -1142,7 +1183,7 @@ export async function GET(req: Request) {
     // Mask task prices for staff members who are NOT the project leader and NOT business/platform admin.
     const sanitizedTasks = tasks
       .map((t: any) => {
-        const isWorkForMember = isTaskAssignedInWorkFor(t, workForIdentity);
+        const isWorkForMember = isTaskAssignedInWorkFor(t, workForIdentity) || workChatGrantedIds.has(Number(t.id));
         const canViewTasks = isBusinessOwnerOrAdmin || isClient || isWorkForMember || isWorkAssignedToStaffMember(t);
         const canEditWork = isBusinessOwnerOrAdmin || (!isExternalWorkForOnly && canCreateWork);
         const isTaskLeader = hasLeaderRole || Boolean(user && (
@@ -1570,13 +1611,6 @@ export async function POST(req: Request) {
           penalty_points: isAdmin ? (parseFloat(s.penalty_points) || 10) : 10,
         }))
       : [];
-    const postTooManyAssignees = findSubtaskWithTooManyAssignees(finalSubTasks);
-    if (postTooManyAssignees) {
-      return NextResponse.json(
-        { error: `Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task ("${postTooManyAssignees.title}").` },
-        { status: 400 }
-      );
-    }
     // Compute aggregated price, hours, urgency, and status from subtasks
     const calcPrice = finalSubTasks.length > 0 
       ? finalSubTasks.reduce((sum: number, s: any) => sum + (parseFloat(s.price) || 0), 0)
@@ -2306,13 +2340,6 @@ export async function PUT(req: Request) {
       let calcUrgency: string | null = null;
       if (sub_tasks !== undefined) {
         let subs = Array.isArray(sub_tasks) ? sub_tasks : [];
-        const tooMany = findSubtaskWithTooManyAssignees(subs);
-        if (tooMany) {
-          return NextResponse.json(
-            { error: `Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task ("${tooMany.title}" has ${tooMany.count}).` },
-            { status: 400 }
-          );
-        }
         const existingSubs = Array.isArray(existingTask.sub_tasks) ? existingTask.sub_tasks : [];
         const existingMap = new Map<string, any>(existingSubs.map((s: any) => [String(s.id), s]));
 
@@ -2337,18 +2364,37 @@ export async function PUT(req: Request) {
         ));
         const canModifyPriceAndPoints = isUserPlatformAdmin || isTaskLeader;
 
-        // Restrict starting a sub-task (In Progress) strictly to the logged-in assignee(s) (up to 2)
+        // Restrict starting/stopping a sub-task cleanly per user (supports 2+ concurrent assignees)
         const nowIso = new Date().toISOString();
         const targetSubIdParam = body.subtask_id ? String(body.subtask_id) : null;
         const detectSubStarting = (s: any, ex: any) => {
           const isExplicitTargetStart = isExplicitStart && targetSubIdParam && String(s.id) === targetSubIdParam;
-          const isImplicitStart = !isExplicitStop && s.status === "in_progress" && (!ex || (!isSubtaskRunningForUser(ex, currentUserId) && ex.status !== "in_progress"));
+          const isImplicitStart =
+            !isExplicitStop &&
+            s.status === "in_progress" &&
+            (!ex || (ex.status !== "in_progress" && !isSubtaskRunningForUser(ex, currentUserId)));
           return Boolean(isExplicitTargetStart || isImplicitStart);
         };
 
         if (Array.isArray(subs)) {
           for (const s of subs as any[]) {
             const ex = existingMap.get(String(s.id));
+            const isExplicitTargetStart = isExplicitStart && targetSubIdParam && String(s.id) === targetSubIdParam;
+            if (isExplicitTargetStart && ex && currentUserId && isSubtaskRunningForUser(ex, currentUserId)) {
+              return NextResponse.json(
+                { error: "You have already started this task." },
+                { status: 400 },
+              );
+            }
+            if (isExplicitStop && targetSubIdParam && String(s.id) === targetSubIdParam && ex) {
+              const wasUserRunning = Boolean(currentUserId && isSubtaskRunningForUser(ex, currentUserId));
+              if (!wasUserRunning && getActiveRunningSessions(ex).length > 0 && !(body.force_stop === true && isUserPlatformAdmin)) {
+                return NextResponse.json(
+                  { error: "You have not started this task, so you cannot stop another person's session." },
+                  { status: 403 },
+                );
+              }
+            }
             if (detectSubStarting(s, ex)) {
               const target = ex || s;
               const assignees = getSubtaskAssignees(target);
@@ -2376,12 +2422,15 @@ export async function PUT(req: Request) {
 
           const isExplicitTargetStop = isExplicitStop && targetSubIdParam && String(s.id) === targetSubIdParam;
           const isStatusStoppingOthers =
-            !isUserPlatformAdmin &&
             ex &&
             ex.status === "in_progress" &&
             s.status !== "in_progress" &&
             !wasRunningForCurrentUser &&
-            !isExplicitTargetStop;
+            !isExplicitTargetStop &&
+            !(body.force_stop === true && isUserPlatformAdmin) &&
+            s.status !== "completed" &&
+            s.status !== "under_review" &&
+            getActiveRunningSessions(ex).length > 0;
 
           const baseMerged = ex
             ? {
@@ -2436,10 +2485,21 @@ export async function PUT(req: Request) {
 
           const isStoppingForMeOrAll =
             (isExplicitTargetStop || (s.status !== "in_progress" && ex && ex.status === "in_progress")) &&
-            (wasRunningForCurrentUser || isUserPlatformAdmin || s.status === "completed" || s.status === "under_review");
+            (wasRunningForCurrentUser ||
+              (body.force_stop === true && isUserPlatformAdmin) ||
+              s.status === "completed" ||
+              s.status === "under_review" ||
+              (ex ? getActiveRunningSessions(ex).length === 0 : false));
 
           if (isStoppingForMeOrAll && currentUserId) {
-            return stopUserSessionOnSubtask(baseMerged, currentUserId, currentUserName, nowIso, s.status || "pending");
+            return stopUserSessionOnSubtask(
+              baseMerged,
+              currentUserId,
+              currentUserName,
+              nowIso,
+              s.status || "pending",
+              Boolean(body.force_stop === true && isUserPlatformAdmin),
+            );
           }
 
           if (ex) {
@@ -2490,7 +2550,12 @@ export async function PUT(req: Request) {
           else calcUrgency = "low";
         }
       }
-      const effectiveStatus = status !== undefined ? status : calcStatus;
+      const effectiveStatus =
+        calcStatus === "in_progress" && isExplicitStop && !(body.force_stop === true)
+          ? "in_progress"
+          : status !== undefined
+            ? status
+            : calcStatus;
       if (effectiveStatus !== null && effectiveStatus !== undefined) {
         params.push(effectiveStatus);
         updates.push(`status = $${params.length}`);
@@ -2615,13 +2680,6 @@ export async function PUT(req: Request) {
       : (assignedEmployees.length > 0 && assignedEmployees[0]?.email ? assignedEmployees[0].email.trim() : existingTask.assigned_employee_email);
     let finalSubTasks = sub_tasks !== undefined ? (Array.isArray(sub_tasks) ? sub_tasks : []) : (existingTask.sub_tasks || []);
     if (sub_tasks !== undefined) {
-      const tooManyFull = findSubtaskWithTooManyAssignees(finalSubTasks);
-      if (tooManyFull) {
-        return NextResponse.json(
-          { error: `Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task ("${tooManyFull.title}").` },
-          { status: 400 }
-        );
-      }
       const existingSubs = Array.isArray(existingTask.sub_tasks) ? existingTask.sub_tasks : [];
       const existingMap = new Map<string, any>(existingSubs.map((s: any) => [String(s.id), s]));
       finalSubTasks = finalSubTasks.map((s: any) => {

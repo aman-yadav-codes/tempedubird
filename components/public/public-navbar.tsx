@@ -17,6 +17,7 @@ import {
   BookMarked,
   UserCheck,
   ShoppingCart,
+  MessageSquare,
   Award,
   FileStack,
   Library,
@@ -61,6 +62,8 @@ import {
 import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
 import { AccountSwitcherDialog } from "@/components/auth/account-switcher-dialog";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
+import { WorkChatCenter } from "@/components/operations/work-chat-center";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import type { PublicInstitutionNavItem, PublicNavbarBrand } from "@/lib/api/public-nav";
 
@@ -403,7 +406,7 @@ export function PublicNavbar({
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {/* Location Dropdown (Hidden on Institution Website) */}
           {!isInstitutionView && (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -422,8 +425,8 @@ export function PublicNavbar({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56 p-1.5 space-y-1">
-                <div className="px-2 py-1.5 bg-rose-50/50 rounded-lg mb-1 flex items-center justify-between">
-                  <div className="flex flex-col">
+                <div className="px-2 py-1.5 bg-rose-50/50 rounded-lg mb-1 flex items-center justify-between gap-2">
+                  <div className="flex flex-col min-w-0">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">
                       Active Region
                     </span>
@@ -431,11 +434,22 @@ export function PublicNavbar({
                       {location}
                     </span>
                   </div>
-                  {isDetected && (
-                    <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full">
-                      Auto GPS
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isDetected && (
+                      <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full">
+                        Auto GPS
+                      </span>
+                    )}
+                    {location !== "All Locations" && (
+                      <button
+                        type="button"
+                        onClick={() => setLocation("All Locations", false)}
+                        className="text-[10px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                      >
+                        All
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Auto-detect button */}
@@ -522,6 +536,28 @@ export function PublicNavbar({
             </DropdownMenu>
           )}
 
+          {/* Chat Icon Button */}
+          {mounted && isAuthenticated && user && isWorkChatAllowed(user, pathname) ? (
+            <WorkChatCenter
+              className="relative inline-flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-gray-100 text-gray-700 transition-colors cursor-pointer shrink-0"
+              iconClassName="h-4 w-4 sm:h-5 sm:w-5 text-gray-700"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                toast.info("Please sign in to open Work Chat");
+                setAuthDialogTab("signin");
+                setAuthDialogOpen(true);
+              }}
+              className="relative inline-flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-gray-100 text-gray-700 transition-colors cursor-pointer shrink-0"
+              aria-label="Chat"
+              title="Sign in to open Chat"
+            >
+              <MessageSquare className="h-4 w-4 sm:h-5 sm:w-5 text-gray-700" />
+            </button>
+          )}
+
           {/* Shopping Cart Button */}
           <button
             type="button"
@@ -554,7 +590,7 @@ export function PublicNavbar({
                 </span>
               </Link>
 
-              <DropdownMenu>
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"

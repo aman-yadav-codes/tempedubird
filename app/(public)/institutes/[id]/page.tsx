@@ -9,6 +9,7 @@ import { SeoBreadcrumbs } from "@/components/ui/seo-breadcrumbs";
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
 import { fetchBusinessFullData } from "@/app/(public)/business/[id]/page";
 import { PublicInstituteDetailClient } from "./public-institute-detail-client";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 
 export const dynamic = "force-dynamic";
 
@@ -469,29 +470,22 @@ export default async function InstituteDetailPage({ params }: Props) {
   const unifiedData = await fetchBusinessFullData(resolvedParams.id);
   if (unifiedData && !("redirectTo" in unifiedData) && unifiedData.business) {
     const biz = unifiedData.business;
-    const orgJsonLd = {
-      "@context": "https://schema.org",
-      "@type": "EducationalOrganization",
-      name: biz.name,
-      description: biz.about,
-      url: biz.website || undefined,
-      telephone: biz.phone || undefined,
-      email: biz.email || undefined,
-      address: biz.city || biz.locality
-        ? {
-            "@type": "PostalAddress",
-            addressLocality: biz.locality || biz.city,
-            addressRegion: biz.state || undefined,
-            addressCountry: biz.country_code || "IN",
-          }
-        : undefined,
-    };
+    const instUrl = `/institutes/${biz.slug || resolvedParams.id}`;
 
     return (
       <div className="bg-background">
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+        <PageStructuredData
+          payload={{
+            pageType: "business",
+            url: instUrl,
+            business: biz,
+            reviews: unifiedData.reviews || [],
+            breadcrumbs: [
+              { name: "Institutes", url: "/institutes" },
+              ...(biz.city ? [{ name: biz.city }] : []),
+              { name: biz.name, url: instUrl },
+            ],
+          }}
         />
         <Suspense fallback={<div className="min-h-screen bg-background animate-pulse" />}>
           <PublicBusinessProfileClient
@@ -532,38 +526,30 @@ export default async function InstituteDetailPage({ params }: Props) {
 
   const p = data.profile;
 
-  // EducationalOrganization Schema.org JSON-LD
-  const orgJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "EducationalOrganization",
-    name: p.name,
-    description: p.about,
-    url: p.website || undefined,
-    telephone: p.phone || undefined,
-    email: p.email || undefined,
-    address: p.location_name
-      ? {
-          "@type": "PostalAddress",
-          addressLocality: p.location_name,
-          addressCountry: "IN",
-        }
-      : undefined,
-  };
-
   const breadcrumbItems = [
     { label: "Institutes", href: "/institutes" },
     ...(p.location_name ? [{ label: p.location_name, href: `/institutes?location=${encodeURIComponent(p.location_name)}` }] : []),
     { label: p.name },
   ];
+  const instCanonical = `/institutes/${p.slug || resolvedParams.id}`;
 
   return (
     <div className="bg-background">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+      <PageStructuredData
+        payload={{
+          pageType: "business",
+          url: instCanonical,
+          business: {
+            ...p,
+            category_name: p.type_name || "Education & Coaching",
+            subcategory_name: p.subtype_name || undefined,
+            city: p.location_name || undefined,
+          },
+          breadcrumbs: breadcrumbItems.map((b) => ({ name: b.label, url: b.href })),
+        }}
       />
       <div className="container mx-auto px-4 pt-4 pb-2">
-        <SeoBreadcrumbs items={breadcrumbItems} />
+        <SeoBreadcrumbs omitJsonLd items={breadcrumbItems} />
       </div>
       <PublicInstituteDetailClient data={data} />
     </div>

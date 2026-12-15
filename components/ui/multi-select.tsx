@@ -303,6 +303,16 @@ interface MultiSelectProps
      * Optional, defaults to false.
      */
     closeOnSelect?: boolean;
+
+    /**
+     * Optional maximum number of selectable values allowed.
+     */
+    maxSelected?: number;
+
+    /**
+     * Optional callback invoked when the user attempts to exceed `maxSelected`.
+     */
+    onMaxSelectedReached?: (max: number) => void;
 }
 
 /**
@@ -361,6 +371,8 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
             deduplicateOptions = false,
             resetOnDefaultValueChange = true,
             closeOnSelect = false,
+            maxSelected,
+            onMaxSelectedReached,
             async = false,
             fetcher,
             ...props
@@ -781,7 +793,16 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
             if (disabled) return;
             const option = getOptionByValue(optionValue);
             if (option?.disabled) return;
-            const newSelectedValues = selectedValues.includes(optionValue)
+            const isAlreadySelected = selectedValues.includes(optionValue);
+            if (!isAlreadySelected && maxSelected !== undefined && selectedValues.length >= maxSelected) {
+                announce(
+                    `Maximum of ${maxSelected} options can be selected.`,
+                    "assertive"
+                );
+                onMaxSelectedReached?.(maxSelected);
+                return;
+            }
+            const newSelectedValues = isAlreadySelected
                 ? selectedValues.filter((value) => value !== optionValue)
                 : [...selectedValues, optionValue];
             setSelectedValues(newSelectedValues);
@@ -847,13 +868,78 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                 handleClear();
             } else {
                 const allValues = filteredSelectableOptions.map((option) => option.value);
-                setSelectedValues(allValues);
-                onValueChange(allValues);
+                if (maxSelected !== undefined && allValues.length > maxSelected) {
+                    const cappedValues = allValues.slice(0, maxSelected);
+                    setSelectedValues(cappedValues);
+                    onValueChange(cappedValues);
+                    onMaxSelectedReached?.(maxSelected);
+                } else {
+                    setSelectedValues(allValues);
+                    onValueChange(allValues);
+                }
             }
 
             if (closeOnSelect) {
                 setIsPopoverOpen(false);
             }
+        };
+
+        const isSelectionLimitReached =
+            maxSelected !== undefined && selectedValues.length >= maxSelected;
+
+        const renderOptionItem = (option: MultiSelectOption) => {
+            const isSelected = selectedValues.includes(option.value);
+            const isOptionDisabled = Boolean(
+                option.disabled || (!isSelected && isSelectionLimitReached)
+            );
+            return (
+                <CommandItem
+                    key={option.value}
+                    value={`${option.label} ${option.value} ${option.description ?? ""}`}
+                    onSelect={() => toggleOption(option.value)}
+                    role="option"
+                    aria-selected={isSelected}
+                    aria-disabled={isOptionDisabled}
+                    aria-label={`${option.label}${isSelected ? ", selected" : ", not selected"
+                        }${isOptionDisabled ? ", disabled" : ""}`}
+                    className={cn(
+                        "items-start cursor-pointer",
+                        isOptionDisabled && "opacity-50 cursor-not-allowed"
+                    )}
+                    disabled={isOptionDisabled}>
+                    <div
+                        className={cn(
+                            "mr-2 flex h-4 w-4 items-center justify-center rounded-sm border border-primary",
+                            isSelected
+                                ? "bg-primary text-primary-foreground"
+                                : "opacity-50 [&_svg]:invisible"
+                        )}
+                        aria-hidden="true">
+                        <CheckIcon className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-2">
+                            {option.icon && (
+                                <option.icon
+                                    className="h-4 w-4 shrink-0 text-muted-foreground"
+                                    aria-hidden="true"
+                                />
+                            )}
+                            <span className="min-w-0 truncate">{option.label}</span>
+                            {option.badge && (
+                                <span className="ml-auto shrink-0 rounded-full border border-border/70 bg-muted/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                    {option.badge}
+                                </span>
+                            )}
+                        </div>
+                        {option.description && (
+                            <span className="mt-0.5 block min-w-0 truncate pl-0 text-[11px] leading-tight text-muted-foreground">
+                                {option.description}
+                            </span>
+                        )}
+                    </div>
+                </CommandItem>
+            );
         };
 
         React.useEffect(() => {
@@ -1257,7 +1343,16 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                                 <CommandEmpty>
                                     {emptyIndicator || "No results found."}
                                 </CommandEmpty>{" "}
-                                {!hideSelectAll && !searchValue && (
+                                {isSelectionLimitReached && (
+                                    <div className="mx-2 my-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+                                        {selectedValues.length > (maxSelected ?? 0)
+                                            ? `${selectedValues.length} / ${maxSelected} selected. Deselect extras so at most ${maxSelected} remain.`
+                                            : `Maximum limit reached (${selectedValues.length}/${maxSelected} selected). Deselect one to choose another.`}
+                                    </div>
+                                )}
+                                {!hideSelectAll &&
+                                    !searchValue &&
+                                    (maxSelected === undefined || filteredSelectableOptions.length <= maxSelected) && (
                                     <CommandGroup>
                                         <CommandItem
                                             key="all"
@@ -1289,114 +1384,12 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                                 {isGroupedOptions(filteredOptions) ? (
                                     filteredOptions.map((group) => (
                                         <CommandGroup key={group.heading} heading={group.heading}>
-                                            {group.options.map((option) => {
-                                                const isSelected = selectedValues.includes(
-                                                    option.value
-                                                );
-                                                return (
-                                                    <CommandItem
-                                                        key={option.value}
-                                                        value={`${option.label} ${option.value} ${option.description ?? ""}`}
-                                                        onSelect={() => toggleOption(option.value)}
-                                                        role="option"
-                                                        aria-selected={isSelected}
-                                                        aria-disabled={option.disabled}
-                                                        aria-label={`${option.label}${isSelected ? ", selected" : ", not selected"
-                                                            }${option.disabled ? ", disabled" : ""}`}
-                                                        className={cn(
-                                                            "items-start cursor-pointer",
-                                                            option.disabled && "opacity-50 cursor-not-allowed"
-                                                        )}
-                                                        disabled={option.disabled}>
-                                                        <div
-                                                            className={cn(
-                                                                "mr-2 flex h-4 w-4 items-center justify-center rounded-sm border border-primary",
-                                                                isSelected
-                                                                    ? "bg-primary text-primary-foreground"
-                                                                    : "opacity-50 [&_svg]:invisible"
-                                                            )}
-                                                            aria-hidden="true">
-                                                            <CheckIcon className="h-4 w-4" />
-                                                        </div>
-                                                        <div className="min-w-0 flex-1">
-                                                            <div className="flex min-w-0 items-center gap-2">
-                                                                {option.icon && (
-                                                                    <option.icon
-                                                                        className="h-4 w-4 shrink-0 text-muted-foreground"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                )}
-                                                                <span className="min-w-0 truncate">{option.label}</span>
-                                                                {option.badge && (
-                                                                    <span className="ml-auto shrink-0 rounded-full border border-border/70 bg-muted/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                                                                        {option.badge}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            {option.description && (
-                                                                <span className="mt-0.5 block min-w-0 truncate pl-0 text-[11px] leading-tight text-muted-foreground">
-                                                                    {option.description}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </CommandItem>
-                                                );
-                                            })}
+                                            {group.options.map(renderOptionItem)}
                                         </CommandGroup>
                                     ))
                                 ) : (
                                     <CommandGroup>
-                                        {filteredOptions.map((option) => {
-                                            const isSelected = selectedValues.includes(option.value);
-                                            return (
-                                                <CommandItem
-                                                    key={option.value}
-                                                    value={`${option.label} ${option.value} ${option.description ?? ""}`}
-                                                    onSelect={() => toggleOption(option.value)}
-                                                    role="option"
-                                                    aria-selected={isSelected}
-                                                    aria-disabled={option.disabled}
-                                                    aria-label={`${option.label}${isSelected ? ", selected" : ", not selected"
-                                                        }${option.disabled ? ", disabled" : ""}`}
-                                                    className={cn(
-                                                        "items-start cursor-pointer",
-                                                        option.disabled && "opacity-50 cursor-not-allowed"
-                                                    )}
-                                                    disabled={option.disabled}>
-                                                    <div
-                                                        className={cn(
-                                                            "mr-2 flex h-4 w-4 items-center justify-center rounded-sm border border-primary",
-                                                            isSelected
-                                                                ? "bg-primary text-primary-foreground"
-                                                                : "opacity-50 [&_svg]:invisible"
-                                                        )}
-                                                        aria-hidden="true">
-                                                        <CheckIcon className="h-4 w-4" />
-                                                    </div>
-                                                    <div className="min-w-0 flex-1">
-                                                        <div className="flex min-w-0 items-center gap-2">
-                                                            {option.icon && (
-                                                                <option.icon
-                                                                    className="h-4 w-4 shrink-0 text-muted-foreground"
-                                                                    aria-hidden="true"
-                                                                />
-                                                            )}
-                                                            <span className="min-w-0 truncate">{option.label}</span>
-                                                            {option.badge && (
-                                                                <span className="ml-auto shrink-0 rounded-full border border-border/70 bg-muted/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                                                                    {option.badge}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        {option.description && (
-                                                            <span className="mt-0.5 block min-w-0 truncate text-[11px] leading-tight text-muted-foreground">
-                                                                {option.description}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </CommandItem>
-                                            );
-                                        })}
+                                        {filteredOptions.map(renderOptionItem)}
                                     </CommandGroup>
                                 )}
                                 {loading && (

@@ -245,7 +245,7 @@ export function getInitialForm(user?: AdminUserDetails | null): AddUserForm {
         employment_status: (user?.profile as any)?.employment_status ? String((user?.profile as any)?.employment_status) : "ACTIVE",
         hourly_charges: user?.profile?.hourly_charges ? String(user.profile.hourly_charges) : "",
         location: user?.location ?? null,
-        full_address: user?.location?.formatted_address ?? "",
+        full_address: user?.location?.full_address || user?.location?.formatted_address || "",
         experiences:
             experiences.length > 0
                 ? experiences.map((experience) => ({

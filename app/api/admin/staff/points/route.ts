@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { resolveUserRouteAccessLevel } from "@/lib/auth/api-module-map";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 
 export async function GET(req: NextRequest) {
@@ -81,15 +82,6 @@ export async function POST(req: NextRequest) {
 
     const isPlatformAdmin = isPlatformAdminUser(user);
     const userRole = (user as any)?.role || (user as any)?.role_code || "";
-    const isOwnerOrAdmin =
-      Boolean((user as any)?.is_super_admin) ||
-      isPlatformAdmin ||
-      ["platform_admin", "super_admin", "institution_admin", "director", "principal"].includes(userRole);
-
-    if (!isOwnerOrAdmin) {
-      return NextResponse.json({ error: "Only administrators can assign or deduct employee performance points" }, { status: 403 });
-    }
-
     const body = await req.json();
     const {
       employee_id,
@@ -100,6 +92,26 @@ export async function POST(req: NextRequest) {
       subtask_id = null,
       institution_id = null,
     } = body;
+
+    const resolvedInstId =
+      (institution_id && /^\d+$/.test(String(institution_id)) ? Number(institution_id) : null) ||
+      (user as any)?.institution_id ||
+      user?.memberships?.[0]?.institution_id ||
+      null;
+
+    const perfRouteAccess = await resolveUserRouteAccessLevel(db, user, {
+      routes: ["/admin/staff/performance"],
+      institutionId: resolvedInstId,
+    });
+    const isOwnerOrAdmin =
+      Boolean((user as any)?.is_super_admin) ||
+      isPlatformAdmin ||
+      perfRouteAccess === "edit" ||
+      ["platform_admin", "super_admin", "institution_admin", "director", "principal"].includes(userRole);
+
+    if (!isOwnerOrAdmin || perfRouteAccess === "none" || perfRouteAccess === "view") {
+      return NextResponse.json({ error: "Only administrators can assign or deduct employee performance points" }, { status: 403 });
+    }
 
     if (!employee_id) {
       return NextResponse.json({ error: "Employee is required" }, { status: 400 });
@@ -112,11 +124,6 @@ export async function POST(req: NextRequest) {
 
     // Determine final signed points
     const finalPoints = action_type === "manual_penalty" ? -Math.abs(numPoints) : numPoints;
-    const resolvedInstId =
-      (institution_id && /^\d+$/.test(String(institution_id)) ? Number(institution_id) : null) ||
-      (user as any)?.institution_id ||
-      user?.memberships?.[0]?.institution_id ||
-      null;
 
     const res = await db.query(
       `

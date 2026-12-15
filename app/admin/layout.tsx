@@ -11,6 +11,7 @@ import { AdminGuard, AdminReadOnlyBanner } from "@/components/admin-guard";
 import { Search, ShoppingCart } from "lucide-react";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { AdminSearchDialog } from "@/components/admin-search-dialog";
+import { DashboardCountryLocationControls } from "@/components/dashboard/dashboard-country-location-controls";
 import { WorkChatCenter } from "@/components/operations/work-chat-center";
 import { AdminUserProfileMenu } from "@/components/admin-user-profile-menu";
 import { AdminNotificationCenter } from "@/components/admin-notification-center";
@@ -22,6 +23,7 @@ import { AdminFetchScope } from "@/components/admin-fetch-scope";
 import { InstitutionSubscriptionGate } from "@/components/institution-subscription-gate";
 import { TenantDeploymentScope } from "@/components/tenant-deployment-scope";
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
+import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 
 export default function AdminLayout({
@@ -35,12 +37,19 @@ export default function AdminLayout({
     canonicalPathname === "/admin/operations/work-chat" ||
     canonicalPathname === "/admin/work-chat";
   const { user } = useAuthStore();
+  const isPlatformAdminPortal = Boolean(
+    pathname?.startsWith("/platformadmin") || isPlatformAdminUser(user)
+  );
   const isCustomer = Boolean(
     pathname?.startsWith('/customer') ||
     (
-      Array.isArray((user as any)?.role_codes)
-        ? (user as any).role_codes.some((r: string) => String(r).toLowerCase() === "customer") && !(user as any).role_codes.some((r: string) => ["platform_admin", "superadmin", "super_admin", "admin", "platformadmin", "institution_admin", "head_of_operations", "staff", "teacher", "faculty"].includes(String(r).toLowerCase()))
-        : (user as any)?.role === "customer" || (user as any)?.primary_role === "customer"
+      !pathname?.startsWith('/client') &&
+      (Array.isArray((user as any)?.role_codes)
+        ? (user as any).role_codes.some((r: string) => String(r).toLowerCase() === "customer") &&
+          !(user as any).role_codes.some((r: string) => ["platform_admin", "superadmin", "super_admin", "admin", "platformadmin", "institution_admin", "head_of_operations", "staff", "teacher", "faculty", "client"].includes(String(r).toLowerCase())) &&
+          !((user as any)?.memberships ?? []).some((m: any) => String(m?.role_code ?? "").toLowerCase() === "client")
+        : ((user as any)?.role === "customer" || (user as any)?.primary_role === "customer") &&
+          String((user as any)?.primary_role ?? "").toLowerCase() !== "client")
     )
   );
   const isBusinessContext = Boolean(
@@ -95,15 +104,25 @@ export default function AdminLayout({
   return (
     <AdminGuard>
       <div
-        className={`admin-theme ${theme === "dark" ? "dark" : ""} min-h-screen bg-background text-foreground`}
+        className={`admin-theme ${theme === "dark" ? "dark" : ""} ${
+          isWorkChatRoute ? "h-dvh overflow-hidden" : "min-h-screen"
+        } bg-background text-foreground`}
         style={{ colorScheme: theme }}
       >
-        <SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen}>
+        <SidebarProvider
+          open={sidebarOpen}
+          onOpenChange={setSidebarOpen}
+          className={isWorkChatRoute ? "!h-dvh !min-h-0 overflow-hidden" : undefined}
+        >
           <TenantDeploymentScope />
           <AdminFetchScope />
           <InstitutionSubscriptionGate />
           <AppSidebar />
-          <div className="flex flex-1 flex-col min-h-screen min-w-0 w-full overflow-x-clip">
+          <div
+            className={`flex flex-1 flex-col min-w-0 w-full ${
+              isWorkChatRoute ? "h-dvh min-h-0 overflow-hidden" : "min-h-screen overflow-x-clip"
+            }`}
+          >
             <div className="sticky top-0 z-40 w-full bg-background/95 backdrop-blur-md shadow-2xs">
               <header className="flex h-14 sm:h-16 items-center border-b border-border/80 px-2.5 sm:px-4 gap-2 sm:gap-3">
               <SidebarTrigger className="-ml-1 text-muted-foreground hover:text-foreground" />
@@ -122,35 +141,40 @@ export default function AdminLayout({
               )}
 
               <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-                {/* Search Option */}
+                {/* Country & Location Selectors */}
+                <DashboardCountryLocationControls />
+
+                {/* Home-Style Marketplace Search */}
                 <button
                   type="button"
                   onClick={() => setSearchOpen(true)}
-                  title="Quick Search (Ctrl+K)"
-                  aria-label="Quick Search"
+                  title="Search marketplace (Ctrl+K)"
+                  aria-label="Search marketplace"
                   className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
                 >
                   <Search className="size-4" />
                 </button>
 
-                {/* Real-Time Work Chat (Business Mode only, never Platform Admin) */}
-                {isWorkChatAllowed(user, pathname) && <WorkChatCenter />}
+                {/* Real-Time Work Chat (Business/Workspace/Consumer only, hidden on Platform Admin side) */}
+                {!isPlatformAdminPortal && isWorkChatAllowed(user, pathname) && <WorkChatCenter />}
 
-                {/* Cart Option */}
-                <button
-                  type="button"
-                  onClick={toggleCart}
-                  title="Shopping Cart"
-                  aria-label="Shopping Cart"
-                  className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
-                >
-                  <ShoppingCart className="size-4" />
-                  {cartCount > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-primary text-white text-[10px] font-bold size-4 rounded-full flex items-center justify-center animate-in zoom-in-50">
-                      {cartCount}
-                    </span>
-                  )}
-                </button>
+                {/* Cart Option (hidden on Platform Admin side) */}
+                {!isPlatformAdminPortal && (
+                  <button
+                    type="button"
+                    onClick={toggleCart}
+                    title="Shopping Cart"
+                    aria-label="Shopping Cart"
+                    className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+                  >
+                    <ShoppingCart className="size-4" />
+                    {cartCount > 0 && (
+                      <span className="absolute -top-1 -right-1 bg-primary text-white text-[10px] font-bold size-4 rounded-full flex items-center justify-center animate-in zoom-in-50">
+                        {cartCount}
+                      </span>
+                    )}
+                  </button>
+                )}
 
                 {/* Notification Option */}
                 <AdminNotificationCenter />
@@ -169,14 +193,14 @@ export default function AdminLayout({
             <main
               className={
                 isWorkChatRoute
-                  ? "flex-1 overflow-hidden p-0 min-w-0 w-full"
+                  ? "flex-1 min-h-0 overflow-hidden p-0 min-w-0 w-full flex flex-col"
                   : "admin-main-shell flex-1 min-w-0 w-full p-2.5 sm:p-4 lg:p-5"
               }
             >
               {children}
             </main>
             <AdminSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
-            <CartDrawer />
+            {!isPlatformAdminPortal && <CartDrawer />}
           </div>
         </SidebarProvider>
       </div>

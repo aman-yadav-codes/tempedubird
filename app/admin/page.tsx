@@ -36,8 +36,9 @@ import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { ACTIVE_CHILD_CHANGE_EVENT, getStoredActiveChildStudentId } from "@/lib/auth/active-child";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { useAuthStore } from "@/store";
-import { isStaffUser, isInstitutionAdminUser, isCustomerUser, hasAdminPagePermission } from "@/lib/auth/permissions";
+import { isStaffUser, isInstitutionAdminUser, isCustomerUser, isPortalUserWithoutBusiness, hasAdminPagePermission } from "@/lib/auth/permissions";
 import { UnifiedDashboardView, ContextOption, DashboardMetricCard, ActiveModuleItem, QuickShortcut } from "@/components/dashboard/unified-dashboard-view";
+import { SellerWorkspaceDashboard, type SellerSummaryPayload } from "@/components/dashboard/seller-workspace-dashboard";
 import { PlatformAnalyticsDashboard } from "@/components/admin/dashboard/platform-analytics-dashboard";
 import { CustomerDashboard } from "@/components/customer/customer-dashboard";
 
@@ -128,12 +129,14 @@ type DashboardPayload = {
       created_at: string;
     }>;
   };
+  sellerSummary?: SellerSummaryPayload | null;
 };
 
 let dashboardRequest:
   | {
       token: string;
       childStudentId: number | null;
+      businessId: number | null;
       loadedAt: number;
       promise: Promise<DashboardPayload>;
     }
@@ -149,12 +152,14 @@ async function readJson(res: Response) {
   }
 }
 
-async function fetchDashboard(accessToken: string) {
+async function fetchDashboard(accessToken: string, businessId?: number | null) {
   const now = Date.now();
   const childStudentId = getStoredActiveChildStudentId();
+  const resolvedBizId = businessId ?? null;
   if (
     dashboardRequest?.token === accessToken &&
     dashboardRequest.childStudentId === childStudentId &&
+    dashboardRequest.businessId === resolvedBizId &&
     now - dashboardRequest.loadedAt < 5000
   ) {
     return dashboardRequest.promise;
@@ -162,6 +167,7 @@ async function fetchDashboard(accessToken: string) {
 
   const url = new URL("/api/admin/dashboard", window.location.origin);
   if (childStudentId) url.searchParams.set("childStudentId", String(childStudentId));
+  if (resolvedBizId) url.searchParams.set("businessId", String(resolvedBizId));
 
   const promise = fetch(url.toString(), {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -175,6 +181,7 @@ async function fetchDashboard(accessToken: string) {
   dashboardRequest = {
     token: accessToken,
     childStudentId,
+    businessId: resolvedBizId,
     loadedAt: now,
     promise,
   };
@@ -189,6 +196,8 @@ export default function AdminPage() {
   const { accessToken, user } = useAuthStore();
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [activeChildVersion, setActiveChildVersion] = useState(0);
+  const [selectedBusinessId, setSelectedBusinessId] = useState<number | null>(null);
+  const [refreshingBiz, setRefreshingBiz] = useState(false);
 
   const isStudent = user?.role_codes?.includes("student") || user?.roles?.includes("student") || user?.primary_role === "student";
 
@@ -238,14 +247,17 @@ export default function AdminPage() {
 
     let cancelled = false;
     async function loadDashboard() {
+      if (selectedBusinessId) setRefreshingBiz(true);
       try {
-        const json = await fetchDashboard(accessToken);
+        const json = await fetchDashboard(accessToken, selectedBusinessId);
         if (!cancelled) setDashboard(json);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Failed to load dashboard";
         if (!cancelled) {
           toast.error(message);
         }
+      } finally {
+        if (!cancelled) setRefreshingBiz(false);
       }
     }
 
@@ -253,13 +265,13 @@ export default function AdminPage() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, activeChildVersion, isReady, isCustomer]);
+  }, [accessToken, activeChildVersion, selectedBusinessId, isReady, isCustomer]);
 
   if (!isReady) {
     return <div className="p-8 text-center text-muted-foreground">Loading EduBird Dashboard...</div>;
   }
 
-  if (isCustomer) {
+  if (isCustomer || isPortalUserWithoutBusiness(user)) {
     return <CustomerDashboard />;
   }
 
@@ -566,7 +578,7 @@ export default function AdminPage() {
       {
         title: "My Assigned Tasks",
         description: "View and track project deliverables, operations tasks, and deadlines assigned to you.",
-        href: "/admin/operations/tasks?scope=me",
+        href: "/admin/operations/work?scope=me",
         icon: ClipboardList,
         colorBg: "bg-purple-500/10",
         colorText: "text-purple-600 dark:text-purple-400",
@@ -598,7 +610,27 @@ export default function AdminPage() {
     );
   }
 
-  // DYNAMIC INSTITUTION ADMIN ROLE
+  // DYNAMIC SELLER / BUSINESS WORKSPACE DASHBOARD
+  if (dashboard?.sellerSummary) {
+    return (
+      <SellerWorkspaceDashboard
+        sellerSummary={dashboard.sellerSummary}
+        institutionData={{
+          cards: dashboard.cards,
+          actionRequired: dashboard.actionRequired,
+          latestRecords: dashboard.latestRecords,
+        }}
+        notifications={notifications}
+        refreshing={refreshingBiz}
+        onSelectBusiness={(bizId) => {
+          dashboardRequest = null;
+          setSelectedBusinessId(bizId);
+        }}
+      />
+    );
+  }
+
+  // DYNAMIC INSTITUTION ADMIN ROLE (Fallback while loading)
   let instContexts: ContextOption[] = [];
   if (dashboard?.institutions && dashboard.institutions.length > 0) {
     instContexts = dashboard.institutions.map((inst, idx) => ({
@@ -664,7 +696,7 @@ export default function AdminPage() {
       progress: Math.min(100, Math.max(25, (prog.student_count || 1) * 12)),
       dueDate: "Active",
       primaryActionLabel: "View Work",
-      primaryActionHref: "/admin/operations/tasks",
+      primaryActionHref: "/admin/operations/work",
       secondaryActionLabel: "Work Logs",
       secondaryActionHref: "/admin/operations/work-logs",
     }));
@@ -674,7 +706,7 @@ export default function AdminPage() {
     {
       title: "Task & Work Management",
       description: "Assign work, track employee deliverables, and review milestones.",
-      href: "/admin/operations/tasks",
+      href: "/admin/operations/work",
       icon: Briefcase,
       colorBg: "bg-blue-500/10",
       colorText: "text-blue-600 dark:text-blue-400",
@@ -703,18 +735,12 @@ export default function AdminPage() {
       colorBg: "bg-rose-500/10",
       colorText: "text-rose-600 dark:text-rose-400",
     },
-    {
-      title: "Public Store Front",
-      description: "View your live customer-facing storefront, catalog, products/services, and reviews.",
-      href: "/storefront",
-      icon: Store,
-      colorBg: "bg-purple-500/10",
-      colorText: "text-purple-600 dark:text-purple-400",
-    },
   ];
 
   const allowedInstShortcuts = instQuickShortcuts.filter((s) => {
-    if (s.href === "/storefront") return true;
+    if (s.href === "/storefront") {
+      return Boolean(isInstitutionAdmin || user?.has_business_profile || user?.has_professional_profile);
+    }
     return hasAdminPagePermission(user, s.href);
   });
 
@@ -724,8 +750,8 @@ export default function AdminPage() {
       statusBadgeText="Workspace Operational • Active Session"
       idBadgeText="INST-BIZ"
       greetingSubtitle="Managing your operations, staff workflow, tasks, finances, and client leads."
-      primaryButtonText={hasAdminPagePermission(user, "/admin/operations/tasks") ? "Create Task / Work" : "My Work"}
-      primaryButtonHref={hasAdminPagePermission(user, "/admin/operations/tasks") ? "/admin/operations/tasks" : "/admin/operations/tasks?scope=me"}
+      primaryButtonText={hasAdminPagePermission(user, "/admin/operations/work") ? "Create Task / Work" : "My Work"}
+      primaryButtonHref={hasAdminPagePermission(user, "/admin/operations/work") ? "/admin/operations/work" : "/admin/operations/work?scope=me"}
       primaryButtonIcon={Briefcase}
       secondaryButtonText={hasAdminPagePermission(user, "/admin/sales/pipeline") ? "Leads & Sales" : "My Profile"}
       secondaryButtonHref={hasAdminPagePermission(user, "/admin/sales/pipeline") ? "/admin/sales/pipeline" : "/admin/my-profile"}

@@ -19,6 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { OpenSalesChatButton } from "@/components/sales/open-sales-chat-button";
 import {
   Table,
   TableBody,
@@ -204,14 +205,24 @@ export function CustomerEnquiriesView() {
                     </TableCell>
                     <TableCell>{getStatusBadge(item.status)}</TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 text-xs text-primary hover:text-primary"
-                        onClick={() => setSelectedEnquiry(item)}
-                      >
-                        View Details
-                      </Button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <OpenSalesChatButton
+                          sourceType="enquiry"
+                          sourceId={item.id}
+                          size="sm"
+                          variant="outline"
+                          label="Chat"
+                          className="h-7 px-2 text-xs"
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs text-primary hover:text-primary"
+                          onClick={() => setSelectedEnquiry(item)}
+                        >
+                          View Details
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -264,6 +275,16 @@ export function CustomerEnquiriesView() {
                 <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 flex items-center gap-2">
                   <Clock className="size-4 shrink-0" />
                   <span>Awaiting response from the business provider. They will contact you shortly.</span>
+                </div>
+              )}
+
+              {selectedEnquiry.id && (
+                <div className="pt-2 border-t flex justify-end">
+                  <OpenSalesChatButton
+                    sourceType="enquiry"
+                    sourceId={selectedEnquiry.id}
+                    label="Open Work Chat"
+                  />
                 </div>
               )}
             </div>

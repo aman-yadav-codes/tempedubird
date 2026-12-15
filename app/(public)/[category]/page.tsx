@@ -9,7 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
+import { resolveLocationSeoPath } from "@/lib/queries/location-seo";
+import { LocationSeoLandingView } from "@/components/public/location-seo-landing-view";
 import CustomerExplorePage from "@/app/(public)/explore/page";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 
 type Props = {
   params: Promise<{ category: string }>;
@@ -25,6 +29,23 @@ export async function generateMetadata({ params }: Props) {
       title: config.seoMetadata.title,
       description: config.seoMetadata.description,
       keywords: config.seoMetadata.keywords,
+    };
+  }
+
+  const locData = await resolveLocationSeoPath([category]);
+  if (locData.found) {
+    if (!locData.seoEnabled || !locData.location) {
+      return { title: "Not Found", robots: { index: false, follow: false } };
+    }
+    return {
+      title: locData.location.seo_title || `${locData.location.name} Businesses & Services | 143Panda`,
+      description:
+        locData.location.seo_description ||
+        `Discover verified businesses, services, and directories in ${locData.location.name} on 143Panda.`,
+      keywords: locData.location.seo_keywords || undefined,
+      alternates: locData.location.canonical_url
+        ? { canonical: locData.location.canonical_url }
+        : undefined,
     };
   }
 
@@ -53,6 +74,14 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
 
   if (upper !== "IN" && upper !== "US") {
     const rawCat = (category || "").toLowerCase().trim();
+    const locData = await resolveLocationSeoPath([rawCat]);
+    if (locData.found) {
+      if (!locData.seoEnabled) {
+        notFound();
+      }
+      return <LocationSeoLandingView data={locData} />;
+    }
+
     const sp = await searchParams;
     const loc =
       sp?.city && typeof sp.city === "string"
@@ -411,6 +440,24 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
       </div>
 
       <SeoDiscoveryLinks activeType="business" countryCode={upper} />
+      <PageStructuredData
+        payload={{
+          pageType: "location",
+          url: `/${country}`,
+          title: config.seoMetadata.title,
+          description: config.seoMetadata.description,
+          location: {
+            name: config.countryName,
+            type: "country",
+            country: upper,
+          },
+          items: businessRes.rows.map((b: any) => ({
+            name: b.name,
+            url: buildBusinessSeoUrl(b),
+          })),
+          breadcrumbs: [{ name: config.countryName, url: `/${country}` }],
+        }}
+      />
     </div>
   );
 }

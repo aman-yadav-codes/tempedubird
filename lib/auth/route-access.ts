@@ -9,7 +9,10 @@ function parseRoute(rawUrl: string): { path: string; params: URLSearchParams; ha
   const rawPath = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
   const rawQuery = qIdx >= 0 ? withoutHash.slice(qIdx + 1) : "";
   const canonicalPath = toCanonicalAdminPath(rawPath || "/") || "/";
-  const normalizedPath = canonicalPath.length > 1 ? canonicalPath.replace(/\/+$/, "") : canonicalPath;
+  let normalizedPath = canonicalPath.length > 1 ? canonicalPath.replace(/\/+$/, "") : canonicalPath;
+  if (normalizedPath === "/admin/operations/tasks") {
+    normalizedPath = "/admin/operations/work";
+  }
   return {
     path: normalizedPath,
     params: new URLSearchParams(rawQuery),
@@ -132,4 +135,81 @@ export function resolveRouteAccessLevel(
 
   return "edit";
 }
+
+const PLATFORM_ONLY_ADMIN_PREFIXES = [
+  "/admin/users",
+  "/admin/business-type-access",
+  "/admin/categories",
+  "/admin/education-master",
+  "/admin/catalog",
+  "/admin/locations",
+];
+
+/**
+ * Checks whether a canonical admin path has an explicit Role Access grant ('view' | 'edit')
+ * in `routeAccessLevels` or `moduleAccessLevels`, allowing configurable business/institution tabs
+ * (e.g. My Program, Academics, Manage Students, My Classroom, Marketing, Institutions) when enabled.
+ */
+export function hasExplicitRoleAccessGrant(
+  pathname: string | null | undefined,
+  currentSearchParams?: URLSearchParams | { get: (name: string) => string | null } | null,
+  routeAccessLevels: Record<string, RouteAccessLevel> = {},
+  moduleAccessLevels: Record<string, RouteAccessLevel> = {},
+): boolean {
+  if (!pathname) return false;
+  const canonicalPath = toCanonicalAdminPath(pathname).split("?")[0].split("#")[0];
+  if (
+    PLATFORM_ONLY_ADMIN_PREFIXES.some(
+      (p) => canonicalPath === p || canonicalPath.startsWith(`${p}/`),
+    )
+  ) {
+    return false;
+  }
+
+  const routeEntries = Object.entries(routeAccessLevels || {});
+  for (const [ruleRoute, lvl] of routeEntries) {
+    if (lvl !== "view" && lvl !== "edit") continue;
+    if (matchesDisabledBusinessRoute(canonicalPath, ruleRoute, currentSearchParams)) {
+      return true;
+    }
+  }
+
+  const hasModule = (keys: string[], prefixes: string[] = []) =>
+    Object.entries(moduleAccessLevels || {}).some(([k, v]) => {
+      if (v !== "view" && v !== "edit") return false;
+      return keys.includes(k) || prefixes.some((pf) => k.startsWith(pf));
+    });
+
+  if (canonicalPath === "/admin/my-program" || canonicalPath.startsWith("/admin/my-program/")) {
+    return hasModule(["my_program"]);
+  }
+  if (canonicalPath === "/admin/students" || canonicalPath.startsWith("/admin/students/")) {
+    return canonicalPath === "/admin/students/notes"
+      ? hasModule(["classroom", "classroom_notes", "students"], ["students_"])
+      : hasModule(["students"], ["students_"]);
+  }
+  if (canonicalPath === "/admin/classroom" || canonicalPath.startsWith("/admin/classroom/")) {
+    return hasModule(["classroom"], ["classroom_"]);
+  }
+  if (canonicalPath === "/admin/institutions/academic-years") {
+    return hasModule(["academics", "academics_sessions"]);
+  }
+  if (canonicalPath === "/admin/content/blog") {
+    return hasModule(["articles_blog", "seo_marketing"]);
+  }
+  if (canonicalPath === "/admin/content" || canonicalPath.startsWith("/admin/content/")) {
+    return hasModule(["academics"], ["academics_"]);
+  }
+  if (canonicalPath === "/admin/institutions" || canonicalPath.startsWith("/admin/institutions/")) {
+    return hasModule(["institutions"], ["institutions_"]);
+  }
+  if (canonicalPath === "/admin/marketing" || canonicalPath.startsWith("/admin/marketing/")) {
+    return hasModule(["marketing"], ["marketing_"]);
+  }
+  if (canonicalPath === "/admin/institution/calendar" || canonicalPath.startsWith("/admin/institution/")) {
+    return hasModule(["my_institution"], ["my_institution_"]);
+  }
+  return false;
+}
+
 

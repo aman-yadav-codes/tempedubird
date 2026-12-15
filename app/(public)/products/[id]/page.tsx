@@ -2,6 +2,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicProductDetailView } from "@/components/public/public-product-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { buildProductSeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -99,7 +101,19 @@ async function fetchProductRecord(idOrSlug: string) {
         locality: pRow.business_locality || "Pandeypur",
         state: pRow.business_state || "Uttar Pradesh",
       };
-      return { product: pRow, seller, reviews: [] };
+      const reviewsRes = await db
+        .query(
+          `SELECT pr.id, pr.rating, pr.title, pr.comment AS review, pr.created_at, pr.status,
+                  COALESCE(u.full_name, 'Verified Customer') AS user_name
+           FROM platform_reviews pr
+           LEFT JOIN users u ON u.id = pr.author_user_id
+           WHERE pr.product_id = $1
+             AND (pr.status = 'approved' OR pr.status = 'active' OR pr.status IS NULL)
+           ORDER BY pr.id DESC LIMIT 20`,
+          [pRow.id]
+        )
+        .catch(() => ({ rows: [] }));
+      return { product: pRow, seller, reviews: reviewsRes.rows };
     }
 
     // 2. Query master_products table
@@ -172,9 +186,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   if (data?.product) {
     const p = data.product;
+    const canonical = buildProductSeoUrl(p);
     return {
       title: `${p.name || p.title} | 143Panda`,
       description: p.description?.slice(0, 160) || `Buy ${p.title} online at best prices.`,
+      alternates: { canonical },
     };
   }
 
@@ -197,7 +213,27 @@ export default async function ProductDetailPage({
   // 1. Direct product view (renders the 2nd design immediately with zero client redirect)
   const data = await fetchProductRecord(rawId);
   if (data?.product) {
-    return <PublicProductDetailView product={data.product} seller={data.seller} reviews={data.reviews} />;
+    const p = data.product;
+    const canonical = buildProductSeoUrl(p);
+    return (
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "product",
+            url: canonical,
+            product: p,
+            seller: data.seller,
+            reviews: data.reviews,
+            breadcrumbs: [
+              { name: "Products", url: "/products" },
+              ...(p.category_name ? [{ name: p.category_name }] : []),
+              { name: p.name || p.title, url: canonical },
+            ],
+          }}
+        />
+        <PublicProductDetailView product={p} seller={data.seller} reviews={data.reviews} />
+      </>
+    );
   }
 
   // 2. Otherwise category/location listing alias

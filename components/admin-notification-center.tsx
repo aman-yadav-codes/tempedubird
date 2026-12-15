@@ -405,7 +405,7 @@ export function AdminNotificationCenter() {
   useEffect(() => {
     let lastFetchedAt = 0;
     const triggerFetch = (force = false) => {
-      if (!force && Date.now() - lastFetchedAt < 3000) return;
+      if (!force && Date.now() - lastFetchedAt < 15_000) return;
       lastFetchedAt = Date.now();
       void fetchNotifications();
     };
@@ -416,8 +416,17 @@ export function AdminNotificationCenter() {
       if (document.visibilityState === "visible") {
         triggerFetch(true);
       }
-    }, 45000);
-    const handleRefresh = () => {
+    }, 60_000);
+    const handleRefresh = (e: Event) => {
+      const detail = (e as CustomEvent<{ updates?: SectionUpdateItem[] }>).detail;
+      if (Array.isArray(detail?.updates)) {
+        const filteredUpdates = detail.updates.filter(
+          (item) => item.key !== "settings.notifications" && item.count > 0
+        );
+        setSectionUpdates(filteredUpdates);
+        lastFetchedAt = Date.now();
+        return;
+      }
       triggerFetch(true);
     };
     const handleVisibility = () => {
@@ -478,6 +487,9 @@ export function AdminNotificationCenter() {
       });
       setUnreadCount((current) =>
         Number.isInteger(payload.unreadCount) ? Number(payload.unreadCount) : current + 1
+      );
+      window.dispatchEvent(
+        new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } })
       );
     });
 

@@ -109,6 +109,12 @@ export default function FinanceSectionPage({ params }: FinanceSectionPageProps) 
   const isWorkspaceRoute = pathname?.startsWith("/workspace");
   const isCustomerRoute = pathname?.startsWith("/customer");
   const isClientRoute = pathname?.startsWith("/client");
+  const isStudentPluralRoute = pathname?.startsWith("/students");
+  const isStudentRoute = pathname?.startsWith("/student");
+  const isParentPluralRoute = pathname?.startsWith("/parents");
+  const isParentRoute = pathname?.startsWith("/parent");
+  const isPlatformRoute = pathname?.startsWith("/platformadmin");
+  const isStaffRoute = pathname?.startsWith("/staff");
   const baseTransactionsPath = isInstituteRoute
     ? "/instituteadmin/finance/transactions"
     : isWorkspaceRoute
@@ -117,7 +123,19 @@ export default function FinanceSectionPage({ params }: FinanceSectionPageProps) 
         ? "/customer/finance/transactions"
         : isClientRoute
           ? "/client/finance/transactions"
-          : "/admin/finance/transactions";
+          : isStudentPluralRoute
+            ? "/students/finance/transactions"
+            : isStudentRoute
+              ? "/student/finance/transactions"
+              : isParentPluralRoute
+                ? "/parents/finance/transactions"
+                : isParentRoute
+                  ? "/parent/finance/transactions"
+                  : isPlatformRoute
+                    ? "/platformadmin/finance/transactions"
+                    : isStaffRoute
+                      ? "/staff/finance/transactions"
+                      : "/admin/finance/transactions";
 
   useEffect(() => {
     if (section === "income") {

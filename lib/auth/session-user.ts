@@ -45,12 +45,21 @@ export function toSessionUser(
     hasBusinessOrProfessional
   );
   const isStaff = isStaffUser(user);
-  const isCustomer = Boolean(
-    !isSuperAdmin && !isInstAdmin && !isStaff && (user.is_customer ?? false)
-  );
-
   const roleCodes = Array.from(new Set([...(user.role_codes ?? [])]));
   const roles = Array.from(new Set([...(user.roles ?? [])]));
+
+  const isClient = Boolean(
+    !isSuperAdmin &&
+    !isInstAdmin &&
+    !isStaff &&
+    (
+      roleCodes.some((r) => String(r).toLowerCase() === "client") ||
+      (user.memberships ?? []).some((m) => String(m.role_code ?? "").toLowerCase() === "client")
+    )
+  );
+  const isCustomer = Boolean(
+    !isSuperAdmin && !isInstAdmin && !isStaff && !isClient && (user.is_customer ?? false)
+  );
 
   const resolvedBusinessRole = hasBiz && hasProf
     ? "Business & Professional Admin"
@@ -69,9 +78,12 @@ export function toSessionUser(
     }
   }
 
+  const clientRoleLabel = roles.find((r) => String(r).toLowerCase() === "client") ?? "Client";
   const primaryRole = (hasBusinessOrProfessional && !isSuperAdmin)
     ? resolvedBusinessRole
-    : (roles[0] ?? (isCustomer ? "Customer" : null));
+    : isClient
+      ? clientRoleLabel
+      : (roles[0] ?? (isCustomer ? "Customer" : null));
 
   return {
     id: user.id,

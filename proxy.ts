@@ -11,6 +11,15 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { isKnownRoleRoutePrefix } from "@/lib/auth/role-routes";
 import { getAppModeForHost } from "@/lib/deployment/app-mode";
+import {
+    STAGING_ACCESS_COOKIE,
+    STAGING_ROBOTS_HEADER,
+    getStagingCookieToken,
+    isBotUserAgent,
+    isRestrictedNonBusinessPath,
+    isSitePasswordGateEnabled,
+    isStagingHost,
+} from "@/lib/auth/staging-gate";
 
 const DEBUG_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
 const PUBLIC_TOP_LEVEL_ROUTES = new Set([
@@ -64,10 +73,12 @@ const PUBLIC_TOP_LEVEL_ROUTES = new Set([
     "refund-policy",
     "register",
     "reset-password",
+    "robots.txt",
     "rooms",
     "search",
     "services",
     "signup",
+    "staging-access",
     "storefront",
     "teachers",
     "team",
@@ -108,6 +119,88 @@ export async function proxy(request: NextRequest) {
     const { pathname } = request.nextUrl;
     const segments = pathname.split("/").filter(Boolean);
     const firstSegment = segments[0] ?? "";
+    const rawHost = (request.headers.get("x-forwarded-host") || request.headers.get("host") || "").split(",")[0].trim();
+    const isStaging = isStagingHost(rawHost);
+    const userAgent = request.headers.get("user-agent") || "";
+    const isBot = isBotUserAgent(userAgent);
+    const isStaticAsset =
+        pathname.startsWith("/_next") ||
+        pathname === "/favicon.ico" ||
+        firstSegment === "icons" ||
+        firstSegment === "images" ||
+        firstSegment === "uploads";
+    const isRestrictedVertical = isRestrictedNonBusinessPath(pathname, request.nextUrl.searchParams);
+
+    const finalizeResponse = (res: NextResponse): NextResponse => {
+        if (isStaging) {
+            res.headers.set("X-Robots-Tag", STAGING_ROBOTS_HEADER);
+        } else if (isRestrictedVertical) {
+            res.headers.set("X-Robots-Tag", "noindex, nofollow");
+        }
+        return res;
+    };
+
+    // Always allow robots.txt to be served cleanly (app/robots.txt/route.ts enforces Disallow: / on staging)
+    if (pathname === "/robots.txt") {
+        return finalizeResponse(NextResponse.next());
+    }
+
+    // Staging access restriction: block all bots on staging
+    if (isStaging && !isStaticAsset && isBot) {
+        return new NextResponse("Staging site is restricted for automated bots.", {
+            status: 403,
+            headers: { "X-Robots-Tag": STAGING_ROBOTS_HEADER },
+        });
+    }
+
+    // Non-staging domains: restrict all options apart from Business for all bots
+    if (!isStaging && !isStaticAsset && isRestrictedVertical && isBot) {
+        return new NextResponse("Access restricted for automated bots.", {
+            status: 403,
+            headers: { "X-Robots-Tag": "noindex, nofollow, noarchive" },
+        });
+    }
+
+    // Website & Staging Password Gate (123456)
+    const isGateBypassPath =
+        pathname === "/staging-access" ||
+        pathname === "/api/staging-access" ||
+        pathname === "/api/public/seo-defaults";
+
+    if (isSitePasswordGateEnabled(rawHost) && !isStaticAsset && !isGateBypassPath && !isBot) {
+        const cookieVal = request.cookies.get(STAGING_ACCESS_COOKIE)?.value || "";
+        const expectedToken = await getStagingCookieToken();
+        if (!cookieVal || cookieVal !== expectedToken) {
+            if (pathname.startsWith("/api/")) {
+                return NextResponse.json(
+                    { error: "Website access password required." },
+                    {
+                        status: 401,
+                        headers: isStaging ? { "X-Robots-Tag": STAGING_ROBOTS_HEADER } : undefined,
+                    },
+                );
+            }
+            const unlockUrl = request.nextUrl.clone();
+            unlockUrl.pathname = "/staging-access";
+            unlockUrl.search = `?next=${encodeURIComponent(`${pathname}${request.nextUrl.search}`)}`;
+            const redirectRes = NextResponse.redirect(unlockUrl, 307);
+            if (isStaging) {
+                redirectRes.headers.set("X-Robots-Tag", STAGING_ROBOTS_HEADER);
+            }
+            return redirectRes;
+        }
+    }
+
+    const innerResponse = await handleProxyRequest(request, pathname, segments, firstSegment);
+    return finalizeResponse(innerResponse);
+}
+
+async function handleProxyRequest(
+    request: NextRequest,
+    pathname: string,
+    segments: string[],
+    firstSegment: string,
+): Promise<NextResponse> {
 
     // Enforce Force HTTPS & Preferred Domain (www / non-www) on public production hosts
     if (

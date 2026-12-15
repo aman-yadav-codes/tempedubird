@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
+import { extractStaffUserIdFromSlug } from "@/lib/queries/professional-detail";
 import type { Metadata } from "next";
 
 export async function generateMetadata({
@@ -32,6 +33,9 @@ export default async function ProfessionalsAliasOrListingPage({
   const numId = /^\d+$/.test(rawId) ? parseInt(rawId, 10) : 0;
 
   // 1. If it's a numeric ID or single-person slug (doesn't contain "-in-" and not a listing category)
+  if (extractStaffUserIdFromSlug(rawId)) {
+    redirect(`/professional/${rawId}`);
+  }
   if (numId > 0) {
     const profCheck = await db.query(
       `SELECT id, slug FROM professional_profiles WHERE id = $1 AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,

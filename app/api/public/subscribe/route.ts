@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { email, page_name, page_url } = body;
+    const { email, page_name, page_url, business_id, institution_id } = body;
 
     if (!email || typeof email !== "string" || !email.includes("@")) {
       return NextResponse.json(
@@ -18,6 +18,9 @@ export async function POST(req: NextRequest) {
     const cleanEmail = email.trim().toLowerCase();
     const cleanPageName = (page_name && typeof page_name === "string" ? page_name.trim() : "General").slice(0, 255);
     const cleanPageUrl = (page_url && typeof page_url === "string" ? page_url.trim() : "/").slice(0, 2048);
+    const subMetadata: Record<string, unknown> = {};
+    if (business_id) subMetadata.business_id = String(business_id);
+    if (institution_id) subMetadata.institution_id = String(institution_id);
 
     const referrer = req.headers.get("referer") || null;
     const userAgent = req.headers.get("user-agent") || null;
@@ -45,18 +48,19 @@ export async function POST(req: NextRequest) {
              referrer = COALESCE($4, referrer),
              ip_address = COALESCE($5, ip_address),
              user_agent = COALESCE($6, user_agent),
+             metadata = COALESCE(metadata, '{}'::jsonb) || $7::jsonb,
              subscribe_count = subscribe_count + 1,
              status = 'active',
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
-        [subscriberId, cleanPageName, cleanPageUrl, referrer, ipAddress, userAgent]
+        [subscriberId, cleanPageName, cleanPageUrl, referrer, ipAddress, userAgent, JSON.stringify(subMetadata)]
       );
     } else {
       const insertRes = await db.query(
-        `INSERT INTO newsletter_subscribers (email, page_name, page_url, referrer, ip_address, user_agent)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO newsletter_subscribers (email, page_name, page_url, referrer, ip_address, user_agent, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
          RETURNING id`,
-        [cleanEmail, cleanPageName, cleanPageUrl, referrer, ipAddress, userAgent]
+        [cleanEmail, cleanPageName, cleanPageUrl, referrer, ipAddress, userAgent, JSON.stringify(subMetadata)]
       );
       subscriberId = insertRes.rows[0].id;
     }

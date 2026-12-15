@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { getAllowedInstitutionIds, getUserInstitutionIds } from "@/lib/auth/institution-scope";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isPlatformAdminUser, NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
 
 export async function GET(req: Request) {
   try {
@@ -33,7 +33,17 @@ export async function GET(req: Request) {
             ip.id,
             COALESCE(ip.name, ip.slug) as name,
             ip.slug,
-            ip.logo_url,
+            COALESCE(
+              NULLIF(TRIM(ip.logo_url), ''),
+              (
+                SELECT NULLIF(TRIM(bp.logo_url), '')
+                FROM business_profiles bp
+                WHERE (bp.institution_profile_id = ip.id OR bp.id = ip.id)
+                  AND NULLIF(TRIM(bp.logo_url), '') IS NOT NULL
+                ORDER BY COALESCE(bp.is_active, TRUE) DESC, bp.id ASC
+                LIMIT 1
+              )
+            ) as logo_url,
             it.name as type_name,
             (SELECT bp.slug FROM business_profiles bp
              WHERE COALESCE(bp.is_active, TRUE) = TRUE
@@ -58,11 +68,25 @@ export async function GET(req: Request) {
           WHERE COALESCE(ip.is_active, TRUE) = TRUE
             AND COALESCE(ip.is_deleted, FALSE) = FALSE
             AND (
-              ip.id = ANY($1::int[])
-              OR ip.created_by = $2
+              ip.created_by = $2
               OR EXISTS (
                 SELECT 1 FROM institution_memberships im
-                WHERE im.institution_id = ip.id AND im.user_id = $2 AND im.is_active = TRUE
+                LEFT JOIN roles r ON r.id = im.role_id
+                WHERE im.institution_id = ip.id
+                  AND im.user_id = $2
+                  AND im.is_active = TRUE
+                  AND COALESCE(im.is_deleted, FALSE) = FALSE
+                  AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
+              )
+              OR (
+                ip.id = ANY($1::int[])
+                AND NOT EXISTS (
+                  SELECT 1 FROM institution_memberships im2
+                  LEFT JOIN roles r2 ON r2.id = im2.role_id
+                  WHERE im2.institution_id = ip.id
+                    AND im2.user_id = $2
+                    AND LOWER(COALESCE(r2.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+                )
               )
             )
           ORDER BY ip.name ASC
@@ -76,7 +100,17 @@ export async function GET(req: Request) {
             ip.id,
             COALESCE(ip.name, ip.slug) as name,
             ip.slug,
-            ip.logo_url,
+            COALESCE(
+              NULLIF(TRIM(ip.logo_url), ''),
+              (
+                SELECT NULLIF(TRIM(bp.logo_url), '')
+                FROM business_profiles bp
+                WHERE (bp.institution_profile_id = ip.id OR bp.id = ip.id)
+                  AND NULLIF(TRIM(bp.logo_url), '') IS NOT NULL
+                ORDER BY COALESCE(bp.is_active, TRUE) DESC, bp.id ASC
+                LIMIT 1
+              )
+            ) as logo_url,
             it.name as type_name,
             (SELECT bp.slug FROM business_profiles bp
              WHERE COALESCE(bp.is_active, TRUE) = TRUE
@@ -104,7 +138,12 @@ export async function GET(req: Request) {
               ip.created_by = $1
               OR EXISTS (
                 SELECT 1 FROM institution_memberships im
-                WHERE im.institution_id = ip.id AND im.user_id = $1 AND im.is_active = TRUE
+                LEFT JOIN roles r ON r.id = im.role_id
+                WHERE im.institution_id = ip.id
+                  AND im.user_id = $1
+                  AND im.is_active = TRUE
+                  AND COALESCE(im.is_deleted, FALSE) = FALSE
+                  AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
               )
             )
           ORDER BY ip.name ASC

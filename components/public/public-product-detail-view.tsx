@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
+import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
 import { PortalBannerAd } from "@/components/public/portal-banner-ad";
@@ -84,6 +85,18 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
     if (!checkAuthOrPrompt("Please sign in to add products to your cart")) {
       return;
     }
+    const sellerUserId = seller?.user_id ?? product?.seller_user_id ?? product?.user_id ?? null;
+    if (
+      isUserStoreOwner(user, {
+        id: seller?.id,
+        institution_id: seller?.institution_profile_id ?? seller?.institution_id,
+        institution_profile_id: seller?.institution_profile_id ?? seller?.institution_id,
+        user_id: sellerUserId,
+      })
+    ) {
+      toast.error("Store Owner Restriction: You cannot order your own product listing.");
+      return;
+    }
     const added = addItem(
       {
         id: cartItemId,
@@ -96,6 +109,8 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
         business_id: seller?.id,
         business_name: sellerName,
         business_slug: seller?.slug,
+        institution_id: seller?.institution_profile_id ?? seller?.institution_id ?? null,
+        seller_user_id: sellerUserId,
         item_type: "product",
       },
       quantity

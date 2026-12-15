@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Car,
   Building2,
@@ -133,7 +134,7 @@ interface VerticalMasterManagerProps {
   accentColor?: string;
 }
 
-export function VerticalMasterManager({
+function VerticalMasterManagerInner({
   verticalCode,
   title,
   subtitle,
@@ -141,6 +142,10 @@ export function VerticalMasterManager({
   accentColor = "from-red-600 to-rose-600",
 }: VerticalMasterManagerProps) {
   const { accessToken } = useAuthStore();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const requestedTypeParam = (searchParams.get("type") || searchParams.get("tab") || "").trim().toLowerCase();
   const authHeaders = useMemo(
     () => ({
       Authorization: `Bearer ${accessToken}`,
@@ -153,6 +158,8 @@ export function VerticalMasterManager({
   const [loadingTypes, setLoadingTypes] = useState(true);
   const [masterTypes, setMasterTypes] = useState<MasterType[]>([]);
   const [selectedType, setSelectedType] = useState<MasterType | null>(null);
+  const prevTypeCountsRef = useRef<Record<number, number>>({});
+  const [typeDeltas, setTypeDeltas] = useState<Record<number, number>>({});
 
   // Records state
   const [records, setRecords] = useState<MasterRecord[]>([]);
@@ -211,21 +218,69 @@ export function VerticalMasterManager({
       const res = await fetch(`/api/platformadmin/masters/types?vertical=${verticalCode}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to load master types");
-      const types = json.data || [];
+      const types: MasterType[] = json.data || [];
+
+      const prevCounts = prevTypeCountsRef.current;
+      const isInitialLoad = Object.keys(prevCounts).length === 0;
+      if (!isInitialLoad) {
+        setTypeDeltas((prevDeltas) => {
+          let changed = false;
+          const next = { ...prevDeltas };
+          for (const t of types) {
+            const oldCount = prevCounts[t.id];
+            const newCount = Number(t.records_count || 0);
+            if (typeof oldCount === "number" && newCount !== oldCount) {
+              next[t.id] = (next[t.id] || 0) + (newCount - oldCount);
+              changed = true;
+            }
+          }
+          return changed ? next : prevDeltas;
+        });
+      }
+      const snapshot: Record<number, number> = {};
+      for (const t of types) {
+        snapshot[t.id] = Number(t.records_count || 0);
+      }
+      prevTypeCountsRef.current = snapshot;
+
       setMasterTypes(types);
-      if (types.length > 0 && !selectedType) {
-        setSelectedType(types[0]);
+      if (types.length > 0) {
+        const matched = requestedTypeParam
+          ? types.find(
+              (t) =>
+                t.code.toLowerCase() === requestedTypeParam ||
+                String(t.id) === requestedTypeParam
+            )
+          : null;
+        if (matched) {
+          setSelectedType((curr) => (curr?.id === matched.id ? curr : matched));
+        } else if (!selectedType) {
+          setSelectedType(types[0]);
+        }
       }
     } catch (err: any) {
       toast.error(err.message || "Failed to load master types");
     } finally {
       setLoadingTypes(false);
     }
-  }, [verticalCode, selectedType]);
+  }, [verticalCode, selectedType, requestedTypeParam]);
 
   useEffect(() => {
     void fetchMasterTypes();
   }, [fetchMasterTypes]);
+
+  useEffect(() => {
+    if (!requestedTypeParam || masterTypes.length === 0) return;
+    const matched = masterTypes.find(
+      (t) => t.code.toLowerCase() === requestedTypeParam || String(t.id) === requestedTypeParam
+    );
+    if (matched && selectedType?.id !== matched.id) {
+      setSelectedType(matched);
+      setPage(1);
+      setParentFilter("all");
+      setTypeDeltas((prev) => ({ ...prev, [matched.id]: 0 }));
+    }
+  }, [requestedTypeParam, masterTypes, selectedType?.id]);
 
   // 2. Fetch Parent Options when selected type has parent_master_type_id
   const fetchParentOptions = useCallback(async () => {
@@ -332,6 +387,9 @@ export function VerticalMasterManager({
       toast.success(`"${record.name}" status updated to ${nextStatus}`);
       void fetchRecords();
       void fetchMasterTypes();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to update status");
     }
@@ -426,6 +484,9 @@ export function VerticalMasterManager({
       setFormOpen(false);
       void fetchRecords();
       void fetchMasterTypes();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to save record");
     } finally {
@@ -447,6 +508,9 @@ export function VerticalMasterManager({
       toast.success(json.message || "Record archived successfully");
       void fetchRecords();
       void fetchMasterTypes();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to delete record");
     }
@@ -538,6 +602,9 @@ export function VerticalMasterManager({
       setImportText("");
       void fetchRecords();
       void fetchMasterTypes();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to process bulk import");
     } finally {
@@ -691,6 +758,7 @@ export function VerticalMasterManager({
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
           {masterTypes.map((mt) => {
             const isSelected = selectedType?.id === mt.id;
+            const tabDelta = typeDeltas[mt.id] || 0;
             return (
               <button
                 key={mt.id}
@@ -698,6 +766,10 @@ export function VerticalMasterManager({
                   setSelectedType(mt);
                   setPage(1);
                   setParentFilter("all");
+                  setTypeDeltas((prev) => ({ ...prev, [mt.id]: 0 }));
+                  const params = new URLSearchParams(searchParams.toString());
+                  params.set("type", mt.code);
+                  router.replace(`${pathname}?${params.toString()}`, { scroll: false });
                 }}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-all duration-200 ${
                   isSelected
@@ -707,7 +779,7 @@ export function VerticalMasterManager({
               >
                 <span>{mt.name}</span>
                 <span
-                  className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
+                  className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
                     isSelected
                       ? "bg-white/20 text-white dark:bg-slate-900/20 dark:text-slate-900"
                       : "bg-slate-100 dark:bg-slate-800 text-slate-500"
@@ -715,6 +787,15 @@ export function VerticalMasterManager({
                 >
                   {mt.records_count || 0}
                 </span>
+                {tabDelta !== 0 && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums text-white ${
+                      tabDelta > 0 ? "bg-emerald-600" : "bg-amber-600"
+                    }`}
+                  >
+                    {tabDelta > 0 ? `+${tabDelta}` : String(tabDelta)}
+                  </span>
+                )}
                 {mt.attributes_count > 0 && (
                   <span
                     title={`${mt.attributes_count} Custom Fields`}
@@ -1461,5 +1542,13 @@ export function VerticalMasterManager({
         </Dialog>
       )}
     </div>
+  );
+}
+
+export function VerticalMasterManager(props: VerticalMasterManagerProps) {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-sm text-muted-foreground">Loading master data...</div>}>
+      <VerticalMasterManagerInner {...props} />
+    </Suspense>
   );
 }

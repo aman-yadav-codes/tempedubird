@@ -5,6 +5,7 @@ import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
+import { syncClientRecordUser } from "@/lib/auth/client-sync";
 
 export async function GET(req: Request) {
   try {
@@ -371,6 +372,10 @@ export async function POST(req: Request) {
       ]
     );
 
+    if (res.rows[0]) {
+      await syncClientRecordUser(res.rows[0]).catch(() => {});
+    }
+
     return NextResponse.json({ client: res.rows[0], message: "Client record created successfully in clients table" }, { status: 201 });
   } catch (error: any) {
     console.error("[Sales Clients POST] Error:", error);
@@ -508,6 +513,7 @@ export async function PUT(req: Request) {
       const isUserActive = status === "active";
       await db.query(`UPDATE users SET is_active = $1, updated_at = NOW() WHERE id = $2`, [isUserActive, updatedClient.user_id]).catch(() => {});
     }
+    await syncClientRecordUser(updatedClient).catch(() => {});
 
     return NextResponse.json({ client: updatedClient, message: "Client record updated successfully" });
   } catch (error: any) {

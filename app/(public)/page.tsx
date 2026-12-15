@@ -11,6 +11,7 @@ import { resolvePageMetadata } from "@/lib/seo/metadata";
 import { findSeoTextContentForUrl } from "@/lib/db/ensure-seo-text-content";
 import { fetchBusinessFullData } from "@/app/(public)/business/[id]/page";
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 
 export const dynamic = "force-dynamic";
 
@@ -92,21 +93,32 @@ export default async function HomePage() {
     ).catch(() => null);
 
     return (
-      <PublicBusinessProfileClient
-        business={business}
-        products={data?.products || []}
-        services={data?.services || []}
-        professionals={data?.professionals || []}
-        reviews={data?.reviews || []}
-        courses={data?.courses || []}
-        jobs={data?.jobs || []}
-        packages={data?.packages || []}
-        branches={data?.branches || []}
-        paymentMethods={data?.paymentMethods || []}
-        faqs={data?.faqs || []}
-        isHomePage={true}
-        seoTextContent={seoTextContent}
-      />
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "business",
+            url: "/",
+            business,
+            reviews: data?.reviews || [],
+            breadcrumbs: [{ name: business.name || "Home", url: "/" }],
+          }}
+        />
+        <PublicBusinessProfileClient
+          business={business}
+          products={data?.products || []}
+          services={data?.services || []}
+          professionals={data?.professionals || []}
+          reviews={data?.reviews || []}
+          courses={data?.courses || []}
+          jobs={data?.jobs || []}
+          packages={data?.packages || []}
+          branches={data?.branches || []}
+          paymentMethods={data?.paymentMethods || []}
+          faqs={data?.faqs || []}
+          isHomePage={true}
+          seoTextContent={seoTextContent}
+        />
+      </>
     );
   }
 
@@ -124,15 +136,27 @@ export default async function HomePage() {
   );
 
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-background animate-pulse" />
-      }
-    >
-      <HomeLandingContainer
-        initialIsInstitutionEdition={isInstitutionMode}
-        configuredInstitutionId={config.institutionId}
+    <>
+      <PageStructuredData
+        payload={{
+          pageType: "category",
+          url: "/",
+          title: "143Panda — Local Businesses, Services, Stays, Courses & Marketplace",
+          description:
+            "Discover verified businesses, professionals, hotels, properties, courses, and local services across India and the USA on 143Panda.",
+          breadcrumbs: [{ name: "Home", url: "/" }],
+        }}
       />
-    </Suspense>
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-background animate-pulse" />
+        }
+      >
+        <HomeLandingContainer
+          initialIsInstitutionEdition={isInstitutionMode}
+          configuredInstitutionId={config.institutionId}
+        />
+      </Suspense>
+    </>
   );
 }

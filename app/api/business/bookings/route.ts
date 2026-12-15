@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { buildBookingSourceUrl, createServiceBooking, ensureServiceBookingsTable } from "@/lib/queries/bookings";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
 
 export const dynamic = "force-dynamic";
 
@@ -21,28 +22,60 @@ export async function GET(req: NextRequest) {
     const businessScope = await resolveBusinessScopeContext(db);
     const { searchParams } = new URL(req.url);
     const businessId = searchParams.get("businessId");
+    const direction = (searchParams.get("direction") || "received").trim().toLowerCase(); // "received" | "sent" | "all"
     const userInstId = (user as any)?.institution_id ? Number((user as any).institution_id) : null;
+    const userEmail = String((user as any)?.email || "").trim().toLowerCase();
 
     const params: any[] = [];
-    let scopeWhere: string;
+    const membershipInstIds = Array.from(
+      new Set(
+        [
+          ...(userInstId && userInstId > 0 ? [userInstId] : []),
+          ...((user as any)?.memberships || []).map((m: any) => Number(m?.institution_id)).filter((n: number) => n > 0),
+        ]
+      )
+    );
 
-    if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
-      params.push(businessScope.scopeIds);
-      scopeWhere = `(
-        b.business_id = ANY($1::int[])
-        OR b.institution_id = ANY($1::int[])
-        OR bp.institution_profile_id = ANY($1::int[])
-        OR pp.institution_profile_id = ANY($1::int[])
+    const buildReceivedClause = () => {
+      if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+        params.push(businessScope.scopeIds);
+        const sIdx = params.length;
+        return `(
+          b.business_id = ANY($${sIdx}::int[])
+          OR b.institution_id = ANY($${sIdx}::int[])
+          OR bp.institution_profile_id = ANY($${sIdx}::int[])
+          OR pp.institution_profile_id = ANY($${sIdx}::int[])
+        )`;
+      }
+      params.push(user.id, membershipInstIds);
+      const uIdx = params.length - 1;
+      const iIdx = params.length;
+      return `(
+        b.seller_user_id = $${uIdx}
+        OR bp.user_id = $${uIdx}
+        OR pp.user_id = $${uIdx}
+        OR ip.created_by = $${uIdx}
+        OR b.business_id = ANY($${iIdx}::int[])
+        OR b.institution_id = ANY($${iIdx}::int[])
+        OR bp.institution_profile_id = ANY($${iIdx}::int[])
+        OR pp.institution_profile_id = ANY($${iIdx}::int[])
       )`;
+    };
+
+    const buildSentClause = () => {
+      params.push(user.id, userEmail);
+      const uIdx = params.length - 1;
+      const eIdx = params.length;
+      return `(b.user_id = $${uIdx} OR ($${eIdx} <> '' AND LOWER(COALESCE(b.customer_email, '')) = $${eIdx}))`;
+    };
+
+    let scopeWhere: string;
+    if (direction === "sent") {
+      scopeWhere = buildSentClause();
+    } else if (direction === "all") {
+      scopeWhere = `(${buildReceivedClause()} OR ${buildSentClause()})`;
     } else {
-      params.push(user.id, userInstId || -1);
-      scopeWhere = `(
-        b.seller_user_id = $1
-        OR bp.user_id = $1
-        OR pp.user_id = $1
-        OR ip.created_by = $1
-        OR ($2 > 0 AND (b.institution_id = $2 OR bp.institution_profile_id = $2 OR pp.institution_profile_id = $2))
-      )`;
+      scopeWhere = buildReceivedClause();
     }
 
     let query = `
@@ -85,10 +118,23 @@ export async function GET(req: NextRequest) {
     query += ` ORDER BY b.id DESC`;
 
     const res = await db.query(query, params);
-    const bookings = res.rows.map((r: any) => ({
-      ...r,
-      source_url: buildBookingSourceUrl(r),
-    }));
+    const ownInstSet = new Set<number>([...(businessScope.scopeIds || []), ...membershipInstIds]);
+    const bookings = res.rows.map((r: any) => {
+      const isSeller =
+        Number(r.seller_user_id) === Number(user.id) ||
+        (r.business_id && ownInstSet.has(Number(r.business_id))) ||
+        (r.institution_id && ownInstSet.has(Number(r.institution_id)));
+      const isSent =
+        Number(r.customer_user_id) === Number(user.id) ||
+        (userEmail && String(r.customer_email || "").trim().toLowerCase() === userEmail);
+      const rowDir = direction === "sent" ? "sent" : direction === "received" ? "received" : (isSent && !isSeller ? "sent" : "received");
+      return {
+        ...r,
+        source_url: buildBookingSourceUrl(r),
+        direction: rowDir,
+        is_seller: Boolean(isSeller),
+      };
+    });
 
     return NextResponse.json({
       success: true,
@@ -251,6 +297,12 @@ export async function PATCH(req: NextRequest) {
        RETURNING *`,
       [status, notes || null, Number(id)]
     );
+
+    if (res.rows[0]?.id) {
+      try {
+        await syncSalesWorkChatDetails("booking", String(res.rows[0].id));
+      } catch {}
+    }
 
     return NextResponse.json({
       success: true,

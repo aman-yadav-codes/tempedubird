@@ -22,10 +22,14 @@ import { PublicCourseDetailView } from "@/components/public/public-course-detail
 import { PublicJobDetailView } from "@/components/public/public-job-detail-view";
 import { PublicProductDetailView } from "@/components/public/public-product-detail-view";
 import { PublicPropertyDetailView } from "@/components/public/public-property-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { filterListingsByBusinessCategory } from "@/lib/utils/business-vertical-filter";
+import { resolveLocationSeoPath } from "@/lib/queries/location-seo";
+import { LocationSeoLandingView } from "@/components/public/location-seo-landing-view";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { fetchBusinessFullData } from "@/app/(public)/business/[id]/page";
 import { fetchBusinessTeamMembers } from "@/lib/queries/business-team";
+import { fetchProfessionalOrStaffDetail } from "@/lib/queries/professional-detail";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +59,13 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
     const { id: rawNumId } = extractIdFromSlug(targetSlug);
     const { id: withoutLocId } = extractIdFromSlug(withoutLocation);
     const numId = rawNumId || withoutLocId || 0;
+    const isStrictBusinessIdSlug =
+      /^\d+$/.test(targetSlug) ||
+      /^\d+-/.test(targetSlug) ||
+      /^business-\d+$/i.test(targetSlug) ||
+      /^\d+$/.test(withoutLocation) ||
+      /^\d+-/.test(withoutLocation) ||
+      /^business-\d+$/i.test(withoutLocation);
 
     if (hasParentCategorySegment) {
       const cityPart = targetSlug.startsWith("in-")
@@ -188,7 +199,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
     ) {
       return {
         type: "redirect" as const,
-        redirectTo: "/education-coaching/deepak-yadav-in-pandeypur-varanasi",
+        redirectTo: "/education-coaching/deepak-yadav",
       };
     }
 
@@ -323,70 +334,30 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       };
     }
 
-    // Try finding in professional_profiles table
+    // 1. Try finding in professional_profiles or active business staff/owner accounts
     try {
-      const profRes = await db.query(
-        `SELECT
-          pp.*,
-          c.name AS category_name,
-          c.slug AS category_slug,
-          sc.name AS subcategory_name,
-          sc.slug AS subcategory_slug
-        FROM professional_profiles pp
-        LEFT JOIN categories c ON c.id = pp.category_id
-        LEFT JOIN categories sc ON sc.id = pp.subcategory_id
-        WHERE COALESCE(pp.is_active, TRUE) = TRUE
-          AND (
-            pp.slug = $1
-            OR pp.slug = $2
-            OR (pp.id = $3 AND $3 > 0)
-            OR (pp.user_id = $3 AND $3 > 0)
-            OR $1 LIKE '%' || pp.slug || '%'
-            OR $2 LIKE '%' || pp.slug || '%'
-            OR $4 LIKE '%' || pp.slug || '%'
-          )
-        ORDER BY (CASE WHEN pp.slug = $1 THEN 0 WHEN pp.slug = $2 THEN 1 ELSE 2 END), LENGTH(pp.slug) DESC
-        LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1, fullJoinedSlug]
-      );
+      const profDetail = await fetchProfessionalOrStaffDetail(targetSlug, {
+        targetSlug,
+        withoutLocation,
+        numId,
+        isStrictBusinessIdSlug,
+      });
 
-      if (profRes.rows.length > 0) {
-        const professional = profRes.rows[0];
-        const profId = professional.id;
-        const bizId = professional.business_profile_id || null;
-
-        const [bizSettled, servicesSettled, productsSettled, reviewsSettled] = await Promise.allSettled([
-          bizId
-            ? db.query(`SELECT id, name, slug, logo_url, city, state FROM business_profiles WHERE id = $1 LIMIT 1`, [bizId])
-            : Promise.resolve({ rows: [] } as any),
-          db.query(
-            `SELECT s.* FROM services s WHERE (s.professional_profile_id = $1 OR ($2::int IS NOT NULL AND s.business_profile_id = $2)) AND COALESCE(s.status, 'active') = 'active' ORDER BY s.id DESC`,
-            [profId, bizId]
-          ),
-          db.query(
-            `SELECT p.* FROM products p WHERE (p.professional_profile_id = $1 OR ($2::int IS NOT NULL AND p.business_profile_id = $2)) AND COALESCE(p.status, 'active') = 'active' ORDER BY p.id DESC`,
-            [profId, bizId]
-          ),
-          db.query(
-            `SELECT pr.*, u.full_name AS user_name FROM platform_reviews pr LEFT JOIN users u ON u.id = pr.user_id WHERE pr.professional_id = $1 AND COALESCE(pr.is_approved, TRUE) = TRUE ORDER BY pr.id DESC LIMIT 20`,
-            [profId]
-          ),
-        ]);
-
+      if (profDetail?.professional) {
         return {
           type: "professional" as const,
-          professional,
-          associatedBusiness: bizSettled.status === "fulfilled" && bizSettled.value.rows.length > 0 ? bizSettled.value.rows[0] : null,
-          services: servicesSettled.status === "fulfilled" ? servicesSettled.value.rows : [],
-          products: productsSettled.status === "fulfilled" ? productsSettled.value.rows : [],
-          reviews: reviewsSettled.status === "fulfilled" ? reviewsSettled.value.rows : [],
+          professional: profDetail.professional,
+          associatedBusiness: profDetail.associatedBusiness || null,
+          services: profDetail.services || [],
+          products: profDetail.products || [],
+          reviews: profDetail.reviews || [],
         };
       }
     } catch {
       // Continue to next entity lookup
     }
 
-    // 2. Try finding matching Business Profile
+    // 2. Try finding matching Business Profile (exact slug first across bp & ip, then strict numeric ID)
     try {
       const bizRes = await db.query(
         `SELECT
@@ -409,19 +380,93 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN users u ON u.id = bp.user_id
         WHERE COALESCE(bp.is_active, TRUE) = TRUE
           AND (
-            bp.slug = $1
-            OR bp.slug = $2
-            OR (bp.id = $3 AND $3 > 0)
-            OR $1 = sc.slug || '-' || bp.slug
-            OR $2 = sc.slug || '-' || bp.slug
+            LOWER(bp.slug) = LOWER($1)
+            OR LOWER(bp.slug) = LOWER($2)
+            OR (sc.slug IS NOT NULL AND (LOWER($1) = LOWER(sc.slug || '-' || bp.slug) OR LOWER($2) = LOWER(sc.slug || '-' || bp.slug)))
+            OR EXISTS (
+              SELECT 1 FROM categories sx
+              WHERE sx.id = ANY(COALESCE(bp.subcategory_ids, '{}'::int[]))
+                AND sx.slug IS NOT NULL
+                AND (LOWER($1) = LOWER(sx.slug || '-' || bp.slug) OR LOWER($2) = LOWER(sx.slug || '-' || bp.slug))
+            )
+            OR (ip.id IS NOT NULL AND (LOWER(ip.slug) = LOWER($1) OR LOWER(ip.slug) = LOWER($2)))
+            OR (
+              LENGTH($2) >= 5 AND (
+                LOWER(bp.slug) LIKE LOWER($2 || '-%')
+                OR (sc.slug IS NOT NULL AND LOWER(sc.slug || '-' || bp.slug) LIKE LOWER($2 || '-%'))
+                OR EXISTS (
+                  SELECT 1 FROM categories sx
+                  WHERE sx.id = ANY(COALESCE(bp.subcategory_ids, '{}'::int[]))
+                    AND sx.slug IS NOT NULL
+                    AND LOWER(sx.slug || '-' || bp.slug) LIKE LOWER($2 || '-%')
+                )
+              )
+            )
           )
-        ORDER BY (CASE WHEN bp.slug = $1 THEN 0 WHEN bp.slug = $2 THEN 1 ELSE 2 END), bp.id DESC
+        ORDER BY (
+          CASE
+            WHEN LOWER(bp.slug) = LOWER($1) THEN 0
+            WHEN LOWER(bp.slug) = LOWER($2) THEN 1
+            WHEN LOWER(c.slug) = LOWER($3) AND LOWER(bp.slug) LIKE LOWER($2 || '-%') THEN 2
+            WHEN LOWER(c.slug) = LOWER($3) THEN 3
+            ELSE 4
+          END
+        ), LENGTH(bp.slug) ASC, bp.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1]
+        [targetSlug, withoutLocation, rawCategory]
       );
 
-      if (bizRes.rows.length > 0) {
-        const fullData = await fetchBusinessFullData(bizRes.rows[0].id.toString());
+      let matchedBizId: number | null = bizRes.rows[0]?.id ? Number(bizRes.rows[0].id) : null;
+
+      if (!matchedBizId) {
+        const instExactRes = await db.query<{ id: number; bp_id: number | null }>(
+          `SELECT ip.id, bp.id AS bp_id
+           FROM institution_profiles ip
+           LEFT JOIN institution_subtypes ist ON ist.id = ip.institution_subtype_id
+           LEFT JOIN business_profiles bp ON bp.institution_profile_id = ip.id AND COALESCE(bp.is_active, TRUE) = TRUE
+           WHERE COALESCE(ip.is_deleted, FALSE) = FALSE
+             AND COALESCE(ip.is_active, TRUE) = TRUE
+             AND (
+               LOWER(ip.slug) = LOWER($1)
+               OR LOWER(ip.slug) = LOWER($2)
+               OR (ist.slug IS NOT NULL AND (LOWER($1) = LOWER(ist.slug || '-' || ip.slug) OR LOWER($2) = LOWER(ist.slug || '-' || ip.slug)))
+               OR (LENGTH($2) >= 5 AND (LOWER(ip.slug) LIKE LOWER($2 || '-%') OR (ist.slug IS NOT NULL AND LOWER(ist.slug || '-' || ip.slug) LIKE LOWER($2 || '-%'))))
+             )
+           ORDER BY (LOWER(ip.slug) = LOWER($1)) DESC, (LOWER(ip.slug) = LOWER($2)) DESC, LENGTH(ip.slug) ASC, ip.id DESC
+           LIMIT 1`,
+          [targetSlug, withoutLocation]
+        );
+        if (instExactRes.rows[0]) {
+          matchedBizId = Number(instExactRes.rows[0].bp_id || instExactRes.rows[0].id);
+        }
+      }
+
+      if (!matchedBizId && isStrictBusinessIdSlug && numId > 0) {
+        const idBizRes = await db.query<{ id: number }>(
+          `SELECT id FROM business_profiles
+           WHERE COALESCE(is_active, TRUE) = TRUE
+             AND (institution_profile_id = $1 OR id = $1)
+           ORDER BY (institution_profile_id = $1) DESC, (user_id IS NOT NULL) DESC, id DESC
+           LIMIT 1`,
+          [numId]
+        );
+        if (idBizRes.rows[0]?.id) {
+          matchedBizId = Number(idBizRes.rows[0].id);
+        } else {
+          const idInstRes = await db.query<{ id: number }>(
+            `SELECT id FROM institution_profiles
+             WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE AND COALESCE(is_active, TRUE) = TRUE
+             LIMIT 1`,
+            [numId]
+          );
+          if (idInstRes.rows[0]?.id) {
+            matchedBizId = Number(idInstRes.rows[0].id);
+          }
+        }
+      }
+
+      if (matchedBizId) {
+        const fullData = await fetchBusinessFullData(String(matchedBizId));
         if (fullData && !("redirectTo" in fullData)) {
           const teamMembers =
             Array.isArray(fullData.professionals) && fullData.professionals.length > 0
@@ -436,33 +481,6 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
             type: "business" as const,
             ...fullData,
             professionals: teamMembers,
-          };
-        }
-      }
-
-      // Also resolve standalone institution_profiles SEO slugs into the unified storefront layout
-      const instBizRes = await db.query(
-        `SELECT ip.id
-         FROM institution_profiles ip
-         LEFT JOIN institution_subtypes ist ON ist.id = ip.institution_subtype_id
-         WHERE COALESCE(ip.is_deleted, FALSE) = FALSE
-           AND COALESCE(ip.is_active, TRUE) = TRUE
-           AND (
-             LOWER(ip.slug) = LOWER($1)
-             OR LOWER(ip.slug) = LOWER($2)
-             OR (ip.id = $3 AND $3 > 0)
-             OR (ist.slug IS NOT NULL AND (LOWER($1) = LOWER(ist.slug || '-' || ip.slug) OR LOWER($2) = LOWER(ist.slug || '-' || ip.slug)))
-           )
-         ORDER BY (LOWER(ip.slug) = LOWER($1)) DESC, (LOWER(ip.slug) = LOWER($2)) DESC, ip.id DESC
-         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1]
-      );
-      if (instBizRes.rows.length > 0) {
-        const fullData = await fetchBusinessFullData(instBizRes.rows[0].id.toString());
-        if (fullData && !("redirectTo" in fullData)) {
-          return {
-            type: "business" as const,
-            ...fullData,
           };
         }
       }
@@ -1335,6 +1353,22 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = await params;
+  const locData = await resolveLocationSeoPath([resolved.category, ...resolved.slug]);
+  if (locData.found) {
+    if (!locData.seoEnabled || !locData.location) {
+      return { title: "Not Found", robots: { index: false, follow: false } };
+    }
+    const target = locData.isPostalPage && locData.postalCode ? locData.postalCode : locData.location;
+    return {
+      title: target.seo_title || `${target.name || target.code} | 143Panda`,
+      description:
+        target.seo_description ||
+        `Explore verified businesses, services, and listings in ${target.name || target.code} on 143Panda.`,
+      keywords: target.seo_keywords || undefined,
+      alternates: target.canonical_url ? { canonical: target.canonical_url } : undefined,
+    };
+  }
+
   const data = await fetchSeoProfileData(resolved.category, resolved.slug);
 
   if (!data || data.type === "redirect") {
@@ -1468,6 +1502,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function SeoCategoryProfilePage({ params }: Props) {
   const resolved = await params;
+  const locData = await resolveLocationSeoPath([resolved.category, ...resolved.slug]);
+  if (locData.found) {
+    if (!locData.seoEnabled) {
+      notFound();
+    }
+    return <LocationSeoLandingView data={locData} />;
+  }
+
   const data = await fetchSeoProfileData(resolved.category, resolved.slug);
 
   if (!data) {
@@ -1529,44 +1571,61 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
       "businesses", "business",
     ].includes(rawCat);
 
+    const explorePath = `/${resolved.category}/${resolved.slug.join("/")}`;
+    const exploreCatTitle = (data as any).categoryName || ((data as any).category || resolved.category).replace(/-/g, " ");
+    const exploreCity = (data as any).city || "";
+
     return (
-      <CustomerExplorePage
-        key={`explore-${rawCat}-${(data as any).subcategory || ""}-${(data as any).city || ""}`}
-        initialType={catType}
-        initialCategory={isTopLevelVertical ? "" : (data as any).category}
-        initialCategoryName={isTopLevelVertical ? "" : (data as any).categoryName}
-        initialSubcategory={(data as any).subcategory || ""}
-        initialCity={(data as any).city}
-      />
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "category",
+            url: explorePath,
+            title: `${exploreCatTitle}${exploreCity ? ` in ${exploreCity}` : ""} | 143Panda`,
+            description: `Browse verified ${exploreCatTitle}${exploreCity ? ` in ${exploreCity}` : ""} on 143Panda.`,
+            location: exploreCity ? { name: exploreCity, type: "city", city: exploreCity } : null,
+            breadcrumbs: [
+              { name: resolved.category.replace(/-/g, " "), url: `/${resolved.category}` },
+              ...(exploreCatTitle ? [{ name: exploreCatTitle, url: explorePath }] : []),
+            ],
+          }}
+        />
+        <CustomerExplorePage
+          key={`explore-${rawCat}-${(data as any).subcategory || ""}-${(data as any).city || ""}`}
+          initialType={catType}
+          initialCategory={isTopLevelVertical ? "" : (data as any).category}
+          initialCategoryName={isTopLevelVertical ? "" : (data as any).categoryName}
+          initialSubcategory={(data as any).subcategory || ""}
+          initialCity={(data as any).city}
+        />
+      </>
     );
   }
 
   if (data.type === "business") {
     const biz = data.business;
-    const locationStr = [biz.locality, biz.city, biz.state].filter(Boolean).join(", ");
     const canonicalUrl = buildBusinessSeoUrl(biz);
-
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "LocalBusiness",
-      name: biz.name,
-      description: biz.about || `Verified business offering top products and services in ${locationStr}`,
-      image: biz.logo_url || biz.banner_url || undefined,
-      telephone: biz.phone || undefined,
-      email: biz.email || undefined,
-      address: {
-        "@type": "PostalAddress",
-        streetAddress: biz.address || undefined,
-        addressLocality: biz.locality || biz.city || undefined,
-        addressRegion: biz.state || undefined,
-        addressCountry: biz.country_code || "IN",
-      },
-      url: canonicalUrl,
-    };
+    const catSlug = biz.category_slug || biz.category_name?.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <PageStructuredData
+          payload={{
+            pageType: "business",
+            url: canonicalUrl,
+            business: biz,
+            reviews: data.reviews || [],
+            breadcrumbs: [
+              ...(biz.category_name
+                ? [{ name: biz.category_name, url: catSlug ? `/businesses/${catSlug}` : "/businesses" }]
+                : [{ name: "Businesses", url: "/businesses" }]),
+              ...(biz.city && catSlug
+                ? [{ name: biz.city, url: `/businesses/${catSlug}-in-${biz.city.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` }]
+                : []),
+              { name: biz.name, url: canonicalUrl },
+            ],
+          }}
+        />
         <Suspense fallback={<div className="min-h-screen bg-background p-8 text-center text-sm">Loading business profile...</div>}>
           <PublicBusinessProfileClient
             business={biz}
@@ -1598,29 +1657,22 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "professional") {
     const prof = data.professional;
     const canonicalUrl = buildProfessionalSeoUrl(prof);
-    const locationStr = [prof.locality, prof.city, prof.state].filter(Boolean).join(", ");
-
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "Person",
-      name: prof.name,
-      jobTitle: prof.designation || prof.profession_type || "Professional",
-      description: prof.about || `Verified professional expert consultant in ${locationStr}`,
-      image: prof.avatar_url || undefined,
-      telephone: prof.phone || undefined,
-      email: prof.email || undefined,
-      address: {
-        "@type": "PostalAddress",
-        addressLocality: prof.locality || prof.city || undefined,
-        addressRegion: prof.state || undefined,
-        addressCountry: prof.country_code || "IN",
-      },
-      url: canonicalUrl,
-    };
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <PageStructuredData
+          payload={{
+            pageType: "professional",
+            url: canonicalUrl,
+            professional: prof,
+            associatedBusiness: data.associatedBusiness,
+            breadcrumbs: [
+              { name: "Professionals", url: "/professionals" },
+              ...(prof.category_name ? [{ name: prof.category_name }] : []),
+              { name: prof.name, url: canonicalUrl },
+            ],
+          }}
+        />
         <Suspense fallback={<div className="min-h-screen bg-background p-8 text-center text-sm">Loading professional profile...</div>}>
           <PublicProfessionalProfileClient
             professional={prof}
@@ -1637,21 +1689,22 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "course") {
     const c = data.course;
     const canonicalUrl = buildCourseSeoUrl(c);
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "Course",
-      name: c.name || c.title,
-      description: c.description || c.about,
-      provider: {
-        "@type": "Organization",
-        name: data.institution?.name || "Educational Institute",
-      },
-      url: canonicalUrl,
-    };
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <PageStructuredData
+          payload={{
+            pageType: "course",
+            url: canonicalUrl,
+            course: c,
+            institution: data.institution,
+            reviews: data.reviews,
+            breadcrumbs: [
+              { name: "Courses", url: "/courses" },
+              { name: c.name || c.title, url: canonicalUrl },
+            ],
+          }}
+        />
         <Suspense fallback={<div className="min-h-screen bg-background p-8 text-center text-sm">Loading course details...</div>}>
           <PublicCourseDetailView
             course={c}
@@ -1667,26 +1720,21 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "job") {
     const j = data.job;
     const canonicalUrl = buildJobSeoUrl(j);
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "JobPosting",
-      title: j.title || j.name,
-      description: j.description,
-      hiringOrganization: {
-        "@type": "Organization",
-        name: data.employer?.name || "Hiring Organization",
-      },
-      jobLocation: {
-        "@type": "Place",
-        address: j.location || "India",
-      },
-      employmentType: j.employment_type || "FULL_TIME",
-      url: canonicalUrl,
-    };
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <PageStructuredData
+          payload={{
+            pageType: "job",
+            url: canonicalUrl,
+            job: j,
+            employer: data.employer,
+            breadcrumbs: [
+              { name: "Jobs", url: "/jobs" },
+              { name: j.title || j.name, url: canonicalUrl },
+            ],
+          }}
+        />
         <Suspense fallback={<div className="min-h-screen bg-background p-8 text-center text-sm">Loading job details...</div>}>
           <PublicJobDetailView job={j} employer={data.employer} />
         </Suspense>
@@ -1697,21 +1745,23 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "service") {
     const s = data.service;
     const canonicalUrl = buildServiceSeoUrl(s);
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "Service",
-      name: s.name || s.title,
-      description: s.description,
-      provider: {
-        "@type": data.providerType === "professional" ? "Person" : "LocalBusiness",
-        name: data.provider?.name || "Service Provider",
-      },
-      url: canonicalUrl,
-    };
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <PageStructuredData
+          payload={{
+            pageType: "service",
+            url: canonicalUrl,
+            service: s,
+            provider: data.provider,
+            providerType: data.providerType,
+            reviews: data.reviews,
+            breadcrumbs: [
+              { name: "Services", url: "/services" },
+              { name: s.name || s.title, url: canonicalUrl },
+            ],
+          }}
+        />
         <Suspense fallback={<div className="min-h-screen bg-background p-8 text-center text-sm">Loading service details...</div>}>
           <PublicServiceDetailView
             service={s}
@@ -1727,23 +1777,22 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "product") {
     const p = data.product;
     const canonicalUrl = buildProductSeoUrl(p);
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "Product",
-      name: p.name || p.title,
-      description: p.description,
-      offers: {
-        "@type": "Offer",
-        price: p.price,
-        priceCurrency: "INR",
-        availability: "https://schema.org/InStock",
-      },
-      url: canonicalUrl,
-    };
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <PageStructuredData
+          payload={{
+            pageType: "product",
+            url: canonicalUrl,
+            product: p,
+            seller: data.seller,
+            reviews: data.reviews,
+            breadcrumbs: [
+              { name: "Products", url: "/products" },
+              { name: p.name || p.title, url: canonicalUrl },
+            ],
+          }}
+        />
         <Suspense fallback={<div className="min-h-screen bg-background p-8 text-center text-sm">Loading product details...</div>}>
           <PublicProductDetailView
             product={p}
@@ -1758,17 +1807,21 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "property") {
     const prop = data.property;
     const canonicalUrl = buildPropertySeoUrl(prop);
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "RealEstateListing",
-      name: prop.name || prop.title,
-      description: prop.description,
-      url: canonicalUrl,
-    };
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <PageStructuredData
+          payload={{
+            pageType: "property",
+            url: canonicalUrl,
+            property: prop,
+            owner: data.owner,
+            breadcrumbs: [
+              { name: "Properties", url: "/properties" },
+              { name: prop.name || prop.title, url: canonicalUrl },
+            ],
+          }}
+        />
         <Suspense fallback={<div className="min-h-screen bg-background p-8 text-center text-sm">Loading property details...</div>}>
           <PublicPropertyDetailView property={prop} owner={data.owner} />
         </Suspense>

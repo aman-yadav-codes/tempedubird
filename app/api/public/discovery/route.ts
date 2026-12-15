@@ -4,6 +4,7 @@ import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { extractCleanCity } from "@/lib/utils/seo-slug";
 import { resolveValidListingType } from "@/lib/catalog/listing-types";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
+import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
 
 export async function GET(req: NextRequest) {
   try {
@@ -313,8 +314,10 @@ export async function GET(req: NextRequest) {
       activeCatFilterSlug !== "all" &&
       !(resolvedCategoryType === "business" && !subcategoryParam && !(businessCategoryId && businessCategoryId !== categoryId));
 
-    // 1. Search Businesses (and Places to Visit)
-    if (type === "all" || type === "business" || type === "places" || type === "place") {
+    await Promise.all([
+      // 1. Search Businesses (and Places to Visit)
+      (async () => {
+        if (type === "all" || type === "business" || type === "places" || type === "place") {
       const bConditions: string[] = ["COALESCE(bp.is_active, true) = true"];
       const bParams: any[] = [];
 
@@ -568,9 +571,11 @@ export async function GET(req: NextRequest) {
         };
       });
     }
+      })(),
 
-    // 2. Search Professionals
-    if (type === "all" || type === "professional") {
+      // 2. Search Professionals
+      (async () => {
+        if (type === "all" || type === "professional") {
       const pConditions: string[] = ["COALESCE(pp.is_active, true) = true"];
       const pParams: any[] = [];
 
@@ -644,11 +649,13 @@ export async function GET(req: NextRequest) {
           pp.whatsapp,
           pp.email,
           pp.website,
-          pp.city,
-          pp.state,
-          pp.locality,
-          pp.address,
-          pp.postal_code,
+          pp.city AS raw_city,
+          COALESCE(NULLIF(ul_city.name, ''), pp.city) AS city,
+          COALESCE(NULLIF(ul_state.name, ''), pp.state) AS state,
+          COALESCE(NULLIF(ul_area.name, ''), pp.locality) AS locality,
+          COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, ''), pp.address) AS address,
+          COALESCE(NULLIF(ul.pincode, ''), pp.postal_code) AS postal_code,
+          COALESCE(ul_country.name, COALESCE(pp.country_code, 'IN')) AS country,
           COALESCE(pp.country_code, 'IN') AS country_code,
           pp.about,
           pp.experience_years,
@@ -662,6 +669,11 @@ export async function GET(req: NextRequest) {
           COALESCE(rev.avg_rating, 0)::numeric(2,1) AS avg_rating,
           COALESCE(rev.review_count, 0)::int AS review_count
         FROM professional_profiles pp
+        LEFT JOIN user_locations ul ON ul.user_id = pp.user_id
+        LEFT JOIN locations ul_country ON ul_country.id = ul.country_id
+        LEFT JOIN locations ul_state ON ul_state.id = ul.state_id
+        LEFT JOIN locations ul_city ON ul_city.id = ul.city_id
+        LEFT JOIN locations ul_area ON ul_area.id = ul.area_id
         LEFT JOIN categories c ON c.id = pp.category_id
         LEFT JOIN LATERAL (
           SELECT AVG(rating) AS avg_rating, COUNT(*) AS review_count
@@ -676,96 +688,173 @@ export async function GET(req: NextRequest) {
       const pRes = await db.query(pQuery, [...pParams, limit, offset]);
 
       let institutionStaffRows: any[] = [];
-      if (scopedBusinessId || scopedInstitutionId) {
-        const instTargetId = scopedInstitutionId || scopedBusinessId;
-        const bizTargetId = scopedBusinessId || scopedInstitutionId;
-        const staffParams: any[] = [instTargetId, bizTargetId];
+      {
+        const staffParams: any[] = [];
+        let staffScopeSql = "";
         let staffFilterSql = "";
+
+        if (scopedBusinessId || scopedInstitutionId) {
+          const instTargetId = scopedInstitutionId || scopedBusinessId;
+          const bizTargetId = scopedBusinessId || scopedInstitutionId;
+          staffParams.push(instTargetId, bizTargetId);
+          staffScopeSql = `AND (im.institution_id = $1 OR im.institution_id = $2 OR up.under_institution_id = $1 OR bp_assoc.id = $2)`;
+        }
 
         if (likeQ) {
           staffParams.push(likeQ);
           staffFilterSql += ` AND (
             u.full_name ILIKE $${staffParams.length}
             OR u.email ILIKE $${staffParams.length}
-            OR r.name ILIKE $${staffParams.length}
+            OR COALESCE(r.name, '') ILIKE $${staffParams.length}
             OR COALESCE(d.name, '') ILIKE $${staffParams.length}
             OR COALESCE(up.designation, '') ILIKE $${staffParams.length}
+            OR COALESCE(ul_city.name, bp_assoc.city, '') ILIKE $${staffParams.length}
+            OR COALESCE(ul_area.name, bp_assoc.locality, '') ILIKE $${staffParams.length}
           )`;
         }
 
-        if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "professionals" && activeCatFilterSlug !== "professional") {
+        if (country && country.toUpperCase() !== "ALL") {
+          const cUpper = country.toUpperCase();
+          staffParams.push(cUpper);
+          const expectedCountryName =
+            cUpper === "IN" ? "India" : cUpper === "US" ? "United States" : cUpper === "ZA" ? "South Africa" : cUpper;
+          staffParams.push(`%${expectedCountryName}%`);
+          staffFilterSql += ` AND (
+            UPPER(COALESCE(bp_assoc.country_code, 'IN')) = $${staffParams.length - 1}
+            OR COALESCE(ul_country.name, '') ILIKE $${staffParams.length}
+          )`;
+        }
+
+        if (uniqueCityTokens.length > 0) {
+          staffParams.push(uniqueCityTokens);
+          staffFilterSql += ` AND (
+            COALESCE(ul_city.name, bp_assoc.city, '') ILIKE ANY($${staffParams.length}::text[])
+            OR COALESCE(ul_area.name, bp_assoc.locality, '') ILIKE ANY($${staffParams.length}::text[])
+            OR COALESCE(ul.full_address, bp_assoc.address, '') ILIKE ANY($${staffParams.length}::text[])
+            OR COALESCE(ul_state.name, bp_assoc.state, '') ILIKE ANY($${staffParams.length}::text[])
+          )`;
+        }
+
+        if (state) {
+          staffParams.push(`%${state}%`);
+          staffFilterSql += ` AND COALESCE(ul_state.name, bp_assoc.state, '') ILIKE $${staffParams.length}`;
+        }
+
+        if (locality) {
+          staffParams.push(`%${locality}%`);
+          staffFilterSql += ` AND COALESCE(ul_area.name, bp_assoc.locality, '') ILIKE $${staffParams.length}`;
+        }
+
+        if (postalCode) {
+          staffParams.push(`%${postalCode}%`);
+          staffFilterSql += ` AND COALESCE(ul.pincode, bp_assoc.postal_code, '') ILIKE $${staffParams.length}`;
+        }
+
+        if (categoryIds.length > 0) {
+          staffParams.push(categoryIds);
+          staffFilterSql += ` AND (bp_assoc.category_id = ANY($${staffParams.length}::int[]) OR bp_assoc.subcategory_id = ANY($${staffParams.length}::int[]))`;
+        } else if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "professionals" && activeCatFilterSlug !== "professional") {
           staffParams.push(activeCatFilterSlug, activeCatWildcard);
           staffFilterSql += ` AND (
             TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(r.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = $${staffParams.length - 1}
-            OR r.name ILIKE $${staffParams.length}
+            OR COALESCE(r.name, '') ILIKE $${staffParams.length}
             OR COALESCE(d.name, '') ILIKE $${staffParams.length}
             OR COALESCE(up.designation, '') ILIKE $${staffParams.length}
           )`;
         }
 
         const staffQuery = `
-          SELECT
+          SELECT DISTINCT ON (u.id)
             u.id,
+            u.id AS user_id,
             COALESCE(NULLIF(TRIM(u.full_name), ''), u.email) AS name,
-            COALESCE(u.id::text, '') AS slug,
-            COALESCE(d.name, up.designation, r.name, 'Staff Member') AS profession_type,
+            COALESCE(d.name, up.designation, r.name, 'Business Owner') AS profession_type,
+            COALESCE(d.name, up.designation, r.name, 'Business Owner') AS designation,
             u.phone,
             u.phone AS whatsapp,
             u.email,
             '' AS website,
-            COALESCE(loc.city, '') AS city,
-            COALESCE(loc.state, '') AS state,
-            '' AS locality,
-            COALESCE(loc.address, '') AS address,
-            COALESCE(loc.pincode, '') AS postal_code,
-            'IN' AS country_code,
+            COALESCE(NULLIF(ul_city.name, ''), bp_assoc.city, '') AS city,
+            COALESCE(NULLIF(ul_state.name, ''), bp_assoc.state, '') AS state,
+            COALESCE(NULLIF(ul_area.name, ''), bp_assoc.locality, '') AS locality,
+            COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, ''), bp_assoc.address, '') AS address,
+            COALESCE(NULLIF(ul.pincode, ''), bp_assoc.postal_code, '') AS postal_code,
+            COALESCE(NULLIF(ul_country.name, ''), COALESCE(bp_assoc.country_code, 'IN')) AS country,
+            COALESCE(bp_assoc.country_code, 'IN') AS country_code,
             COALESCE(up.bio, up.about, '') AS about,
             COALESCE(up.experience_years, 0) AS experience_years,
             COALESCE(up.avatar_url, u.avatar_url) AS avatar_url,
-            NULL AS banner_url,
-            NULL AS latitude,
-            NULL AS longitude,
+            bp_assoc.banner_url AS banner_url,
+            ul.latitude,
+            ul.longitude,
             u.is_verified,
             false AS is_featured,
-            COALESCE(r.name, 'Staff Member') AS category_name,
-            5.0::numeric(2,1) AS avg_rating,
+            COALESCE(bc.name, r.name, 'Professionals') AS category_name,
+            bsc.name AS subcategory_name,
+            0::numeric(2,1) AS avg_rating,
             0::int AS review_count
           FROM users u
-          JOIN institution_memberships im ON im.user_id = u.id AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
-          JOIN roles r ON r.id = im.role_id
+          LEFT JOIN institution_memberships im
+            ON im.user_id = u.id
+           AND im.is_active = TRUE
+           AND COALESCE(im.is_deleted, FALSE) = FALSE
+          LEFT JOIN roles r ON r.id = im.role_id
           LEFT JOIN user_profiles up ON up.user_id = u.id
           LEFT JOIN designations d ON d.id = up.designation_id
-          LEFT JOIN institution_profiles ip ON ip.id = im.institution_id
-          LEFT JOIN locations loc ON loc.id = ip.location_id
-          WHERE (im.institution_id = $1 OR im.institution_id = $2)
-            AND COALESCE(u.is_deleted, FALSE) = FALSE
-            AND r.code NOT IN ('student', 'guardian', 'parent')
+          LEFT JOIN user_locations ul ON ul.user_id = u.id
+          LEFT JOIN locations ul_country ON ul_country.id = ul.country_id
+          LEFT JOIN locations ul_state ON ul_state.id = ul.state_id
+          LEFT JOIN locations ul_city ON ul_city.id = ul.city_id
+          LEFT JOIN locations ul_area ON ul_area.id = ul.area_id
+          JOIN business_profiles bp_assoc
+            ON COALESCE(bp_assoc.is_active, TRUE) = TRUE
+           AND (
+             bp_assoc.user_id = u.id
+             OR (im.institution_id IS NOT NULL AND bp_assoc.institution_profile_id = im.institution_id)
+             OR (up.under_institution_id IS NOT NULL AND (bp_assoc.institution_profile_id = up.under_institution_id OR bp_assoc.id = up.under_institution_id))
+           )
+          LEFT JOIN categories bc ON bc.id = bp_assoc.category_id
+          LEFT JOIN categories bsc ON bsc.id = bp_assoc.subcategory_id
+          WHERE COALESCE(u.is_deleted, FALSE) = FALSE
+            AND COALESCE(u.is_active, TRUE) = TRUE
+            AND COALESCE(r.code, '') NOT IN ('student', 'guardian', 'parent', 'customer', 'client')
+            AND NOT EXISTS (
+              SELECT 1 FROM professional_profiles pp2
+              WHERE pp2.user_id = u.id AND COALESCE(pp2.is_active, TRUE) = TRUE
+            )
+            ${staffScopeSql}
             ${staffFilterSql}
-          ORDER BY u.id ASC
+          ORDER BY u.id DESC, CASE WHEN r.code = 'institution_admin' THEN 0 ELSE 1 END
+          LIMIT $${staffParams.length + 1} OFFSET $${staffParams.length + 2}
         `;
         try {
-          const sRes = await db.query(staffQuery, staffParams);
-          institutionStaffRows = sRes.rows;
+          const sRes = await db.query(staffQuery, [...staffParams, limit, offset]);
+          institutionStaffRows = sRes.rows.map((row: any) => ({
+            ...row,
+            slug: buildStaffProfessionalSlug(row.name, row.user_id || row.id),
+          }));
         } catch (sErr) {
           console.error("Error querying institution staff in discovery:", sErr);
         }
       }
 
       const combined = [...pRes.rows, ...institutionStaffRows];
-      const seenIds = new Set<string>();
+      const seenKeys = new Set<string>();
       const dedupedProfessionals: any[] = [];
       for (const p of combined) {
-        const key = `${p.id}-${p.name}`;
-        if (!seenIds.has(key)) {
-          seenIds.add(key);
+        const key = `${p.slug || p.id}-${String(p.name || "").trim().toLowerCase()}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
           dedupedProfessionals.push({ ...p, resultType: "professional" });
         }
       }
       professionals = dedupedProfessionals;
     }
+      })(),
 
-    // 3. Search Products
-    if (type === "all" || type === "product") {
+      // 3. Search Products
+      (async () => {
+        if (type === "all" || type === "product") {
       const prodConditions: string[] = ["COALESCE(mp.is_active, true) = true"];
       const prodParams: any[] = [];
 
@@ -890,9 +979,11 @@ export async function GET(req: NextRequest) {
       const prodRes = await db.query(prodQuery, [...prodParams, limit, offset]);
       products = prodRes.rows.map((r) => ({ ...r, resultType: "product" }));
     }
+      })(),
 
-    // 4. Search Services
-    if (type === "all" || type === "service" || type === "financial" || type === "finance") {
+      // 4. Search Services
+      (async () => {
+        if (type === "all" || type === "service" || type === "financial" || type === "finance") {
       const sConditions: string[] = ["COALESCE(ms.is_active, true) = true"];
       const sParams: any[] = [];
 
@@ -1068,9 +1159,11 @@ export async function GET(req: NextRequest) {
       const sRes = await db.query(sQuery, [...sParams, limit, offset]);
       services = sRes.rows.map((r) => ({ ...r, resultType: "service" }));
     }
+      })(),
 
-    // 5. Search Courses
-    if (type === "all" || type === "course" || type === "courses") {
+      // 5. Search Courses
+      (async () => {
+        if (type === "all" || type === "course" || type === "courses") {
       if (scopedBusinessId) {
         // Business mode scope: only show courses offered by this business / institution
         if (scopedInstitutionId) {
@@ -1235,7 +1328,7 @@ export async function GET(req: NextRequest) {
               iprog.institution_id,
               ip.phone,
               ip.email,
-              ip.whatsapp
+              ip.phone AS whatsapp
             FROM institution_programs iprog
             LEFT JOIN program_types pt ON pt.id = iprog.program_type_id
             LEFT JOIN universities u ON u.id = iprog.university_id
@@ -1307,9 +1400,11 @@ export async function GET(req: NextRequest) {
         courses = [...masterCoursesRows, ...instCoursesRows, ...bizCoursesRows];
       }
     }
+      })(),
 
-    // 6. Search Jobs
-    if (type === "all" || type === "job" || type === "jobs") {
+      // 6. Search Jobs
+      (async () => {
+        if (type === "all" || type === "job" || type === "jobs") {
       if (scopedBusinessId) {
         // Business mode scope: only show jobs posted by this business / institution
         if (scopedInstitutionId) {
@@ -1545,9 +1640,11 @@ export async function GET(req: NextRequest) {
         jobs = [...masterJobsRows, ...jRes.rows].map((r) => ({ ...r, resultType: "job" }));
       }
     }
+      })(),
 
-    // 7. Search Properties
-    if (type === "all" || type === "property" || type === "properties") {
+      // 7. Search Properties
+      (async () => {
+        if (type === "all" || type === "property" || type === "properties") {
       try {
         const pConditions: string[] = [
           "br.vertical_code = 'properties'",
@@ -1670,9 +1767,11 @@ export async function GET(req: NextRequest) {
         console.warn("Could not query properties in discovery:", pErr);
       }
     }
+      })(),
 
-    // 8. Search Vehicles
-    if (type === "all" || type === "vehicle" || type === "vehicles") {
+      // 8. Search Vehicles
+      (async () => {
+        if (type === "all" || type === "vehicle" || type === "vehicles") {
       try {
         const vConditions: string[] = [
           "br.vertical_code = 'vehicles'",
@@ -1793,9 +1892,11 @@ export async function GET(req: NextRequest) {
         console.warn("Could not query vehicles in discovery:", vErr);
       }
     }
+      })(),
 
-    // 9. Search Events
-    if (type === "all" || type === "event" || type === "events") {
+      // 9. Search Events
+      (async () => {
+        if (type === "all" || type === "event" || type === "events") {
       try {
         const eConditions: string[] = [
           "br.vertical_code = 'events'",
@@ -1919,9 +2020,11 @@ export async function GET(req: NextRequest) {
         console.warn("Could not query events in discovery:", eErr);
       }
     }
+      })(),
 
-    // 10. Search Dishes / Restaurant Menus
-    if (type === "all" || type === "dish" || type === "dishes") {
+      // 10. Search Dishes / Restaurant Menus
+      (async () => {
+        if (type === "all" || type === "dish" || type === "dishes") {
       try {
         const dConditions: string[] = [
           "br.vertical_code IN ('restaurants', 'dishes', 'dish')",
@@ -2051,9 +2154,11 @@ export async function GET(req: NextRequest) {
         console.warn("Could not query dishes in discovery:", dErr);
       }
     }
+      })(),
 
-    // 11. Search Hotel Rooms & Stays
-    if (type === "all" || type === "room" || type === "rooms") {
+      // 11. Search Hotel Rooms & Stays
+      (async () => {
+        if (type === "all" || type === "room" || type === "rooms") {
       try {
         const rConditions: string[] = [
           "br.vertical_code = 'hotels'",
@@ -2166,6 +2271,8 @@ export async function GET(req: NextRequest) {
         console.warn("Could not query rooms in discovery:", rErr);
       }
     }
+      })(),
+    ]);
 
     const total = businesses.length + professionals.length + products.length + services.length + courses.length + jobs.length + properties.length + vehicles.length + events.length + dishes.length + rooms.length;
 

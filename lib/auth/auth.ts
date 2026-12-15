@@ -10,6 +10,7 @@ import {
   getInstitutionIdFromUrl,
   getRequestPermission,
   hasPermission,
+  isClientUser,
   isCustomerUser,
   isInstitutionAdminUser,
   isParentUser,
@@ -176,6 +177,7 @@ export async function requireBusinessOrPlatformAdmin(req: Request) {
     isPlatformAdminUser(user) ||
     isInstitutionAdminUser(user) ||
     isStaffUser(user) ||
+    isClientUser(user) ||
     Boolean((user as { has_business_profile?: boolean }).has_business_profile) ||
     Boolean((user as { has_professional_profile?: boolean }).has_professional_profile);
 

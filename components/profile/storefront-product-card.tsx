@@ -138,6 +138,7 @@ export function StorefrontProductCard({
         business_name: business.name,
         business_slug: business.slug,
         institution_id: business.institution_profile_id,
+        seller_user_id: business.user_id ?? null,
         item_type: "product",
       },
       1

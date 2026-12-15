@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import {
   deleteFinanceInvoice,
@@ -26,9 +26,15 @@ function userInstitutionIds(user: CurrentUser) {
   );
 }
 
-function resolveScope(user: CurrentUser, institutionId: number | null): { scope: FinanceScope; institutionId: number | null } {
+function resolveScope(
+  user: CurrentUser,
+  institutionId: number | null
+): { scope: FinanceScope; institutionId: number | null; personalUserId: number | null } {
+  if (isPersonalFinanceUser(user)) {
+    return { scope: "institution", institutionId: null, personalUserId: user.id };
+  }
   if (isPlatformAdminUser(user) || hasPermission(user, "finance.income.view") || hasPermission(user, "finance.platform.income.view")) {
-    return { scope: "platform", institutionId: null };
+    return { scope: "platform", institutionId: null, personalUserId: null };
   }
 
   if (!isInstitutionAdminUser(user)) {
@@ -45,7 +51,7 @@ function resolveScope(user: CurrentUser, institutionId: number | null): { scope:
     throw new Error("No active institution found for this admin user");
   }
 
-  return { scope: "institution", institutionId: effectiveInstitutionId };
+  return { scope: "institution", institutionId: effectiveInstitutionId, personalUserId: null };
 }
 
 export async function DELETE(
@@ -60,9 +66,9 @@ export async function DELETE(
     const requestedInstitutionId = Number.isInteger(institutionIdRaw) && institutionIdRaw > 0
       ? institutionIdRaw
       : null;
-    const { scope, institutionId } = resolveScope(user, requestedInstitutionId);
+    const { scope, institutionId, personalUserId } = resolveScope(user, requestedInstitutionId);
 
-    await deleteFinanceInvoice(db, id, scope, institutionId);
+    await deleteFinanceInvoice(db, id, scope, institutionId, personalUserId);
 
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -76,18 +82,32 @@ export async function PATCH(
 ) {
   try {
     const { id } = await props.params;
-    await getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     const body = await req.json();
     const { status } = body;
     if (!status) return jsonError("status is required");
 
-    const invRes = await db.query<{ id: number; invoice_number: string; source_type: string }>(
-      `SELECT id, invoice_number, source_type FROM finance_invoices WHERE id = $1`,
+    const invRes = await db.query<{
+      id: number;
+      invoice_number: string;
+      source_type: string;
+      institution_id: number | null;
+      created_by: number | null;
+      staff_id: number | null;
+    }>(
+      `SELECT id, invoice_number, source_type, institution_id, created_by, staff_id FROM finance_invoices WHERE id = $1`,
       [id]
     );
     if (invRes.rows.length === 0) return jsonError("Invoice not found", 404);
 
     const inv = invRes.rows[0];
+    if (isPersonalFinanceUser(user)) {
+      const ownsPersonal =
+        inv.institution_id === null && (inv.created_by === user.id || inv.staff_id === user.id);
+      if (!ownsPersonal) {
+        return jsonError("Forbidden: Cannot modify another user's invoice", 403);
+      }
+    }
     await db.query(`UPDATE finance_invoices SET status = $1, updated_at = NOW() WHERE id = $2`, [status, id]);
 
     if (inv.source_type === "work") {

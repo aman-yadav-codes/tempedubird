@@ -59,9 +59,13 @@ export function AdminUserProfileMenu() {
   const isCustomer = Boolean(
     pathname?.startsWith("/customer") ||
     (
-      Array.isArray((user as any)?.role_codes)
-        ? (user as any).role_codes.some((r: string) => String(r).toLowerCase() === "customer") && !(user as any).role_codes.some((r: string) => ["platform_admin", "superadmin", "super_admin", "admin", "platformadmin", "institution_admin", "head_of_operations", "staff", "teacher", "faculty", "business_owner", "professional"].includes(String(r).toLowerCase()))
-        : (user as any)?.role === "customer" || (user as any)?.primary_role === "customer"
+      !pathname?.startsWith("/client") &&
+      (Array.isArray((user as any)?.role_codes)
+        ? (user as any).role_codes.some((r: string) => String(r).toLowerCase() === "customer") &&
+          !(user as any).role_codes.some((r: string) => ["platform_admin", "superadmin", "super_admin", "admin", "platformadmin", "institution_admin", "head_of_operations", "staff", "teacher", "faculty", "business_owner", "professional", "client"].includes(String(r).toLowerCase())) &&
+          !((user as any)?.memberships ?? []).some((m: any) => String(m?.role_code ?? "").toLowerCase() === "client")
+        : ((user as any)?.role === "customer" || (user as any)?.primary_role === "customer") &&
+          String((user as any)?.primary_role ?? "").toLowerCase() !== "client")
     )
   );
 
@@ -86,10 +90,16 @@ export function AdminUserProfileMenu() {
       .join(" ");
   };
 
+  const hasClientRole = Boolean(
+    user.role_codes?.some((r) => String(r).toLowerCase() === "client") ||
+    user.memberships?.some((m) => String(m.role_code ?? "").toLowerCase() === "client")
+  );
   const detectedRole =
-    user.primary_role ||
-    user.roles?.[0] ||
+    (String(user.primary_role ?? "").toLowerCase() === "customer" && hasClientRole
+      ? "Client"
+      : user.primary_role) ||
     user.memberships?.[0]?.role_name ||
+    user.roles?.[0] ||
     (user.role_codes?.[0] ? formatRoleName(user.role_codes[0]) : null);
 
   let roleBadgeLabel = detectedRole || "User";

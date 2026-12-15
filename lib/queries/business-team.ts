@@ -1,4 +1,5 @@
 import { db } from "@/lib/db/db";
+import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
 
 export async function fetchBusinessTeamMembers(
   business: Record<string, any>,
@@ -55,10 +56,21 @@ export async function fetchBusinessTeamMembers(
            up.avatar_url AS profile_avatar,
            up.designation,
            up.experience_years,
-           d.name AS designation_name
+           d.name AS designation_name,
+           COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, '')) AS full_address,
+           ul_area.name AS area,
+           ul_city.name AS user_city,
+           ul_state.name AS user_state,
+           ul.pincode,
+           ul_country.name AS country
          FROM users u
          LEFT JOIN user_profiles up ON up.user_id = u.id
          LEFT JOIN designations d ON d.id = up.designation_id
+         LEFT JOIN user_locations ul ON ul.user_id = u.id
+         LEFT JOIN locations ul_country ON ul_country.id = ul.country_id
+         LEFT JOIN locations ul_state ON ul_state.id = ul.state_id
+         LEFT JOIN locations ul_city ON ul_city.id = ul.city_id
+         LEFT JOIN locations ul_area ON ul_area.id = ul.area_id
          WHERE u.id = $1 AND COALESCE(u.is_deleted, FALSE) = FALSE
          LIMIT 1`,
         [userId],
@@ -68,11 +80,19 @@ export async function fetchBusinessTeamMembers(
         const displayName =
           String(business.founder_name || business.owner_name || ownerRow.full_name || "").trim() ||
           String(ownerRow.email || "Business Owner");
+        const hasOwnLocation = Boolean(
+          ownerRow.full_address ||
+          ownerRow.area ||
+          ownerRow.user_city ||
+          ownerRow.user_state ||
+          ownerRow.pincode ||
+          ownerRow.country
+        );
         team.push({
           id: `owner-${ownerRow.user_id}`,
           user_id: Number(ownerRow.user_id),
           name: displayName,
-          slug: "",
+          slug: buildStaffProfessionalSlug(displayName, ownerRow.user_id),
           designation: String(
             business.founder_title ||
               ownerRow.designation_name ||
@@ -86,8 +106,14 @@ export async function fetchBusinessTeamMembers(
             ownerRow.user_avatar ||
             null,
           experience_years: ownerRow.experience_years ? String(ownerRow.experience_years) : "",
-          city: business.city || "",
-          state: business.state || "",
+          full_address: hasOwnLocation ? (ownerRow.full_address || "") : (business.full_address || business.address || ""),
+          address: hasOwnLocation ? (ownerRow.full_address || "") : (business.address || business.full_address || ""),
+          area: hasOwnLocation ? (ownerRow.area || "") : (business.locality || business.area || ""),
+          locality: hasOwnLocation ? (ownerRow.area || "") : (business.locality || business.area || ""),
+          city: hasOwnLocation ? (ownerRow.user_city || "") : (business.city || ""),
+          state: hasOwnLocation ? (ownerRow.user_state || "") : (business.state || ""),
+          pincode: hasOwnLocation ? (ownerRow.pincode || "") : (business.pincode || business.postal_code || ""),
+          country: hasOwnLocation ? (ownerRow.country || "") : (business.country || business.country_code || ""),
           branch_id: null,
           branch_name: null,
           member_type: "owner",
@@ -137,11 +163,22 @@ export async function fetchBusinessTeamMembers(
          COALESCE(pp.profession_type, 'Professional') AS profession_type,
          pp.avatar_url,
          COALESCE(pp.experience_years::text, '') AS experience_years,
-         COALESCE(pp.city, '') AS city,
-         COALESCE(pp.state, '') AS state,
+         COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, ''), pp.address, '') AS full_address,
+         COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, ''), pp.address, '') AS address,
+         COALESCE(NULLIF(ul_area.name, ''), pp.locality, '') AS area,
+         COALESCE(NULLIF(ul_area.name, ''), pp.locality, '') AS locality,
+         COALESCE(NULLIF(ul_city.name, ''), pp.city, '') AS city,
+         COALESCE(NULLIF(ul_state.name, ''), pp.state, '') AS state,
+         COALESCE(NULLIF(ul.pincode, ''), pp.postal_code, '') AS pincode,
+         COALESCE(NULLIF(ul_country.name, ''), pp.country_code, '') AS country,
          pp.branch_id,
          pp.branch_name
        FROM professional_profiles pp
+       LEFT JOIN user_locations ul ON ul.user_id = pp.user_id
+       LEFT JOIN locations ul_country ON ul_country.id = ul.country_id
+       LEFT JOIN locations ul_state ON ul_state.id = ul.state_id
+       LEFT JOIN locations ul_city ON ul_city.id = ul.city_id
+       LEFT JOIN locations ul_area ON ul_area.id = ul.area_id
        WHERE (
          pp.business_profile_id = $1
          OR ($2::int[] IS NOT NULL AND array_length($2::int[], 1) > 0 AND pp.institution_profile_id = ANY($2::int[]))
@@ -151,13 +188,22 @@ export async function fetchBusinessTeamMembers(
       [bizId, instIds.length > 0 ? instIds : null],
     );
     for (const row of profRes.rows) {
+      const uid = row.user_id ? Number(row.user_id) : null;
+      const emailKey = String(row.email || "").trim().toLowerCase();
+      if ((uid && seenUserIds.has(uid)) || (emailKey && seenEmails.has(emailKey))) {
+        if (uid && row.slug) {
+          const existing = team.find((m) => m.user_id === uid);
+          if (existing) existing.slug = row.slug;
+        }
+        continue;
+      }
       team.push({
         ...row,
         member_type: "professional",
-        is_owner: Number(row.user_id) > 0 && Number(row.user_id) === userId,
+        is_owner: Boolean(uid && uid === userId),
         sort_order: 1,
       });
-      trackIdentity(row.user_id ? Number(row.user_id) : null, row.email);
+      trackIdentity(uid, row.email);
     }
   } catch (err) {
     console.warn("[fetchBusinessTeamMembers] prof lookup:", err);
@@ -175,7 +221,13 @@ export async function fetchBusinessTeamMembers(
          r.code AS role_code,
          COALESCE(up.avatar_url, u.avatar_url) AS avatar_url,
          COALESCE(up.experience_years::text, '') AS experience_years,
-         up.branch_name
+         up.branch_name,
+         COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, '')) AS full_address,
+         ul_area.name AS area,
+         ul_city.name AS city,
+         ul_state.name AS state,
+         ul.pincode,
+         ul_country.name AS country
        FROM users u
        LEFT JOIN institution_memberships im
          ON im.user_id = u.id
@@ -184,6 +236,11 @@ export async function fetchBusinessTeamMembers(
        LEFT JOIN roles r ON r.id = im.role_id
        LEFT JOIN user_profiles up ON up.user_id = u.id
        LEFT JOIN designations d ON d.id = up.designation_id
+       LEFT JOIN user_locations ul ON ul.user_id = u.id
+       LEFT JOIN locations ul_country ON ul_country.id = ul.country_id
+       LEFT JOIN locations ul_state ON ul_state.id = ul.state_id
+       LEFT JOIN locations ul_city ON ul_city.id = ul.city_id
+       LEFT JOIN locations ul_area ON ul_area.id = ul.area_id
        WHERE COALESCE(u.is_deleted, FALSE) = FALSE
          AND COALESCE(u.is_active, TRUE) = TRUE
          AND COALESCE(r.code, '') NOT IN ('student', 'guardian', 'parent', 'customer', 'client')
@@ -200,17 +257,26 @@ export async function fetchBusinessTeamMembers(
       if ((uid > 0 && seenUserIds.has(uid)) || (emailKey && seenEmails.has(emailKey))) {
         continue;
       }
+      const hasStaffLoc = Boolean(
+        row.full_address || row.area || row.city || row.state || row.pincode || row.country
+      );
       team.push({
         id: `staff-${uid}`,
         user_id: uid,
         name: row.name,
-        slug: "",
+        slug: buildStaffProfessionalSlug(row.name, uid),
         designation: row.designation,
         profession_type: row.profession_type || "Staff",
         avatar_url: row.avatar_url,
         experience_years: row.experience_years || "",
-        city: business.city || "",
-        state: business.state || "",
+        full_address: hasStaffLoc ? (row.full_address || "") : (business.full_address || business.address || ""),
+        address: hasStaffLoc ? (row.full_address || "") : (business.address || business.full_address || ""),
+        area: hasStaffLoc ? (row.area || "") : (business.locality || business.area || ""),
+        locality: hasStaffLoc ? (row.area || "") : (business.locality || business.area || ""),
+        city: hasStaffLoc ? (row.city || "") : (business.city || ""),
+        state: hasStaffLoc ? (row.state || "") : (business.state || ""),
+        pincode: hasStaffLoc ? (row.pincode || "") : (business.pincode || business.postal_code || ""),
+        country: hasStaffLoc ? (row.country || "") : (business.country || business.country_code || ""),
         branch_id: null,
         branch_name: row.branch_name || null,
         member_type: "staff",

@@ -8,6 +8,7 @@ import { filterListingsByBusinessCategory } from "@/lib/utils/business-vertical-
 import { getAllCompanyFaqs, getCompanyPaymentMethods } from "@/lib/queries/company";
 import { resolveScopedSeoMetaTags } from "@/lib/seo/metadata";
 import { findSeoTextContentForUrl } from "@/lib/db/ensure-seo-text-content";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { fetchBusinessTeamMembers } from "@/lib/queries/business-team";
 import { fetchNearbySimilarBusinesses } from "@/lib/queries/nearby-businesses";
 import { resolveCategoryForBusinessType } from "@/lib/auth/business-type-matcher";
@@ -20,20 +21,31 @@ interface Props {
 
 export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
   try {
-    const { id: numId } = extractIdFromSlug(idOrSlug);
+    const rawParam = String(idOrSlug || "").trim();
+    const { id: numId } = extractIdFromSlug(rawParam);
+    const isStrictIdLookup =
+      /^\d+$/.test(rawParam) ||
+      /^\d+-/.test(rawParam) ||
+      /^business-\d+$/i.test(rawParam);
 
-    if (idOrSlug === "162" || numId === 162 || idOrSlug.includes("maa-sharda")) {
+    if (rawParam === "162" || (isStrictIdLookup && numId === 162) || rawParam.includes("maa-sharda")) {
       return {
         redirectTo: "/education-coaching-institute/coaching-classes-maa-sharda-institute-in-pandeypur-varanasi",
       };
     }
 
-    // 1. Fetch Business Profile
-    const bizRes = await db.query(
-      `SELECT
+    const bpSelectSql = `SELECT
         bp.*,
         c.name AS category_name,
         sc.name AS subcategory_name,
+        COALESCE(
+          (
+            SELECT ARRAY_AGG(sx.name ORDER BY arr.ord)
+            FROM unnest(COALESCE(bp.subcategory_ids, '{}'::int[])) WITH ORDINALITY AS arr(sub_id, ord)
+            JOIN categories sx ON sx.id = arr.sub_id AND COALESCE(sx.is_deleted, FALSE) = FALSE
+          ),
+          '{}'::text[]
+        ) AS subcategory_names,
         COALESCE(bp.founder_name, ip.founder_name, u.full_name) AS owner_name,
         COALESCE(bp.founder_title, ip.founder_title, 'Founder & Business Owner') AS owner_designation,
         COALESCE(bp.founder_image_url, ip.founder_image_url, u.avatar_url) AS owner_image_url,
@@ -51,21 +63,73 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       FROM business_profiles bp
       LEFT JOIN categories c ON c.id = bp.category_id
       LEFT JOIN categories sc ON sc.id = bp.subcategory_id
-      LEFT JOIN institution_profiles ip ON (
-        ip.id = bp.institution_profile_id
-      )
-      LEFT JOIN users u ON u.id = bp.user_id
-      WHERE (
-        LOWER(bp.slug) = LOWER($1)
-        OR ($2 > 0 AND (bp.id = $2 OR bp.institution_profile_id = $2))
-      )
-        AND COALESCE(bp.is_active, TRUE) = TRUE
-      ORDER BY (LOWER(bp.slug) = LOWER($1)) DESC, (bp.id = $2) DESC, (bp.institution_profile_id = $2) DESC
-      LIMIT 1`,
-      [idOrSlug, numId || -1]
-    );
+      LEFT JOIN institution_profiles ip ON ip.id = bp.institution_profile_id
+      LEFT JOIN users u ON u.id = bp.user_id`;
 
-    let business: any = bizRes.rows[0] ?? null;
+    // 1. Exact slug lookup FIRST across business_profiles, then institution_profiles (never let trailing -1 collide with ID=1)
+    let business: any = null;
+
+    if (!/^\d+$/.test(rawParam)) {
+      const exactBpRes = await db.query(
+        `${bpSelectSql}
+         WHERE LOWER(bp.slug) = LOWER($1)
+           AND COALESCE(bp.is_active, TRUE) = TRUE
+         ORDER BY (bp.institution_profile_id IS NOT NULL) DESC, (bp.user_id IS NOT NULL) DESC, bp.id DESC
+         LIMIT 1`,
+        [rawParam]
+      );
+      business = exactBpRes.rows[0] ?? null;
+
+      if (!business) {
+        // Check exact institution_profiles slug and prefer its linked business_profiles row if one exists
+        const instSlugCheck = await db.query<{ id: number }>(
+          `SELECT id FROM institution_profiles
+           WHERE LOWER(slug) = LOWER($1)
+             AND COALESCE(is_deleted, FALSE) = FALSE
+             AND COALESCE(is_active, TRUE) = TRUE
+           LIMIT 1`,
+          [rawParam]
+        );
+        if (instSlugCheck.rows[0]?.id) {
+          const matchedInstId = Number(instSlugCheck.rows[0].id);
+          const linkedBpRes = await db.query(
+            `${bpSelectSql}
+             WHERE bp.institution_profile_id = $1
+               AND COALESCE(bp.is_active, TRUE) = TRUE
+             ORDER BY bp.id DESC
+             LIMIT 1`,
+            [matchedInstId]
+          );
+          business = linkedBpRes.rows[0] ?? null;
+        }
+      }
+    }
+
+    // 2. Fallback numeric ID lookup ONLY when no exact slug matched AND the param is a strict ID (or leading/prefixed ID)
+    if (!business && isStrictIdLookup && numId > 0) {
+      const idBpRes = await db.query(
+        `${bpSelectSql}
+         WHERE (
+           bp.institution_profile_id = $1
+           OR (
+             bp.id = $1
+             AND (
+               bp.institution_profile_id IS NOT NULL
+               OR bp.user_id IS NOT NULL
+               OR NOT EXISTS (
+                 SELECT 1 FROM institution_profiles ipx
+                 WHERE ipx.id = $1 AND COALESCE(ipx.is_deleted, FALSE) = FALSE
+               )
+             )
+           )
+         )
+           AND COALESCE(bp.is_active, TRUE) = TRUE
+         ORDER BY (bp.institution_profile_id = $1) DESC, (bp.user_id IS NOT NULL) DESC, (bp.id = $1) DESC
+         LIMIT 1`,
+        [numId]
+      );
+      business = idBpRes.rows[0] ?? null;
+    }
 
     if (!business) {
       // Fallback: resolve standalone institution_profiles directly into the unified storefront layout
@@ -130,12 +194,13 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          LEFT JOIN users u ON u.id = ip.created_by
          WHERE (
            LOWER(ip.slug) = LOWER($1)
-           OR ($2 > 0 AND ip.id = $2)
+           OR ($2::boolean = TRUE AND $3 > 0 AND ip.id = $3)
          )
            AND COALESCE(ip.is_deleted, FALSE) = FALSE
            AND COALESCE(ip.is_active, TRUE) = TRUE
+         ORDER BY (LOWER(ip.slug) = LOWER($1)) DESC, ip.id DESC
          LIMIT 1`,
-        [idOrSlug, numId || -1]
+        [rawParam, isStrictIdLookup, numId || -1]
       );
 
       if (instRes.rows.length > 0) {
@@ -168,10 +233,13 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           subcategory_id: null,
         };
       } else {
-        // Check if it's a professional profile by mistake
+        // Check if it's a professional profile by mistake (only allow numeric ID fallback for strict ID lookups)
         const profCheck = await db.query(
-          `SELECT slug, id FROM professional_profiles WHERE (slug = $1 OR id = $2) AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
-          [idOrSlug, numId || -1]
+          `SELECT slug, id FROM professional_profiles
+           WHERE (LOWER(slug) = LOWER($1) OR ($2::boolean = TRUE AND $3 > 0 AND id = $3))
+             AND COALESCE(is_active, TRUE) = TRUE
+           LIMIT 1`,
+          [rawParam, isStrictIdLookup, numId || -1]
         );
         if (profCheck.rows.length > 0) {
           return {
@@ -234,7 +302,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         WHERE (
           p.business_profile_id = $1 
           OR (p.institution_id IS NOT NULL AND p.institution_id = $2)
-          OR (p.created_by IS NOT NULL AND p.created_by = $3)
+          OR (p.created_by IS NOT NULL AND p.created_by = $3 AND p.business_profile_id IS NULL AND p.institution_id IS NULL)
         )
           AND COALESCE(p.status, 'active') = 'active'
         ORDER BY p.id DESC`,
@@ -272,7 +340,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         WHERE (
           s.business_profile_id = $1 
           OR (s.institution_id IS NOT NULL AND s.institution_id = $2)
-          OR (s.created_by IS NOT NULL AND s.created_by = $3)
+          OR (s.created_by IS NOT NULL AND s.created_by = $3 AND s.business_profile_id IS NULL AND s.institution_id IS NULL)
         )
           AND COALESCE(s.status, 'active') = 'active'
         ORDER BY s.id DESC`,
@@ -359,7 +427,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         WHERE (
           sjp.business_profile_id = $1
           OR (sjp.institution_id IS NOT NULL AND sjp.institution_id = $2)
-          OR (sjp.created_by IS NOT NULL AND sjp.created_by = $3)
+          OR (sjp.created_by IS NOT NULL AND sjp.created_by = $3 AND sjp.business_profile_id IS NULL AND sjp.institution_id IS NULL)
         )
           AND LOWER(COALESCE(sjp.status, 'active')) = 'active'
         ORDER BY sjp.id DESC
@@ -452,7 +520,10 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
                 address, latitude, longitude, map_url, phone, email, manager_name,
                 branch_type, is_headquarters AS is_main
          FROM platform_branches
-         WHERE (business_id = $1 OR ($2 > 0 AND institution_id = $2))
+         WHERE (
+           ($1 > 0 AND business_id = $1)
+           OR ($2 > 0 AND (institution_id = $2 OR business_id = $2))
+         )
            AND COALESCE(status, 'active') = 'active'
          ORDER BY is_headquarters DESC, id ASC`,
         [bizId, instId]
@@ -562,7 +633,11 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
     // Fallback: only fill fields that are empty or null from legacy platform_company_info
     try {
       const pciRes = await db.query(
-        `SELECT * FROM platform_company_info WHERE business_id = $1 OR institution_id = $2 OR business_id = $2 OR institution_id = $1 ORDER BY id DESC LIMIT 1`,
+        `SELECT * FROM platform_company_info
+         WHERE ($2 > 0 AND (institution_id = $2 OR business_id = $2))
+            OR ($1 > 0 AND business_id = $1)
+         ORDER BY ($2 > 0 AND institution_id = $2) DESC, ($1 > 0 AND business_id = $1) DESC, id DESC
+         LIMIT 1`,
         [bizId, instId]
       );
       if (pciRes.rows.length > 0) {
@@ -844,30 +919,46 @@ export default async function BusinessProfilePage({ params }: Props) {
     (await findSeoTextContentForUrl("/", bizScopeIds).catch(() => null));
 
   return (
-    <Suspense fallback={<div className="min-h-screen bg-background animate-pulse" />}>
-      <PublicBusinessProfileClient
-        business={data.business}
-        products={data.products}
-        services={data.services}
-        professionals={data.professionals}
-        reviews={data.reviews}
-        courses={data.courses}
-        jobs={data.jobs}
-        packages={data.packages || []}
-        properties={data.properties || []}
-        vehicles={data.vehicles || []}
-        events={data.events || []}
-        dishes={data.dishes || []}
-        rooms={data.rooms || []}
-        places={data.places || []}
-        finance={data.finance || []}
-        branches={(data as any).branches || []}
-        paymentMethods={(data as any).paymentMethods || []}
-        faqs={(data as any).faqs || []}
-        nearbyBusinesses={(data as any).nearbyBusinesses || []}
-        seoTextContent={seoTextContent}
+    <>
+      <PageStructuredData
+        payload={{
+          pageType: "business",
+          url: canonicalSeoUrl || storefrontPath,
+          business: data.business,
+          reviews: data.reviews || [],
+          breadcrumbs: [
+            ...(data.business.category_name
+              ? [{ name: data.business.category_name, url: "/businesses" }]
+              : [{ name: "Businesses", url: "/businesses" }]),
+            { name: data.business.name, url: canonicalSeoUrl || storefrontPath },
+          ],
+        }}
       />
-    </Suspense>
+      <Suspense fallback={<div className="min-h-screen bg-background animate-pulse" />}>
+        <PublicBusinessProfileClient
+          business={data.business}
+          products={data.products}
+          services={data.services}
+          professionals={data.professionals}
+          reviews={data.reviews}
+          courses={data.courses}
+          jobs={data.jobs}
+          packages={data.packages || []}
+          properties={data.properties || []}
+          vehicles={data.vehicles || []}
+          events={data.events || []}
+          dishes={data.dishes || []}
+          rooms={data.rooms || []}
+          places={data.places || []}
+          finance={data.finance || []}
+          branches={(data as any).branches || []}
+          paymentMethods={(data as any).paymentMethods || []}
+          faqs={(data as any).faqs || []}
+          nearbyBusinesses={(data as any).nearbyBusinesses || []}
+          seoTextContent={seoTextContent}
+        />
+      </Suspense>
+    </>
   );
 }
 

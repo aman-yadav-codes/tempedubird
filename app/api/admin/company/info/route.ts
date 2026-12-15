@@ -4,6 +4,8 @@ import { isPlatformAdminUser, isInstitutionAdminUser, isStaffUser, isStudentUser
 import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { syncInstitutionAcademicYearsFromTemplates } from "@/lib/queries/academic-sessions";
+import { resolveScopedCompanyBusinessContext } from "@/lib/auth/company-business-scope";
+import { MAX_BUSINESS_SUBCATEGORIES, normalizeSubcategoryIds, validateSubcategoryLimit } from "@/lib/utils/subcategory-limit";
 
 let companyInfoSchemaReady = false;
 let companyInfoSchemaPromise: Promise<void> | null = null;
@@ -117,82 +119,6 @@ async function ensureCompanyInfoSchema() {
   return companyInfoSchemaPromise;
 }
 
-async function userOwnsOrBelongsToBusiness(userId: number, candidateId: number): Promise<boolean> {
-  if (!userId || !candidateId) return false;
-  const res = await db.query(
-    `SELECT 1 FROM business_profiles
-      WHERE (id = $1 OR institution_profile_id = $1) AND user_id = $2
-     UNION ALL
-     SELECT 1 FROM professional_profiles
-      WHERE (id = $1 OR institution_profile_id = $1 OR business_profile_id = $1) AND user_id = $2
-     UNION ALL
-     SELECT 1 FROM institution_profiles
-      WHERE id = $1 AND created_by = $2
-     UNION ALL
-     SELECT 1 FROM institution_memberships im
-      LEFT JOIN business_profiles bp ON bp.institution_profile_id = im.institution_id
-      WHERE im.user_id = $2 AND im.is_active = TRUE
-        AND (im.institution_id = $1 OR bp.id = $1)
-     LIMIT 1`,
-    [candidateId, userId]
-  );
-  return res.rows.length > 0;
-}
-
-async function resolveActiveBusinessId(req: Request, user?: any, body?: any): Promise<number | null> {
-  const url = new URL(req.url);
-  if (url.searchParams.get("mode") === "create" || body?.mode === "create") {
-    return null;
-  }
-
-  const isPlatformAdmin = isPlatformAdminUser(user);
-  const candidates = [
-    url.searchParams.get("businessId") || url.searchParams.get("business_id"),
-    url.searchParams.get("institutionId") || url.searchParams.get("institution_id"),
-    req.headers.get("x-business-id"),
-    req.headers.get("x-institution-id"),
-    body?.business_id !== undefined ? String(body.business_id) : null,
-    body?.institution_id !== undefined ? String(body.institution_id) : null,
-  ];
-
-  for (const raw of candidates) {
-    if (raw && /^\d+$/.test(raw.trim()) && Number(raw.trim()) > 0) {
-      const candidateId = Number(raw.trim());
-      if (isPlatformAdmin || (user?.id && (await userOwnsOrBelongsToBusiness(Number(user.id), candidateId)))) {
-        return candidateId;
-      }
-    }
-  }
-
-  const config = getFrontendConfig();
-  if (config.mode === "business" && config.businessId) {
-    return config.businessId;
-  }
-  if (user?.id) {
-    const userBiz = await db.query(
-      `SELECT id FROM business_profiles WHERE user_id = $1 ORDER BY id DESC LIMIT 1`,
-      [user.id]
-    );
-    if (userBiz.rows.length > 0) return userBiz.rows[0].id;
-    const profBiz = await db.query(
-      `SELECT COALESCE(institution_profile_id, id) as resolved_id FROM professional_profiles WHERE user_id = $1 ORDER BY id DESC LIMIT 1`,
-      [user.id]
-    );
-    if (profBiz.rows.length > 0) return profBiz.rows[0].resolved_id;
-    const instBiz = await db.query(
-      `SELECT COALESCE(bp.id, ip.id) as resolved_id FROM institution_memberships im
-       JOIN institution_profiles ip ON ip.id = im.institution_id
-       LEFT JOIN business_profiles bp ON bp.institution_profile_id = ip.id
-       WHERE im.user_id = $1 AND im.is_active = TRUE
-       LIMIT 1`,
-      [user.id]
-    );
-    if (instBiz.rows.length > 0) return instBiz.rows[0].resolved_id;
-  }
-
-  return null;
-}
-
 const EMPTY_COMPANY_DRAFT = {
   listing_type: "business",
   banner_url: "",
@@ -268,10 +194,11 @@ export async function GET(req: Request) {
     }
 
     const user = await getAuthenticatedUser(req).catch(() => null);
-    const scope = url.searchParams.get("scope");
-    const mode = url.searchParams.get("mode");
-    const isWorkspaceRequest = scope === "workspace" || mode === "create" || !isPlatformAdminUser(user);
-    const activeBizId = mode === "create" ? null : await resolveActiveBusinessId(req, user);
+    const scopeCtx = await resolveScopedCompanyBusinessContext(req, user);
+    const isWorkspaceRequest = scopeCtx.isWorkspaceRequest;
+    const activeBizId = scopeCtx.businessId;
+    const scopedInstId = scopeCtx.institutionId;
+    const scopedBpId = scopeCtx.businessProfileId;
 
     const [bizCatsRes, profCatsRes] = await Promise.all([
       db.query(
@@ -304,17 +231,32 @@ export async function GET(req: Request) {
 
     let row: any = null;
     let bpRow: any = null;
+    let ipRow: any = null;
 
     if (activeBizId) {
-      // 1. Primary Source of Truth: query business_profiles directly
+      // 1. Query institution_profiles & business_profiles safely without ID collision
+      if (scopedInstId) {
+        try {
+          const ipDirect = await db.query(
+            `SELECT * FROM institution_profiles WHERE id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`,
+            [scopedInstId]
+          );
+          if (ipDirect.rows.length > 0) {
+            ipRow = ipDirect.rows[0];
+          }
+        } catch (ipErr) {
+          console.warn("[Company Info GET] institution_profiles lookup warning:", ipErr);
+        }
+      }
+
       try {
         const bpRes = await db.query(
           `SELECT * FROM business_profiles
-           WHERE id = $1
-              OR institution_profile_id = $1
-              OR id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $1)
-           ORDER BY (id = $1) DESC LIMIT 1`,
-          [activeBizId]
+           WHERE ($1::integer IS NOT NULL AND institution_profile_id = $1)
+              OR ($2::integer IS NOT NULL AND id = $2)
+           ORDER BY ($1::integer IS NOT NULL AND institution_profile_id = $1) DESC, id DESC
+           LIMIT 1`,
+          [scopedInstId, scopedBpId]
         );
         if (bpRes.rows.length > 0) {
           bpRow = bpRes.rows[0];
@@ -326,12 +268,15 @@ export async function GET(req: Request) {
       // 2. Query platform_company_info for fallback/secondary
       const res = await db.query(
         `SELECT * FROM platform_company_info
-         WHERE business_id = $1
-            OR institution_id = $1
-            OR institution_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $1)
-            OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $1)
-         ORDER BY (business_id = $1) DESC LIMIT 1`,
-        [activeBizId]
+         WHERE ($1::integer IS NOT NULL AND (institution_id = $1 OR business_id = $1))
+            OR ($2::integer IS NOT NULL AND business_id = $2)
+            OR business_id = $3
+            OR institution_id = $3
+         ORDER BY ($1::integer IS NOT NULL AND institution_id = $1) DESC,
+                  ($2::integer IS NOT NULL AND business_id = $2) DESC,
+                  id DESC
+         LIMIT 1`,
+        [scopedInstId, scopedBpId, activeBizId]
       );
       if (res.rows.length > 0) {
         row = res.rows[0];
@@ -342,7 +287,7 @@ export async function GET(req: Request) {
     if (bpRow) {
       row = {
         ...(row || {}),
-        company_name: bpRow.name || row?.company_name || "",
+        company_name: bpRow.legal_name || row?.company_name || bpRow.name || "",
         brand_name: bpRow.name || row?.brand_name || "",
         legal_name: bpRow.legal_name || row?.legal_name || bpRow.name || "",
         tagline: bpRow.tagline !== undefined && bpRow.tagline !== null ? bpRow.tagline : (row?.tagline || ""),
@@ -382,7 +327,7 @@ export async function GET(req: Request) {
         opening_hours: bpRow.opening_hours || row?.opening_hours || null,
         social_links: bpRow.social_links || row?.social_links || null,
         business_id: bpRow.id,
-        institution_id: bpRow.institution_profile_id || row?.institution_id,
+        institution_id: bpRow.institution_profile_id || scopedInstId || row?.institution_id,
       };
     }
 
@@ -400,20 +345,51 @@ export async function GET(req: Request) {
       row = resAny.rows[0];
     }
 
-    // Fallback sync from institution_profiles only if business_profiles record was not found
-    const targetInstId = row?.institution_id || row?.business_id || activeBizId;
-    if (!bpRow && (targetInstId || row?.brand_name || row?.company_name)) {
+    // Fallback sync / hydrate from institution_profiles when business_profiles record is absent
+    const targetInstId = row?.institution_id || scopedInstId || activeBizId;
+    if (!bpRow && (ipRow || targetInstId || row?.brand_name || row?.company_name)) {
       try {
-        const ipQuery = await db.query(
-          `SELECT * FROM institution_profiles
-           WHERE (id = $1 OR id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $1) OR LOWER(TRIM(name)) = LOWER(TRIM($2)))
-           ORDER BY (founder_name IS NOT NULL) DESC
-           LIMIT 1`,
-          [targetInstId || 0, row?.brand_name || row?.company_name || ""]
-        );
-        if (ipQuery.rows.length > 0) {
-          const ip = ipQuery.rows[0];
-          if (row) {
+        let ip = ipRow;
+        if (!ip) {
+          const ipQuery = await db.query(
+            `SELECT * FROM institution_profiles
+             WHERE (id = $1 OR ($2 <> '' AND LOWER(TRIM(name)) = LOWER(TRIM($2))))
+               AND COALESCE(is_deleted, false) = false
+             ORDER BY (id = $1) DESC, (founder_name IS NOT NULL) DESC
+             LIMIT 1`,
+            [targetInstId || 0, row?.brand_name || row?.company_name || ""]
+          );
+          ip = ipQuery.rows[0] || null;
+        }
+        if (ip) {
+          if (!row) {
+            row = {
+              ...EMPTY_COMPANY_DRAFT,
+              company_name: ip.name || "",
+              brand_name: ip.name || "",
+              legal_name: ip.name || "",
+              logo_url: ip.logo_url || "",
+              support_email: ip.email || "",
+              phone: ip.phone || "",
+              support_phone: ip.phone || "",
+              whatsapp: ip.whatsapp || "",
+              website_url: ip.website || "",
+              about: ip.about || "",
+              about_text: ip.about || "",
+              founder_name: ip.founder_name || "",
+              founder_title: ip.founder_title || "",
+              founder_image_url: ip.founder_image_url || "",
+              founder_about: ip.founder_about || "",
+              mission: ip.mission || "",
+              vision: ip.vision || "",
+              goal: ip.goal || "",
+              established_year: ip.established_year ? String(ip.established_year) : "",
+              business_id: scopedBpId || ip.id,
+              institution_id: ip.id,
+            };
+          } else {
+            row.company_name = row.company_name || ip.name || "";
+            row.brand_name = row.brand_name || ip.name || "";
             row.founder_name = row.founder_name || ip.founder_name || "";
             row.founder_title = row.founder_title || ip.founder_title || "";
             row.founder_image_url = row.founder_image_url || ip.founder_image_url || "";
@@ -425,8 +401,11 @@ export async function GET(req: Request) {
             row.established_year = row.established_year || ip.established_year || "";
             if (!row.support_email) row.support_email = ip.email || "";
             if (!row.phone) row.phone = ip.phone || "";
+            if (!row.whatsapp) row.whatsapp = ip.whatsapp || "";
             if (!row.website_url) row.website_url = ip.website || "";
             if (!row.logo_url || row.logo_url === "/favicon.ico") row.logo_url = ip.logo_url || row.logo_url;
+            row.institution_id = row.institution_id || ip.id;
+            row.business_id = row.business_id || scopedBpId || ip.id;
           }
         }
       } catch (e) {
@@ -663,8 +642,44 @@ export async function PUT(req: Request) {
     const reqUrl = new URL(req.url);
     const putScope = body?.scope || reqUrl.searchParams.get("scope");
     const putMode = body?.mode || reqUrl.searchParams.get("mode");
-    let activeBizId = putMode === "create" ? null : await resolveActiveBusinessId(req, user, body);
+    const putExplicitNew = Boolean(
+      body?.new === true ||
+      body?.new === "1" ||
+      reqUrl.searchParams.get("new") === "1" ||
+      (putMode === "create" && isPlatformAdminUser(user))
+    );
+    const putScopeCtx = putExplicitNew && isPlatformAdminUser(user)
+      ? { businessId: null, institutionId: null, businessProfileId: null, isWorkspaceRequest: true }
+      : await resolveScopedCompanyBusinessContext(req, user, body);
+    let activeBizId = putScopeCtx.businessId;
+    let scopedInstId: number | null = putScopeCtx.institutionId;
+    let scopedBpId: number | null = putScopeCtx.businessProfileId;
     let createdInstitutionId: number | null = null;
+    let createdBusinessProfileId: number | null = null;
+
+    // Enforce single business/professional per account for non-platform admins
+    if (!isPlatformAdminUser(user) && user?.id) {
+      const existingOwnedCheck = await db.query(
+        `SELECT 1 FROM business_profiles WHERE user_id = $1
+         UNION ALL
+         SELECT 1 FROM professional_profiles WHERE user_id = $1
+         UNION ALL
+         SELECT 1 FROM institution_profiles WHERE created_by = $1 AND COALESCE(is_deleted, false) = false
+         UNION ALL
+         SELECT 1 FROM institution_memberships im
+           INNER JOIN roles r ON r.id = im.role_id AND COALESCE(r.is_deleted, false) = false
+           WHERE im.user_id = $1 AND im.is_active = true AND COALESCE(im.is_deleted, false) = false
+             AND LOWER(r.code) IN ('institution_admin', 'business_owner', 'professional_provider')
+         LIMIT 1`,
+        [user.id]
+      );
+      if (existingOwnedCheck.rows.length > 0 && (body?.new === true || body?.new === "1" || reqUrl.searchParams.get("new") === "1")) {
+        return NextResponse.json(
+          { error: "Only 1 account can add 1 business profile or professional profile. You have already registered a profile." },
+          { status: 400 }
+        );
+      }
+    }
     const {
       company_name,
       brand_name,
@@ -747,10 +762,14 @@ export async function PUT(req: Request) {
     const finalPin = pincode || address_pincode || null;
     const finalListingType = listing_type || "business";
     const finalCatId = category_id ? Number(category_id) : null;
-    const rawSubcatIds = Array.isArray(subcategory_ids)
-      ? subcategory_ids.map((id: any) => Number(id)).filter((id: number) => !isNaN(id) && id > 0)
-      : (subcategory_id ? [Number(subcategory_id)] : []);
-    const finalSubcatIds = rawSubcatIds;
+    const finalSubcatIds = normalizeSubcategoryIds(subcategory_ids, subcategory_id);
+    const subcatLimitCheck = validateSubcategoryLimit(finalSubcatIds, MAX_BUSINESS_SUBCATEGORIES);
+    if (!subcatLimitCheck.valid) {
+      return NextResponse.json(
+        { error: subcatLimitCheck.error },
+        { status: 400 }
+      );
+    }
     const finalSubcatId = finalSubcatIds.length > 0 ? finalSubcatIds[0] : (subcategory_id ? Number(subcategory_id) : null);
     const finalExpYears = experience_years !== undefined && experience_years !== "" && !isNaN(Number(experience_years))
       ? Number(experience_years)
@@ -773,6 +792,23 @@ export async function PUT(req: Request) {
     let updatedRow = null;
 
     if (!activeBizId && (putScope === "workspace" || putMode === "create" || !isPlatformAdminUser(user)) && user?.id) {
+      if (!isPlatformAdminUser(user)) {
+        const dupOwnedGuard = await db.query(
+          `SELECT 1 FROM business_profiles WHERE user_id = $1
+           UNION ALL
+           SELECT 1 FROM professional_profiles WHERE user_id = $1
+           UNION ALL
+           SELECT 1 FROM institution_profiles WHERE created_by = $1 AND COALESCE(is_deleted, false) = false
+           LIMIT 1`,
+          [user.id]
+        );
+        if (dupOwnedGuard.rows.length > 0) {
+          return NextResponse.json(
+            { error: "Only 1 account can add 1 business profile or professional profile. You have already registered a profile." },
+            { status: 400 }
+          );
+        }
+      }
       const cleanProfileName = String(brand_name || company_name || "").trim();
       if (!cleanProfileName) {
         return NextResponse.json(
@@ -856,6 +892,8 @@ export async function PUT(req: Request) {
 
       createdInstitutionId = newInstId;
       activeBizId = newInstId;
+      scopedInstId = newInstId;
+      scopedBpId = null;
 
       await syncInstitutionAcademicYearsFromTemplates(db, [newInstId], user.id).catch(() => {});
 
@@ -907,30 +945,50 @@ export async function PUT(req: Request) {
     }
 
     if (activeBizId) {
-      // Find associated institution_id
-      const instCheck = await db.query(
-        `SELECT institution_profile_id FROM business_profiles WHERE id = $1`,
-        [activeBizId]
-      );
-      const instId = instCheck.rows[0]?.institution_profile_id || activeBizId;
+      // Find associated institution_id safely without colliding on unowned business_profiles.id
+      let instId = scopedInstId;
+      if (!instId && scopedBpId) {
+        const bpInstCheck = await db.query(
+          `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
+          [scopedBpId]
+        );
+        instId = bpInstCheck.rows[0]?.institution_profile_id || null;
+      }
+      if (!instId) {
+        const instCheck = await db.query(
+          `SELECT id FROM institution_profiles WHERE id = $1 LIMIT 1`,
+          [activeBizId]
+        );
+        instId = instCheck.rows[0]?.id || activeBizId;
+      }
 
       const targetRecordId = (body?.id && !isNaN(Number(body.id))) ? Number(body.id) : null;
       let existing: any = null;
       if (targetRecordId) {
-        existing = await db.query(`SELECT id FROM platform_company_info WHERE id = $1 LIMIT 1`, [targetRecordId]);
+        existing = await db.query(
+          `SELECT id FROM platform_company_info
+           WHERE id = $1
+             AND (
+               business_id = $2
+               OR institution_id = $3
+               OR ($4::integer IS NOT NULL AND business_id = $4)
+             )
+           LIMIT 1`,
+          [targetRecordId, activeBizId, instId, scopedBpId]
+        );
       }
       if (!existing || existing.rows.length === 0) {
         existing = await db.query(
           `SELECT id FROM platform_company_info
-           WHERE business_id = $1
-              OR institution_id = $1
-              OR institution_id = $2
-              OR business_id = $2
-              OR institution_id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $1)
-              OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $1)
-              OR business_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $2)
-           ORDER BY (business_id = $1) DESC, (institution_id = $2) DESC LIMIT 1`,
-          [activeBizId, instId]
+           WHERE ($1::integer IS NOT NULL AND (institution_id = $1 OR business_id = $1))
+              OR ($2::integer IS NOT NULL AND business_id = $2)
+              OR business_id = $3
+              OR institution_id = $3
+           ORDER BY ($1::integer IS NOT NULL AND institution_id = $1) DESC,
+                    ($2::integer IS NOT NULL AND business_id = $2) DESC,
+                    id DESC
+           LIMIT 1`,
+          [instId, scopedBpId, activeBizId]
         );
       }
 
@@ -1189,7 +1247,8 @@ export async function PUT(req: Request) {
                vision = COALESCE($34, vision),
                goal = COALESCE($35, goal),
                updated_at = NOW()
-          WHERE id = $14 OR institution_profile_id = $14 OR id = (SELECT id FROM business_profiles WHERE institution_profile_id = $22 LIMIT 1) OR institution_profile_id = $22 OR (user_id = $15 AND user_id IS NOT NULL)
+          WHERE ($22::integer IS NOT NULL AND institution_profile_id = $22)
+             OR ($14::integer IS NOT NULL AND id = $14 AND (institution_profile_id = $22 OR user_id = $15 OR $37::boolean = TRUE))
           RETURNING id`,
           [
             brand_name || company_name || null,
@@ -1205,7 +1264,7 @@ export async function PUT(req: Request) {
             finalCatId,
             finalSubcatId,
             finalBusinessType,
-            activeBizId,
+            createdInstitutionId ? null : scopedBpId,
             user?.id || null,
             finalBannerUrl,
             finalGalleryImages,
@@ -1228,31 +1287,62 @@ export async function PUT(req: Request) {
             finalVision !== undefined ? finalVision : null,
             finalGoal !== undefined ? finalGoal : null,
             finalWhatsapp,
+            isPlatformAdminUser(user),
           ]
         );
 
-        if (bpUpdate.rowCount === 0 && user?.id) {
-          await db.query(
+        if (bpUpdate.rowCount && bpUpdate.rows[0]?.id) {
+          createdBusinessProfileId = Number(bpUpdate.rows[0].id);
+        } else if (user?.id || instId) {
+          let bpOwnerUserId = user?.id || null;
+          if (!bpOwnerUserId && instId) {
+            const ownerRes = await db.query<{ created_by: number | null }>(
+              `SELECT created_by FROM institution_profiles WHERE id = $1 LIMIT 1`,
+              [instId]
+            );
+            bpOwnerUserId = ownerRes.rows[0]?.created_by ?? null;
+          }
+
+          let bpSlug = candidateSlug;
+          let bpSlugIdx = 1;
+          while (true) {
+            const slugExists = await db.query(
+              `SELECT 1 FROM business_profiles WHERE slug = $1 LIMIT 1`,
+              [bpSlug]
+            );
+            if (slugExists.rows.length === 0) break;
+            bpSlug = `${candidateSlug}-${bpSlugIdx++}`;
+          }
+
+          const bpInserted = await db.query<{ id: number }>(
             `INSERT INTO business_profiles (
-               user_id, institution_profile_id, name, slug, business_type,
+               user_id, institution_profile_id, name, legal_name, tagline, slug, business_type,
                category_id, subcategory_id, category_ids, subcategory_ids,
                state, city, postal_code, address,
-               phone, email, website,
+               phone, whatsapp, email, website,
                logo_url, banner_url, gallery_images, about, custom_description,
-               opening_hours, is_verified, is_active, created_at, updated_at
+               registration_no, cin_number, gstin, certified_or_affiliated_with,
+               founder_name, founder_title, founder_image_url, founder_about,
+               mission, vision, goal, established_year,
+               opening_hours, social_links, is_verified, is_active, created_at, updated_at
              ) VALUES (
-               $1, $2, $3, $4, $5,
-               $6, $7, $8, $9,
-               $10, $11, $12, $13,
-               $14, $15, $16,
-               $17, $18, $19, $20, $21,
-               $22::jsonb, true, true, NOW(), NOW()
+               $1, $2, $3, $4, $5, $6, $7,
+               $8, $9, $10, $11,
+               $12, $13, $14, $15,
+               $16, $17, $18, $19,
+               $20, $21, $22, $23, $24,
+               $25, $26, $27, $28,
+               $29, $30, $31, $32,
+               $33, $34, $35, $36::integer,
+               $37::jsonb, COALESCE($38::jsonb, '{}'::jsonb), true, true, NOW(), NOW()
              ) RETURNING id`,
             [
-              user.id,
+              bpOwnerUserId,
               instId,
               brand_name || company_name || "New Business",
-              candidateSlug,
+              company_name || null,
+              tagline || null,
+              bpSlug,
               finalBusinessType || "Business",
               finalCatId,
               finalSubcatId,
@@ -1263,6 +1353,7 @@ export async function PUT(req: Request) {
               finalPin,
               finalAddress,
               finalPhone,
+              finalWhatsapp,
               support_email || null,
               website_url || null,
               logo_url || null,
@@ -1270,9 +1361,25 @@ export async function PUT(req: Request) {
               finalGalleryImages,
               finalAbout,
               finalAbout,
+              finalRegNo,
+              cin_number || finalRegNo || null,
+              gstin || null,
+              certified_or_affiliated_with || null,
+              finalFounderName !== undefined ? finalFounderName : null,
+              finalFounderTitle !== undefined ? finalFounderTitle : null,
+              finalFounderImageUrl !== undefined ? finalFounderImageUrl : null,
+              finalFounderAbout !== undefined ? finalFounderAbout : null,
+              finalMission !== undefined ? finalMission : null,
+              finalVision !== undefined ? finalVision : null,
+              finalGoal !== undefined ? finalGoal : null,
+              finalEstablishedYear !== null ? finalEstablishedYear : null,
               finalOpeningHours,
+              finalSocialLinks,
             ]
           );
+          if (bpInserted.rows[0]?.id) {
+            createdBusinessProfileId = Number(bpInserted.rows[0].id);
+          }
         }
       }
 
@@ -1402,15 +1509,11 @@ export async function PUT(req: Request) {
            SET name = COALESCE($1, name),
                logo_url = COALESCE($2, logo_url),
                phone = COALESCE($3, phone),
-               whatsapp = COALESCE($36, whatsapp),
                email = COALESCE($4, email),
                website = COALESCE($5, website),
                about = COALESCE($6, about),
                updated_at = NOW()
-           WHERE id = $7 
-              OR id = $8 
-              OR id = (SELECT institution_profile_id FROM business_profiles WHERE id = $7)
-              OR id IN (SELECT institution_profile_id FROM business_profiles WHERE id = $8)`,
+           WHERE id = $7`,
           [
             brand_name || company_name || null,
             logo_url || null,
@@ -1418,7 +1521,6 @@ export async function PUT(req: Request) {
             support_email || null,
             website_url || null,
             finalAbout,
-            activeBizId,
             instId,
           ]
         );
@@ -1670,6 +1772,8 @@ export async function PUT(req: Request) {
     const data = updatedRow
       ? {
         ...updatedRow,
+        institution_id: scopedInstId || updatedRow.institution_id || createdInstitutionId || null,
+        business_id: createdBusinessProfileId || scopedBpId || updatedRow.business_id || activeBizId || null,
         subcategory_id: finalSubcatId,
         subcategory_ids: finalSubcatIds,
         experience_years: updatedRow.experience_years !== null && updatedRow.experience_years !== undefined ? updatedRow.experience_years : "",

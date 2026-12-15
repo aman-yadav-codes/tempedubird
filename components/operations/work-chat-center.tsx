@@ -60,6 +60,12 @@ import { useAuthStore } from "@/store";
 import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { formatIndianRelativeTime } from "@/lib/format-time";
+import {
+  formatSessionTimeLabel,
+  getActiveRunningSessions,
+  getSubtaskIndividualHoursList,
+  isSubtaskRunningForUser,
+} from "@/lib/operations/work-for-helpers";
 import type {
   WorkChatAccessRequestRow,
   WorkChatMessageRow,
@@ -67,6 +73,7 @@ import type {
   WorkTeamMember,
   WorkThreadSummary,
 } from "@/lib/db/work-chat";
+import type { SalesChatSourceType, SalesSourceDetails } from "@/lib/db/sales-work-chat";
 import type { WorkChatRealtimeEvent } from "@/lib/realtime/work-chat-bus";
 import { WorkChatAccessDialog } from "@/components/operations/work-chat-access-dialog";
 
@@ -97,6 +104,9 @@ interface SelectedTaskMeta {
   access_mode?: "assigned_only" | "approval_required" | "anyone_with_link";
   approval_status?: "assigned" | "approved" | "pending" | "rejected" | "invited" | "none";
   pending_requests_count?: number;
+  source_type?: SalesChatSourceType | null;
+  source_id?: string | null;
+  source_details?: SalesSourceDetails | null;
 }
 
 type BrowserSpeechRecognition = {
@@ -114,6 +124,21 @@ type BrowserSpeechRecognition = {
     | null;
   onend: (() => void) | null;
   onerror: ((event?: { error?: string }) => void) | null;
+};
+
+const SALES_SOURCE_BADGE_MAP: Record<string, { label: string; className: string }> = {
+  enquiry: {
+    label: "Enquiry",
+    className: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+  },
+  booking: {
+    label: "Booking",
+    className: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30",
+  },
+  order: {
+    label: "Order",
+    className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+  },
 };
 
 const DELIVERABLE_STATUS_CLASS_MAP: Record<string, string> = {
@@ -273,7 +298,13 @@ function renderMessageWithMentions(
   });
 }
 
-export function WorkChatCenter() {
+export function WorkChatCenter({
+  className,
+  iconClassName,
+}: {
+  className?: string;
+  iconClassName?: string;
+} = {}) {
   const { accessToken, user } = useAuthStore();
   const pathname = usePathname();
   const router = useRouter();
@@ -351,9 +382,12 @@ export function WorkChatCenter() {
       href={workChatHref}
       title="Work Chat (Real-Time Messages)"
       aria-label={`Work Chat${totalUnread > 0 ? `, ${totalUnread} unread` : ""}`}
-      className="relative inline-flex items-center justify-center p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+      className={
+        className ||
+        "relative inline-flex items-center justify-center p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+      }
     >
-      <MessageSquare className="size-4" />
+      <MessageSquare className={iconClassName || "size-4"} />
       {totalUnread > 0 && (
         <span className="absolute -top-1 -right-1 bg-rose-600 text-white text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center animate-in zoom-in-50">
           {totalUnread > 99 ? "99+" : totalUnread}
@@ -398,6 +432,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [showMobileTasks, setShowMobileTasks] = useState(false);
   const [showWorksPane, setShowWorksPane] = useState(true);
   const [showTasksPane, setShowTasksPane] = useState(true);
+  const [salesDetailsExpanded, setSalesDetailsExpanded] = useState(true);
   const [accessDialogOpen, setAccessDialogOpen] = useState(false);
   const [requestingChatAccess, setRequestingChatAccess] = useState(false);
   const [panelAccessRequests, setPanelAccessRequests] = useState<WorkChatAccessRequestRow[]>([]);
@@ -503,6 +538,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     >
   >({});
   const [nowMs, setNowMs] = useState<number>(0);
+  const [timerNowMs, setTimerNowMs] = useState<number>(() => Date.now());
   const [editingMessageId, setEditingMessageId] = useState<number | null>(null);
   const [editingMessageText, setEditingMessageText] = useState("");
   const [savingEditMessage, setSavingEditMessage] = useState(false);
@@ -524,6 +560,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const threadsRef = useRef(threads);
   const messagesRef = useRef(messages);
   const loadingMoreThreadsRef = useRef(false);
+  const lastThreadsFetchRef = useRef<{ at: number; key: string }>({ at: 0, key: "" });
+  const threadsInFlightRef = useRef<Promise<void> | null>(null);
   const loadingOlderMessagesRef = useRef(false);
   const composerTextRef = useRef(composerText);
   const replyingToRef = useRef(replyingTo);
@@ -567,7 +605,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   );
 
   const tasksBoardHref = useMemo(
-    () => toRoleRoutePath("/admin/operations/tasks", user),
+    () => toRoleRoutePath("/admin/operations/work", user),
     [user],
   );
 
@@ -621,9 +659,21 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   );
 
   const fetchThreads = useCallback(
-    async (opts?: { showLoader?: boolean; append?: boolean; offset?: number; search?: string; onlyUnread?: boolean }) => {
+    async (opts?: { showLoader?: boolean; append?: boolean; offset?: number; search?: string; onlyUnread?: boolean; force?: boolean }) => {
       if (!accessToken || isStudentOrParent) return;
       const isAppend = Boolean(opts?.append);
+      const offset = isAppend ? (opts?.offset ?? threadsRef.current.length) : 0;
+      const activeSearch = (opts?.search ?? searchQuery).trim();
+      const activeOnlyUnread = opts?.onlyUnread ?? (filterMode === "unread");
+      const reqKey = `${offset}:${activeSearch}:${activeOnlyUnread ? 1 : 0}`;
+      if (!isAppend && !opts?.force) {
+        if (threadsInFlightRef.current && lastThreadsFetchRef.current.key === reqKey) {
+          return threadsInFlightRef.current;
+        }
+        if (lastThreadsFetchRef.current.key === reqKey && Date.now() - lastThreadsFetchRef.current.at < 2500) {
+          return;
+        }
+      }
       if (isAppend) {
         if (loadingMoreThreadsRef.current) return;
         loadingMoreThreadsRef.current = true;
@@ -631,21 +681,20 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       } else if (opts?.showLoader) {
         setLoadingThreads(true);
       }
-      try {
-        const offset = isAppend ? (opts?.offset ?? threadsRef.current.length) : 0;
-        const activeSearch = (opts?.search ?? searchQuery).trim();
-        const activeOnlyUnread = opts?.onlyUnread ?? (filterMode === "unread");
-        const qs = new URLSearchParams({
-          limit: "30",
-          offset: String(offset),
-        });
-        if (activeSearch) qs.set("search", activeSearch);
-        if (activeOnlyUnread) qs.set("onlyUnread", "true");
+      lastThreadsFetchRef.current = { at: Date.now(), key: reqKey };
+      const runFetch = (async () => {
+        try {
+          const qs = new URLSearchParams({
+            limit: "30",
+            offset: String(offset),
+          });
+          if (activeSearch) qs.set("search", activeSearch);
+          if (activeOnlyUnread) qs.set("onlyUnread", "true");
 
-        const res = await fetch(`/api/admin/operations/work-chat?${qs.toString()}`, {
-          headers: authHeaders,
-          credentials: "include",
-        });
+          const res = await fetch(`/api/admin/operations/work-chat?${qs.toString()}`, {
+            headers: authHeaders,
+            credentials: "include",
+          });
         if (!res.ok) return;
         const json = await res.json();
         if (json?.success) {
@@ -693,9 +742,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
         if (isAppend) {
           loadingMoreThreadsRef.current = false;
           setLoadingMoreThreads(false);
+        } else {
+          threadsInFlightRef.current = null;
         }
         setLoadingThreads(false);
       }
+      })();
+      if (!isAppend) {
+        threadsInFlightRef.current = runFetch;
+      }
+      return runFetch;
     },
     [accessToken, authHeaders, filterMode, isStudentOrParent, removeDeletedWorkFromView, searchQuery],
   );
@@ -950,6 +1006,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       setHasMoreMessages(false);
       setVisibleDeliverablesBySubTask({});
       const thread = threadsRef.current.find((item) => item.task_id === taskId);
+      setSalesDetailsExpanded(true);
       if (thread) {
         setSelectedTaskMeta({
           id: thread.task_id,
@@ -964,6 +1021,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
           price: thread.price,
           currency: thread.currency,
           sub_tasks: thread.sub_tasks || [],
+          source_type: (thread.source_type as SalesChatSourceType | null | undefined) ?? null,
+          source_id: thread.source_id ?? null,
+          source_details: (thread.source_details as unknown as SalesSourceDetails | null | undefined) ?? null,
         });
       } else {
         setSelectedTaskMeta(null);
@@ -1011,15 +1071,20 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     }, 0);
 
     const intervalId = window.setInterval(() => {
-      void fetchThreads();
-    }, 15000);
+      if (document.visibilityState === "visible") {
+        void fetchThreads({ force: true });
+      }
+    }, 45000);
 
+    let lastFocusRefreshAt = 0;
     const handleFocusRefresh = () => {
+      if (Date.now() - lastFocusRefreshAt < 15000) return;
+      lastFocusRefreshAt = Date.now();
       void fetchThreads();
     };
     const handleVisibilityRefresh = () => {
       if (document.visibilityState === "visible") {
-        void fetchThreads();
+        handleFocusRefresh();
       }
     };
 
@@ -1459,6 +1524,18 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
     const thread = threads.find((t) => t.task_id === selectedTaskId);
     return Array.isArray(thread?.sub_tasks) ? thread.sub_tasks : [];
   }, [selectedTaskMeta?.sub_tasks, selectedTaskId, threads]);
+
+  const hasActiveSubTaskTimers = useMemo(
+    () => activeSubTasks.some((st) => getActiveRunningSessions(st).length > 0),
+    [activeSubTasks],
+  );
+
+  useEffect(() => {
+    if (!hasActiveSubTaskTimers) return;
+    setTimerNowMs(Date.now());
+    const id = window.setInterval(() => setTimerNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasActiveSubTaskTimers]);
 
   const selectedSubTask = useMemo(
     () => activeSubTasks.find((st) => st.id === selectedSubTaskId) || null,
@@ -2660,7 +2737,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
 
   return (
     <>
-      <div className="flex flex-col w-full h-[calc(100vh-4rem)] min-h-[540px] bg-background overflow-hidden">
+      <div className="flex flex-col flex-1 w-full h-full min-h-0 bg-background overflow-hidden">
           <div className="flex flex-1 min-h-0 overflow-hidden bg-background relative">
             {/* LEFT PANE: WORK / TASK THREAD LIST */}
             <aside
@@ -2772,7 +2849,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                     void fetchThreads({ append: true, offset: threads.length });
                   }
                 }}
-                className="flex-1 overflow-y-auto p-2 space-y-1.5"
+                className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5"
               >
                 {loadingThreads && threads.length === 0 ? (
                   <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -2828,6 +2905,17 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          {t.source_type && SALES_SOURCE_BADGE_MAP[t.source_type] && (
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "text-[9px] font-bold px-1.5 py-0",
+                                SALES_SOURCE_BADGE_MAP[t.source_type].className,
+                              )}
+                            >
+                              {SALES_SOURCE_BADGE_MAP[t.source_type].label}
+                            </Badge>
+                          )}
                           <Badge variant="outline" className={cn("text-[9px] font-bold px-1.5 py-0", statusStyle)}>
                             {formatStatusLabel(t.status)}
                           </Badge>
@@ -2935,6 +3023,17 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                           <h3 className="text-sm font-extrabold text-foreground truncate max-w-[260px] sm:max-w-md">
                             {selectedTaskMeta?.title || `Work #${selectedTaskId}`}
                           </h3>
+                          {selectedTaskMeta?.source_type && SALES_SOURCE_BADGE_MAP[selectedTaskMeta.source_type] && (
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "text-[10px] font-bold px-2 py-0",
+                                SALES_SOURCE_BADGE_MAP[selectedTaskMeta.source_type].className,
+                              )}
+                            >
+                              {SALES_SOURCE_BADGE_MAP[selectedTaskMeta.source_type].label}
+                            </Badge>
+                          )}
                           {selectedTaskMeta?.status && (
                             <Badge
                               variant="outline"
@@ -3051,6 +3150,159 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                       )}
                     </div>
                   </div>
+
+                  {/* Linked Enquiry / Booking / Order Summary Card */}
+                  {selectedTaskMeta?.source_details &&
+                    selectedTaskMeta.can_participate !== false &&
+                    (() => {
+                      const sd = selectedTaskMeta.source_details;
+                      const badgeMeta =
+                        SALES_SOURCE_BADGE_MAP[sd.source_type] || SALES_SOURCE_BADGE_MAP.enquiry;
+                      const sym = (sd.currency || "INR").toUpperCase() === "USD" ? "$" : "₹";
+                      return (
+                        <div className="border-b border-border/70 bg-muted/25 px-4 py-2.5 shrink-0">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2 flex-wrap min-w-0">
+                              <Badge variant="outline" className={cn("text-[10px] font-bold", badgeMeta.className)}>
+                                {badgeMeta.label} Details
+                              </Badge>
+                              {sd.reference_code && (
+                                <span className="text-[11px] font-mono font-bold text-foreground">
+                                  #{sd.reference_code}
+                                </span>
+                              )}
+                              <Badge variant="outline" className="text-[10px] font-semibold capitalize">
+                                {formatStatusLabel(sd.status || "pending")}
+                              </Badge>
+                              {sd.payment_status && (
+                                <Badge variant="outline" className="text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
+                                  Pay: {sd.payment_status}
+                                </Badge>
+                              )}
+                              {sd.fulfillment_status && (
+                                <Badge variant="outline" className="text-[10px] font-semibold bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30">
+                                  {sd.fulfillment_status}
+                                </Badge>
+                              )}
+                              {typeof sd.amount === "number" && sd.amount > 0 && (
+                                <span className="text-xs font-extrabold font-mono text-emerald-700 dark:text-emerald-300">
+                                  {sym}
+                                  {sd.amount.toLocaleString("en-IN")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {sd.source_url && (
+                                <a
+                                  href={sd.source_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
+                                >
+                                  <span>View Listing</span>
+                                  <ExternalLink className="size-3" />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSalesDetailsExpanded((v) => !v)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                              >
+                                <span>{salesDetailsExpanded ? "Hide details" : "Show details"}</span>
+                                <ChevronDown
+                                  className={cn(
+                                    "size-3.5 transition-transform",
+                                    salesDetailsExpanded ? "rotate-180" : "",
+                                  )}
+                                />
+                              </button>
+                            </div>
+                          </div>
+
+                          {salesDetailsExpanded && (
+                            <div className="mt-2 pt-2 border-t border-border/50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1.5 text-[11px]">
+                              <div className="min-w-0">
+                                <span className="text-muted-foreground font-semibold">Subject / Item: </span>
+                                <span className="text-foreground font-medium">
+                                  {sd.title}
+                                  {sd.vertical_type ? ` (${sd.vertical_type})` : ""}
+                                </span>
+                              </div>
+                              {(sd.customer_name || sd.customer_phone || sd.customer_email) && (
+                                <div className="min-w-0 truncate">
+                                  <span className="text-muted-foreground font-semibold">Customer: </span>
+                                  <span className="text-foreground">
+                                    {[sd.customer_name, sd.customer_phone, sd.customer_email]
+                                      .filter(Boolean)
+                                      .join(" • ")}
+                                  </span>
+                                </div>
+                              )}
+                              {(sd.store_name || sd.seller_name) && (
+                                <div className="min-w-0 truncate">
+                                  <span className="text-muted-foreground font-semibold">Business / Seller: </span>
+                                  <span className="text-foreground">
+                                    {[sd.store_name, sd.seller_name].filter(Boolean).join(" • ")}
+                                  </span>
+                                </div>
+                              )}
+                              {(sd.scheduled_date || sd.scheduled_time || sd.check_out_date || sd.booking_mode) && (
+                                <div className="min-w-0">
+                                  <span className="text-muted-foreground font-semibold">Schedule: </span>
+                                  <span className="text-foreground">
+                                    {[
+                                      sd.scheduled_date
+                                        ? sd.check_out_date
+                                          ? `${sd.scheduled_date} → ${sd.check_out_date}`
+                                          : sd.scheduled_date
+                                        : null,
+                                      sd.scheduled_time || null,
+                                      sd.booking_mode || null,
+                                      sd.guests_or_attendees ? `${sd.guests_or_attendees} guest(s)` : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" • ")}
+                                  </span>
+                                </div>
+                              )}
+                              {sd.shipping_address && (
+                                <div className="min-w-0 sm:col-span-2">
+                                  <span className="text-muted-foreground font-semibold">Address: </span>
+                                  <span className="text-foreground">{sd.shipping_address}</span>
+                                </div>
+                              )}
+                              {sd.payment_method && (
+                                <div className="min-w-0">
+                                  <span className="text-muted-foreground font-semibold">Payment Method: </span>
+                                  <span className="text-foreground">{sd.payment_method}</span>
+                                </div>
+                              )}
+                              {Array.isArray(sd.items) && sd.items.length > 0 && (
+                                <div className="col-span-full flex flex-wrap items-center gap-1.5 pt-0.5">
+                                  <span className="text-muted-foreground font-semibold">Items:</span>
+                                  {sd.items.map((it, idx) => (
+                                    <Badge
+                                      key={idx}
+                                      variant="secondary"
+                                      className="text-[10px] font-medium px-2 py-0.5"
+                                    >
+                                      {it.product_name} × {it.quantity} ({sym}
+                                      {Number(it.total_price || 0).toLocaleString("en-IN")})
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                              {sd.notes && (
+                                <div className="col-span-full text-muted-foreground">
+                                  <span className="font-semibold">Notes: </span>
+                                  <span className="text-foreground/90">{sd.notes}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                   {/* Messages Feed */}
                   {selectedTaskMeta && selectedTaskMeta.can_participate === false ? (
@@ -4099,13 +4351,9 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                             key={member.id}
                                             type="button"
                                             onClick={() => {
-                                              setSubTaskAssigneeIds((prev) => {
+                                                setSubTaskAssigneeIds((prev) => {
                                                 if (prev.includes(member.id)) {
                                                   return prev.filter((id) => id !== member.id);
-                                                }
-                                                if (prev.length >= 2) {
-                                                  toast.error("Maximum 2 persons can be assigned to one task");
-                                                  return prev;
                                                 }
                                                 return [...prev, member.id];
                                               });
@@ -4228,7 +4476,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                             });
                           }
                         }}
-                        className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 p-2.5 space-y-2"
+                        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden min-w-0 p-2.5 space-y-2"
                       >
                         {activeSubTasks.length === 0 ? (
                           <div className="py-10 px-3 text-center text-[11px] text-muted-foreground space-y-2.5">
@@ -4344,12 +4592,17 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                           selectedTaskMeta?.chat_role === "viewer" ||
                                           selectedTaskMeta?.chat_role === "commenter" ||
                                           selectedTaskMeta?.can_edit_subtasks === false;
-                                        const canStartInProgress =
+                                        const isAssignedToCurrentUser =
+                                          stAssignedIds.size === 0 ||
+                                          (Boolean(user?.id) && stAssignedIds.has(Number(user?.id)));
+                                        const isStartedByMe = Boolean(
+                                          user?.id && isSubtaskRunningForUser(st, user.id),
+                                        );
+                                        const activeSessions = getActiveRunningSessions(st);
+                                        const canStartThisTask =
                                           !isReadOnlyTaskRole &&
-                                          (st.status === "in_progress" ||
-                                            stAssignedIds.size === 0 ||
-                                            (Boolean(user?.id) && stAssignedIds.has(Number(user?.id))));
-                                        const isTaskRunning = st.status === "in_progress";
+                                          !isStartedByMe &&
+                                          isAssignedToCurrentUser;
                                         const isTaskTerminal =
                                           st.status === "completed" || st.status === "cancelled";
 
@@ -4369,20 +4622,34 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                             <select
                                               value={st.status || "pending"}
                                               disabled={isTaskBusy}
-                                              onChange={(e) =>
+                                              onChange={(e) => {
+                                                const nextVal = e.target.value;
+                                                if (
+                                                  nextVal === "pending" &&
+                                                  activeSessions.length > 0 &&
+                                                  !isStartedByMe
+                                                ) {
+                                                  toast.error("Only the person who started a session can stop it on their side.");
+                                                  return;
+                                                }
                                                 void handleSubTaskMutation({
                                                   action: "update",
                                                   subTaskId: st.id,
-                                                  status: e.target.value,
-                                                })
-                                              }
+                                                  status: nextVal,
+                                                });
+                                              }}
                                               title="Update task status"
                                               className={cn(
                                                 "h-6 text-[10px] font-bold rounded-md border px-1.5 outline-none cursor-pointer transition-colors",
                                                 stStyle,
                                               )}
                                             >
-                                              <option value="pending">Pending</option>
+                                              <option
+                                                value="pending"
+                                                disabled={activeSessions.length > 0 && !isStartedByMe}
+                                              >
+                                                Pending
+                                              </option>
                                               <option value="in_progress" disabled hidden>
                                                 In Progress
                                               </option>
@@ -4402,14 +4669,10 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                               )}
                                             </select>
 
-                                            {isTaskRunning ? (
+                                            {isStartedByMe ? (
                                               <button
                                                 type="button"
-                                                disabled={
-                                                  isTaskBusy ||
-                                                  (stAssignedIds.size > 0 &&
-                                                    !(Boolean(user?.id) && stAssignedIds.has(Number(user?.id))))
-                                                }
+                                                disabled={isTaskBusy}
                                                 onClick={() =>
                                                   void handleSubTaskMutation({
                                                     action: "update",
@@ -4417,12 +4680,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                     status: "pending",
                                                   })
                                                 }
-                                                title={
-                                                  stAssignedIds.size > 0 &&
-                                                  !(Boolean(user?.id) && stAssignedIds.has(Number(user?.id)))
-                                                    ? "Only assigned person can stop this task"
-                                                    : "Stop task"
-                                                }
+                                                title="Stop my timer on this task"
                                                 className="h-6 px-2 text-[10px] font-bold rounded-md border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                               >
                                                 <Square className="size-2.5 fill-current" />
@@ -4431,7 +4689,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                             ) : !isTaskTerminal ? (
                                               <button
                                                 type="button"
-                                                disabled={isTaskBusy || !canStartInProgress}
+                                                disabled={isTaskBusy || !canStartThisTask}
                                                 onClick={() =>
                                                   void handleSubTaskMutation({
                                                     action: "update",
@@ -4440,8 +4698,8 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                   })
                                                 }
                                                 title={
-                                                  canStartInProgress
-                                                    ? "Start task (In Progress)"
+                                                  canStartThisTask
+                                                    ? "Start my timer on this task (In Progress)"
                                                     : "Only assigned person can start this task"
                                                 }
                                                 className="h-6 px-2 text-[10px] font-bold rounded-md bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -4504,6 +4762,54 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                       </button>
                                     </div>
                                   </div>
+
+                                  {(() => {
+                                    const individualHours = getSubtaskIndividualHoursList(st, timerNowMs);
+                                    const visibleTimers = individualHours.filter(
+                                      (entry) => entry.is_running || entry.total_seconds > 0,
+                                    );
+                                    if (visibleTimers.length === 0) return null;
+                                    return (
+                                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                        {visibleTimers.map((entry) => {
+                                          const startLabel = entry.is_running
+                                            ? formatSessionTimeLabel(entry.started_at)
+                                            : "";
+                                          return (
+                                            <span
+                                              key={entry.key}
+                                              className={cn(
+                                                "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px]",
+                                                entry.is_running
+                                                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 font-semibold"
+                                                  : "bg-muted/50 text-muted-foreground border-border/70 font-medium",
+                                              )}
+                                              title={
+                                                entry.is_running && startLabel
+                                                  ? `Started by ${entry.name} at ${startLabel} • Tracked: ${entry.formatted}`
+                                                  : `${entry.name} worked: ${entry.formatted}`
+                                              }
+                                            >
+                                              {entry.is_running && (
+                                                <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                                              )}
+                                              <span className="truncate max-w-[115px]">
+                                                {entry.is_running ? `Started by ${entry.name}` : entry.name}
+                                              </span>
+                                              {startLabel && (
+                                                <span className="text-[9px] opacity-85">
+                                                  • {startLabel}
+                                                </span>
+                                              )}
+                                              <span className="font-mono font-bold">
+                                                ({entry.formatted})
+                                              </span>
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+                                    );
+                                  })()}
 
                                   {(st.assigned_employee_name || st.created_at) && (
                                     <button

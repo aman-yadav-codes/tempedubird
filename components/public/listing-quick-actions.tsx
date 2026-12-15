@@ -3,7 +3,8 @@
 import React from "react";
 import { Check, Mail, MessageCircle, Phone, Send, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
-import { checkAuthOrPrompt, useCartStore } from "@/store";
+import { checkAuthOrPrompt, useAuthStore, useCartStore } from "@/store";
+import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { cn } from "@/lib/utils";
 
 export interface ListingQuickActionCartItem {
@@ -19,6 +20,7 @@ export interface ListingQuickActionCartItem {
   business_slug?: string | null;
   institution_id?: number | null;
   professional_id?: number | null;
+  seller_user_id?: number | string | null;
   item_type?: "product" | "service";
   vertical_type?:
     | "product"
@@ -57,6 +59,7 @@ export function ListingQuickActions({
   onEnquiry,
   onEnquiryEmailFallback,
 }: ListingQuickActionsProps) {
+  const { user } = useAuthStore();
   const { addItem, setIsOpen, getItemQuantity } = useCartStore();
 
   const cleanPhone = phone ? String(phone).replace(/[^0-9+]/g, "") : "";
@@ -74,6 +77,18 @@ export function ListingQuickActions({
     handleStop(e);
     if (!checkAuthOrPrompt("Please sign in to add items to your cart", e)) return;
 
+    if (
+      isUserStoreOwner(user, {
+        id: cartItem.business_id,
+        institution_id: cartItem.institution_id,
+        institution_profile_id: cartItem.institution_id,
+        user_id: cartItem.seller_user_id,
+      })
+    ) {
+      toast.error("Store Owner Restriction: You cannot order or book your own listing.");
+      return;
+    }
+
     const added = addItem(
       {
         id: cartItem.id,
@@ -88,6 +103,7 @@ export function ListingQuickActions({
         business_slug: cartItem.business_slug ?? null,
         institution_id: cartItem.institution_id ?? null,
         professional_id: cartItem.professional_id ?? null,
+        seller_user_id: cartItem.seller_user_id ?? null,
         item_type: cartItem.item_type || "service",
         vertical_type: cartItem.vertical_type,
       },

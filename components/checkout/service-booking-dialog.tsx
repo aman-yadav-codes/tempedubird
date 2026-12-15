@@ -23,6 +23,8 @@ export interface BookingServiceItem {
   professional_id?: number | null;
   institution_id?: number | null;
   seller_user_id?: number | null;
+  default_date?: string | null;
+  default_time?: string | null;
 }
 
 interface ServiceBookingDialogProps {
@@ -52,6 +54,8 @@ export function ServiceBookingDialog({
         professionalId: service.professional_id ?? null,
         institutionId: service.institution_id ?? null,
         sellerUserId: service.seller_user_id ?? null,
+        defaultDate: service.default_date ?? undefined,
+        defaultTime: service.default_time ?? undefined,
       }
     : null;
 

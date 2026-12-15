@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import {
   buildBookingSourceUrl,
   createServiceBooking,
   ensureServiceBookingsTable,
 } from "@/lib/queries/bookings";
+import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
 
 export const dynamic = "force-dynamic";
 
@@ -118,11 +120,57 @@ export async function POST(req: NextRequest) {
       customerName,
       customerEmail,
       customerPhone,
+      sellerUserId,
       sourceUrl,
     } = body;
 
     if (!serviceName) {
       return NextResponse.json({ error: "Service or item name is required" }, { status: 400 });
+    }
+
+    const currentUserId = Number(user.id);
+    if (sellerUserId && Number(sellerUserId) === currentUserId) {
+      return NextResponse.json(
+        { error: "Store Owner Restriction: You cannot book your own listing." },
+        { status: 403 }
+      );
+    }
+    if (businessId) {
+      const ownBiz = await db
+        .query(`SELECT id, name FROM business_profiles WHERE id = $1 AND user_id = $2 LIMIT 1`, [
+          Number(businessId),
+          currentUserId,
+        ])
+        .catch(() => ({ rows: [] as any[] }));
+      if (ownBiz.rows.length > 0) {
+        return NextResponse.json(
+          { error: "Store Owner Restriction: You cannot book from your own business." },
+          { status: 403 }
+        );
+      }
+    }
+    if (professionalId) {
+      const ownProf = await db
+        .query(`SELECT id, name FROM professional_profiles WHERE id = $1 AND user_id = $2 LIMIT 1`, [
+          Number(professionalId),
+          currentUserId,
+        ])
+        .catch(() => ({ rows: [] as any[] }));
+      if (ownProf.rows.length > 0) {
+        return NextResponse.json(
+          { error: "Store Owner Restriction: You cannot book your own professional profile." },
+          { status: 403 }
+        );
+      }
+    }
+    if (
+      institutionId &&
+      isUserStoreOwner(user, { institution_id: institutionId, institution_profile_id: institutionId })
+    ) {
+      return NextResponse.json(
+        { error: "Store Owner Restriction: You cannot book from your own institution store." },
+        { status: 403 }
+      );
     }
 
     const booking = await createServiceBooking({
@@ -190,6 +238,10 @@ export async function PATCH(req: NextRequest) {
     if (res.rows.length === 0) {
       return NextResponse.json({ error: "Booking not found or unauthorized" }, { status: 404 });
     }
+
+    try {
+      await syncSalesWorkChatDetails("booking", String(res.rows[0].id));
+    } catch {}
 
     return NextResponse.json({ success: true, booking: res.rows[0] });
   } catch (err: unknown) {

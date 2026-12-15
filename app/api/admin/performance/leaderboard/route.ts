@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isPlatformAdminUser, NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
 import { getAllowedInstitutionIds, getUserInstitutionIds } from "@/lib/auth/institution-scope";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
@@ -107,7 +107,7 @@ export async function GET(req: Request) {
             AND im_f.institution_id = ${instPlaceholder}
             AND im_f.is_active = TRUE
             AND COALESCE(im_f.is_deleted, FALSE) = FALSE
-            AND LOWER(COALESCE(r_f.code, '')) NOT IN ('student', 'parent', 'guardian', 'customer')
+            AND LOWER(COALESCE(r_f.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
         )
         OR (
           up.under_institution_id = ${instPlaceholder}
@@ -118,7 +118,13 @@ export async function GET(req: Request) {
               AND im_ex.institution_id = ${instPlaceholder}
               AND im_ex.is_active = TRUE
               AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
-              AND LOWER(COALESCE(r_ex.code, '')) IN ('student', 'parent', 'guardian', 'customer')
+              AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM user_roles ur_ex
+            INNER JOIN roles r_ex ON r_ex.id = ur_ex.role_id
+            WHERE ur_ex.user_id = u.id
+              AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
           )
         )
         OR EXISTS (
@@ -318,7 +324,7 @@ export async function GET(req: Request) {
       LEFT JOIN cat_breakdown cb ON cb.employee_id = u.id
       WHERE COALESCE(u.is_active, TRUE) = TRUE
         AND COALESCE(u.is_deleted, FALSE) = FALSE
-        AND LOWER(COALESCE(role_meta.role_code, '')) NOT IN ('student', 'parent', 'guardian', 'customer')
+        AND LOWER(COALESCE(role_meta.role_code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
         ${userScopeSql}
       GROUP BY u.id, u.full_name, u.email, u.avatar_url, up.department, up.designation, role_meta.role_name, es.total_earned, es.total_deducted, es.net_points, es.total_activities, es.last_activity
       ORDER BY net_points DESC, total_earned DESC, u.full_name ASC

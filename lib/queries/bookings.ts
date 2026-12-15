@@ -1,5 +1,6 @@
 import { db } from "@/lib/db/db";
 import { ensurePlatformActivitiesTable } from "@/lib/queries/platform-activities";
+import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
 export type VerticalBookingType =
   | "service"
@@ -158,5 +159,17 @@ export async function createServiceBooking(input: {
     ]
   );
 
-  return res.rows[0];
+  const created = res.rows[0];
+  if (created?.id) {
+    try {
+      await ensureOrCreateSalesWorkChat({
+        sourceType: "booking",
+        sourceId: String(created.id),
+      });
+    } catch (chatErr) {
+      console.error("[createServiceBooking] auto work-chat error:", chatErr);
+    }
+  }
+
+  return created;
 }

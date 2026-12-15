@@ -5,6 +5,7 @@ import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import {
   TRACKED_SECTIONS,
   getUserActivityCounts,
+  invalidateUserActivityCountsCache,
   markSectionsSeen,
   resolveSectionKeyForRoute,
   resolveUserActivityScope,
@@ -17,6 +18,11 @@ export async function GET(req: Request) {
     const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const url = new URL(req.url);
+    if (url.searchParams.get("refresh") === "1") {
+      invalidateUserActivityCountsCache(user.id);
     }
 
     const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user));
@@ -67,6 +73,11 @@ export async function POST(req: Request) {
 
     if (keysToMark.length > 0) {
       await markSectionsSeen(db, user.id, keysToMark);
+    }
+
+    const url = new URL(req.url);
+    if (url.searchParams.get("refresh") === "1") {
+      invalidateUserActivityCountsCache(user.id);
     }
 
     const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user));

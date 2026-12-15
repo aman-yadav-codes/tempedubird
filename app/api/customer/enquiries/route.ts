@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { getAuthenticatedUser, getAuthUser } from "@/lib/auth/auth";
 import { resolveEnquiryTargetScope } from "@/lib/tenancy/resolve-enquiry-scope";
 import { ensurePlatformActivitiesTable } from "@/lib/queries/platform-activities";
+import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
 export async function GET(req: NextRequest) {
   try {
@@ -113,9 +114,30 @@ export async function POST(req: NextRequest) {
       ]
     );
 
+    const createdRow = res.rows[0];
+    if (createdRow?.id) {
+      try {
+        await ensureOrCreateSalesWorkChat({
+          sourceType: "enquiry",
+          sourceId: `ci_${createdRow.id}`,
+          actorUser: user?.id
+            ? {
+                id: user.id,
+                full_name: user.full_name,
+                email: user.email,
+                phone: user.phone,
+                role_codes: user.role_codes,
+              }
+            : null,
+        });
+      } catch (chatErr) {
+        console.error("[customer/enquiries POST] auto work-chat error:", chatErr);
+      }
+    }
+
     return NextResponse.json({
       success: true,
-      data: res.rows[0],
+      data: createdRow,
       message: "Enquiry submitted successfully! The provider will contact you shortly.",
     });
   } catch (err: unknown) {

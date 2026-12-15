@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { isInstitutionAdminUser } from "@/lib/auth/permissions";
 import { Button } from "@/components/ui/button";
 import { Store, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -20,9 +21,10 @@ export function AdminStorefrontHeaderButton({
   variant = "header",
 }: AdminStorefrontHeaderButtonProps = {}) {
   const pathname = usePathname();
-  const { user } = useAuthStore();
+  const { user, accessToken } = useAuthStore();
   const { activeInstitution } = useActiveInstitution();
   const instId = activeInstitution?.id;
+  const [ownedProfileCount, setOwnedProfileCount] = useState<number | null>(null);
 
   const [directUrl, setDirectUrl] = useState<string>(() => {
     const initial = activeInstitution?.storefrontUrl;
@@ -76,14 +78,36 @@ export function AdminStorefrontHeaderButton({
     pathname?.startsWith("/platformadmin")
   );
 
+  const hasExplicitOwnedProfile = Boolean(
+    isInstitutionAdminUser(user) ||
+    user?.has_business_profile ||
+    user?.has_professional_profile
+  );
+
+  useEffect(() => {
+    if (!user || isPlatformAdmin || hasExplicitOwnedProfile) return;
+    let cancelled = false;
+    fetch("/api/admin/institutions/create-business?summary=1", {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.userProfileCount != null) {
+          setOwnedProfileCount(Number(data.userProfileCount) || 0);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user, accessToken, isPlatformAdmin, hasExplicitOwnedProfile]);
+
   if (!user || isPlatformAdmin) return null;
 
-  // Rule: Do not show Store Front button if user has not added any business profile yet
+  // Rule: Do not show Store Front button unless user has actually created/owns a business or professional profile
   const hasBusiness = Boolean(
-    activeInstitution?.id ||
-    user?.has_business_profile ||
-    user?.has_professional_profile ||
-    (Array.isArray(user?.memberships) && user.memberships.length > 0)
+    hasExplicitOwnedProfile ||
+    (ownedProfileCount !== null && ownedProfileCount > 0)
   );
 
   if (!hasBusiness) return null;

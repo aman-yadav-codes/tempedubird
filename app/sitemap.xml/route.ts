@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getActiveSeoDefaults } from "@/lib/db/seo-defaults";
+import { buildBusinessSeoUrl, slugify } from "@/lib/utils/seo-slug";
+import { resolveCanonicalOrigin } from "@/lib/seo/schema/site-config";
 
 export const dynamic = "force-dynamic";
 
@@ -15,21 +17,17 @@ function escapeXml(value: string): string {
 
 function resolveOrigin(req: NextRequest, forceHttps: boolean, preferredDomain: string): string {
   const rawHost = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(",")[0].trim();
-  const rawProto = (req.headers.get("x-forwarded-proto") || req.nextUrl.protocol.replace(":", "") || "https").split(",")[0].trim();
   const hostnameOnly = rawHost.split(":")[0].toLowerCase();
-  const isLocal = hostnameOnly === "localhost" || hostnameOnly === "127.0.0.1" || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostnameOnly);
-
-  let host = rawHost;
-  let proto = rawProto;
-  if (!isLocal && host) {
-    if (forceHttps) proto = "https";
-    if (preferredDomain === "www" && !hostnameOnly.startsWith("www.")) {
-      host = `www.${host}`;
-    } else if (preferredDomain === "non-www" && hostnameOnly.startsWith("www.")) {
-      host = host.replace(/^www\./i, "");
-    }
+  const isLocal = hostnameOnly === "localhost" || hostnameOnly === "127.0.0.1";
+  if (isLocal && rawHost) {
+    return `http://${rawHost}`;
   }
-  return host ? `${proto}://${host}` : (process.env.NEXT_PUBLIC_APP_URL || "https://localhost:3000").replace(/\/+$/, "");
+  return resolveCanonicalOrigin({
+    requestHost: rawHost,
+    configuredSiteUrl: process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL,
+    preferredDomain,
+    forceHttps,
+  });
 }
 
 export async function GET(req: NextRequest) {
@@ -51,23 +49,13 @@ export async function GET(req: NextRequest) {
     "/",
     "/about",
     "/contact",
-    "/courses",
-    "/products",
-    "/services",
-    "/professionals",
     "/faqs",
+    "/blogs",
   ]);
 
   if (!settings.business_id) {
     paths.add("/businesses");
-    paths.add("/properties");
-    paths.add("/vehicles");
-    paths.add("/events");
-    paths.add("/dishes");
-    paths.add("/rooms");
-    paths.add("/jobs");
-    paths.add("/financial");
-    paths.add("/places");
+    paths.add("/institutes");
   }
 
   try {
@@ -84,15 +72,64 @@ export async function GET(req: NextRequest) {
         paths.add(row.page_path);
       }
     }
+
+    if (!settings.business_id) {
+      const [bizRes, blogsRes, locRes] = await Promise.all([
+        db
+          .query(
+            `SELECT bp.id, bp.name, bp.slug, bp.locality, bp.city, bp.state, bp.country_code,
+                    c.name AS category_name, c.slug AS category_slug,
+                    sc.name AS subcategory_name, sc.slug AS subcategory_slug
+             FROM business_profiles bp
+             LEFT JOIN categories c ON c.id = bp.category_id
+             LEFT JOIN categories sc ON sc.id = bp.subcategory_id
+             WHERE COALESCE(bp.is_active, TRUE) = TRUE
+             ORDER BY bp.is_featured DESC, bp.id DESC
+             LIMIT 1000`,
+          )
+          .catch(() => ({ rows: [] as any[] })),
+        db
+          .query<{ id: number; slug: string | null; title: string }>(
+            `SELECT id, slug, title FROM blog_posts WHERE status = 'published' ORDER BY id DESC LIMIT 300`,
+          )
+          .catch(() => ({ rows: [] as any[] })),
+        db
+          .query<{ canonical_url: string | null; slug: string; type: string }>(
+            `SELECT canonical_url, slug, type FROM locations
+             WHERE COALESCE(is_active, TRUE) = TRUE
+               AND COALESCE(is_deleted, FALSE) = FALSE
+               AND COALESCE(is_seo_active, FALSE) = TRUE
+             ORDER BY id ASC
+             LIMIT 500`,
+          )
+          .catch(() => ({ rows: [] as any[] })),
+      ]);
+
+      for (const b of bizRes.rows) {
+        const u = buildBusinessSeoUrl(b);
+        if (u && u.startsWith("/")) paths.add(u);
+      }
+      for (const post of blogsRes.rows) {
+        paths.add(`/blogs/${post.slug || slugify(post.title) || post.id}`);
+      }
+      for (const loc of locRes.rows) {
+        if (loc.canonical_url?.startsWith("/")) {
+          paths.add(loc.canonical_url);
+        } else if (loc.type === "country" && loc.slug) {
+          paths.add(`/${loc.slug}/`);
+        }
+      }
+    }
   } catch {
-    // Fallback to base public paths
+    // Fallback to base crawlable public paths
   }
 
   const nowIso = new Date().toISOString();
   const urlsXml = Array.from(paths)
+    .slice(0, 3000)
     .map(
       (p) =>
-        `  <url>\n    <loc>${escapeXml(`${origin}${p}`)}</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${p === "/" ? "1.0" : "0.8"}</priority>\n  </url>`,
+        `  <url>\n    <loc>${escapeXml(`${origin}${p}`)}</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${p === "/" ? "1.0" : p.startsWith("/business/") ? "0.9" : "0.8"}</priority>\n  </url>`,
     )
     .join("\n");
 

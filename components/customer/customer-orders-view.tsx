@@ -28,6 +28,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { OpenSalesChatButton } from "@/components/sales/open-sales-chat-button";
 import {
   Table,
   TableBody,
@@ -457,6 +458,14 @@ export function CustomerOrdersView() {
                         </TableCell>
                         <TableCell className="text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
+                            <OpenSalesChatButton
+                              sourceType="order"
+                              sourceId={ord.id}
+                              size="sm"
+                              variant="outline"
+                              label="Chat"
+                              className="h-7 px-2 text-xs"
+                            />
                             {/* View Details */}
                             <Button
                               variant="ghost"
@@ -672,17 +681,27 @@ export function CustomerOrdersView() {
 
               {/* Seller / Buyer Control Actions */}
               <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t">
-                {/* Generate Bill Button */}
-                <Button
-                  size="sm"
-                  className="bg-[#d9232e] hover:bg-[#d9232e]/90 text-white font-bold text-xs gap-1.5"
-                  onClick={() => {
-                    setBillOrder(selectedOrder);
-                    setBillOpen(true);
-                  }}
-                >
-                  <Receipt className="size-3.5" /> Generate Bill / Invoice
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Generate Bill Button */}
+                  <Button
+                    size="sm"
+                    className="bg-[#d9232e] hover:bg-[#d9232e]/90 text-white font-bold text-xs gap-1.5"
+                    onClick={() => {
+                      setBillOrder(selectedOrder);
+                      setBillOpen(true);
+                    }}
+                  >
+                    <Receipt className="size-3.5" /> Generate Bill / Invoice
+                  </Button>
+                  {selectedOrder?.id && (
+                    <OpenSalesChatButton
+                      sourceType="order"
+                      sourceId={selectedOrder.id}
+                      label="Open Work Chat"
+                      className="h-8 text-xs font-bold"
+                    />
+                  )}
+                </div>
 
                 {/* Seller Status Update button */}
                 {(selectedOrder.is_seller || scope === "sales") && (

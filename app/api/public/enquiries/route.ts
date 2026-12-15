@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
 import { resolveEnquiryTargetScope } from "@/lib/tenancy/resolve-enquiry-scope";
+import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
 let schemaEnquiryColumnsReady = false;
 async function ensureEnquiriesSchema() {
@@ -188,9 +189,21 @@ export async function POST(req: NextRequest) {
       ]
     );
 
+    const createdId = res.rows[0]?.id;
+    if (createdId) {
+      try {
+        await ensureOrCreateSalesWorkChat({
+          sourceType: "enquiry",
+          sourceId: `vs_${createdId}`,
+        });
+      } catch (chatErr) {
+        console.error("[public/enquiries POST] auto work-chat error:", chatErr);
+      }
+    }
+
     return NextResponse.json({
       success: true,
-      id: res.rows[0]?.id,
+      id: createdId,
       business_id: rawBusinessId,
       institution_id: validInstitutionId,
       source: displaySource,

@@ -5,6 +5,7 @@ import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 import { hashPassword } from "@/lib/auth/hash";
 import { saveUserPlainPassword, getUserPlainPassword, ensureUserPasswordsTable } from "@/lib/queries/user-passwords";
+import { ensureClientRoleAndMembership } from "@/lib/auth/client-sync";
 
 export async function GET(req: Request) {
   try {
@@ -137,32 +138,32 @@ export async function POST(req: Request) {
     const clientFullName = client.name || client.company_name || "Client";
     const hashedPassword = await hashPassword(cleanPassword);
 
-    // Get or ensure role 'client'
-    let roleRes = await db.query(`SELECT id FROM roles WHERE code = 'client' LIMIT 1`);
-    if (roleRes.rows.length === 0) {
-      await db.query(`
-        INSERT INTO roles (name, code, scope_id, is_system)
-        VALUES ('Client', 'client', 1, TRUE)
-        ON CONFLICT (code) DO NOTHING
-      `);
-      roleRes = await db.query(`SELECT id FROM roles WHERE code = 'client' LIMIT 1`);
-    }
-    const clientRoleId = roleRes.rows[0]?.id;
-
-    // Check if user already exists
+    // Prefer active user matching cleanEmail first so correcting a client's typo email links to the right existing account
     let existingUser = null;
-    if (client.user_id) {
-      const u = await db.query(`SELECT id FROM users WHERE id = $1`, [client.user_id]);
+    if (cleanEmail) {
+      const u = await db.query(
+        `SELECT id FROM users
+         WHERE email IS NOT NULL AND lower(trim(email)) = $1 AND COALESCE(is_deleted, FALSE) = FALSE
+         ORDER BY id ASC LIMIT 1`,
+        [cleanEmail]
+      );
       existingUser = u.rows[0] || null;
     }
 
-    if (!existingUser) {
+    if (!existingUser && client.user_id) {
       const u = await db.query(
-        `SELECT id FROM users 
-         WHERE (email IS NOT NULL AND lower(email) = lower($1) AND $1 <> '')
-            OR (phone IS NOT NULL AND phone = $2 AND $2 <> '')
-         ORDER BY id DESC LIMIT 1`,
-        [cleanEmail || "", cleanPhone || ""]
+        `SELECT id FROM users WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE`,
+        [client.user_id]
+      );
+      existingUser = u.rows[0] || null;
+    }
+
+    if (!existingUser && cleanPhone) {
+      const u = await db.query(
+        `SELECT id FROM users
+         WHERE phone IS NOT NULL AND phone = $1 AND COALESCE(is_deleted, FALSE) = FALSE
+         ORDER BY id ASC LIMIT 1`,
+        [cleanPhone]
       );
       existingUser = u.rows[0] || null;
     }
@@ -171,6 +172,14 @@ export async function POST(req: Request) {
 
     if (existingUser) {
       finalUserId = existingUser.id;
+      const emailConflict = cleanEmail
+        ? await db.query(
+            `SELECT 1 FROM users WHERE lower(trim(email)) = $1 AND id <> $2 AND COALESCE(is_deleted, FALSE) = FALSE LIMIT 1`,
+            [cleanEmail, finalUserId]
+          )
+        : { rows: [] };
+      const safeEmail = emailConflict.rows.length > 0 ? null : cleanEmail;
+
       // Update existing user password and info
       await db.query(
         `UPDATE users
@@ -184,7 +193,7 @@ export async function POST(req: Request) {
              deleted_by = NULL,
              updated_at = NOW()
          WHERE id = $5`,
-        [hashedPassword, clientFullName, cleanEmail, cleanPhone, finalUserId]
+        [hashedPassword, clientFullName, safeEmail, cleanPhone, finalUserId]
       );
     } else {
       // Create new user
@@ -197,35 +206,8 @@ export async function POST(req: Request) {
       finalUserId = insRes.rows[0].id;
     }
 
-    // Ensure role assignment
-    if (clientRoleId) {
-      await db.query(
-        `INSERT INTO user_roles (user_id, role_id)
-         VALUES ($1, $2)
-         ON CONFLICT DO NOTHING`,
-        [finalUserId, clientRoleId]
-      ).catch(() => {});
-    }
-
-    // If client belongs to an institution, ensure membership
-    if (client.institution_id && clientRoleId) {
-      await db.query(
-        `INSERT INTO institution_memberships (institution_id, user_id, role_id, is_active, is_deleted, status, is_current)
-         VALUES ($1, $2, $3, TRUE, FALSE, 'ACTIVE', TRUE)
-         ON CONFLICT (institution_id, user_id)
-         DO UPDATE SET 
-           role_id = EXCLUDED.role_id,
-           is_active = TRUE, 
-           is_deleted = FALSE, 
-           status = 'ACTIVE',
-           is_current = TRUE,
-           deleted_at = NULL, 
-           updated_at = NOW()`,
-        [client.institution_id, finalUserId, clientRoleId]
-      ).catch((err) => {
-        console.warn("[Client Credentials] Membership update warning:", err.message);
-      });
-    }
+    // Ensure `client` role assignment and institution membership
+    await ensureClientRoleAndMembership(finalUserId, client.institution_id);
 
     // Save plain password for admin reference / copy
     await saveUserPlainPassword(db, finalUserId, cleanPassword, cleanEmail || cleanPhone, "admin_client_portal");

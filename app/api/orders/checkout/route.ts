@@ -3,6 +3,8 @@ import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
 import { ensureSalesOrdersTable } from "@/lib/queries/orders";
 import { createServiceBooking } from "@/lib/queries/bookings";
+import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
 const ORDER_VERTICALS = new Set(["product", "dish"]);
 const BOOKING_VERTICALS = new Set([
@@ -138,6 +140,11 @@ export async function POST(req: Request) {
 
     const currentUserId = Number(authUser.id);
     const userInstId = (authUser as any)?.institution_id ? Number((authUser as any).institution_id) : null;
+    const isOwnerInstMatch = Boolean(
+      userInstId &&
+      isUserStoreOwner(authUser, { institution_id: userInstId, institution_profile_id: userInstId })
+    );
+    const ownerInstIdParam = isOwnerInstMatch && userInstId ? userInstId : -1;
 
     const resolvedBusinessId = businessId
       ? Number(businessId)
@@ -152,7 +159,7 @@ export async function POST(req: Request) {
       ? Number(items[0].institution_id)
       : null;
 
-    // Self-ordering / self-booking prevention
+    // Self-ordering / self-booking prevention (only block genuine owners of that store/listing, never other roles)
     if (sellerUserId && Number(sellerUserId) === currentUserId) {
       return NextResponse.json(
         { error: "Store Owner Restriction: You cannot order or book from your own listing." },
@@ -160,11 +167,20 @@ export async function POST(req: Request) {
       );
     }
 
-    if (userInstId && resolvedInstId && resolvedInstId === userInstId) {
-      return NextResponse.json(
-        { error: "Store Owner Restriction: You cannot order or book from your own institution store." },
-        { status: 403 }
-      );
+    if (resolvedInstId) {
+      const ownInstCheck = await db.query(
+        `SELECT id, name FROM institution_profiles WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [resolvedInstId, currentUserId]
+      ).catch(() => ({ rows: [] as any[] }));
+      if (
+        ownInstCheck.rows.length > 0 ||
+        isUserStoreOwner(authUser, { institution_id: resolvedInstId, institution_profile_id: resolvedInstId })
+      ) {
+        return NextResponse.json(
+          { error: "Store Owner Restriction: You cannot order or book from your own institution store." },
+          { status: 403 }
+        );
+      }
     }
 
     const targetBusinessIds: number[] = [];
@@ -184,7 +200,7 @@ export async function POST(req: Request) {
          WHERE id = ANY($1::int[])
            AND (user_id = $2 OR ($3 > 0 AND institution_profile_id = $3))
          LIMIT 1`,
-        [targetBusinessIds, currentUserId, userInstId || -1]
+        [targetBusinessIds, currentUserId, ownerInstIdParam]
       );
       if (ownBizCheck.rows.length > 0) {
         return NextResponse.json(
@@ -199,7 +215,7 @@ export async function POST(req: Request) {
         `SELECT id, name FROM professional_profiles
          WHERE id = $1 AND (user_id = $2 OR ($3 > 0 AND institution_profile_id = $3))
          LIMIT 1`,
-        [resolvedProfId, currentUserId, userInstId || -1]
+        [resolvedProfId, currentUserId, ownerInstIdParam]
       );
       if (ownProfCheck.rows.length > 0) {
         return NextResponse.json(
@@ -413,6 +429,25 @@ export async function POST(req: Request) {
     );
 
     const createdOrder = orderRes.rows[0];
+    if (createdOrder?.id) {
+      try {
+        await ensureOrCreateSalesWorkChat({
+          sourceType: "order",
+          sourceId: String(createdOrder.id),
+          actorUser: authUser?.id
+            ? {
+                id: authUser.id,
+                full_name: authUser.full_name,
+                email: authUser.email,
+                phone: authUser.phone,
+                role_codes: authUser.role_codes,
+              }
+            : null,
+        });
+      } catch (chatErr) {
+        console.error("[orders/checkout POST] auto work-chat error:", chatErr);
+      }
+    }
 
     return NextResponse.json({
       success: true,

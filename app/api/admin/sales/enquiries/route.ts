@@ -2,11 +2,12 @@ import { recordPerformancePoints } from "@/lib/performance/performance-engine";
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 
-import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getPageCount, getPagination } from "@/lib/queries/pagination";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
 let schemaEnquiriesReady = false;
 async function ensureEnquiriesColumns() {
@@ -30,7 +31,8 @@ async function ensureEnquiriesColumns() {
 
 export async function GET(req: Request) {
     try {
-        const user = await requireBusinessOrPlatformAdmin(req);
+        const user = await getAuthenticatedUser(req);
+        const portalNoBiz = isPortalUserWithoutBusiness(user);
         await ensureEnquiriesColumns();
         const businessScope = await resolveBusinessScopeContext(db);
         const url = new URL(req.url);
@@ -38,6 +40,7 @@ export async function GET(req: Request) {
         const search = url.searchParams.get("search")?.trim() || "";
         const status = url.searchParams.get("status")?.trim() || "";
         const scopeMode = url.searchParams.get("scope")?.trim().toLowerCase() || "";
+        const direction = (url.searchParams.get("direction") || "").trim().toLowerCase(); // "received" | "sent" | "all" | ""
         const businessIdParam = url.searchParams.get("businessId") || url.searchParams.get("business_id") || req.headers.get("x-business-id");
         const institutionIdParam = url.searchParams.get("institutionId") || url.searchParams.get("institution_id") || req.headers.get("x-institution-id");
 
@@ -69,44 +72,119 @@ export async function GET(req: Request) {
             } catch {}
         }
 
+        const userEmail = String((user as any)?.email || "").trim().toLowerCase();
         const whereClauses: string[] = [];
         const params: unknown[] = [];
 
-        if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
-            params.push(businessScope.scopeIds);
-            const scopeIdx = params.length;
-            whereClauses.push(`(
-                (ce.business_id IS NOT NULL AND ce.business_id = ANY($${scopeIdx}::int[]))
-                OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${scopeIdx}::int[]))
-            )`);
-        } else if (!isPlatformAdmin) {
+        // Always know the user's affiliated business/institution IDs when needed for "received" / excluding CRM self-leads from "sent"
+        let userBizIds: number[] = [];
+        let userProfIds: number[] = [];
+        let userInstIds: number[] = [];
+        if (!portalNoBiz && (!businessScope.isBusinessMode || direction === "sent" || direction === "all" || !isPlatformAdmin)) {
             const [bpRes, ppRes, instRes] = await Promise.all([
                 db.query(`SELECT id, institution_profile_id FROM business_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
                 db.query(`SELECT id FROM professional_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
-                db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 UNION SELECT id FROM institution_profiles WHERE created_by = $1`, [user.id]).catch(() => ({ rows: [] })),
+                db.query(
+                    `SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE AND COALESCE(is_deleted, FALSE) = FALSE
+                     UNION SELECT id AS institution_id FROM institution_profiles WHERE created_by = $1`,
+                    [user.id]
+                ).catch(() => ({ rows: [] })),
             ]);
-            const businessIds: number[] = bpRes.rows.map((r: { id: number | string }) => Number(r.id)).filter(Boolean);
+            userBizIds = bpRes.rows.map((r: { id: number | string }) => Number(r.id)).filter(Boolean);
             const bpInstIds: number[] = bpRes.rows.map((r: { institution_profile_id?: number | string | null }) => Number(r.institution_profile_id)).filter(Boolean);
-            const professionalIds: number[] = ppRes.rows.map((r: { id: number | string }) => Number(r.id)).filter(Boolean);
+            userProfIds = ppRes.rows.map((r: { id: number | string }) => Number(r.id)).filter(Boolean);
             const instIdsFromUser = (user.memberships || []).map((m: { institution_id?: number | string | null }) => Number(m.institution_id)).filter(Boolean);
-            const institutionIds: number[] = Array.from(new Set([...instRes.rows.map((r: { institution_id?: number | string | null; id?: number | string | null }) => Number(r.institution_id || r.id)).filter(Boolean), ...bpInstIds, ...instIdsFromUser]));
+            userInstIds = Array.from(new Set([...instRes.rows.map((r: { institution_id?: number | string | null; id?: number | string | null }) => Number(r.institution_id || r.id)).filter(Boolean), ...bpInstIds, ...instIdsFromUser]));
+            if (userInstIds.length > 0) {
+                const linkedBp = await db.query<{ id: number }>(
+                    `SELECT id FROM business_profiles WHERE institution_profile_id = ANY($1::int[])`,
+                    [userInstIds]
+                ).catch(() => ({ rows: [] as Array<{ id: number }> }));
+                userBizIds = Array.from(new Set([...userBizIds, ...linkedBp.rows.map((r) => Number(r.id)).filter(Boolean)]));
+            }
+        }
 
+        const buildSentClause = () => {
             params.push(user.id);
             const uIdx = params.length;
-            params.push(businessIds);
-            const bIdx = params.length;
-            params.push(professionalIds);
-            const pIdx = params.length;
-            params.push(institutionIds);
-            const iIdx = params.length;
+            params.push(userEmail);
+            const eIdx = params.length;
+            const ownScopeIds = Array.from(new Set([...(businessScope.scopeIds || []), ...userBizIds, ...userInstIds]));
+            if (ownScopeIds.length > 0) {
+                params.push(ownScopeIds);
+                const ownIdx = params.length;
+                return `(
+                    (ce.created_by_user_id = $${uIdx} AND NOT (
+                        ce.id LIKE 'vs_%'
+                        AND (
+                            (ce.business_id IS NOT NULL AND ce.business_id = ANY($${ownIdx}::int[]))
+                            OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${ownIdx}::int[]))
+                        )
+                        AND ($${eIdx} = '' OR LOWER(COALESCE(ce.email, '')) <> $${eIdx})
+                    ))
+                    OR ($${eIdx} <> '' AND LOWER(COALESCE(ce.email, '')) = $${eIdx})
+                )`;
+            }
+            return `(ce.created_by_user_id = $${uIdx} OR ($${eIdx} <> '' AND LOWER(COALESCE(ce.email, '')) = $${eIdx}))`;
+        };
 
-            whereClauses.push(`(
-                ce.created_by_user_id = $${uIdx}
-                OR ce.seller_user_id = $${uIdx}
-                OR (ce.business_id IS NOT NULL AND ce.business_id = ANY($${bIdx}))
-                OR (ce.professional_id IS NOT NULL AND ce.professional_id = ANY($${pIdx}))
-                OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${iIdx}))
-            )`);
+        const buildReceivedClause = (): string | null => {
+            if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+                params.push(businessScope.scopeIds);
+                const scopeIdx = params.length;
+                return `(
+                    (ce.business_id IS NOT NULL AND ce.business_id = ANY($${scopeIdx}::int[]))
+                    OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${scopeIdx}::int[]))
+                )`;
+            }
+            if (!isPlatformAdmin) {
+                params.push(user.id);
+                const uIdx = params.length;
+                params.push(userBizIds);
+                const bIdx = params.length;
+                params.push(userProfIds);
+                const pIdx = params.length;
+                params.push(userInstIds);
+                const iIdx = params.length;
+                return `(
+                    ce.seller_user_id = $${uIdx}
+                    OR (ce.business_id IS NOT NULL AND ce.business_id = ANY($${bIdx}::int[]))
+                    OR (ce.professional_id IS NOT NULL AND ce.professional_id = ANY($${pIdx}::int[]))
+                    OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${iIdx}::int[]))
+                )`;
+            }
+            if (scopeMode === "platform") {
+                return `(ce.business_id IS NULL AND ce.institution_id IS NULL)`;
+            }
+            if (requestedScopeIds.length > 0) {
+                params.push(requestedScopeIds);
+                const reqIdx = params.length;
+                return `(
+                    (ce.business_id IS NOT NULL AND ce.business_id = ANY($${reqIdx}::int[]))
+                    OR (ce.institution_id IS NOT NULL AND ce.institution_id = ANY($${reqIdx}::int[]))
+                )`;
+            }
+            return null;
+        };
+
+        if (portalNoBiz) {
+            whereClauses.push(buildSentClause());
+        } else if (direction === "sent") {
+            whereClauses.push(buildSentClause());
+        } else if (direction === "received") {
+            const rec = buildReceivedClause();
+            if (rec) whereClauses.push(rec);
+        } else if (direction === "all") {
+            const rec = buildReceivedClause();
+            const sent = buildSentClause();
+            whereClauses.push(rec ? `(${rec} OR ${sent})` : sent);
+        } else if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+            const rec = buildReceivedClause();
+            if (rec) whereClauses.push(rec);
+        } else if (!isPlatformAdmin) {
+            const rec = buildReceivedClause();
+            const sent = buildSentClause();
+            whereClauses.push(rec ? `(${rec} OR ${sent})` : sent);
         } else if (scopeMode === "platform") {
             whereClauses.push(`(ce.business_id IS NULL AND ce.institution_id IS NULL)`);
         } else if (requestedScopeIds.length > 0) {
@@ -127,6 +205,7 @@ export async function GET(req: Request) {
                 ce.phone ILIKE $${params.length} OR 
                 ce.preferred_program ILIKE $${params.length} OR 
                 ce.notes ILIKE $${params.length} OR
+                COALESCE(ce.store_name, '') ILIKE $${params.length} OR
                 ip.name ILIKE $${params.length}
             )`);
         }
@@ -265,7 +344,7 @@ export async function GET(req: Request) {
                     COALESCE(ci.status, 'new') AS pipeline_stage,
                     25000::numeric AS estimated_value,
                     COALESCE(ci.message, 'Direct Customer Enquiry') AS notes,
-                    COALESCE(prod.title, bprod.custom_name, s.title, bsvc.custom_title, bp.name, pp.name, 'Customer Inquiry') AS preferred_program,
+                    COALESCE(prod.title, bprod.custom_name, s.title, bsvc.custom_title, ci.title, ci.metadata->>'item_title', bp.name, pp.name, 'Customer Inquiry') AS preferred_program,
                     'inquiry' AS enquiry_type,
                     NULL AS package_id,
                     NULL AS package_name,
@@ -277,8 +356,8 @@ export async function GET(req: Request) {
                         'seller_name', COALESCE(u_bp.full_name, u_pp.full_name, 'Store Merchant'),
                         'source_url', COALESCE(ci.source_url, CASE WHEN COALESCE(ci.business_id, prod.business_profile_id, bprod.business_id, bsvc.business_id, s.business_profile_id, pp.business_profile_id) IS NOT NULL THEN '/business/' || COALESCE(ci.business_id, prod.business_profile_id, bprod.business_id, bsvc.business_id, s.business_profile_id, pp.business_profile_id)::text WHEN ci.professional_id IS NOT NULL THEN '/professional/' || ci.professional_id::text ELSE '/explore' END),
                         'message', ci.message,
-                        'preferred_date', ci.preferred_date,
-                        'preferred_time', ci.preferred_time
+                        'preferred_date', COALESCE(NULLIF(ci.metadata->>'preferred_date', ''), ci.scheduled_date::text),
+                        'preferred_time', COALESCE(NULLIF(ci.metadata->>'preferred_time', ''), ci.scheduled_time)
                     ) AS metadata,
                     'Store Directory' AS source,
                     COALESCE(bp.name, b_from_prod.name, b_from_svc.name, pp.name) AS store_name,
@@ -287,7 +366,7 @@ export async function GET(req: Request) {
                     ci.user_id AS created_by_user_id,
                     COALESCE(ci.business_id, bprod.business_profile_id, bprod.business_id, prod.business_profile_id, bsvc.business_id, s.business_profile_id, pp.business_profile_id)::integer AS business_id,
                     ci.professional_id AS professional_id,
-                    COALESCE(bp.user_id, u_pp.id, prod.created_by, s.created_by)::integer AS seller_user_id
+                    COALESCE(ci.seller_user_id, bp.user_id, b_from_prod.user_id, b_from_svc.user_id, u_pp.id, prod.created_by, s.created_by)::integer AS seller_user_id
                 FROM platform_activities ci
                 LEFT JOIN business_profiles bp ON bp.id = ci.business_id
                 LEFT JOIN users u_bp ON u_bp.id = bp.user_id
@@ -342,6 +421,8 @@ export async function GET(req: Request) {
                     ce.created_at,
                     ce.business_id,
                     ce.institution_id,
+                    ce.created_by_user_id,
+                    ce.seller_user_id,
                     COALESCE(ce.store_name, ce.metadata->>'store_name', ip.name, ip.slug, '143Panda Platform') AS store_name,
                     COALESCE(ce.metadata->>'seller_name', 'Store Merchant') AS seller_name,
                     COALESCE(ce.metadata->>'source_url', '/explore') AS source_url,
@@ -357,7 +438,24 @@ export async function GET(req: Request) {
         ]);
 
         const total = countRes.rows[0]?.count || 0;
-        return NextResponse.json({ data: dataRes.rows, total, pageCount: getPageCount(total, limit) });
+        const ownBizSet = new Set<number>([...(businessScope.scopeIds || []), ...userBizIds, ...userInstIds]);
+        const enrichedRows = dataRes.rows.map((r: any) => {
+            const isReceived = isPlatformAdmin ||
+                Number(r.seller_user_id) === Number(user.id) ||
+                (r.business_id && ownBizSet.has(Number(r.business_id))) ||
+                (r.institution_id && ownBizSet.has(Number(r.institution_id)));
+            const isSent = !isPlatformAdmin && (
+                (userEmail && String(r.email || "").trim().toLowerCase() === userEmail) ||
+                (Number(r.created_by_user_id) === Number(user.id) && !(String(r.id || "").startsWith("vs_") && isReceived && (!userEmail || String(r.email || "").trim().toLowerCase() !== userEmail)))
+            );
+            const rowDir = direction === "sent" ? "sent" : direction === "received" ? "received" : (isSent && !isReceived ? "sent" : "received");
+            return {
+                ...r,
+                direction: rowDir,
+                is_seller: Boolean(isReceived),
+            };
+        });
+        return NextResponse.json({ data: enrichedRows, total, pageCount: getPageCount(total, limit) });
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: message }, { status: message.includes("Forbidden") ? 403 : 401 });
@@ -366,7 +464,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
     try {
-        const user = await requireBusinessOrPlatformAdmin(req);
+        const user = await getAuthenticatedUser(req);
         await ensureEnquiriesColumns();
         const businessScope = await resolveBusinessScopeContext(db);
         const body = await req.json();
@@ -517,6 +615,26 @@ export async function POST(req: Request) {
           } catch (perfErr) {
             console.warn("[Sales Lead] Performance points warning:", perfErr);
           }
+        }
+
+        if (createdLeadId) {
+            try {
+                await ensureOrCreateSalesWorkChat({
+                    sourceType: "enquiry",
+                    sourceId: `vs_${createdLeadId}`,
+                    actorUser: user?.id
+                        ? {
+                              id: user.id,
+                              full_name: user.full_name,
+                              email: user.email,
+                              phone: user.phone,
+                              role_codes: user.role_codes,
+                          }
+                        : null,
+                });
+            } catch (chatErr) {
+                console.error("[admin/sales/enquiries POST] auto work-chat error:", chatErr);
+            }
         }
 
         return NextResponse.json({ success: true, id: createdLeadId });

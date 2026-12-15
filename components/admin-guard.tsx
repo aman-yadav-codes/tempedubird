@@ -11,8 +11,8 @@ import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/store";
-import { canAccessAdminArea, getFirstAllowedAdminPath } from "@/lib/auth/permissions";
-import { AlertTriangle, Eye, Home, Loader2, LogIn, ShieldX, WifiOff } from "lucide-react";
+import { canAccessAdminArea, getFirstAllowedAdminPath, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
+import { AlertTriangle, Building2, Eye, Home, Loader2, LogIn, ShieldX, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -77,6 +77,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
 
   if (isForbidden) {
     const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+    const needsBusinessProfile = isPortalUserWithoutBusiness(user);
     const roleName = user?.roles?.join(", ") || "this role";
     const returnPath = getFirstAllowedAdminPath(user);
     const roleReturnPath = returnPath ? toRoleRoutePath(returnPath, user) : null;
@@ -94,17 +95,23 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
 
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-red-400">
-                {isOffline ? "Connection problem" : "No permission"}
+                {isOffline ? "Connection problem" : needsBusinessProfile ? "Business Profile Required" : "No permission"}
               </p>
               <h1 className="text-2xl font-bold">
-                {isOffline ? "Internet connection lost" : `No access for ${roleName}`}
+                {isOffline
+                  ? "Internet connection lost"
+                  : needsBusinessProfile
+                    ? "Register a Business or Professional Profile"
+                    : `No access for ${roleName}`}
               </h1>
               <p className="mx-auto max-w-md text-sm leading-6 text-slate-300">
                 {isOffline
                   ? "We could not verify your session because the network is unavailable. Check your connection and try again."
-                  : hasAnyAdminPage
-                    ? "This role can use the admin panel, but it does not have permission to open this page."
-                    : "This role does not have permission to open the admin panel yet. Contact your institute admin or platform admin for more details."}
+                  : needsBusinessProfile
+                    ? "This feature is restricted to registered businesses and professional providers. Register your business or professional profile to unlock it."
+                    : hasAnyAdminPage
+                      ? "This role can use the admin panel, but it does not have permission to open this page."
+                      : "This role does not have permission to open the admin panel yet. Contact your institute admin or platform admin for more details."}
               </p>
             </div>
 
@@ -112,14 +119,24 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
               <div className="flex items-start gap-3 rounded-md border border-red-500/20 bg-red-500/10 p-3 text-left text-sm text-red-100">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-400" />
                 <span>
-                  {hasAnyAdminPage
-                    ? "Ask an admin to add permission for this page if you need access."
-                    : "Ask an admin to add module permissions like dashboard, users, or institution access to this role."}
+                  {needsBusinessProfile
+                    ? "Only personal Dashboard, Transactions, Invoice, Recurring Expenses, Financial Performance, Enquiry, Bookings, Orders, Subscribers, Favorites, and Work Chat are available without a registered business."
+                    : hasAnyAdminPage
+                      ? "Ask an admin to add permission for this page if you need access."
+                      : "Ask an admin to add module permissions like dashboard, users, or institution access to this role."}
                 </span>
               </div>
             )}
 
             <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
+              {needsBusinessProfile && (
+                <Button asChild className="bg-primary text-primary-foreground hover:bg-primary/90">
+                  <Link href="/workspace/company?tab=contact-branches&mode=create">
+                    <Building2 className="size-4" />
+                    Register Business / Professional
+                  </Link>
+                </Button>
+              )}
               <Button asChild variant="outline" className="border-slate-700 bg-transparent text-white hover:bg-slate-900">
                 <Link href="/">
                   <Home className="size-4" />

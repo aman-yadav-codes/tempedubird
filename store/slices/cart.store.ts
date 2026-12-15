@@ -17,6 +17,7 @@ export interface CartItem {
   business_slug?: string | null;
   institution_id?: number | null;
   professional_id?: number | null;
+  seller_user_id?: number | string | null;
   currency?: string | null;
   unit?: string | null;
   item_type?: "product" | "service";

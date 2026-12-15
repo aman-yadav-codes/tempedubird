@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Trophy,
   ShieldCheck,
@@ -36,6 +36,10 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import Link from "next/link";
+import { useAdminGuard } from "@/hooks/use-admin-guard";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
+import { useAuthStore } from "@/store";
 
 interface PerformanceRule {
   id: number;
@@ -66,6 +70,12 @@ interface SettingsHistoryRecord {
 }
 
 export default function PerformanceSettingsPage() {
+  const { isReady, isForbidden, sectionAccessLevel } = useAdminGuard();
+  const { accessToken, user } = useAuthStore();
+  const { activeInstitution, activeInstitutionId } = useActiveInstitution();
+  const effectiveInstitutionId = activeInstitutionId ?? activeInstitution?.id ?? null;
+  const canEdit = sectionAccessLevel === "edit";
+
   const [rules, setRules] = useState<PerformanceRule[]>([]);
   const [originalRules, setOriginalRules] = useState<PerformanceRule[]>([]);
   const [history, setHistory] = useState<SettingsHistoryRecord[]>([]);
@@ -75,10 +85,30 @@ export default function PerformanceSettingsPage() {
   const [changeReason, setChangeReason] = useState("");
   const [activeTab, setActiveTab] = useState("all");
 
-  const fetchSettings = async () => {
+  const buildHeaders = useCallback(
+    (includeJson = false): HeadersInit => {
+      const headers: Record<string, string> = {
+        "x-workspace-scope": "1",
+      };
+      if (includeJson) headers["Content-Type"] = "application/json";
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      if (effectiveInstitutionId) headers["x-institution-id"] = String(effectiveInstitutionId);
+      return headers;
+    },
+    [accessToken, effectiveInstitutionId]
+  );
+
+  const fetchSettings = useCallback(async () => {
+    if (!accessToken) return;
     try {
       setLoading(true);
-      const res = await fetch("/api/admin/settings/performance");
+      const params = new URLSearchParams();
+      if (effectiveInstitutionId) params.set("institutionId", String(effectiveInstitutionId));
+      const query = params.toString();
+      const res = await fetch(
+        query ? `/api/admin/settings/performance?${query}` : "/api/admin/settings/performance",
+        { headers: buildHeaders() }
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load performance settings");
 
@@ -90,11 +120,13 @@ export default function PerformanceSettingsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [accessToken, effectiveInstitutionId, buildHeaders]);
 
   useEffect(() => {
-    fetchSettings();
-  }, []);
+    if (isReady && !isForbidden) {
+      fetchSettings();
+    }
+  }, [isReady, isForbidden, fetchSettings]);
 
   const handleToggleRule = (key: string) => {
     setRules((prev) =>
@@ -112,16 +144,23 @@ export default function PerformanceSettingsPage() {
   const hasUnsavedChanges = JSON.stringify(rules) !== JSON.stringify(originalRules);
 
   const handleSaveConfirmed = async () => {
+    if (!canEdit) return;
     try {
       setSaving(true);
-      const res = await fetch("/api/admin/settings/performance", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rules,
-          changeReason: changeReason.trim() || "Performance rules updated by Administrator",
-        }),
-      });
+      const params = new URLSearchParams();
+      if (effectiveInstitutionId) params.set("institutionId", String(effectiveInstitutionId));
+      const query = params.toString();
+      const res = await fetch(
+        query ? `/api/admin/settings/performance?${query}` : "/api/admin/settings/performance",
+        {
+          method: "PUT",
+          headers: buildHeaders(true),
+          body: JSON.stringify({
+            rules,
+            changeReason: changeReason.trim() || "Performance rules updated by Administrator",
+          }),
+        }
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to update performance rules");
 
@@ -191,26 +230,28 @@ export default function PerformanceSettingsPage() {
           </Button>
 
           <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs border-primary/30 text-primary">
-            <Link href="/admin/performance/leaderboard">
+            <Link href={toRoleRoutePath("/admin/performance/leaderboard", user)}>
               <Award className="w-3.5 h-3.5" />
               Leaderboard
               <ArrowUpRight className="w-3 h-3 ml-0.5" />
             </Link>
           </Button>
 
-          <Button
-            size="sm"
-            disabled={!hasUnsavedChanges || saving}
-            onClick={() => setConfirmOpen(true)}
-            className="gap-1.5 text-xs bg-primary font-bold shadow-sm"
-          >
-            <Save className="w-3.5 h-3.5" />
-            {saving ? "Saving..." : "Save Changes"}
-          </Button>
+          {canEdit && (
+            <Button
+              size="sm"
+              disabled={!hasUnsavedChanges || saving}
+              onClick={() => setConfirmOpen(true)}
+              className="gap-1.5 text-xs bg-primary font-bold shadow-sm"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {saving ? "Saving..." : "Save Changes"}
+            </Button>
+          )}
         </div>
       </div>
 
-      {hasUnsavedChanges && (
+      {canEdit && hasUnsavedChanges && (
         <div className="bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 px-4 py-2.5 rounded-lg flex items-center justify-between text-xs">
           <span className="flex items-center gap-2 font-medium">
             <AlertCircle className="w-4 h-4 text-amber-500" />
@@ -291,6 +332,7 @@ export default function PerformanceSettingsPage() {
                       <Switch
                         checked={rule.is_enabled}
                         onCheckedChange={() => handleToggleRule(rule.rule_key)}
+                        disabled={!canEdit}
                         aria-label={`Toggle ${rule.name}`}
                       />
                     </div>
@@ -339,7 +381,7 @@ export default function PerformanceSettingsPage() {
                                 e.target.value
                               )
                             }
-                            disabled={!rule.is_enabled}
+                            disabled={!canEdit || !rule.is_enabled}
                             className="h-8 text-xs font-bold text-right"
                           />
                           <span className="text-xs font-bold text-muted-foreground">
