@@ -90,6 +90,7 @@ import { InheritMasterServicesDialog } from "@/components/admin/catalog/inherit-
 import { ServiceFormDialog } from "@/components/admin/catalog/service-form-dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
 
 export type ServiceCategory = {
   id: number;
@@ -296,7 +297,9 @@ export default function AdminServicesPage() {
     try {
       const headers: Record<string, string> = {};
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
       const params = new URLSearchParams();
+      if (activeInstitutionId) params.set("institution_id", String(activeInstitutionId));
       if (search.trim()) params.set("search", search.trim());
       if (selectedBusinessCategoryId !== "all") params.set("business_category_id", selectedBusinessCategoryId);
       if (selectedCategoryId !== "all") params.set("category_id", selectedCategoryId);
@@ -316,7 +319,7 @@ export default function AdminServicesPage() {
     } finally {
       setLoading(false);
     }
-  }, [accessToken, search, selectedBusinessCategoryId, selectedCategoryId, selectedStatus, selectedDeliveryMode]);
+  }, [accessToken, activeInstitutionId, search, selectedBusinessCategoryId, selectedCategoryId, selectedStatus, selectedDeliveryMode]);
 
   useEffect(() => {
     fetch("/api/admin/categories?type=business&onlyRoot=true&limit=100")
@@ -387,11 +390,13 @@ export default function AdminServicesPage() {
         status: formStatus,
         is_featured: formIsFeatured,
         features: formFeatures.filter((f) => f.trim().length > 0),
+        institution_id: activeInstitutionId || undefined,
       };
 
       const method = editingService ? "PUT" : "POST";
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
 
       const res = await fetch("/api/admin/marketing/services", {
         method,

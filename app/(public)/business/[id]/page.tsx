@@ -269,6 +269,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       bizProductsSettled,
       bizServicesSettled,
       bizCoursesSettled,
+      masterProductsSettled,
+      masterServicesSettled,
     ] = await Promise.allSettled([
       // Products: Query store products first, falling back to / unioning master_products
       db.query(
@@ -301,10 +303,11 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN categories sc ON sc.id = mp.subcategory_id
         WHERE (
           p.business_profile_id = $1 
-          OR (p.institution_id IS NOT NULL AND p.institution_id = $2)
+          OR p.institution_id = $1
+          OR ($2 > 0 AND (p.institution_id = $2 OR p.business_profile_id = $2))
           OR (p.created_by IS NOT NULL AND p.created_by = $3 AND p.business_profile_id IS NULL AND p.institution_id IS NULL)
         )
-          AND COALESCE(p.status, 'active') = 'active'
+          AND LOWER(COALESCE(p.status, 'active')) IN ('active', 'published', 'available')
         ORDER BY p.id DESC`,
         [bizId, instId, userId]
       ),
@@ -339,10 +342,11 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN categories ssc ON ssc.id = ms.subcategory_id
         WHERE (
           s.business_profile_id = $1 
-          OR (s.institution_id IS NOT NULL AND s.institution_id = $2)
+          OR s.institution_id = $1
+          OR ($2 > 0 AND (s.institution_id = $2 OR s.business_profile_id = $2))
           OR (s.created_by IS NOT NULL AND s.created_by = $3 AND s.business_profile_id IS NULL AND s.institution_id IS NULL)
         )
-          AND COALESCE(s.status, 'active') = 'active'
+          AND LOWER(COALESCE(s.status, 'active')) IN ('active', 'published', 'available')
         ORDER BY s.id DESC`,
         [bizId, instId, userId]
       ),
@@ -394,7 +398,8 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN categories mc_cat ON mc_cat.id = mc.category_id
         WHERE (
           ic.business_profile_id = $1
-          OR (ic.institution_id IS NOT NULL AND ic.institution_id = $2)
+          OR ic.institution_id = $1
+          OR ($2 > 0 AND (ic.institution_id = $2 OR ic.business_profile_id = $2))
         )
           AND COALESCE(ic.is_active, TRUE) = TRUE
         ORDER BY ic.id DESC
@@ -426,10 +431,11 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         FROM staff_job_postings sjp
         WHERE (
           sjp.business_profile_id = $1
-          OR (sjp.institution_id IS NOT NULL AND sjp.institution_id = $2)
+          OR sjp.institution_id = $1
+          OR ($2 > 0 AND (sjp.institution_id = $2 OR sjp.business_profile_id = $2))
           OR (sjp.created_by IS NOT NULL AND sjp.created_by = $3 AND sjp.business_profile_id IS NULL AND sjp.institution_id IS NULL)
         )
-          AND LOWER(COALESCE(sjp.status, 'active')) = 'active'
+          AND LOWER(COALESCE(sjp.status, 'active')) IN ('active', 'published', 'open')
         ORDER BY sjp.id DESC
         LIMIT 50`,
         [bizId, instId, userId]
@@ -505,10 +511,15 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN dishes d ON d.record_id = br.id
         LEFT JOIN hotel_rooms hr ON hr.record_id = br.id
         LEFT JOIN events ev ON ev.record_id = br.id
-        WHERE (br.business_id = $1 OR (br.institution_id IS NOT NULL AND br.institution_id = $2) OR ($3 > 0 AND br.created_by = $3 AND br.business_id IS NULL AND br.institution_id IS NULL))
-          AND br.is_deleted = FALSE
+        WHERE (
+          br.business_id = $1
+          OR br.institution_id = $1
+          OR ($2 > 0 AND (br.business_id = $2 OR br.institution_id = $2))
+          OR ($3 > 0 AND br.created_by = $3 AND br.business_id IS NULL AND br.institution_id IS NULL)
+        )
+          AND COALESCE(br.is_deleted, FALSE) = FALSE
           AND COALESCE(br.is_active, TRUE) = TRUE
-          AND br.status = 'published'
+          AND LOWER(COALESCE(br.status, 'published')) IN ('published', 'active', 'available', 'open')
         ORDER BY br.id DESC`,
         [bizId, instId, userId]
       ),
@@ -555,7 +566,11 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          FROM business_products bp_item
          LEFT JOIN master_products mp ON mp.id = bp_item.master_product_id
          LEFT JOIN categories c ON c.id = mp.category_id
-         WHERE (bp_item.business_profile_id = $1 OR bp_item.business_id = $1 OR ($2 > 0 AND bp_item.business_id = $2))
+         WHERE (
+           bp_item.business_profile_id = $1
+           OR bp_item.business_id = $1
+           OR ($2 > 0 AND (bp_item.business_id = $2 OR bp_item.business_profile_id = $2))
+         )
            AND COALESCE(bp_item.is_available, TRUE) = TRUE
          ORDER BY bp_item.id DESC
          LIMIT 100`,
@@ -618,6 +633,82 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          WHERE (bc.institution_id = $1 OR ($2 > 0 AND bc.institution_id = $2))
            AND COALESCE(bc.is_active, TRUE) = TRUE
          ORDER BY bc.id DESC
+         LIMIT 100`,
+        [bizId, instId]
+      ),
+
+      // Master Products directly assigned to this business/institution
+      db.query(
+        `SELECT
+          mp.id,
+          mp.name,
+          mp.slug,
+          COALESCE(mp.brand, 'Generic') AS brand,
+          b.name AS brand_name,
+          COALESCE(mp.suggested_price, mp.suggested_price_inr, 0) AS regular_price,
+          NULL AS discounted_price,
+          COALESCE(mp.suggested_price_inr, mp.suggested_price, 0) AS price,
+          'INR' AS currency,
+          mp.default_image_url,
+          COALESCE(mp.additional_images, mp.images) AS images,
+          mp.description,
+          COALESCE(mp.unit_of_measurement, 'piece') AS unit_of_measurement,
+          COALESCE(mp.unit_of_measurement, 'piece') AS unit,
+          1 AS unit_quantity,
+          COALESCE(c_main.name, c.name, 'General') AS category_name,
+          sc.name AS subcategory_name,
+          100 AS stock_quantity,
+          mp.branch_id,
+          mp.branch_name
+         FROM master_products mp
+         LEFT JOIN brands b ON b.id = mp.brand_id
+         LEFT JOIN categories c ON c.id = mp.category_id
+         LEFT JOIN categories c_main ON c_main.id = COALESCE(mp.main_category_id, mp.category_id)
+         LEFT JOIN categories sc ON sc.id = mp.subcategory_id
+         WHERE (
+           mp.business_profile_id = $1
+           OR mp.institution_id = $1
+           OR ($2 > 0 AND (mp.institution_id = $2 OR mp.business_profile_id = $2))
+         )
+           AND COALESCE(mp.is_active, TRUE) = TRUE
+         ORDER BY mp.id DESC
+         LIMIT 100`,
+        [bizId, instId]
+      ),
+
+      // Master Services directly assigned to this business/institution
+      db.query(
+        `SELECT
+          ms.id,
+          ms.name,
+          ms.slug,
+          COALESCE(ms.pricing_model, 'fixed_price') AS pricing_model,
+          COALESCE(ms.suggested_price_inr, ms.suggested_min_price, 0) AS regular_price,
+          ms.suggested_min_price AS discounted_price,
+          COALESCE(ms.suggested_price_inr, ms.suggested_min_price, 0) AS price,
+          'INR' AS currency,
+          ms.default_image_url,
+          ms.images,
+          ms.description,
+          COALESCE(ms.duration_minutes || ' mins', ms.estimated_duration, '30 mins') AS estimated_duration,
+          COALESCE(ms.service_location, 'At Center') AS service_location,
+          COALESCE(c_main.name, c.name, 'General') AS category_name,
+          c_main.category_type AS service_category_type,
+          COALESCE(c_main.slug, c.slug, '') AS service_category_slug,
+          ssc.name AS subcategory_name,
+          ms.branch_id,
+          ms.branch_name
+         FROM master_services ms
+         LEFT JOIN categories c ON c.id = ms.category_id
+         LEFT JOIN categories c_main ON c_main.id = COALESCE(ms.main_category_id, ms.category_id)
+         LEFT JOIN categories ssc ON ssc.id = ms.subcategory_id
+         WHERE (
+           ms.business_profile_id = $1
+           OR ms.institution_id = $1
+           OR ($2 > 0 AND (ms.institution_id = $2 OR ms.business_profile_id = $2))
+         )
+           AND COALESCE(ms.is_active, TRUE) = TRUE
+         ORDER BY ms.id DESC
          LIMIT 100`,
         [bizId, instId]
       ),
@@ -710,9 +801,10 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
 
     const baseProducts = productsSettled.status === "fulfilled" ? productsSettled.value.rows : [];
     const extraBizProducts = bizProductsSettled.status === "fulfilled" ? bizProductsSettled.value.rows : [];
+    const extraMasterProducts = masterProductsSettled.status === "fulfilled" ? masterProductsSettled.value.rows : [];
     const mergedProducts = [...baseProducts];
     const seenProductNames = new Set(baseProducts.map((p: any) => String(p.name || "").trim().toLowerCase()));
-    for (const bpItem of extraBizProducts) {
+    for (const bpItem of [...extraBizProducts, ...extraMasterProducts]) {
       const k = String(bpItem.name || "").trim().toLowerCase();
       if (k && !seenProductNames.has(k)) {
         seenProductNames.add(k);
@@ -722,6 +814,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
 
     const baseServices = servicesSettled.status === "fulfilled" ? servicesSettled.value.rows : [];
     const extraBizServices = bizServicesSettled.status === "fulfilled" ? bizServicesSettled.value.rows : [];
+    const extraMasterServices = masterServicesSettled.status === "fulfilled" ? masterServicesSettled.value.rows : [];
     const recordsRows = recordsSettled.status === "fulfilled" ? recordsSettled.value.rows : [];
     const mapRecordRow = (r: any) => ({
       ...r,
@@ -744,7 +837,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       });
     const resolvedServices = [...baseServices];
     const seenServiceNames = new Set(baseServices.map((s: any) => String(s.name || "").trim().toLowerCase()));
-    for (const srvItem of [...extraBizServices, ...healthcareServices]) {
+    for (const srvItem of [...extraBizServices, ...extraMasterServices, ...healthcareServices]) {
       const k = String(srvItem.name || "").trim().toLowerCase();
       if (k && !seenServiceNames.has(k)) {
         seenServiceNames.add(k);
@@ -752,15 +845,15 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       }
     }
 
-    const properties = recordsRows.filter((r: any) => r.vertical_code === "properties").map(mapRecordRow);
-    const vehicles = recordsRows.filter((r: any) => r.vertical_code === "vehicles").map(mapRecordRow);
-    const events = recordsRows.filter((r: any) => r.vertical_code === "events").map(mapRecordRow);
-    const dishes = recordsRows.filter((r: any) => r.vertical_code === "restaurants" || r.vertical_code === "dishes" || r.vertical_code === "dish").map(mapRecordRow);
-    const rooms = recordsRows.filter((r: any) => r.vertical_code === "hotels" || r.vertical_code === "rooms" || r.vertical_code === "room").map(mapRecordRow);
-    const places = recordsRows.filter((r: any) => r.vertical_code === "places" || r.vertical_code === "place").map(mapRecordRow);
-    const recordFinance = recordsRows.filter((r: any) => r.vertical_code === "finance" || r.vertical_code === "financial").map(mapRecordRow);
+    const properties = recordsRows.filter((r: any) => ["properties", "property"].includes(String(r.vertical_code || "").toLowerCase())).map(mapRecordRow);
+    const vehicles = recordsRows.filter((r: any) => ["vehicles", "vehicle"].includes(String(r.vertical_code || "").toLowerCase())).map(mapRecordRow);
+    const events = recordsRows.filter((r: any) => ["events", "event"].includes(String(r.vertical_code || "").toLowerCase())).map(mapRecordRow);
+    const dishes = recordsRows.filter((r: any) => ["restaurants", "restaurant", "dishes", "dish"].includes(String(r.vertical_code || "").toLowerCase())).map(mapRecordRow);
+    const rooms = recordsRows.filter((r: any) => ["hotels", "hotel", "rooms", "room"].includes(String(r.vertical_code || "").toLowerCase())).map(mapRecordRow);
+    const places = recordsRows.filter((r: any) => ["places", "place"].includes(String(r.vertical_code || "").toLowerCase())).map(mapRecordRow);
+    const recordFinance = recordsRows.filter((r: any) => ["finance", "financial"].includes(String(r.vertical_code || "").toLowerCase())).map(mapRecordRow);
     const recordCourses = recordsRows
-      .filter((r: any) => r.vertical_code === "education" || r.vertical_code === "courses")
+      .filter((r: any) => ["education", "course", "courses"].includes(String(r.vertical_code || "").toLowerCase()))
       .map((r: any) => {
         const mapped = mapRecordRow(r);
         return {

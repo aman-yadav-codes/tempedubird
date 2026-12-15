@@ -86,6 +86,7 @@ import { ProductFormDialog, COMMON_UOM_OPTIONS } from "@/components/admin/catalo
 import { UpdateStockBillDialog } from "@/components/admin/catalog/update-stock-bill-dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
 
 export type ProductCategory = {
   id: number;
@@ -161,6 +162,7 @@ type FormTabId = (typeof FORM_TABS)[number]["id"];
 export default function AdminProductsPage() {
   const { user, accessToken } = useAuthStore();
   const { currencyCode, currencySymbol, formatPrice } = useBusinessCurrency();
+  const { activeInstitutionId } = useActiveInstitution();
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [programOptions, setProgramOptions] = useState<ProgramOption[]>([]);
@@ -385,7 +387,9 @@ export default function AdminProductsPage() {
     try {
       const headers: Record<string, string> = {};
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
       const params = new URLSearchParams();
+      if (activeInstitutionId) params.set("institution_id", String(activeInstitutionId));
       if (search.trim()) params.set("search", search.trim());
       if (selectedBusinessCategoryId !== "all") params.set("business_category_id", selectedBusinessCategoryId);
       if (selectedCategoryId !== "all") params.set("category_id", selectedCategoryId);
@@ -407,7 +411,7 @@ export default function AdminProductsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedBusinessCategoryId, selectedCategoryId, selectedSubcategoryId, selectedBrand, selectedStatus, sortBy, accessToken]);
+  }, [search, selectedBusinessCategoryId, selectedCategoryId, selectedSubcategoryId, selectedBrand, selectedStatus, sortBy, accessToken, activeInstitutionId]);
 
   useEffect(() => {
     fetch("/api/admin/categories?type=business&onlyRoot=true&limit=100")
@@ -533,12 +537,16 @@ export default function AdminProductsPage() {
         features: formFeatures.filter((f) => f.trim().length > 0),
         status: formStatus,
         is_featured: formIsFeatured,
+        institution_id: activeInstitutionId || undefined,
       };
 
       const method = editingProduct ? "PUT" : "POST";
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
       const res = await fetch("/api/admin/marketing/products", {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
       });
 

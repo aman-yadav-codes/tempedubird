@@ -28,10 +28,26 @@ export async function GET(req: Request) {
     const search = searchParams.get("search")?.trim() || "";
     const categoryId = searchParams.get("category_id");
     const status = searchParams.get("status");
+    const requestedInstParam = searchParams.get("institution_id") || searchParams.get("institutionId") || req.headers.get("x-institution-id");
+    const requestedInstId = requestedInstParam && /^\d+$/.test(requestedInstParam) ? Number(requestedInstParam) : null;
 
     const catalogScope = await getUserCatalogScope(db, user);
-    const businessProfileId = catalogScope.primaryBusinessId;
-    const institutionId = catalogScope.primaryInstitutionId;
+    let institutionId: number | null = requestedInstId;
+    if (!catalogScope.isSuperAdmin && institutionId && !catalogScope.institutionIds.includes(institutionId)) {
+      institutionId = null;
+    }
+    let businessProfileId: number | null = null;
+    if (institutionId) {
+      const linkedBiz = await db.query<{ id: number }>(
+        `SELECT id FROM business_profiles WHERE institution_profile_id = $1 ORDER BY id DESC LIMIT 1`,
+        [institutionId]
+      );
+      businessProfileId = linkedBiz.rows[0]?.id ? Number(linkedBiz.rows[0].id) : null;
+    }
+    if (!catalogScope.isSuperAdmin) {
+      if (!businessProfileId) businessProfileId = catalogScope.primaryBusinessId;
+      if (!institutionId) institutionId = catalogScope.primaryInstitutionId;
+    }
 
     let query = `
       SELECT 
@@ -167,14 +183,49 @@ export async function POST(req: Request) {
     }
 
     const catalogScope = await getUserCatalogScope(db, user);
-    const businessProfileId = catalogScope.primaryBusinessId;
-    const institutionId = catalogScope.primaryInstitutionId;
+    const body = await req.json();
+    const headerInstId = req.headers.get("x-institution-id");
+    const requestedInstId = body.institution_id
+      ? Number(body.institution_id)
+      : headerInstId && /^\d+$/.test(headerInstId)
+        ? Number(headerInstId)
+        : null;
+    const requestedBizId = body.business_profile_id ? Number(body.business_profile_id) : null;
+
+    let institutionId: number | null = requestedInstId;
+    let businessProfileId: number | null = requestedBizId;
+
+    if (!catalogScope.isSuperAdmin) {
+      if (businessProfileId && !catalogScope.businessProfileIds.includes(businessProfileId)) {
+        businessProfileId = null;
+      }
+      if (institutionId && !catalogScope.institutionIds.includes(institutionId)) {
+        institutionId = null;
+      }
+    }
+    if (!businessProfileId && institutionId) {
+      const linkedBiz = await db.query<{ id: number }>(
+        `SELECT id FROM business_profiles WHERE institution_profile_id = $1 ORDER BY id DESC LIMIT 1`,
+        [institutionId]
+      );
+      if (linkedBiz.rows[0]) businessProfileId = Number(linkedBiz.rows[0].id);
+    }
+    if (!institutionId && businessProfileId) {
+      const linkedInst = await db.query<{ institution_profile_id: number | null }>(
+        `SELECT institution_profile_id FROM business_profiles WHERE id = $1 LIMIT 1`,
+        [businessProfileId]
+      );
+      if (linkedInst.rows[0]?.institution_profile_id) {
+        institutionId = Number(linkedInst.rows[0].institution_profile_id);
+      }
+    }
+    if (!businessProfileId) businessProfileId = catalogScope.primaryBusinessId;
+    if (!institutionId) institutionId = catalogScope.primaryInstitutionId;
 
     if (!institutionId && !businessProfileId) {
       return NextResponse.json({ error: "No active business profile or institution found" }, { status: 400 });
     }
 
-    const body = await req.json();
     const {
       course_name,
       code,

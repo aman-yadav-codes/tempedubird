@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useBusinessCurrency } from "@/hooks/use-business-currency";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 
 export const COMMON_UOM_OPTIONS = [
@@ -126,6 +127,7 @@ export function ProductFormDialog({
   const pathname = usePathname();
   const [listingType, setListingType] = useState<string>("products");
   const { countryCode, currencyCode, currencySymbol, formatPrice } = useBusinessCurrency();
+  const { activeInstitutionId } = useActiveInstitution();
   const [submitting, setSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("category");
 
@@ -497,6 +499,7 @@ export function ProductFormDialog({
         category_id: mainCategoryId ? Number(mainCategoryId) : null,
         main_category_id: mainCategoryId ? Number(mainCategoryId) : null,
         subcategory_id: subcategoryId ? Number(subcategoryId) : null,
+        institution_id: activeInstitutionId || undefined,
         business_profile_id: businessProfileId && businessProfileId !== "none" ? Number(businessProfileId) : null,
         professional_profile_id: professionalProfileId && professionalProfileId !== "none" ? Number(professionalProfileId) : null,
         branch_id: branchId || null,
@@ -524,6 +527,7 @@ export function ProductFormDialog({
       const method = product?.id ? "PUT" : "POST";
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
 
       const res = await fetch(apiEndpoint, {
         method,

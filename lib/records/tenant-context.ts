@@ -51,16 +51,25 @@ export async function resolveTenantContext(req: Request): Promise<TenantContext 
     }
 
     // Validate candidate IDs: if candidate does NOT belong to this user, ignore it!
+    // Also allow candidateBizId that was passed as an institution_profile_id (from active_institution_id)
+    const matchedBizByInst =
+      (candidateInstId && userBizRes.rows.find((r: any) => Number(r.institution_profile_id) === candidateInstId)) ||
+      (candidateBizId && userBizRes.rows.find((r: any) => Number(r.institution_profile_id) === candidateBizId)) ||
+      null;
+
     if (candidateBizId && !ownedBizIds.includes(candidateBizId)) {
-      candidateBizId = null;
+      candidateBizId = matchedBizByInst ? Number(matchedBizByInst.id) : null;
     }
     if (candidateInstId && !ownedInstIds.includes(candidateInstId)) {
       candidateInstId = null;
     }
 
-    // Select the user's primary owned business
+    // Select the user's requested or primary owned business
     if (!candidateBizId) {
-      if (userBizRes.rows.length > 0) {
+      if (matchedBizByInst) {
+        candidateBizId = Number(matchedBizByInst.id);
+        candidateInstId = candidateInstId || matchedBizByInst.institution_profile_id;
+      } else if (userBizRes.rows.length > 0) {
         candidateBizId = userBizRes.rows[0].id;
         candidateInstId = candidateInstId || userBizRes.rows[0].institution_profile_id;
       } else {

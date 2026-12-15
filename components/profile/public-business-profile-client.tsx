@@ -1998,6 +1998,150 @@ export function PublicBusinessProfileClient({
                     </Card>
                   )}
 
+                  {/* Additional Vertical Previews (Properties, Vehicles, Events, Dishes, Rooms, Places, Finance) */}
+                  {[
+                    {
+                      key: "properties",
+                      title: "Properties Listed",
+                      subtitle: "Residential & commercial properties from this business",
+                      items: properties,
+                      hrefBase: "/properties",
+                    },
+                    {
+                      key: "vehicles",
+                      title: "Vehicles & Fleet",
+                      subtitle: "Cars, bikes & vehicles available from this business",
+                      items: vehicles,
+                      hrefBase: "/vehicles",
+                    },
+                    {
+                      key: "events",
+                      title: "Events & Celebrations",
+                      subtitle: "Upcoming events, venues & tickets",
+                      items: events,
+                      hrefBase: "/events",
+                    },
+                    {
+                      key: "dishes",
+                      title: "Dishes & Menu",
+                      subtitle: "Food & menu specials prepared by this business",
+                      items: dishes,
+                      hrefBase: "/dishes",
+                    },
+                    {
+                      key: "rooms",
+                      title: "Rooms & Stays",
+                      subtitle: "Hotel rooms, suites & accommodations",
+                      items: rooms,
+                      hrefBase: "/rooms",
+                    },
+                    {
+                      key: "places",
+                      title: "Places to Visit",
+                      subtitle: "Destinations & tourist spots curated by this business",
+                      items: places,
+                      hrefBase: null,
+                    },
+                    {
+                      key: "finance",
+                      title: "Financial Services",
+                      subtitle: "Advisory, loans, insurance & tax plans",
+                      items: finance,
+                      hrefBase: "/services",
+                    },
+                  ]
+                    .filter((sec) => Array.isArray(sec.items) && sec.items.length > 0)
+                    .map((sec) => (
+                      <Card key={sec.key} className="rounded-2xl border shadow-xs">
+                        <CardHeader className="flex flex-row items-center justify-between">
+                          <div>
+                            <CardTitle className="text-base font-bold">{sec.title}</CardTitle>
+                            <CardDescription className="text-xs">{sec.subtitle}</CardDescription>
+                          </div>
+                          {!isHomePage && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setActiveTab(sec.key)}
+                              className="text-xs font-bold text-primary gap-1 cursor-pointer"
+                            >
+                              View All ({sec.items.length})
+                              <ChevronRight className="size-3.5" />
+                            </Button>
+                          )}
+                        </CardHeader>
+                        <CardContent>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {sec.items.slice(0, 4).map((item: any) => {
+                              const itemTitle = item.title || item.name || "Listing";
+                              const itemPrice = Number(
+                                item.price || item.ticket_price || item.base_price || item.details?.price || 0
+                              );
+                              const itemImg =
+                                item.image_url ||
+                                item.featured_image ||
+                                item.default_image_url ||
+                                "";
+                              const itemUrl = sec.hrefBase
+                                ? `${sec.hrefBase}/${item.slug || item.id}`
+                                : null;
+                              return (
+                                <div
+                                  key={`${sec.key}-${item.id}`}
+                                  className="flex items-center gap-3 p-3 rounded-xl border bg-card hover:border-primary/40 transition-all"
+                                >
+                                  <div className="relative size-14 rounded-lg bg-muted overflow-hidden shrink-0 flex items-center justify-center">
+                                    {itemImg ? (
+                                      <img
+                                        src={itemImg}
+                                        alt={itemTitle}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <Package className="size-5 text-muted-foreground opacity-50" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    {itemUrl ? (
+                                      <Link
+                                        href={itemUrl}
+                                        className="font-bold text-xs text-foreground hover:text-primary line-clamp-1 block"
+                                      >
+                                        {itemTitle}
+                                      </Link>
+                                    ) : (
+                                      <h4 className="font-bold text-xs text-foreground line-clamp-1">
+                                        {itemTitle}
+                                      </h4>
+                                    )}
+                                    <p className="text-[11px] text-muted-foreground line-clamp-1">
+                                      {item.category_name || item.description || sec.title}
+                                    </p>
+                                    <div className="flex items-center justify-between pt-0.5">
+                                      <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                                        {itemPrice > 0
+                                          ? `₹${itemPrice.toLocaleString("en-IN")}`
+                                          : "Enquire for details"}
+                                      </span>
+                                      {itemUrl && (
+                                        <Link
+                                          href={itemUrl}
+                                          className="text-[11px] font-bold text-primary hover:underline"
+                                        >
+                                          View &rarr;
+                                        </Link>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+
                   {/* Gallery Images Showcase with Slide */}
                   {galleryImages.length > 0 && (
                     <Card className="rounded-2xl border shadow-xs overflow-hidden">
