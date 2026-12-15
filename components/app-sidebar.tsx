@@ -1202,9 +1202,14 @@ export function AppSidebar() {
             if (!force && Date.now() - lastFetchAt < 15_000) return;
             lastFetchAt = Date.now();
             try {
-                const url = bypassServerCache ? "/api/admin/activity-counts?refresh=1" : "/api/admin/activity-counts";
+                const params = new URLSearchParams();
+                if (bypassServerCache) params.set("refresh", "1");
+                if (activeInstitutionId) params.set("institutionId", String(activeInstitutionId));
+                const url = params.toString() ? `/api/admin/activity-counts?${params.toString()}` : "/api/admin/activity-counts";
+                const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
+                if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
                 const res = await fetch(url, {
-                    headers: { Authorization: `Bearer ${accessToken}` },
+                    headers,
                     credentials: "include",
                     cache: "no-store",
                 });
@@ -1260,12 +1265,17 @@ export function AppSidebar() {
         if (!cleanRoute.startsWith("/admin/") && cleanRoute !== "/workspace/subscription") return;
 
         let cancelled = false;
-        fetch("/api/admin/activity-counts", {
+        const postParams = new URLSearchParams();
+        if (activeInstitutionId) postParams.set("institutionId", String(activeInstitutionId));
+        const postUrl = postParams.toString() ? `/api/admin/activity-counts?${postParams.toString()}` : "/api/admin/activity-counts";
+        const postHeaders: Record<string, string> = {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+        };
+        if (activeInstitutionId) postHeaders["x-institution-id"] = String(activeInstitutionId);
+        fetch(postUrl, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${accessToken}`,
-            },
+            headers: postHeaders,
             credentials: "include",
             body: JSON.stringify({ route: cleanRoute }),
         })
