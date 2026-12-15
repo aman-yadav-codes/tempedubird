@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, checkBuyerActionAllowed } from "@/store";
 import { buildDiscoverySeoUrl, slugify } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -330,7 +330,7 @@ export function PublicEventDetailView({ event, owner }: Props) {
                 <div className="space-y-2.5">
                   <Button
                     onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to register or book passes for this event", e)) return;
+                      if (!checkBuyerActionAllowed("Please sign in to register or book passes for this event", "make bookings", e)) return;
                       setRegisterOpen(true);
                     }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-purple-600 hover:bg-purple-700 text-white shadow-sm"

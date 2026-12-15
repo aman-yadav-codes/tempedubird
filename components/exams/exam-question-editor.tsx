@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   ChevronDown,
   CircleAlert,
@@ -110,6 +111,7 @@ export function ExamQuestionEditor({
   template,
   onSaved,
 }: Props) {
+  const pathname = usePathname();
   const counter = useRef(0);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
@@ -334,7 +336,8 @@ export function ExamQuestionEditor({
         ) {
           toast.error("Configure API key first");
           window.setTimeout(() => {
-            window.location.href = json.redirectTo ?? "/admin/ai-settings";
+            const base = pathname?.startsWith("/platformadmin") ? "/platformadmin" : pathname?.startsWith("/workspace") ? "/workspace" : "/admin";
+            window.location.href = json.redirectTo ?? `${base}/ai-settings`;
           }, 450);
           return;
         }

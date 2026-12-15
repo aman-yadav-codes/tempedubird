@@ -51,6 +51,7 @@ import { HelpMarkdown } from "@/components/help/help-markdown";
 import type { HelpArticleRow, HelpCategoryRow, HelpRecentUpdateRow } from "@/lib/queries/help-center";
 import { slugify } from "@/lib/utils/slug";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 type Mode = "overview" | "categories" | "articles" | "updates" | "analytics";
 
@@ -173,6 +174,7 @@ const relatedArticleIdsExample = "12, 18, 24";
 
 export function HelpCenterAdmin({ mode }: { mode: Mode }) {
   const accessToken = useAuthStore((state) => state.accessToken);
+  const user = useAuthStore((state) => state.user);
   const [categories, setCategories] = useState<HelpCategoryRow[]>([]);
   const [articles, setArticles] = useState<HelpArticleRow[]>([]);
   const [recentUpdates, setRecentUpdates] = useState<HelpRecentUpdateRow[]>([]);
@@ -588,10 +590,10 @@ export function HelpCenterAdmin({ mode }: { mode: Mode }) {
     return (
       <Shell title="Help Center" subtitle="Manage public help pages, searchable articles, FAQs, and role-gated documentation.">
         <div className="grid gap-4 md:grid-cols-3">
-          <OverviewCard href="/admin/settings/help-center/categories" icon={FolderTree} title="Categories" value={categories.length} />
-          <OverviewCard href="/admin/settings/help-center/articles" icon={BookOpen} title="Articles" value={articles.length} />
-          <OverviewCard href="/admin/settings/help-center/updates" icon={Megaphone} title="Recent Updates" value={recentUpdates.length} />
-          <OverviewCard href="/admin/settings/help-center/analytics" icon={BarChart3} title="Analytics" value="Open" />
+          <OverviewCard href={toRoleRoutePath("/admin/settings/help-center/categories", user)} icon={FolderTree} title="Categories" value={categories.length} />
+          <OverviewCard href={toRoleRoutePath("/admin/settings/help-center/articles", user)} icon={BookOpen} title="Articles" value={articles.length} />
+          <OverviewCard href={toRoleRoutePath("/admin/settings/help-center/updates", user)} icon={Megaphone} title="Recent Updates" value={recentUpdates.length} />
+          <OverviewCard href={toRoleRoutePath("/admin/settings/help-center/analytics", user)} icon={BarChart3} title="Analytics" value="Open" />
         </div>
       </Shell>
     );

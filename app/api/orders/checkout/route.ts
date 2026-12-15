@@ -3,7 +3,7 @@ import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
 import { ensureSalesOrdersTable } from "@/lib/queries/orders";
 import { createServiceBooking } from "@/lib/queries/bookings";
-import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
 const ORDER_VERTICALS = new Set(["product", "dish"]);
@@ -58,6 +58,12 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: "Login required. Please sign in or register before ordering or booking." },
         { status: 401 }
+      );
+    }
+    if (isPlatformAdminRestrictedUser(authUser)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot place orders or make bookings." },
+        { status: 403 }
       );
     }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,6 +9,8 @@ import { toast } from "sonner";
 
 export default function NewFacilityTypePage() {
     const router = useRouter();
+    const pathname = usePathname();
+    const portalBase = pathname?.startsWith("/platformadmin") ? "/platformadmin" : pathname?.startsWith("/workspace") ? "/workspace" : "/admin";
     const [name, setName] = useState("");
     const [slug, setSlug] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -21,7 +23,7 @@ export default function NewFacilityTypePage() {
             const json = await res.json();
             if (res.ok) {
                 toast.success("Created");
-                router.push('/admin/institutions/facility-types');
+                router.push(`${portalBase}/institutions/facility-types`);
             } else {
                 toast.error(json.error ?? "Failed");
             }

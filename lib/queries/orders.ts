@@ -312,9 +312,12 @@ export async function getSalesOrdersList(params: {
       if (params.customerEmail || params.customerPhone) {
         values.push(params.customerEmail ? params.customerEmail.toLowerCase().trim() : "");
         const eIdx = values.length;
-        values.push(params.customerPhone ? params.customerPhone.trim() : "");
+        const phoneDigits = params.customerPhone ? params.customerPhone.replace(/[^0-9]/g, "") : "";
+        values.push(phoneDigits);
         const pIdx = values.length;
-        conditions.push(`(o.created_by = $${uIdx} OR ($${eIdx} != '' AND LOWER(o.customer_email) = $${eIdx}) OR ($${pIdx} != '' AND o.customer_phone = $${pIdx}))`);
+        conditions.push(
+          `(o.created_by = $${uIdx} OR ($${eIdx} != '' AND LOWER(o.customer_email) = $${eIdx}) OR ($${pIdx} != '' AND LENGTH($${pIdx}) >= 7 AND REGEXP_REPLACE(COALESCE(o.customer_phone, ''), '[^0-9]', '', 'g') = $${pIdx}))`
+        );
       } else {
         conditions.push(`o.created_by = $${uIdx}`);
       }

@@ -42,7 +42,7 @@ import {
 } from "@/components/ui/dialog";
 import type { StaffJobPosting } from "@/lib/queries/jobs";
 import { buildJobSeoUrl, parseDiscoverySeoSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
-import { checkAuthOrPrompt } from "@/store";
+import { checkBuyerActionAllowed } from "@/store";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -119,12 +119,12 @@ function JobDetailContent({ jobId }: { jobId: string }) {
   }, [fetchJob]);
 
   function handleOpenApply() {
-    if (!checkAuthOrPrompt("Please sign in to apply for this job")) return;
+    if (!checkBuyerActionAllowed("Please sign in to apply for this job", "apply for jobs or submit bookings")) return;
     setApplyModalOpen(true);
   }
 
   function handleOpenEnquiry() {
-    if (!checkAuthOrPrompt("Please sign in to submit an enquiry")) return;
+    if (!checkBuyerActionAllowed("Please sign in to submit an enquiry", "send enquiries")) return;
     if (!job) return;
     setEnquirySubmitted(false);
     setEnquiryForm({

@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { hasPermission as userHasPermission, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { resolveRouteAccessLevel, type RouteAccessLevel } from "@/lib/auth/route-access";
 import type { SessionUser } from "@/lib/auth/session-user";
 
@@ -152,4 +153,20 @@ export function checkAuthOrPrompt(
   toast.error(reason);
   state.setAuthModalOpen(true, reason);
   return false;
+}
+
+export function checkBuyerActionAllowed(
+  authReason: string = "Please sign in to continue",
+  actionLabel: string = "place bookings, orders, or enquiries",
+  e?: React.SyntheticEvent
+): boolean {
+  if (!checkAuthOrPrompt(authReason, e)) {
+    return false;
+  }
+  const user = useAuthStore.getState().user;
+  if (isPlatformAdminRestrictedUser(user)) {
+    toast.error(`Platform Admin Restriction: Platform Admin accounts cannot ${actionLabel}.`);
+    return false;
+  }
+  return true;
 }

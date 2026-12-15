@@ -36,6 +36,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 import { DummyRazorpayModal } from "@/components/subscriptions/razorpay-dummy-checkout-modal";
@@ -232,7 +233,7 @@ export default function BusinessPackagesSettingsPage() {
           The Packages section in Settings is reserved exclusively for the <strong>Business Owner</strong> and Institution Administration.
         </p>
         <Button asChild variant="outline" size="sm">
-          <Link href="/admin">Return to Dashboard</Link>
+          <Link href={toRoleRoutePath("/admin", user)}>Return to Dashboard</Link>
         </Button>
       </div>
     );
@@ -277,7 +278,7 @@ export default function BusinessPackagesSettingsPage() {
 
           {isPlatformAdmin && (
             <Button asChild size="sm" className="rounded-xl text-xs font-bold gap-1.5 bg-primary">
-              <Link href="/admin/marketing/packages">
+              <Link href={toRoleRoutePath("/admin/marketing/packages", user)}>
                 <Plus className="size-3.5" />
                 <span>Manage & Create Packages</span>
               </Link>

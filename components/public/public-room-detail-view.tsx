@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, checkBuyerActionAllowed } from "@/store";
 import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -198,7 +198,7 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
               <Button
                 size="lg"
                 onClick={(e) => {
-                  if (!checkAuthOrPrompt("Please sign in to book or enquire about this room", e)) return;
+                  if (!checkBuyerActionAllowed("Please sign in to book or enquire about this room", "make bookings or send enquiries", e)) return;
                   setBookingModalOpen(true);
                 }}
                 className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md h-12 gap-2"

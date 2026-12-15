@@ -972,12 +972,15 @@ export function isAdminPathVisibleForRole(
     if (normalized === "/admin/users" || normalized.startsWith("/admin/users/")) return false;
     if (normalized === "/admin/business-type-access" || normalized.startsWith("/admin/business-type-access/")) return false;
     if (normalized === "/admin/categories" || normalized.startsWith("/admin/categories/")) return false;
-    if (normalized === "/admin/education-master" || normalized.startsWith("/admin/education-master/")) return false;
     if (normalized === "/admin/catalog" || normalized.startsWith("/admin/catalog/")) return false;
     if (normalized === "/admin/locations" || normalized.startsWith("/admin/locations/")) return false;
-    if ((normalized === "/admin/institutions" || normalized.startsWith("/admin/institutions/")) && !normalized.startsWith("/admin/institutions/libraries")) return false;
-    if (normalized === "/admin/classroom" || normalized.startsWith("/admin/classroom/")) return false;
-    if (normalized === "/admin/students" || normalized.startsWith("/admin/students/")) return false;
+    if (
+      (normalized === "/admin/institutions" || normalized.startsWith("/admin/institutions/")) &&
+      !normalized.startsWith("/admin/institutions/libraries") &&
+      !normalized.startsWith("/admin/institutions/academic-years")
+    ) {
+      return false;
+    }
     return true;
   }
   if (isPortalUserWithoutBusiness(user)) {
@@ -1486,6 +1489,9 @@ export function hasPermission(
     if (
       permission === "dashboard.view" ||
       permission === "customer.dashboard.view" ||
+      permission === "sales.orders.view" ||
+      permission === "sales.bookings.view" ||
+      permission === "sales.enquiries.view" ||
       permission.startsWith("customer.") ||
       permission.startsWith("orders.") ||
       permission.startsWith("finance.") ||
@@ -1772,6 +1778,8 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/institutions/academic-years")) {
     return verb === "GET" ? AUTHENTICATED_LOOKUP_PERMISSION : permissionForAction("settings.academic_sessions", verb);
   }
+  if (pathname.includes("/api/admin/sales/orders")) return permissionForAction("sales.orders", verb);
+  if (pathname.includes("/api/admin/sales/bookings")) return permissionForAction("sales.bookings", verb);
   if (pathname.includes("/api/admin/sales/enquiries")) return permissionForAction("sales.enquiries", verb);
   if (pathname.includes("/api/admin/sales/pipeline")) return permissionForAction("sales.pipeline", verb);
   if (pathname.includes("/api/admin/sales/enrollments")) return permissionForAction("sales.enrollments", verb);

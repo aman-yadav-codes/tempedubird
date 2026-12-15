@@ -721,7 +721,7 @@ const navItems: SidebarItem[] = [
         children: [
             { title: "General", url: "/admin/settings", icon: Palette },
             { title: "Email / SMTP", url: "/admin/settings?tab=email", icon: Mail },
-            { title: "Packages", url: "/workspace/subscription", icon: Boxes },
+            { title: "Packages", url: "/admin/settings/packages", icon: Boxes },
             { title: "Performance Settings", url: "/admin/settings/performance", icon: Trophy },
             { title: "Controls", url: "/admin/notifications/settings", permissionPath: "/admin/notifications/settings", icon: Settings },
             { title: "Support", url: "/admin/support", icon: LifeBuoy },
@@ -1025,7 +1025,6 @@ export function AppSidebar() {
     );
     const canonicalPathname = toCanonicalAdminPath(pathname);
     const roleHref = (url: string) => {
-        if (url === "/workspace/subscription") return "/workspace/subscription";
         return toRoleRoutePath(url, user);
     };
     const [logoutOpen, setLogoutOpen] = useState(false);
@@ -1470,12 +1469,24 @@ export function AppSidebar() {
         if (isPlatformAdmin) {
             return true;
         }
+        if (
+            !isPlatformAdmin &&
+            hasExplicitRoleAccessGrant(pathname, searchParams, routeAccessLevels, moduleAccessLevels)
+        ) {
+            return true;
+        }
         if (isInstitutionAdmin) {
             if (pathname === "/admin/users" || pathname.startsWith("/admin/users/")) return false;
             if (pathname === "/admin/categories" || pathname.startsWith("/admin/categories/")) return false;
             if (pathname === "/admin/catalog" || pathname.startsWith("/admin/catalog/")) return false;
             if (pathname === "/admin/locations" || pathname.startsWith("/admin/locations/")) return false;
-            if ((pathname === "/admin/institutions" || pathname.startsWith("/admin/institutions/")) && !pathname.startsWith("/admin/institutions/libraries")) return false;
+            if (
+                (pathname === "/admin/institutions" || pathname.startsWith("/admin/institutions/")) &&
+                !pathname.startsWith("/admin/institutions/libraries") &&
+                !pathname.startsWith("/admin/institutions/academic-years")
+            ) {
+                return false;
+            }
             if (pathname === "/admin/classroom" || pathname.startsWith("/admin/classroom/")) return false;
             if (pathname === "/admin/students" || pathname.startsWith("/admin/students/")) return false;
             return true;
@@ -1508,12 +1519,6 @@ export function AppSidebar() {
             return !isStudent && !isParent;
         }
         if (isInstitutionAdmin && pathname === "/admin/classroom/my-timetable") {
-            return true;
-        }
-        if (
-            !isPlatformAdmin &&
-            hasExplicitRoleAccessGrant(pathname, searchParams, routeAccessLevels, moduleAccessLevels)
-        ) {
             return true;
         }
         return (

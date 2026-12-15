@@ -3362,7 +3362,7 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                           <ShieldCheck className="size-10 text-rose-600" />
                           <h4 className="text-sm font-bold text-foreground">Assignment or Approval Required</h4>
                           <p className="text-xs text-muted-foreground max-w-sm">
-                            Everyone can see this chat, but only assigned or approved participants can view messages and reply.
+                            Assignment or approval is required before you can view messages and reply in this chat.
                           </p>
                           {selectedTaskMeta.access_mode === "approval_required" && (
                             <Button
@@ -5259,47 +5259,82 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                                 <div className="flex items-center justify-between gap-1 pt-1 border-t border-border/50">
                                                   {(() => {
                                                     const isDone = delivStatus === "completed" || delivStatus === "passed";
+                                                    const doneByName =
+                                                      deliv.status_modified_by_name ||
+                                                      deliv.status_history
+                                                        ?.slice()
+                                                        .reverse()
+                                                        .find(
+                                                          (h) =>
+                                                            h.action === "status_changed" &&
+                                                            (h.status === "completed" || h.status === "passed"),
+                                                        )?.changed_by_name ||
+                                                      null;
                                                     const canModifyDeliv =
                                                       selectedTaskMeta?.chat_role !== "viewer" &&
                                                       selectedTaskMeta?.chat_role !== "commenter" &&
                                                       selectedTaskMeta?.can_edit_subtasks !== false;
                                                     if (!canModifyDeliv) {
                                                       return (
-                                                        <Badge
-                                                          variant="outline"
-                                                          className={cn("text-[10px] font-bold h-6 px-2", delivStatusClass)}
-                                                        >
-                                                          {isDone ? "Done" : formatStatusLabel(delivStatus)}
-                                                        </Badge>
+                                                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                                          <Badge
+                                                            variant="outline"
+                                                            className={cn("text-[10px] font-bold h-6 px-2 shrink-0", delivStatusClass)}
+                                                          >
+                                                            {isDone ? "Done" : formatStatusLabel(delivStatus)}
+                                                          </Badge>
+                                                          {isDone && doneByName && (
+                                                            <span
+                                                              className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 truncate"
+                                                              title={`Marked done by ${doneByName}`}
+                                                            >
+                                                              by {doneByName}
+                                                            </span>
+                                                          )}
+                                                        </div>
                                                       );
                                                     }
                                                     return (
-                                                      <button
-                                                        type="button"
-                                                        disabled={isBusy}
-                                                        onClick={() =>
-                                                          void handleDeliverableMutation({
-                                                            action: "deliverable_status",
-                                                            subTaskId: st.id,
-                                                            deliverableId: deliv.id,
-                                                            status: isDone ? "pending" : "completed",
-                                                          })
-                                                        }
-                                                        title={isDone ? "Marked Done (click to undo)" : "Mark deliverable as Done"}
-                                                        className={cn(
-                                                          "h-6 px-2 rounded-md border text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50",
-                                                          isDone
-                                                            ? "bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700"
-                                                            : "bg-background text-muted-foreground border-border hover:border-emerald-500 hover:text-emerald-700",
+                                                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                                        <button
+                                                          type="button"
+                                                          disabled={isBusy}
+                                                          onClick={() =>
+                                                            void handleDeliverableMutation({
+                                                              action: "deliverable_status",
+                                                              subTaskId: st.id,
+                                                              deliverableId: deliv.id,
+                                                              status: isDone ? "pending" : "completed",
+                                                            })
+                                                          }
+                                                          title={
+                                                            isDone
+                                                              ? `Marked Done${doneByName ? ` by ${doneByName}` : ""} (click to undo)`
+                                                              : "Mark deliverable as Done"
+                                                          }
+                                                          className={cn(
+                                                            "h-6 px-2 rounded-md border text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50 shrink-0",
+                                                            isDone
+                                                              ? "bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700"
+                                                              : "bg-background text-muted-foreground border-border hover:border-emerald-500 hover:text-emerald-700",
+                                                          )}
+                                                        >
+                                                          {isBusy ? (
+                                                            <Loader2 className="size-3 animate-spin" />
+                                                          ) : (
+                                                            <Check className="size-3" />
+                                                          )}
+                                                          <span>{isDone ? "Done" : "Mark Done"}</span>
+                                                        </button>
+                                                        {isDone && doneByName && (
+                                                          <span
+                                                            className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 truncate"
+                                                            title={`Marked done by ${doneByName}`}
+                                                          >
+                                                            by {doneByName}
+                                                          </span>
                                                         )}
-                                                      >
-                                                        {isBusy ? (
-                                                          <Loader2 className="size-3 animate-spin" />
-                                                        ) : (
-                                                          <Check className="size-3" />
-                                                        )}
-                                                        <span>{isDone ? "Done" : "Mark Done"}</span>
-                                                      </button>
+                                                      </div>
                                                     );
                                                   })()}
 

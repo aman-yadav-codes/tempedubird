@@ -24,7 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { checkAuthOrPrompt } from "@/store";
+import { checkBuyerActionAllowed } from "@/store";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import type { BookingServiceItem } from "@/components/checkout/service-booking-dialog";
@@ -264,7 +264,7 @@ export function StorefrontBookingCalendar({
       toast.info("Manage incoming appointments from your Bookings workspace.");
       return;
     }
-    if (!checkAuthOrPrompt("Please sign in to book an appointment slot")) return;
+    if (!checkBuyerActionAllowed("Please sign in to book an appointment slot", "make bookings")) return;
     const chosenOption =
       bookableOptions.find((o) => o.key === selectedServiceKey) || bookableOptions[0];
 

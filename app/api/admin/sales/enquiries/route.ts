@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
+import { isCustomerUser, isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { db } from "@/lib/db/db";
 import { getPageCount, getPagination } from "@/lib/queries/pagination";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
@@ -32,7 +33,7 @@ async function ensureEnquiriesColumns() {
 export async function GET(req: Request) {
     try {
         const user = await getAuthenticatedUser(req);
-        const portalNoBiz = isPortalUserWithoutBusiness(user);
+        const portalNoBiz = isPortalUserWithoutBusiness(user) || isCustomerUser(user);
         await ensureEnquiriesColumns();
         const businessScope = await resolveBusinessScopeContext(db);
         const url = new URL(req.url);
@@ -73,6 +74,7 @@ export async function GET(req: Request) {
         }
 
         const userEmail = String((user as any)?.email || "").trim().toLowerCase();
+        const userPhoneDigits = String((user as any)?.phone || "").replace(/[^0-9]/g, "");
         const whereClauses: string[] = [];
         const params: unknown[] = [];
 
@@ -109,6 +111,8 @@ export async function GET(req: Request) {
             const uIdx = params.length;
             params.push(userEmail);
             const eIdx = params.length;
+            params.push(userPhoneDigits);
+            const pIdx = params.length;
             const ownScopeIds = Array.from(new Set([...(businessScope.scopeIds || []), ...userBizIds, ...userInstIds]));
             if (ownScopeIds.length > 0) {
                 params.push(ownScopeIds);
@@ -123,9 +127,14 @@ export async function GET(req: Request) {
                         AND ($${eIdx} = '' OR LOWER(COALESCE(ce.email, '')) <> $${eIdx})
                     ))
                     OR ($${eIdx} <> '' AND LOWER(COALESCE(ce.email, '')) = $${eIdx})
+                    OR ($${pIdx} <> '' AND LENGTH($${pIdx}) >= 7 AND REGEXP_REPLACE(COALESCE(ce.phone, ''), '[^0-9]', '', 'g') = $${pIdx})
                 )`;
             }
-            return `(ce.created_by_user_id = $${uIdx} OR ($${eIdx} <> '' AND LOWER(COALESCE(ce.email, '')) = $${eIdx}))`;
+            return `(
+                ce.created_by_user_id = $${uIdx}
+                OR ($${eIdx} <> '' AND LOWER(COALESCE(ce.email, '')) = $${eIdx})
+                OR ($${pIdx} <> '' AND LENGTH($${pIdx}) >= 7 AND REGEXP_REPLACE(COALESCE(ce.phone, ''), '[^0-9]', '', 'g') = $${pIdx})
+            )`;
         };
 
         const buildReceivedClause = (): string | null => {
@@ -465,6 +474,12 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
     try {
         const user = await getAuthenticatedUser(req);
+        if (isPlatformAdminRestrictedUser(user)) {
+            return NextResponse.json(
+                { error: "Platform Admin Restriction: Platform Admin accounts cannot create enquiries." },
+                { status: 403 }
+            );
+        }
         await ensureEnquiriesColumns();
         const businessScope = await resolveBusinessScopeContext(db);
         const body = await req.json();

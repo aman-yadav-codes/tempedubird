@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
-import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, useCartStore, checkBuyerActionAllowed } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { buildBusinessSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
@@ -65,7 +65,7 @@ export function PublicServiceDetailView({
     : "#";
 
   const handleBookNow = () => {
-    if (!checkAuthOrPrompt("Please sign in to book services")) {
+    if (!checkBuyerActionAllowed("Please sign in to book services", "make bookings")) {
       return;
     }
     const sellerUserId = provider?.user_id ?? service?.seller_user_id ?? service?.user_id ?? null;
@@ -337,7 +337,7 @@ export function PublicServiceDetailView({
                 <div className="space-y-2.5">
                   <Button
                     onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to book an appointment", e)) return;
+                      if (!checkBuyerActionAllowed("Please sign in to book an appointment", "make bookings", e)) return;
                       setBookingOpen(true);
                     }}
                     className="w-full text-xs font-bold py-5 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
@@ -347,7 +347,7 @@ export function PublicServiceDetailView({
                   <Button
                     variant="outline"
                     onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to add services to your cart", e)) return;
+                      if (!checkBuyerActionAllowed("Please sign in to add services to your cart", "make bookings", e)) return;
                       handleBookNow();
                     }}
                     className="w-full text-xs font-semibold py-5 cursor-pointer"

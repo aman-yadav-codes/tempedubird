@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
+import { isCustomerUser, isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { buildBookingSourceUrl, createServiceBooking, ensureServiceBookingsTable } from "@/lib/queries/bookings";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
     const isPlatformAdmin = isPlatformAdminUser(user);
-    const portalNoBiz = isPortalUserWithoutBusiness(user);
+    const portalNoBiz = isPortalUserWithoutBusiness(user) || isCustomerUser(user);
     await ensureServiceBookingsTable();
 
     const businessScope = await resolveBusinessScopeContext(db);
@@ -30,6 +31,7 @@ export async function GET(req: NextRequest) {
     const verticalType = searchParams.get("verticalType")?.trim() || "";
     const direction = (searchParams.get("direction") || "").trim().toLowerCase(); // "received" | "sent" | "all" | ""
     const userEmail = String((user as any)?.email || "").trim().toLowerCase();
+    const userPhoneDigits = String((user as any)?.phone || "").replace(/[^0-9]/g, "");
 
     const whereClauses: string[] = [];
     const params: any[] = [];
@@ -54,10 +56,15 @@ export async function GET(req: NextRequest) {
     }
 
     const buildSentClause = () => {
-      params.push(user.id, userEmail);
-      const uIdx = params.length - 1;
-      const eIdx = params.length;
-      return `(b.user_id = $${uIdx} OR ($${eIdx} <> '' AND LOWER(COALESCE(b.customer_email, '')) = $${eIdx}))`;
+      params.push(user.id, userEmail, userPhoneDigits);
+      const uIdx = params.length - 2;
+      const eIdx = params.length - 1;
+      const pIdx = params.length;
+      return `(
+        b.user_id = $${uIdx}
+        OR ($${eIdx} <> '' AND LOWER(COALESCE(b.customer_email, '')) = $${eIdx})
+        OR ($${pIdx} <> '' AND LENGTH($${pIdx}) >= 7 AND REGEXP_REPLACE(COALESCE(b.customer_phone, ''), '[^0-9]', '', 'g') = $${pIdx})
+      )`;
     };
 
     const buildReceivedClause = (): string | null => {
@@ -205,6 +212,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const user = await getAuthenticatedUser(req);
+    if (isPlatformAdminRestrictedUser(user)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot create bookings." },
+        { status: 403 }
+      );
+    }
     await ensureServiceBookingsTable();
 
     const businessScope = await resolveBusinessScopeContext(db);

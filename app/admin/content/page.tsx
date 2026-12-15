@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
 import {
   FolderTree,
@@ -171,7 +172,7 @@ export default function ContentHubPage() {
         {visibleModules.map((mod) => {
           const Icon = mod.icon;
           return (
-            <Link key={mod.href} href={mod.href} className="group">
+            <Link key={mod.href} href={toRoleRoutePath(mod.href, user)} className="group">
               <Card className="h-full border border-border/80 hover:border-primary/50 transition-all duration-200 hover:shadow-md bg-card/60 hover:bg-card">
                 <CardContent className="p-6 flex flex-col justify-between h-full space-y-4">
                   <div className="space-y-3">

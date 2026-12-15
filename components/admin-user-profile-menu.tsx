@@ -7,6 +7,7 @@ import { LogOut, Loader2, ChevronDown, Package, Store, User as UserIcon, Setting
 import { toast } from "sonner";
 
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 import {
   DropdownMenu,
@@ -217,7 +218,15 @@ export function AdminUserProfileMenu() {
 
           <DropdownMenuItem asChild>
             <Link
-              href={isCustomer ? "/customer/my-profile" : "/admin/my-profile"}
+              href={
+                isCustomer
+                  ? "/customer/my-profile"
+                  : isPlatformAdmin
+                    ? "/platformadmin/account"
+                    : hasClientRole && !isSeller
+                      ? "/client/my-profile"
+                      : toRoleRoutePath("/admin/my-profile", user)
+              }
               className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2.5 text-foreground hover:text-sky-600 rounded-lg hover:bg-muted"
             >
               <UserIcon className="size-4 text-sky-500" />
@@ -227,7 +236,7 @@ export function AdminUserProfileMenu() {
 
           <DropdownMenuItem asChild>
             <Link
-              href={isCustomer ? "/customer/favorites" : "/admin/my-profile?tab=favorites"}
+              href={isCustomer ? "/customer/favorites" : toRoleRoutePath("/admin/favorites", user)}
               className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2.5 text-foreground hover:text-rose-600 rounded-lg hover:bg-muted"
             >
               <Heart className="size-4 text-rose-500 fill-rose-500" />
@@ -237,7 +246,13 @@ export function AdminUserProfileMenu() {
 
           <DropdownMenuItem asChild>
             <Link
-              href={isCustomer ? "/customer/my-profile?tab=account" : "/admin/settings"}
+              href={
+                isCustomer
+                  ? "/customer/my-profile?tab=account"
+                  : hasClientRole && !isSeller
+                    ? "/client/account"
+                    : toRoleRoutePath("/admin/settings", user)
+              }
               className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2.5 text-foreground hover:text-sky-600 rounded-lg hover:bg-muted"
             >
               <Settings className="size-4 text-sky-500" />

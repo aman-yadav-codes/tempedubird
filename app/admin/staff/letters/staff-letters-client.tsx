@@ -112,12 +112,14 @@ function LetterTable({
   rows,
   loading,
   mode,
+  cardTemplatesHref,
   deletingId,
   onDelete,
 }: {
   rows: StaffLetterRow[];
   loading: boolean;
   mode: StaffLettersMode;
+  cardTemplatesHref: string;
   deletingId: string | number | null;
   onDelete: (row: StaffLetterRow) => void;
 }) {
@@ -137,7 +139,7 @@ function LetterTable({
         <p>No staff letters found.</p>
         {mode === "admin" && (
           <Button asChild size="sm" variant="outline" className="gap-1.5">
-            <Link href="/admin/master-data/card-templates">
+            <Link href={cardTemplatesHref}>
               <Plus className="size-4" />
               Generate Staff Letter
             </Link>
@@ -376,6 +378,7 @@ export function StaffLettersClient({ mode = "admin" }: { mode?: StaffLettersMode
           rows={rows}
           loading={loading}
           mode={effectiveMode}
+          cardTemplatesHref={toRoleRoutePath("/admin/master-data/card-templates", user)}
           deletingId={deletingId}
           onDelete={setDeleteTarget}
         />

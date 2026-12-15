@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import {
   Car,
   Building2,
@@ -87,6 +89,7 @@ const VERTICALS = [
 ];
 
 export default function BusinessRecordsHubPage() {
+  const { user } = useAuthStore();
   return (
     <div className="container mx-auto p-4 md:p-6 space-y-8">
       {/* Hero Card */}
@@ -142,7 +145,7 @@ export default function BusinessRecordsHubPage() {
                   <span className="flex items-center gap-1 font-medium">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> Master Data Active
                   </span>
-                  <Link href={v.href}>
+                  <Link href={toRoleRoutePath(v.href, user)}>
                     <Button size="sm" variant="ghost" className="h-8 gap-1 text-primary hover:text-primary font-semibold">
                       Manage <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
                     </Button>

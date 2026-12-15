@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 export interface PipelinePhase {
   id: string;
@@ -433,11 +434,11 @@ export default function ProjectPipelinesPage() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-2 border-b">
         <div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground pb-1 font-medium">
-            <Link href="/admin/operations/tasks" className="hover:underline flex items-center gap-1">
+            <Link href={toRoleRoutePath("/admin/operations/tasks", user)} className="hover:underline flex items-center gap-1">
               Operations
             </Link>
             <ChevronRight className="w-3.5 h-3.5" />
-            <Link href="/admin/operations/project-types" className="hover:underline flex items-center gap-1">
+            <Link href={toRoleRoutePath("/admin/operations/project-types", user)} className="hover:underline flex items-center gap-1">
               Work Types
             </Link>
             <ChevronRight className="w-3.5 h-3.5" />
@@ -453,7 +454,7 @@ export default function ProjectPipelinesPage() {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <Link href="/admin/operations/project-types">
+          <Link href={toRoleRoutePath("/admin/operations/project-types", user)}>
             <Button variant="outline" size="sm" className="gap-1.5 h-9 text-xs font-semibold cursor-pointer">
               <FolderKanban className="w-3.5 h-3.5 text-primary" />
               Manage Types

@@ -1,1 +1,5 @@
-export { default } from "@/app/admin/transactions/page";
+import { redirect } from "next/navigation";
+
+export default function PlatformAdminTransactionsRedirectPage() {
+  redirect("/platformadmin/finance/transactions");
+}

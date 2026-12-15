@@ -155,7 +155,7 @@ export function AuthModalDialog({
   const [signUpCountryCode, setSignUpCountryCode] = useState("");
   const [signUpPhone, setSignUpPhone] = useState("");
   const [signUpCity, setSignUpCity] = useState("");
-  const [signUpRole, setSignUpRole] = useState("institution_admin");
+  const [signUpRole, setSignUpRole] = useState("customer");
   const [signUpReferralCode, setSignUpReferralCode] = useState("");
 
   useEffect(() => {

@@ -158,7 +158,13 @@ export function hasExplicitRoleAccessGrant(
 ): boolean {
   if (!pathname) return false;
   const canonicalPath = toCanonicalAdminPath(pathname).split("?")[0].split("#")[0];
+  const sectionParam = currentSearchParams?.get("section") ?? null;
+  const isLibraryBookSection =
+    canonicalPath === "/admin/education-master" &&
+    (sectionParam === "books-catalog" || sectionParam === "book-mappings");
+
   if (
+    !isLibraryBookSection &&
     PLATFORM_ONLY_ADMIN_PREFIXES.some(
       (p) => canonicalPath === p || canonicalPath.startsWith(`${p}/`),
     )

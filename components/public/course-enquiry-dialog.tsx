@@ -19,6 +19,7 @@ import {
   GraduationCap,
 } from "lucide-react";
 import { useAuthStore } from "@/store";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import {
   Dialog,
   DialogContent,
@@ -179,6 +180,10 @@ export function CourseEnquiryDialog({
     e.preventDefault();
     if (!user || !accessToken) {
       handleOpenAuth("signup");
+      return;
+    }
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot submit enquiries.");
       return;
     }
 

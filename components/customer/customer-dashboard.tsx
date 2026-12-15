@@ -16,6 +16,8 @@ import {
   Search,
   Sparkles,
   Building2,
+  CalendarCheck2,
+  Mail,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -64,24 +66,33 @@ interface FinanceRecord {
 }
 
 export function CustomerDashboard() {
-  const { user } = useAuthStore();
+  const { user, accessToken } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [bookings, setBookings] = useState<any[]>([]);
+  const [enquiries, setEnquiries] = useState<any[]>([]);
   const [financeRecords, setFinanceRecords] = useState<FinanceRecord[]>([]);
   const [metrics, setMetrics] = useState({
     totalOrders: 0,
     activeOrders: 0,
     totalSpent: 0,
     totalInvoices: 0,
+    totalBookings: 0,
+    totalEnquiries: 0,
   });
 
   useEffect(() => {
     async function loadData() {
       setLoading(true);
       try {
-        const [ordersRes, financeRes] = await Promise.all([
-          fetch("/api/customer/orders?limit=5"),
-          fetch("/api/customer/finance?limit=5"),
+        const headers: Record<string, string> = {};
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+
+        const [ordersRes, financeRes, bookingsRes, enquiriesRes] = await Promise.all([
+          fetch("/api/customer/orders?limit=5", { headers }),
+          fetch("/api/customer/finance?limit=5", { headers }),
+          fetch("/api/admin/sales/bookings?direction=sent", { headers }),
+          fetch("/api/admin/sales/enquiries?direction=sent&limit=5&offset=0", { headers }),
         ]);
 
         if (ordersRes.ok) {
@@ -112,6 +123,20 @@ export function CustomerDashboard() {
             }));
           }
         }
+
+        if (bookingsRes.ok) {
+          const bkJson = await bookingsRes.json();
+          const bkRows = Array.isArray(bkJson.bookings) ? bkJson.bookings : [];
+          setBookings(bkRows.slice(0, 5));
+          setMetrics((prev) => ({ ...prev, totalBookings: bkRows.length }));
+        }
+
+        if (enquiriesRes.ok) {
+          const enqJson = await enquiriesRes.json();
+          const enqRows = Array.isArray(enqJson.data) ? enqJson.data : [];
+          setEnquiries(enqRows.slice(0, 5));
+          setMetrics((prev) => ({ ...prev, totalEnquiries: Number(enqJson.total || enqRows.length) }));
+        }
       } catch (err) {
         console.error("Failed to load customer dashboard data:", err);
       } finally {
@@ -119,7 +144,7 @@ export function CustomerDashboard() {
       }
     }
     loadData();
-  }, []);
+  }, [accessToken]);
 
   const formatCurrency = (amt: number) => {
     return new Intl.NumberFormat("en-IN", {
@@ -201,7 +226,7 @@ export function CustomerDashboard() {
               </Link>
             </Button>
             <Button asChild size="sm" className="h-9 text-xs bg-[#d9232e] hover:bg-[#d9232e]/90 text-white font-semibold">
-              <Link href="/admin/orders">
+              <Link href="/customer/sales/orders">
                 <ShoppingCart className="size-3.5 mr-1.5" /> View All Orders
               </Link>
             </Button>
@@ -306,7 +331,7 @@ export function CustomerDashboard() {
               </CardDescription>
             </div>
             <Button asChild variant="ghost" size="sm" className="h-8 text-xs text-primary">
-              <Link href="/admin/orders">
+              <Link href="/customer/sales/orders">
                 View All <ArrowRight className="size-3 ml-1" />
               </Link>
             </Button>
@@ -383,7 +408,7 @@ export function CustomerDashboard() {
               </CardDescription>
             </div>
             <Button asChild variant="ghost" size="sm" className="h-8 text-xs text-primary">
-              <Link href="/admin/finance">
+              <Link href="/customer/finance/transactions">
                 View All <ArrowRight className="size-3 ml-1" />
               </Link>
             </Button>
@@ -440,6 +465,84 @@ export function CustomerDashboard() {
                     ))}
                   </TableBody>
                 </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        {/* Bookings & Enquiries Summary Grid */}
+        <Card className="shadow-xs border">
+          <CardHeader className="flex flex-row items-center justify-between pb-3">
+            <div>
+              <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
+                <CalendarCheck2 className="size-4 text-primary" /> My Recent Bookings ({metrics.totalBookings})
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Appointments, consultations, and reservations
+              </CardDescription>
+            </div>
+            <Button asChild variant="ghost" size="sm" className="h-8 text-xs text-primary">
+              <Link href="/customer/sales/bookings">
+                View All <ArrowRight className="size-3 ml-1" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="p-0">
+            {loading ? (
+              <div className="p-6 text-center text-xs text-muted-foreground">Loading bookings...</div>
+            ) : bookings.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted-foreground">No service bookings placed yet.</div>
+            ) : (
+              <div className="divide-y">
+                {bookings.map((b: any) => (
+                  <div key={b.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-foreground truncate">{b.service_name || b.booking_number}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {b.store_name || b.business_name || "Service Provider"} • {b.booking_date || new Date(b.created_at).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] shrink-0 capitalize">{b.status || "pending"}</Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-xs border">
+          <CardHeader className="flex flex-row items-center justify-between pb-3">
+            <div>
+              <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
+                <Mail className="size-4 text-primary" /> My Recent Enquiries ({metrics.totalEnquiries})
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Enquiries submitted to stores and providers
+              </CardDescription>
+            </div>
+            <Button asChild variant="ghost" size="sm" className="h-8 text-xs text-primary">
+              <Link href="/customer/sales/enquiries">
+                View All <ArrowRight className="size-3 ml-1" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="p-0">
+            {loading ? (
+              <div className="p-6 text-center text-xs text-muted-foreground">Loading enquiries...</div>
+            ) : enquiries.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted-foreground">No enquiries submitted yet.</div>
+            ) : (
+              <div className="divide-y">
+                {enquiries.map((e: any) => (
+                  <div key={e.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-foreground truncate">{e.preferred_program || e.notes || "Enquiry"}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {e.store_name || e.institution_name || "143Panda"} • {new Date(e.created_at).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] shrink-0 capitalize">{e.status || "new"}</Badge>
+                  </div>
+                ))}
               </div>
             )}
           </CardContent>

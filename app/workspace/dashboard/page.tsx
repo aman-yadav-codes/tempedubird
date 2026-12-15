@@ -1,1 +1,5 @@
-export { default } from "@/app/admin/dashboard/page";
+import { redirect } from "next/navigation";
+
+export default function WorkspaceDashboardRedirectPage() {
+  redirect("/workspace");
+}

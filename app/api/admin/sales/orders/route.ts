@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isPlatformFullAccess, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
+import { isCustomerUser, isPlatformAdminUser, isPlatformFullAccess, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { db } from "@/lib/db/db";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import {
@@ -17,7 +18,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
 
     const isPlatform = isPlatformAdminUser(user) || isPlatformFullAccess(user);
-    const portalNoBiz = isPortalUserWithoutBusiness(user);
+    const portalNoBiz = isPortalUserWithoutBusiness(user) || isCustomerUser(user);
     const requestedInstId = searchParams.get("institutionId");
     const direction = (searchParams.get("direction") || "").trim().toLowerCase(); // "received" | "sent" | "all" | ""
     const businessScope = await resolveBusinessScopeContext(db);
@@ -141,6 +142,12 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await requireAdmin(req);
+    if (isPlatformAdminRestrictedUser(user)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot create orders." },
+        { status: 403 }
+      );
+    }
     const body = await req.json();
 
     const isPlatform = isPlatformFullAccess(user) || user.role_codes?.includes("platform_admin");

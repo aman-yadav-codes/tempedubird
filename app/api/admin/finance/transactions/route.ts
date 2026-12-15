@@ -81,6 +81,239 @@ async function resolveEffectiveScope(
   return { scope: resolved.scope, institutionId };
 }
 
+type ActivitySide = "income" | "expense";
+
+function buildActivityTxnQueries(opts: {
+  side: ActivitySide;
+  scope: "platform" | "institution" | "personal";
+  institutionId: number | null;
+  userId: number;
+  userEmail: string;
+  userPhoneLast10: string;
+  fromDate: string | null;
+  toDate: string | null;
+  search: string;
+  paymentStatus: string;
+  paymentMethod: string;
+  transactionStatus: string;
+}): { listSql: string; listParams: any[]; metricsSql: string; metricsParams: any[] } | null {
+  const {
+    side,
+    scope,
+    institutionId,
+    userId,
+    userEmail,
+    userPhoneLast10,
+    fromDate,
+    toDate,
+    search,
+    paymentStatus,
+    paymentMethod,
+    transactionStatus,
+  } = opts;
+
+  const isIncome = side === "income";
+  const params: any[] = [];
+  let p = 1;
+
+  const conditions: string[] = [`pa.record_type IN ('order', 'booking')`];
+
+  const addBuyerCondition = () => {
+    const subParts: string[] = [`pa.user_id = $${p++}`];
+    params.push(userId);
+    if (userEmail) {
+      subParts.push(`LOWER(TRIM(COALESCE(pa.customer_email, ''))) = $${p++}`);
+      params.push(userEmail);
+    }
+    if (userPhoneLast10) {
+      subParts.push(
+        `(LENGTH(REGEXP_REPLACE(COALESCE(pa.customer_phone, ''), '[^0-9]', '', 'g')) >= 7 AND RIGHT(REGEXP_REPLACE(COALESCE(pa.customer_phone, ''), '[^0-9]', '', 'g'), 10) = $${p++})`
+      );
+      params.push(userPhoneLast10);
+    }
+    return `(${subParts.join(" OR ")})`;
+  };
+
+  if (scope === "personal") {
+    if (isIncome) return null;
+    conditions.push(addBuyerCondition());
+  } else if (scope === "institution") {
+    if (isIncome) {
+      if (!institutionId) return null;
+      conditions.push(`(pa.institution_id = $${p} OR bp.institution_profile_id = $${p})`);
+      params.push(institutionId);
+      p++;
+    } else {
+      const buyerExpr = addBuyerCondition();
+      if (institutionId) {
+        conditions.push(`${buyerExpr} AND COALESCE(pa.institution_id, bp.institution_profile_id, -1) <> $${p++}`);
+        params.push(institutionId);
+      } else {
+        conditions.push(buyerExpr);
+      }
+    }
+  } else {
+    if (!isIncome) return null;
+  }
+
+  if (isIncome) {
+    conditions.push(`NOT EXISTS (
+      SELECT 1 FROM finance_income_entries fie_d
+      WHERE COALESCE(TRIM(pa.reference_code), '') <> ''
+        AND LOWER(TRIM(COALESCE(fie_d.reference_no, ''))) = LOWER(TRIM(pa.reference_code))
+        AND COALESCE(fie_d.transaction_status, 'completed') != 'cancelled'
+    )`);
+  } else {
+    conditions.push(`NOT EXISTS (
+      SELECT 1 FROM finance_expense_entries fee_d
+      WHERE COALESCE(TRIM(pa.reference_code), '') <> ''
+        AND LOWER(TRIM(COALESCE(fee_d.reference_no, fee_d.invoice_no, ''))) = LOWER(TRIM(pa.reference_code))
+        AND COALESCE(fee_d.transaction_status, 'completed') != 'cancelled'
+    )`);
+  }
+
+  const payStatusExpr = `
+    CASE
+      WHEN LOWER(COALESCE(pa.status, '')) IN ('cancelled', 'canceled', 'refunded')
+        OR LOWER(COALESCE(pa.fulfillment_status, '')) IN ('cancelled', 'canceled', 'refunded')
+        OR LOWER(COALESCE(pa.payment_status, '')) IN ('cancelled', 'canceled', 'refunded')
+        THEN 'cancelled'
+      WHEN LOWER(COALESCE(pa.payment_status, '')) IN ('paid', 'completed', 'settled', 'success')
+        THEN 'paid'
+      WHEN LOWER(COALESCE(pa.payment_status, '')) IN ('partially_paid', 'partial')
+        THEN 'partially_paid'
+      ELSE 'unpaid'
+    END
+  `;
+
+  const txnStatusExpr = `
+    CASE
+      WHEN LOWER(COALESCE(pa.status, '')) IN ('cancelled', 'canceled', 'refunded')
+        OR LOWER(COALESCE(pa.fulfillment_status, '')) IN ('cancelled', 'canceled', 'refunded')
+        OR LOWER(COALESCE(pa.payment_status, '')) IN ('cancelled', 'canceled', 'refunded')
+        THEN 'cancelled'
+      ELSE 'completed'
+    END
+  `;
+
+  const payMethodExpr = `
+    CASE
+      WHEN LOWER(COALESCE(pa.payment_method, '')) LIKE '%upi%' OR LOWER(COALESCE(pa.payment_method, '')) LIKE '%online%' OR LOWER(COALESCE(pa.payment_method, '')) LIKE '%razorpay%' THEN 'upi'
+      WHEN LOWER(COALESCE(pa.payment_method, '')) LIKE '%card%' OR LOWER(COALESCE(pa.payment_method, '')) LIKE '%credit%' OR LOWER(COALESCE(pa.payment_method, '')) LIKE '%debit%' THEN 'card'
+      WHEN LOWER(COALESCE(pa.payment_method, '')) LIKE '%net%' OR LOWER(COALESCE(pa.payment_method, '')) LIKE '%bank%' OR LOWER(COALESCE(pa.payment_method, '')) LIKE '%neft%' THEN 'net_banking'
+      WHEN LOWER(COALESCE(pa.payment_method, '')) LIKE '%cheque%' OR LOWER(COALESCE(pa.payment_method, '')) LIKE '%check%' THEN 'cheque'
+      ELSE 'cash'
+    END
+  `;
+
+  const metricsConditions = [...conditions, `(${txnStatusExpr}) != 'cancelled'`];
+  const metricsParams = [...params];
+
+  if (fromDate) {
+    conditions.push(`pa.created_at::date >= $${p++}`);
+    params.push(fromDate);
+  }
+  if (toDate) {
+    conditions.push(`pa.created_at::date <= $${p++}`);
+    params.push(toDate);
+  }
+  if (paymentStatus !== "all") {
+    conditions.push(`(${payStatusExpr}) = $${p++}`);
+    params.push(paymentStatus);
+  }
+  if (paymentMethod !== "all") {
+    conditions.push(`((${payMethodExpr}) = $${p} OR LOWER(COALESCE(pa.payment_method, '')) = $${p})`);
+    params.push(paymentMethod.toLowerCase());
+    p++;
+  }
+  if (transactionStatus !== "all") {
+    conditions.push(`(${txnStatusExpr}) = $${p++}`);
+    params.push(transactionStatus);
+  }
+  if (search) {
+    conditions.push(`(
+      LOWER(COALESCE(pa.reference_code, '')) LIKE $${p}
+      OR LOWER(COALESCE(pa.title, '')) LIKE $${p}
+      OR LOWER(COALESCE(pa.customer_name, '')) LIKE $${p}
+      OR LOWER(COALESCE(bp.name, ip.name, su.full_name, '')) LIKE $${p}
+      OR LOWER(CASE WHEN pa.record_type = 'booking' THEN 'service booking' ELSE '${isIncome ? "order sale" : "order purchase"}' END) LIKE $${p}
+    )`);
+    params.push(`%${search}%`);
+    p++;
+  }
+
+  const totalAmountExpr = `COALESCE(pa.amount, 0)::NUMERIC`;
+  const settledAmountExpr = `CASE WHEN (${payStatusExpr}) = 'paid' THEN COALESCE(pa.amount, 0)::NUMERIC ELSE 0::NUMERIC END`;
+  const pendingAmountExpr = `CASE WHEN (${payStatusExpr}) IN ('unpaid', 'partially_paid') AND (${txnStatusExpr}) != 'cancelled' THEN COALESCE(pa.amount, 0)::NUMERIC ELSE 0::NUMERIC END`;
+
+  const joins = `
+    FROM platform_activities pa
+    LEFT JOIN business_profiles bp ON bp.id = pa.business_id
+    LEFT JOIN institution_profiles ip ON ip.id = COALESCE(pa.institution_id, bp.institution_profile_id)
+    LEFT JOIN users su ON su.id = COALESCE(pa.seller_user_id, bp.user_id)
+    LEFT JOIN users bu ON bu.id = pa.user_id
+  `;
+
+  const metricsSql = `
+    SELECT
+      COUNT(*)::INT AS count,
+      COALESCE(SUM(${totalAmountExpr}), 0)::NUMERIC AS total_amount,
+      COALESCE(SUM(${settledAmountExpr}), 0)::NUMERIC AS total_settled,
+      COALESCE(SUM(${pendingAmountExpr}), 0)::NUMERIC AS total_pending
+    ${joins}
+    WHERE ${metricsConditions.join(" AND ")}
+  `;
+
+  const listSql = `
+    SELECT
+      CASE WHEN pa.record_type = 'booking' THEN 'TXN-BKG-' || pa.id ELSE 'TXN-ORD-' || pa.id END AS transaction_id,
+      pa.id::INT AS raw_id,
+      '${side}' AS transaction_type,
+      pa.created_at::date AS transaction_date,
+      ${
+        isIncome
+          ? `COALESCE(NULLIF(pa.customer_name, ''), NULLIF(bu.full_name, ''), 'Customer')`
+          : `COALESCE(NULLIF(bp.name, ''), NULLIF(ip.name, ''), NULLIF(su.full_name, ''), CASE WHEN pa.record_type = 'booking' THEN 'Service Provider' ELSE 'Marketplace Seller' END)`
+      } AS party_name,
+      ${
+        isIncome
+          ? `COALESCE(NULLIF(pa.customer_phone, ''), bu.phone)`
+          : `COALESCE(NULLIF(bp.phone, ''), NULLIF(ip.phone, ''), su.phone)`
+      } AS party_phone,
+      ${
+        isIncome
+          ? `COALESCE(NULLIF(pa.customer_email, ''), bu.email)`
+          : `COALESCE(NULLIF(bp.email, ''), NULLIF(ip.email, ''), su.email)`
+      } AS party_email,
+      CASE
+        WHEN pa.record_type = 'booking' THEN 'Service Booking'
+        ELSE '${isIncome ? "Order Sale" : "Order Purchase"}'
+      END AS category_name,
+      NULL::INT AS category_id,
+      (${payMethodExpr}) AS payment_method,
+      (${payStatusExpr}) AS payment_status,
+      (${txnStatusExpr}) AS transaction_status,
+      ${totalAmountExpr} AS total_amount,
+      ${settledAmountExpr} AS amount_settled,
+      ${pendingAmountExpr} AS balance_pending,
+      COALESCE(pa.subtotal_amount, pa.amount, 0) AS subtotal,
+      COALESCE(pa.discount_amount, 0) AS discount_amount,
+      COALESCE(pa.tax_amount, 0) AS tax_amount,
+      COALESCE(NULLIF(pa.title, ''), CASE WHEN pa.record_type = 'booking' THEN 'Booking ' || COALESCE(pa.reference_code, '#' || pa.id::text) ELSE 'Order ' || COALESCE(pa.reference_code, '#' || pa.id::text) END) AS description,
+      pa.reference_code AS reference_no,
+      NULL::TEXT AS bill_number,
+      NULL::BIGINT AS invoice_id,
+      NULL::TEXT AS document_url,
+      COALESCE(pa.items, '[]'::jsonb) AS items,
+      COALESCE(bu.full_name, NULLIF(pa.customer_name, ''), 'Customer') AS created_by_name,
+      pa.created_at
+    ${joins}
+    WHERE ${conditions.join(" AND ")}
+  `;
+
+  return { listSql, listParams: params, metricsSql, metricsParams };
+}
+
 export async function GET(req: Request) {
   try {
     const user = await getAuthenticatedUser(req);
@@ -93,6 +326,16 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const requestedInstitutionId = searchParams.get("institutionId") ? Number(searchParams.get("institutionId")) : null;
     const { scope, institutionId } = await resolveEffectiveScope(db, user, requestedInstitutionId);
+
+    const userContactRes = await db
+      .query<{ email: string | null; phone: string | null }>(
+        `SELECT email, phone FROM users WHERE id = $1 LIMIT 1`,
+        [user.id]
+      )
+      .catch(() => ({ rows: [] as { email: string | null; phone: string | null }[] }));
+    const userEmail = (userContactRes.rows[0]?.email || user.email || "").trim().toLowerCase();
+    const userPhoneDigits = String(userContactRes.rows[0]?.phone || (user as any).phone || "").replace(/\D/g, "");
+    const userPhoneLast10 = userPhoneDigits.length >= 7 ? userPhoneDigits.slice(-10) : "";
 
     const type = searchParams.get("type") || "all"; // all | income | expense
     const fromDate = searchParams.get("fromDate");
@@ -204,7 +447,23 @@ export async function GET(req: Request) {
       epIdx++;
     }
 
-    // Calculate Summary Metrics
+    // Calculate Summary Metrics (finance entries + orders & bookings)
+    const activityQueryOpts = {
+      scope,
+      institutionId,
+      userId: Number(user.id),
+      userEmail,
+      userPhoneLast10,
+      fromDate,
+      toDate,
+      search,
+      paymentStatus,
+      paymentMethod,
+      transactionStatus,
+    };
+    const actIncome = buildActivityTxnQueries({ side: "income", ...activityQueryOpts });
+    const actExpense = buildActivityTxnQueries({ side: "expense", ...activityQueryOpts });
+
     const incomeMetricsQuery = `
       SELECT 
         COUNT(*)::INT AS count,
@@ -227,19 +486,30 @@ export async function GET(req: Request) {
         AND COALESCE(fee.transaction_status, 'completed') != 'cancelled'
     `;
 
-    const [incomeMetricsRes, expenseMetricsRes] = await Promise.all([
+    const emptyMetricsRow = { rows: [{ count: 0, total_amount: 0, total_settled: 0, total_pending: 0 }] };
+    const [incomeMetricsRes, expenseMetricsRes, actIncomeMetricsRes, actExpenseMetricsRes] = await Promise.all([
       db.query(incomeMetricsQuery),
       db.query(expenseMetricsQuery),
+      actIncome ? db.query(actIncome.metricsSql, actIncome.metricsParams).catch(() => emptyMetricsRow) : Promise.resolve(emptyMetricsRow),
+      actExpense ? db.query(actExpense.metricsSql, actExpense.metricsParams).catch(() => emptyMetricsRow) : Promise.resolve(emptyMetricsRow),
     ]);
 
-    const totalIncome = Number(incomeMetricsRes.rows[0]?.total_amount || 0);
-    const totalExpenses = Number(expenseMetricsRes.rows[0]?.total_amount || 0);
-    const incomeReceived = Number(incomeMetricsRes.rows[0]?.total_received || 0);
-    const expensePaid = Number(expenseMetricsRes.rows[0]?.total_paid || 0);
-    const incomePending = Number(incomeMetricsRes.rows[0]?.total_pending || 0);
-    const expensePending = Number(expenseMetricsRes.rows[0]?.total_outstanding || 0);
-    const incomeCount = Number(incomeMetricsRes.rows[0]?.count || 0);
-    const expenseCount = Number(expenseMetricsRes.rows[0]?.count || 0);
+    const totalIncome =
+      Number(incomeMetricsRes.rows[0]?.total_amount || 0) + Number(actIncomeMetricsRes.rows[0]?.total_amount || 0);
+    const totalExpenses =
+      Number(expenseMetricsRes.rows[0]?.total_amount || 0) + Number(actExpenseMetricsRes.rows[0]?.total_amount || 0);
+    const incomeReceived =
+      Number(incomeMetricsRes.rows[0]?.total_received || 0) + Number(actIncomeMetricsRes.rows[0]?.total_settled || 0);
+    const expensePaid =
+      Number(expenseMetricsRes.rows[0]?.total_paid || 0) + Number(actExpenseMetricsRes.rows[0]?.total_settled || 0);
+    const incomePending =
+      Number(incomeMetricsRes.rows[0]?.total_pending || 0) + Number(actIncomeMetricsRes.rows[0]?.total_pending || 0);
+    const expensePending =
+      Number(expenseMetricsRes.rows[0]?.total_outstanding || 0) + Number(actExpenseMetricsRes.rows[0]?.total_pending || 0);
+    const incomeCount =
+      Number(incomeMetricsRes.rows[0]?.count || 0) + Number(actIncomeMetricsRes.rows[0]?.count || 0);
+    const expenseCount =
+      Number(expenseMetricsRes.rows[0]?.count || 0) + Number(actExpenseMetricsRes.rows[0]?.count || 0);
 
     const summary = {
       totalIncome,
@@ -328,47 +598,55 @@ export async function GET(req: Request) {
       `;
     }
 
-    let combinedQuery = "";
-    let combinedParams: any[] = [];
-
-    if (type === "income") {
-      combinedQuery = `${incomeQuery} ORDER BY transaction_date DESC, raw_id DESC LIMIT $${incomeParams.length + 1} OFFSET $${incomeParams.length + 2}`;
-      combinedParams = [...incomeParams, limit, offset];
-    } else if (type === "expense") {
-      combinedQuery = `${expenseQuery} ORDER BY transaction_date DESC, raw_id DESC LIMIT $${expenseParams.length + 1} OFFSET $${expenseParams.length + 2}`;
-      combinedParams = [...expenseParams, limit, offset];
-    } else {
-      combinedQuery = `
-        (${incomeQuery})
-        UNION ALL
-        (${expenseQuery})
-        ORDER BY transaction_date DESC, created_at DESC
-        LIMIT ${limit} OFFSET ${offset}
-      `;
-      // When combining without parameter collision, we can run parameterized if we offset indexes
-      // Or run individually and slice
-    }
-
     let transactions: any[] = [];
     let totalRecords = 0;
 
+    const sortTransactions = (rows: any[]) =>
+      rows.sort((a, b) => {
+        const dDiff =
+          new Date(b.transaction_date || b.created_at || 0).getTime() -
+          new Date(a.transaction_date || a.created_at || 0).getTime();
+        if (dDiff !== 0) return dDiff;
+        return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+      });
+
     if (type === "income") {
-      const countRes = await db.query(`SELECT COUNT(*)::INT as total FROM finance_income_entries fie LEFT JOIN finance_income_categories fic ON fic.id = fie.category_id LEFT JOIN finance_invoices inv ON inv.income_id = fie.id WHERE ${incomeConditions.join(" AND ")}`, incomeParams);
-      totalRecords = countRes.rows[0]?.total || 0;
-      const dataRes = await db.query(combinedQuery, combinedParams);
-      transactions = dataRes.rows;
+      const [incomeRes, actIncomeRes] = await Promise.all([
+        db.query(incomeQuery, incomeParams),
+        actIncome
+          ? db.query(actIncome.listSql, actIncome.listParams).catch(() => ({ rows: [] as any[] }))
+          : Promise.resolve({ rows: [] as any[] }),
+      ]);
+      const allRows = sortTransactions([...incomeRes.rows, ...actIncomeRes.rows]);
+      totalRecords = allRows.length;
+      transactions = allRows.slice(offset, offset + limit);
     } else if (type === "expense") {
-      const countRes = await db.query(`SELECT COUNT(*)::INT as total FROM finance_expense_entries fee LEFT JOIN finance_expense_categories fec ON fec.id = fee.category_id WHERE ${expenseConditions.join(" AND ")}`, expenseParams);
-      totalRecords = countRes.rows[0]?.total || 0;
-      const dataRes = await db.query(combinedQuery, combinedParams);
-      transactions = dataRes.rows;
+      const [expenseRes, actExpenseRes] = await Promise.all([
+        db.query(expenseQuery, expenseParams),
+        actExpense
+          ? db.query(actExpense.listSql, actExpense.listParams).catch(() => ({ rows: [] as any[] }))
+          : Promise.resolve({ rows: [] as any[] }),
+      ]);
+      const allRows = sortTransactions([...expenseRes.rows, ...actExpenseRes.rows]);
+      totalRecords = allRows.length;
+      transactions = allRows.slice(offset, offset + limit);
     } else {
-      const [incomeRes, expenseRes] = await Promise.all([
+      const [incomeRes, expenseRes, actIncomeRes, actExpenseRes] = await Promise.all([
         db.query(incomeQuery, incomeParams),
         db.query(expenseQuery, expenseParams),
+        actIncome
+          ? db.query(actIncome.listSql, actIncome.listParams).catch(() => ({ rows: [] as any[] }))
+          : Promise.resolve({ rows: [] as any[] }),
+        actExpense
+          ? db.query(actExpense.listSql, actExpense.listParams).catch(() => ({ rows: [] as any[] }))
+          : Promise.resolve({ rows: [] as any[] }),
       ]);
-      const allRows = [...incomeRes.rows, ...expenseRes.rows];
-      allRows.sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
+      const allRows = sortTransactions([
+        ...incomeRes.rows,
+        ...expenseRes.rows,
+        ...actIncomeRes.rows,
+        ...actExpenseRes.rows,
+      ]);
       totalRecords = allRows.length;
       transactions = allRows.slice(offset, offset + limit);
     }

@@ -1,1 +1,5 @@
-export { default } from "@/app/admin/staff/parents/page";
+import { redirect } from "next/navigation";
+
+export default function WorkspaceStaffParentsRedirectPage() {
+  redirect("/workspace/staff");
+}

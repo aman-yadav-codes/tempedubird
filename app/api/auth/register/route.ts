@@ -25,9 +25,27 @@ export async function POST(req: Request) {
       );
     }
 
-    // confirmPassword is only for client-side; strip before passing to service
-    const { confirmPassword: _, ...userData } = parsed.data;
-    await registerUser(userData);
+    // confirmPassword is only for client-side; strip before passing to service.
+    // Every self-registered public account is created with the customer role.
+    const {
+      confirmPassword: _,
+      role_id: _ignoredRoleId,
+      role_code: _ignoredRoleCode,
+      institution_id: _ignoredInstitutionId,
+      under_institution_id: _ignoredUnderInstitutionId,
+      is_teacher: _ignoredIsTeacher,
+      teacher_type: _ignoredTeacherType,
+      ...userData
+    } = parsed.data;
+    await registerUser({
+      ...userData,
+      role_code: "customer",
+      role_id: null,
+      institution_id: null,
+      under_institution_id: null,
+      is_teacher: false,
+      teacher_type: null,
+    });
 
     return Response.json({ message: "User registered successfully" }, { status: 201 });
   } catch (err: any) {

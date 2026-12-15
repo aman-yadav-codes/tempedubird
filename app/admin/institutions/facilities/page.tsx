@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { AsyncSearchPopover } from "@/components/shared/async-search-popover";
 import { ImageUploader } from "@/components/shared/image-uploader";
 import { Badge } from "@/components/ui/badge";
@@ -317,7 +318,7 @@ export default function InstitutionFacilitiesPage() {
             if (!res.ok) {
                 if (json.code === "AI_PROVIDER_NOT_CONFIGURED") {
                     toast.error("Add API key first");
-                    window.setTimeout(() => { window.location.href = "/admin/ai-settings"; }, 450);
+                    window.setTimeout(() => { window.location.href = toRoleRoutePath("/admin/ai-settings", user); }, 450);
                     return;
                 }
                 throw new Error(json.error ?? "Failed to generate facility content");

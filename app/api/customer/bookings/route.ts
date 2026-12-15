@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isUserStoreOwner } from "@/lib/auth/store-ownership";
+import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 import {
   buildBookingSourceUrl,
   createServiceBooking,
@@ -96,6 +96,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Login required. Please sign in or register before booking." },
         { status: 401 }
+      );
+    }
+    if (isPlatformAdminRestrictedUser(user)) {
+      return NextResponse.json(
+        { error: "Platform Admin Restriction: Platform Admin accounts cannot make bookings." },
+        { status: 403 }
       );
     }
 

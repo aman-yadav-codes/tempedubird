@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import Link from "next/navigation";
 import {
   ArrowLeft,
@@ -39,6 +39,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 function formatDate(value: string | null | undefined) {
   if (!value) return "-";
   const date = new Date(value);
@@ -48,17 +49,20 @@ function formatDate(value: string | null | undefined) {
 
 export function StaffProfileClient() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const userId = searchParams.get("id");
   const { isReady } = useAdminGuard();
-  const { accessToken } = useAuthStore();
+  const { accessToken, user: authUser } = useAuthStore();
 
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
-  // Determine if in platformadmin or admin section
-  const isPlatform = typeof window !== "undefined" && window.location.pathname.startsWith("/platformadmin");
-  const basePrefix = isPlatform ? "/platformadmin" : "/admin";
+  const basePrefix = pathname?.startsWith("/platformadmin")
+    ? "/platformadmin"
+    : pathname?.startsWith("/workspace")
+      ? "/workspace"
+      : toRoleRoutePath("/admin", authUser);
 
   useEffect(() => {
     if (!isReady || !accessToken || !userId) return;

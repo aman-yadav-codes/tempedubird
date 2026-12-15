@@ -60,6 +60,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 // ==================== Types ====================
 type NoticeItem = {
@@ -1105,7 +1106,7 @@ export function MyDataClient({ initialTab }: MyDataClientProps = {}) {
                     All deliverables and assignments delegated to you.
                   </CardDescription>
                 </div>
-                <Link href="/admin/operations/tasks">
+                <Link href={toRoleRoutePath("/admin/operations/tasks", user)}>
                   <Button size="sm" className="h-8 text-xs font-bold gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs cursor-pointer">
                     <Plus className="w-3.5 h-3.5" />
                     <span>Create Task / Project</span>
@@ -1360,9 +1361,9 @@ export function MyDataClient({ initialTab }: MyDataClientProps = {}) {
               </div>
               {isAdmin && (
                 <Button asChild size="sm" className="gap-1.5 text-xs font-bold shadow-xs">
-                  <a href="/admin/content/generate-cards">
+                  <Link href={toRoleRoutePath("/admin/staff/generate-documents", user)}>
                     <Plus className="size-4" /> Issue Document
-                  </a>
+                  </Link>
                 </Button>
               )}
             </CardHeader>

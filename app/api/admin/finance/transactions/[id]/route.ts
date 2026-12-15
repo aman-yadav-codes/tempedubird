@@ -16,7 +16,16 @@ export async function GET(
     const { id } = await params;
     const isIncome = id.startsWith("TXN-INC-");
     const isExpense = id.startsWith("TXN-EXP-");
-    const rawId = parseInt(id.replace("TXN-INC-", "").replace("TXN-EXP-", ""), 10);
+    const isOrderTxn = id.startsWith("TXN-ORD-");
+    const isBookingTxn = id.startsWith("TXN-BKG-");
+    const rawId = parseInt(
+      id
+        .replace("TXN-INC-", "")
+        .replace("TXN-EXP-", "")
+        .replace("TXN-ORD-", "")
+        .replace("TXN-BKG-", ""),
+      10
+    );
 
     if (isNaN(rawId)) {
       return NextResponse.json({ error: "Invalid transaction ID format" }, { status: 400 });
@@ -149,6 +158,130 @@ export async function GET(
         transaction: res.rows[0],
         payments: payRes.rows,
       });
+    } else if (isOrderTxn || isBookingTxn) {
+      const expectedType = isBookingTxn ? "booking" : "order";
+      const actRes = await db.query(
+        `SELECT
+          pa.id,
+          pa.record_type,
+          pa.reference_code,
+          pa.user_id,
+          pa.seller_user_id,
+          pa.business_id,
+          pa.institution_id,
+          pa.customer_name,
+          pa.customer_email,
+          pa.customer_phone,
+          pa.title,
+          pa.message,
+          pa.status,
+          pa.fulfillment_status,
+          pa.payment_status,
+          pa.payment_method,
+          pa.amount,
+          pa.subtotal_amount,
+          pa.discount_amount,
+          pa.tax_amount,
+          pa.items,
+          pa.created_at,
+          bp.name AS business_name,
+          bp.phone AS business_phone,
+          bp.email AS business_email,
+          bp.user_id AS business_owner_id,
+          ip.name AS institution_name,
+          ip.phone AS institution_phone,
+          ip.email AS institution_email,
+          bu.full_name AS buyer_name
+        FROM platform_activities pa
+        LEFT JOIN business_profiles bp ON bp.id = pa.business_id
+        LEFT JOIN institution_profiles ip ON ip.id = COALESCE(pa.institution_id, bp.institution_profile_id)
+        LEFT JOIN users bu ON bu.id = pa.user_id
+        WHERE pa.id = $1 AND pa.record_type = $2
+        LIMIT 1`,
+        [rawId, expectedType]
+      );
+
+      const row = actRes.rows[0];
+      if (!row) {
+        return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
+      }
+
+      const instIds = new Set<number>();
+      (user.memberships ?? []).forEach((m) => {
+        const mid = Number(m.institution_id);
+        if (Number.isInteger(mid) && mid > 0) instIds.add(mid);
+      });
+      const roleCodes = new Set(
+        (user.roles ?? []).map((r: any) => String(typeof r === "string" ? r : r?.role_code || "").toLowerCase())
+      );
+      const isPlatform = roleCodes.has("platform_admin") || roleCodes.has("super_admin");
+      const isSellerOwner =
+        Number(row.seller_user_id) === Number(user.id) ||
+        Number(row.business_owner_id) === Number(user.id) ||
+        (row.institution_id && instIds.has(Number(row.institution_id)));
+      const isBuyer = Number(row.user_id) === Number(user.id);
+
+      if (!isPlatform && !isSellerOwner && !isBuyer) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+
+      const rawStatus = String(row.status || "").toLowerCase();
+      const rawFulfill = String(row.fulfillment_status || "").toLowerCase();
+      const rawPay = String(row.payment_status || "").toLowerCase();
+      const isCancelled = ["cancelled", "canceled", "refunded"].some((s) =>
+        [rawStatus, rawFulfill, rawPay].includes(s)
+      );
+      const normalizedPayStatus = isCancelled
+        ? "cancelled"
+        : ["paid", "completed", "settled", "success"].includes(rawPay)
+          ? "paid"
+          : ["partially_paid", "partial"].includes(rawPay)
+            ? "partially_paid"
+            : "unpaid";
+
+      const totalAmount = Number(row.amount || 0);
+      const amountSettled = normalizedPayStatus === "paid" ? totalAmount : 0;
+      const balancePending = normalizedPayStatus === "unpaid" || normalizedPayStatus === "partially_paid" ? totalAmount : 0;
+      const viewAsIncome = isSellerOwner && !isBuyer ? true : isPlatform;
+
+      return NextResponse.json({
+        success: true,
+        transaction: {
+          transaction_id: id,
+          raw_id: Number(row.id),
+          transaction_type: viewAsIncome ? "income" : "expense",
+          transaction_date: row.created_at ? new Date(row.created_at).toISOString().slice(0, 10) : null,
+          party_name: viewAsIncome
+            ? row.customer_name || row.buyer_name || "Customer"
+            : row.business_name || row.institution_name || "Marketplace Seller",
+          party_phone: viewAsIncome ? row.customer_phone : row.business_phone || row.institution_phone,
+          party_email: viewAsIncome ? row.customer_email : row.business_email || row.institution_email,
+          category_name:
+            expectedType === "booking"
+              ? "Service Booking"
+              : viewAsIncome
+                ? "Order Sale"
+                : "Order Purchase",
+          payment_method: row.payment_method || "cash",
+          payment_status: normalizedPayStatus,
+          transaction_status: isCancelled ? "cancelled" : "completed",
+          total_amount: totalAmount,
+          amount_settled: amountSettled,
+          balance_pending: balancePending,
+          subtotal: Number(row.subtotal_amount || totalAmount),
+          discount_amount: Number(row.discount_amount || 0),
+          tax_amount: Number(row.tax_amount || 0),
+          description: row.title || `${expectedType === "booking" ? "Booking" : "Order"} ${row.reference_code || `#${row.id}`}`,
+          reference_no: row.reference_code,
+          bill_number: null,
+          invoice_id: null,
+          document_url: null,
+          items: row.items || [],
+          created_by_name: row.buyer_name || row.customer_name || "Customer",
+          created_at: row.created_at,
+        },
+        payments: [],
+      });
     } else {
       return NextResponse.json({ error: "Unknown transaction type format" }, { status: 400 });
     }
@@ -171,6 +304,12 @@ export async function POST(
     }
 
     const { id } = await params;
+    if (id.startsWith("TXN-ORD-") || id.startsWith("TXN-BKG-")) {
+      return NextResponse.json(
+        { error: "Payments for orders and bookings must be managed from Sales Orders / Bookings." },
+        { status: 400 }
+      );
+    }
     const isIncome = id.startsWith("TXN-INC-");
     const isExpense = id.startsWith("TXN-EXP-");
     const rawId = parseInt(id.replace("TXN-INC-", "").replace("TXN-EXP-", ""), 10);
@@ -309,6 +448,12 @@ export async function DELETE(
     }
 
     const { id } = await params;
+    if (id.startsWith("TXN-ORD-") || id.startsWith("TXN-BKG-")) {
+      return NextResponse.json(
+        { error: "Orders and bookings can only be cancelled from Sales Orders / Bookings." },
+        { status: 400 }
+      );
+    }
     const isIncome = id.startsWith("TXN-INC-");
     const isExpense = id.startsWith("TXN-EXP-");
     const rawId = parseInt(id.replace("TXN-INC-", "").replace("TXN-EXP-", ""), 10);

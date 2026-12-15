@@ -31,10 +31,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { toast } from "sonner";
 
 export default function AdminSearchHistoryPage() {
-  const { accessToken } = useAuthStore();
+  const { accessToken, user } = useAuthStore();
   const [history, setHistory] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -107,7 +108,7 @@ export default function AdminSearchHistoryPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <Link href="/admin/marketing/business-analytics">
+          <Link href={toRoleRoutePath("/admin/marketing/business-analytics", user)}>
             <Button variant="outline" size="sm" className="font-bold text-xs gap-1.5 shadow-2xs">
               <TrendingUp className="h-4 w-4 text-primary" /> Business Analytics Hub
             </Button>

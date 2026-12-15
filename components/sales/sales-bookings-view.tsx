@@ -32,6 +32,7 @@ import { OpenSalesChatButton } from "@/components/sales/open-sales-chat-button";
 import { SalesDirectionTabs, type SalesDirectionFilter } from "@/components/sales/sales-direction-tabs";
 import { BookingsCalendarBoard } from "@/components/sales/bookings-calendar-board";
 import { Textarea } from "@/components/ui/textarea";
+import { isCustomerUser, isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 import {
   Select,
   SelectContent,
@@ -108,15 +109,27 @@ interface SalesBookingsViewProps {
 }
 
 export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
-  const { accessToken } = useAuthStore();
+  const { user, accessToken } = useAuthStore();
+  const isPlatformAdmin = isPlatformAdminUser(user);
+  const isCustomerOnly = Boolean(
+    user && !isPlatformAdmin && (isPortalUserWithoutBusiness(user) || isCustomerUser(user))
+  );
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(scope === "workspace" ? "received" : "all");
+  const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(
+    scope === "workspace" ? "received" : isCustomerOnly ? "sent" : "all"
+  );
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "calendar">("table");
+
+  useEffect(() => {
+    if (isCustomerOnly) {
+      setDirectionFilter("sent");
+    }
+  }, [isCustomerOnly]);
 
   // Add Booking modal states matching service_bookings columns
   const [createOpen, setCreateOpen] = useState(false);
@@ -335,35 +348,42 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <CalendarCheck2 className="size-5 text-primary" /> Service Bookings &amp; Appointments
+            <CalendarCheck2 className="size-5 text-primary" />{" "}
+            {isCustomerOnly ? "My Bookings & Appointments" : "Service Bookings & Appointments"}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {scope === "admin"
+            {isCustomerOnly
+              ? "View all your scheduled service bookings, appointments, and calendar dates."
+              : scope === "admin"
               ? "Oversee all customer service bookings, appointments, and consultations across Varanasi businesses."
               : "Manage incoming customer bookings, appointments, and schedules for your business."}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            onClick={() => setCreateOpen(true)}
-            className="h-9 text-xs bg-rose-600 hover:bg-rose-700 text-white"
-          >
-            <Plus className="size-3.5 mr-1.5" /> Add Booking
-          </Button>
+          {!isCustomerOnly && !isPlatformAdmin && (
+            <Button
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+              className="h-9 text-xs bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              <Plus className="size-3.5 mr-1.5" /> Add Booking
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={loadBookings} className="h-9 text-xs">
             <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} /> Refresh
           </Button>
         </div>
       </div>
 
-      <SalesDirectionTabs
-        value={directionFilter}
-        onChange={setDirectionFilter}
-        receivedLabel="Bookings Received"
-        sentLabel="Booked / Sent"
-      />
+      {!isCustomerOnly && (
+        <SalesDirectionTabs
+          value={directionFilter}
+          onChange={setDirectionFilter}
+          receivedLabel="Bookings Received"
+          sentLabel="Booked / Sent"
+        />
+      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

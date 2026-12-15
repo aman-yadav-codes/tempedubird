@@ -1,3 +1,34 @@
+const PLATFORM_ADMIN_ROLE_CODES = new Set([
+  "platform_admin",
+  "super_admin",
+  "platformadmin",
+  "superadmin",
+]);
+
+export const PLATFORM_ADMIN_ACTION_RESTRICTION_MSG =
+  "Platform Admin accounts cannot place bookings, orders, or enquiries.";
+
+export function isPlatformAdminRestrictedUser(user: any | null | undefined): boolean {
+  if (!user) return false;
+  if (user.is_super_admin) return true;
+  const codes: string[] = [];
+  if (Array.isArray(user.role_codes)) {
+    for (const r of user.role_codes) {
+      const val = String(r || "").toLowerCase().trim();
+      if (val) codes.push(val);
+    }
+  }
+  const singleCode = String(user.role_code || user.role || "").toLowerCase().trim();
+  if (singleCode) codes.push(singleCode);
+  if (codes.some((c) => PLATFORM_ADMIN_ROLE_CODES.has(c))) {
+    return true;
+  }
+  if (Array.isArray(user.permissions) && user.permissions.includes("*")) {
+    return true;
+  }
+  return false;
+}
+
 const OWNER_MEMBERSHIP_ROLE_CODES = new Set([
   "institution_admin",
   "business_owner",

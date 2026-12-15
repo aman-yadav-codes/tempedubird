@@ -66,7 +66,8 @@ import {
   BedDouble,
   UtensilsCrossed,
 } from "lucide-react";
-import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
+import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -1811,6 +1812,10 @@ function CustomerExplorePageContent({
   const handleEnquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!enquiryModalItem) return;
+    if (isPlatformAdminRestrictedUser(user)) {
+      toast.error("Platform Admin Restriction: Platform Admin accounts cannot submit enquiries.");
+      return;
+    }
 
     setSubmittingEnquiry(true);
     try {
@@ -2871,7 +2876,7 @@ function CustomerExplorePageContent({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    if (!checkAuthOrPrompt("Please sign in to send an enquiry", e)) return;
+                                    if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
                                     setEnquiryModalItem({ ...biz, resultType: "business", businessId: biz.id });
                                     setEnquiryForm({
                                       name: user?.full_name || "",
@@ -3375,7 +3380,7 @@ function CustomerExplorePageContent({
                                 variant="default"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to apply for this job opening", e)) return;
+                                  if (!checkBuyerActionAllowed("Please sign in to apply for this job opening", "apply for jobs or submit bookings", e)) return;
                                   setEnquiryModalItem({ ...j, resultType: "job", jobId: j.id });
                                   setEnquiryForm({
                                     name: user?.full_name || "",
@@ -3955,7 +3960,7 @@ function CustomerExplorePageContent({
                                 className="flex-1 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
                                 onClick={(ev) => {
                                   ev.stopPropagation();
-                                  if (!checkAuthOrPrompt("Please sign in to order or enquire about this dish", ev)) return;
+                                  if (!checkBuyerActionAllowed("Please sign in to order or enquire about this dish", "place orders or enquiries", ev)) return;
                                   setEnquiryModalItem({ ...d, resultType: "dish", dishId: d.id });
                                   setEnquiryForm({
                                     name: user?.full_name || "",

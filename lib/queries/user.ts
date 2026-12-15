@@ -1727,16 +1727,24 @@ export async function resolvePublicSignupRole(
 
   let role = result.rows[0];
   if (!role && rawRoleCode === "customer") {
-    const fallbackCustomer = await db.query<RoleRow>(
+    await db
+      .query(
+        `INSERT INTO roles (name, code, scope_id)
+         SELECT 'Customer', 'customer', st.id
+         FROM scope_types st
+         WHERE st.code = 'platform'
+         ON CONFLICT (code) DO NOTHING`
+      )
+      .catch(() => {});
+    const createdCustomer = await db.query<RoleRow>(
       `SELECT r.id, r.name, r.code, st.code AS scope_code
        FROM roles r
        LEFT JOIN scope_types st ON st.id = r.scope_id
-       WHERE r.code IN ('customer', 'client', 'student', 'institution_admin')
-       ORDER BY CASE WHEN r.code = 'customer' THEN 0 WHEN r.code = 'client' THEN 1 ELSE 2 END
+       WHERE r.code = 'customer'
        LIMIT 1`
     );
-    if (fallbackCustomer.rows[0]) {
-      role = fallbackCustomer.rows[0];
+    if (createdCustomer.rows[0]) {
+      role = createdCustomer.rows[0];
     }
   }
   if (!role) throw new Error("Invalid signup role");

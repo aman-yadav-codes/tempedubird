@@ -1,1 +1,5 @@
-export { default } from "@/app/admin/profile/page";
+import { redirect } from "next/navigation";
+
+export default function WorkspaceProfileRedirectPage() {
+  redirect("/workspace/account");
+}

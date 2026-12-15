@@ -105,9 +105,9 @@ export function useAdminGuard() {
       toast.error(errorMsg, {
         id: "permission-required",
       });
-      const fallbackTarget = canonicalPathname === "/admin" ? "/admin/account" : "/admin";
-      if (canonicalPathname !== fallbackTarget) {
-        router.replace(fallbackTarget);
+      const fallbackCanonical = canonicalPathname === "/admin" ? "/admin/account" : "/admin";
+      if (canonicalPathname !== fallbackCanonical) {
+        router.replace(toRoleRoutePath(fallbackCanonical, user));
       }
       return;
     }
