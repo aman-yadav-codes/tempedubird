@@ -152,6 +152,30 @@ export function buildTeacherUrl(
  * Build rich SEO-friendly URL for a Business Profile
  * Format: /{main-category}/{sub-category}-{business-name}
  */
+export function resolveBusinessBaseSlug(biz: {
+  id?: number | string;
+  name?: string | null;
+  slug?: string | null;
+  locality?: string | null;
+  city?: string | null;
+  state?: string | null;
+}): string {
+  const nameSlug = slugify(biz.name || "");
+  const cleanStoredSlug = stripLocationSuffixFromSlug(biz.slug || "", {
+    locality: biz.locality,
+    city: biz.city,
+    state: biz.state,
+  });
+  const storedMatchesName = Boolean(
+    nameSlug &&
+      cleanStoredSlug &&
+      (cleanStoredSlug === nameSlug || new RegExp(`^${nameSlug}-\\d+$`).test(cleanStoredSlug))
+  );
+  return storedMatchesName
+    ? cleanStoredSlug
+    : nameSlug || cleanStoredSlug || `business-${biz.id ?? ""}`;
+}
+
 export function buildBusinessSeoUrl(biz: {
   id?: number | string;
   name?: string;
@@ -165,10 +189,7 @@ export function buildBusinessSeoUrl(biz: {
   state?: string | null;
   country_code?: string | null;
 }): string {
-  const baseBizSlug = stripLocationSuffixFromSlug(
-    biz.slug || biz.name || `business-${biz.id}`,
-    { locality: biz.locality, city: biz.city, state: biz.state }
-  );
+  const baseBizSlug = resolveBusinessBaseSlug(biz);
   const rawCat = biz.category_name || biz.category_slug || "";
   const catSlug = slugify(rawCat);
   if (!catSlug || catSlug === "services" || catSlug === "general" || catSlug === "businesses") {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { parseSearchIntent } from "@/lib/utils/search-intent";
-import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
@@ -152,6 +152,16 @@ export async function GET(req: NextRequest) {
           const displayCity = matchedBranch?.city || r.city;
           const displayState = matchedBranch?.state || r.state;
           const branchBadge = allBranches.length > 1 ? `${allBranches.length} Branches` : null;
+          const seoHref = buildBusinessSeoUrl({
+            id: r.id,
+            name: r.name,
+            slug: r.slug,
+            category_name: r.category_name || r.business_type,
+            subcategory_name: r.subcategory_name,
+            city: displayCity,
+            state: displayState,
+            country_code: r.country_code,
+          });
           return {
             id: r.id,
             title: r.name,
@@ -159,8 +169,8 @@ export async function GET(req: NextRequest) {
             subcategory_name: r.subcategory_name,
             subtitle: [r.category_name, r.subcategory_name, displayCity, displayState, branchBadge].filter(Boolean).join(" • ") || r.business_type || "Business",
             slug: r.slug,
-            href: `/business/${r.slug || r.id}`,
-            profileHref: `/business/${r.slug || r.id}`,
+            href: seoHref,
+            profileHref: seoHref,
             listingHref: `/businesses?q=${encodeURIComponent(r.name)}`,
             logo_url: r.logo_url,
             type: "business",

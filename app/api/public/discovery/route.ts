@@ -532,10 +532,14 @@ export async function GET(req: NextRequest) {
           bp.is_verified,
           bp.is_featured,
           c.name AS category_name,
+          c.slug AS category_slug,
+          sc.name AS subcategory_name,
+          sc.slug AS subcategory_slug,
           COALESCE(rev.avg_rating, 0)::numeric(2,1) AS avg_rating,
           COALESCE(rev.review_count, 0)::int AS review_count
         FROM business_profiles bp
         LEFT JOIN categories c ON c.id = bp.category_id
+        LEFT JOIN categories sc ON sc.id = bp.subcategory_id
         LEFT JOIN LATERAL (
           SELECT AVG(rating) AS avg_rating, COUNT(*) AS review_count
           FROM platform_reviews r
