@@ -53,6 +53,7 @@ import {
 } from "@/components/ui/select";
 import { InheritMasterCoursesDialog } from "@/components/admin/catalog/inherit-master-courses-dialog";
 import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
 
 export interface CourseRecord {
   id: number;
@@ -88,6 +89,7 @@ function formatCurrency(val: number | string | null | undefined) {
 
 export default function MarketingCoursesPage() {
   const { accessToken } = useAuthStore();
+  const { activeInstitutionId } = useActiveInstitution();
   const [courses, setCourses] = useState<CourseRecord[]>([]);
   const [categories, setCategories] = useState<{ id: number; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -129,8 +131,10 @@ export default function MarketingCoursesPage() {
     try {
       const headers: Record<string, string> = {};
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
 
       const params = new URLSearchParams();
+      if (activeInstitutionId) params.set("institution_id", String(activeInstitutionId));
       if (search.trim()) params.set("search", search.trim());
       if (selectedCategoryId !== "all") params.set("category_id", selectedCategoryId);
       if (selectedStatus !== "all") params.set("status", selectedStatus);
@@ -150,7 +154,7 @@ export default function MarketingCoursesPage() {
     } finally {
       setLoading(false);
     }
-  }, [accessToken, search, selectedCategoryId, selectedStatus]);
+  }, [accessToken, activeInstitutionId, search, selectedCategoryId, selectedStatus]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -274,9 +278,11 @@ export default function MarketingCoursesPage() {
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      if (activeInstitutionId) headers["x-institution-id"] = String(activeInstitutionId);
 
       const payload = {
         id: editingCourse?.id,
+        institution_id: activeInstitutionId || undefined,
         course_name: formName.trim(),
         code: formCode.trim() || undefined,
         stream: formStream.trim() || undefined,

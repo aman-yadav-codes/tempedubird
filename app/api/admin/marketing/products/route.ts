@@ -30,7 +30,8 @@ export async function GET(req: Request) {
     const brand = searchParams.get("brand");
     const sortBy = searchParams.get("sort_by") || "newest";
     const status = searchParams.get("status");
-    const institutionIdParam = searchParams.get("institution_id");
+    const institutionIdParam = searchParams.get("institution_id") || searchParams.get("institutionId") || req.headers.get("x-institution-id");
+    const requestedBusinessProfileParam = searchParams.get("business_profile_id") || searchParams.get("businessId") || req.headers.get("x-business-id");
 
     const isPlatformAdmin = Boolean(
       user?.role_codes?.some((r: string) => r.includes("super") || r.includes("platform")) ||
@@ -45,6 +46,11 @@ export async function GET(req: Request) {
       const instMem = user.memberships.find((m: any) => m.institution_id);
       if (instMem) institutionId = Number(instMem.institution_id);
     }
+
+    const explicitRequestedInstId =
+      institutionIdParam && /^\d+$/.test(String(institutionIdParam)) ? Number(institutionIdParam) : null;
+    const explicitRequestedBizId =
+      requestedBusinessProfileParam && /^\d+$/.test(String(requestedBusinessProfileParam)) ? Number(requestedBusinessProfileParam) : null;
 
     const conditions: string[] = [];
     const params: any[] = [];
@@ -61,6 +67,26 @@ export async function GET(req: Request) {
         }
         params.push(catalogScope.professionalProfileIds);
         conditions.push(`p.professional_profile_id = ANY($${params.length})`);
+      } else if (
+        explicitRequestedInstId &&
+        (catalogScope.institutionIds.includes(explicitRequestedInstId) || catalogScope.businessProfileIds.includes(explicitRequestedInstId))
+      ) {
+        const linkedBizRes = await db.query<{ id: number }>(
+          `SELECT id FROM business_profiles WHERE institution_profile_id = $1`,
+          [explicitRequestedInstId]
+        );
+        const linkedBizIds = Array.from(
+          new Set(
+            [...linkedBizRes.rows.map((r) => Number(r.id)), ...(explicitRequestedBizId ? [explicitRequestedBizId] : [])]
+              .filter((id) => catalogScope.businessProfileIds.includes(id))
+          )
+        );
+        params.push(linkedBizIds.length ? linkedBizIds : null, explicitRequestedInstId);
+        conditions.push(`(
+          ($${params.length - 1}::int[] IS NOT NULL AND p.business_profile_id = ANY($${params.length - 1}))
+          OR p.institution_id = $${params.length}
+          OR p.business_profile_id = $${params.length}
+        )`);
       } else if (
         catalogScope.businessProfileIds.length > 0 ||
         catalogScope.institutionIds.length > 0 ||
@@ -81,7 +107,7 @@ export async function GET(req: Request) {
       }
     } else if (institutionId) {
       params.push(institutionId);
-      conditions.push(`p.institution_id = $${params.length}`);
+      conditions.push(`(p.institution_id = $${params.length} OR p.business_profile_id IN (SELECT id FROM business_profiles WHERE institution_profile_id = $${params.length}))`);
     } else if (isPlatformAdmin) {
       // Platform admin without institutionId filter sees all or platform level
     }
@@ -241,14 +267,52 @@ export async function POST(req: Request) {
       slug = `${slug}-${Date.now().toString().slice(-4)}`;
     }
 
-    let institutionId = providedInstId ? Number(providedInstId) : null;
+    const headerInstId = req.headers.get("x-institution-id");
+    const headerBizId = req.headers.get("x-business-id");
+    let institutionId = providedInstId
+      ? Number(providedInstId)
+      : headerInstId && /^\d+$/.test(headerInstId)
+        ? Number(headerInstId)
+        : null;
     let institutionName = providedInstName || (institutionId ? "Institute Store" : "EduBird Store");
 
-    let businessProfileId: number | null = providedBizId ? Number(providedBizId) : null;
+    let businessProfileId: number | null = providedBizId
+      ? Number(providedBizId)
+      : headerBizId && /^\d+$/.test(headerBizId) && Number(headerBizId) !== institutionId
+        ? Number(headerBizId)
+        : null;
     let professionalProfileId: number | null = providedProfId ? Number(providedProfId) : null;
 
     if (user) {
       const catalogScope = await getUserCatalogScope(db, user);
+      if (!catalogScope.isSuperAdmin) {
+        if (businessProfileId && !catalogScope.businessProfileIds.includes(businessProfileId)) {
+          businessProfileId = null;
+        }
+        if (institutionId && !catalogScope.institutionIds.includes(institutionId)) {
+          institutionId = null;
+        }
+      }
+      if (!businessProfileId && institutionId) {
+        const linkedBiz = await db.query<{ id: number; name: string }>(
+          `SELECT id, name FROM business_profiles WHERE institution_profile_id = $1 ORDER BY id DESC LIMIT 1`,
+          [institutionId]
+        );
+        if (linkedBiz.rows[0]) {
+          businessProfileId = Number(linkedBiz.rows[0].id);
+          if (!providedInstName && linkedBiz.rows[0].name) institutionName = linkedBiz.rows[0].name;
+        }
+      }
+      if (!institutionId && businessProfileId) {
+        const linkedInst = await db.query<{ institution_profile_id: number | null; name: string }>(
+          `SELECT institution_profile_id, name FROM business_profiles WHERE id = $1 LIMIT 1`,
+          [businessProfileId]
+        );
+        if (linkedInst.rows[0]?.institution_profile_id) {
+          institutionId = Number(linkedInst.rows[0].institution_profile_id);
+        }
+        if (!providedInstName && linkedInst.rows[0]?.name) institutionName = linkedInst.rows[0].name;
+      }
       if (!businessProfileId) businessProfileId = catalogScope.primaryBusinessId;
       if (!professionalProfileId) professionalProfileId = catalogScope.primaryProfessionalId;
       if (!institutionId && catalogScope.primaryInstitutionId) {
