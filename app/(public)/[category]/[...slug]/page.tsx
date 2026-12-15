@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
 import {
   extractIdFromSlug,
+  slugify,
   buildBusinessSeoUrl,
   buildProfessionalSeoUrl,
   buildServiceSeoUrl,
@@ -423,14 +424,28 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         WHERE COALESCE(bp.is_active, TRUE) = TRUE
           AND (
             LOWER(bp.slug) = ANY($4::text[])
-            OR (sc.slug IS NOT NULL AND (LOWER($1) = LOWER(sc.slug || '-' || bp.slug) OR LOWER($2) = LOWER(sc.slug || '-' || bp.slug)))
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+            OR (sc.slug IS NOT NULL AND (
+              LOWER($1) = LOWER(sc.slug || '-' || bp.slug)
+              OR LOWER($2) = LOWER(sc.slug || '-' || bp.slug)
+              OR LOWER($1) = LOWER(sc.slug || '-' || TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')))
+              OR LOWER($2) = LOWER(sc.slug || '-' || TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')))
+            ))
             OR EXISTS (
               SELECT 1 FROM categories sx
               WHERE sx.id = ANY(COALESCE(bp.subcategory_ids, '{}'::int[]))
                 AND sx.slug IS NOT NULL
-                AND (LOWER($1) = LOWER(sx.slug || '-' || bp.slug) OR LOWER($2) = LOWER(sx.slug || '-' || bp.slug))
+                AND (
+                  LOWER($1) = LOWER(sx.slug || '-' || bp.slug)
+                  OR LOWER($2) = LOWER(sx.slug || '-' || bp.slug)
+                  OR LOWER($1) = LOWER(sx.slug || '-' || TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')))
+                  OR LOWER($2) = LOWER(sx.slug || '-' || TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')))
+                )
             )
-            OR (ip.id IS NOT NULL AND LOWER(ip.slug) = ANY($4::text[]))
+            OR (ip.id IS NOT NULL AND (
+              LOWER(ip.slug) = ANY($4::text[])
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(ip.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+            ))
             OR EXISTS (
               SELECT 1 FROM unnest($4::text[]) AS cand
               WHERE LENGTH(cand) >= 4
@@ -451,12 +466,15 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
             WHEN LOWER(bp.slug) = LOWER($1) THEN 0
             WHEN LOWER(bp.slug) = LOWER($2) THEN 1
             WHEN LOWER(bp.slug) = ANY($4::text[]) THEN 2
+            WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+              AND (LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)) THEN 3
             WHEN (LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3))
-              AND EXISTS (SELECT 1 FROM unnest($4::text[]) AS cand WHERE LENGTH(cand) >= 4 AND LOWER(bp.slug) LIKE cand || '-%') THEN 3
-            WHEN LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3) THEN 4
-            ELSE 5
+              AND EXISTS (SELECT 1 FROM unnest($4::text[]) AS cand WHERE LENGTH(cand) >= 4 AND LOWER(bp.slug) LIKE cand || '-%') THEN 4
+            WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[]) THEN 5
+            WHEN LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3) THEN 6
+            ELSE 7
           END
-        ), LENGTH(bp.slug) ASC, bp.id DESC
+        ), (bp.institution_profile_id IS NOT NULL) DESC, (bp.user_id IS NOT NULL) DESC, LENGTH(bp.slug) ASC, bp.id DESC
         LIMIT 1`,
         [targetSlug, withoutLocation, rawCategory, strippedBizCandidates]
       );
@@ -473,7 +491,13 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
              AND COALESCE(ip.is_active, TRUE) = TRUE
              AND (
                LOWER(ip.slug) = ANY($3::text[])
-               OR (ist.slug IS NOT NULL AND (LOWER($1) = LOWER(ist.slug || '-' || ip.slug) OR LOWER($2) = LOWER(ist.slug || '-' || ip.slug)))
+               OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(ip.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($3::text[])
+               OR (ist.slug IS NOT NULL AND (
+                 LOWER($1) = LOWER(ist.slug || '-' || ip.slug)
+                 OR LOWER($2) = LOWER(ist.slug || '-' || ip.slug)
+                 OR LOWER($1) = LOWER(ist.slug || '-' || TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(ip.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')))
+                 OR LOWER($2) = LOWER(ist.slug || '-' || TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(ip.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')))
+               ))
                OR EXISTS (
                  SELECT 1 FROM unnest($3::text[]) AS cand
                  WHERE LENGTH(cand) >= 4
@@ -1657,6 +1681,19 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
     const biz = data.business;
     const canonicalUrl = buildBusinessSeoUrl(biz);
     const catSlug = biz.category_slug || biz.category_name?.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const currentLastSeg = (resolved.slug[resolved.slug.length - 1] || "").toLowerCase().trim();
+    const currentPath = `/${resolved.category}/${resolved.slug.join("/")}`.toLowerCase();
+    const bizNameSlug = slugify(biz.name || "");
+    const hasLocationInSeg = currentLastSeg.includes("-in-");
+    if (
+      !hasLocationInSeg &&
+      bizNameSlug &&
+      !currentLastSeg.includes(bizNameSlug) &&
+      canonicalUrl &&
+      canonicalUrl.toLowerCase() !== currentPath
+    ) {
+      redirect(canonicalUrl);
+    }
 
     return (
       <>

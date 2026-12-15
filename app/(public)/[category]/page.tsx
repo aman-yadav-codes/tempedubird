@@ -13,7 +13,7 @@ import { resolveLocationSeoPath } from "@/lib/queries/location-seo";
 import { LocationSeoLandingView } from "@/components/public/location-seo-landing-view";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
-import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, resolveBusinessBaseSlug } from "@/lib/utils/seo-slug";
 
 type Props = {
   params: Promise<{ category: string }>;
@@ -319,7 +319,7 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
             const displayCity = matchedBranch?.city || b.city;
             const displayState = matchedBranch?.state || b.state;
             const citySlug = (displayCity || "local").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-            const businessSlug = b.slug || b.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            const businessSlug = resolveBusinessBaseSlug({ id: b.id, name: b.name, slug: b.slug, city: displayCity, state: displayState });
 
             return (
               <div key={b.id} className="rounded-xl border bg-card p-4 space-y-3 hover:shadow-md transition-shadow">

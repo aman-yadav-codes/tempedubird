@@ -80,8 +80,8 @@ export async function PUT(req: Request) {
       // Check if profile exists and belongs to user
       let profileId = id;
       if (profileId) {
-        const check = await client.query(
-          `SELECT id FROM business_profiles WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        const check = await client.query<{ id: number; slug: string | null }>(
+          `SELECT id, slug FROM business_profiles WHERE id = $1 AND user_id = $2 LIMIT 1`,
           [profileId, user.id]
         );
         if (!check.rows[0]) {
@@ -89,10 +89,31 @@ export async function PUT(req: Request) {
           return NextResponse.json({ error: "Business profile not found" }, { status: 404 });
         }
 
+        const rawUpdatedSlug = name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        const curSlugClean = String(check.rows[0].slug || "").toLowerCase().trim();
+        let nextUpdatedSlug: string | null = null;
+        if (rawUpdatedSlug && !(curSlugClean === rawUpdatedSlug || new RegExp(`^${rawUpdatedSlug}-\\d+$`).test(curSlugClean))) {
+          let cand = rawUpdatedSlug;
+          let suffix = 1;
+          while (true) {
+            const chk = await client.query(
+              `SELECT id FROM business_profiles WHERE LOWER(slug) = LOWER($1) AND id <> $2 LIMIT 1`,
+              [cand, profileId]
+            );
+            if (chk.rows.length === 0) break;
+            cand = `${rawUpdatedSlug}-${suffix++}`;
+          }
+          nextUpdatedSlug = cand;
+        }
+
         await client.query(
           `UPDATE business_profiles
            SET 
              name = $1,
+             slug = COALESCE($28, slug),
              business_type = $2,
              phone = $3,
              email = $4,
@@ -148,6 +169,7 @@ export async function PUT(req: Request) {
             body.latitude ? Number(body.latitude) : null,
             body.longitude ? Number(body.longitude) : null,
             profileId,
+            nextUpdatedSlug,
           ]
         );
       } else {

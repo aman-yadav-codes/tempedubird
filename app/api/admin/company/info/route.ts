@@ -1203,15 +1203,47 @@ export async function PUT(req: Request) {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "") || `listing-${Date.now().toString().slice(-4)}`;
+      const hasExplicitNameInput = Boolean((brand_name || company_name || "").trim());
 
       // Synchronize / Store into business_profiles if listing_type is business
       if (finalListingType === "business") {
         const catIdsArr = finalCatId ? [finalCatId] : [];
         const subcatIdsArr = finalSubcatIds.length > 0 ? finalSubcatIds : (finalSubcatId ? [finalSubcatId] : []);
 
+        let syncedBpSlug: string | null = null;
+        if (hasExplicitNameInput && candidateSlug) {
+          const curBpSlugRes = await db.query<{ id: number; slug: string | null }>(
+            `SELECT id, slug FROM business_profiles
+             WHERE ($2::integer IS NOT NULL AND institution_profile_id = $2)
+                OR ($1::integer IS NOT NULL AND id = $1 AND (institution_profile_id = $2 OR user_id = $3 OR $4::boolean = TRUE))
+             LIMIT 1`,
+            [createdInstitutionId ? null : scopedBpId, instId, user?.id || null, isPlatformAdminUser(user)]
+          );
+          const curBp = curBpSlugRes.rows[0];
+          const curSlugClean = String(curBp?.slug || "").toLowerCase().trim();
+          const slugMatchesName = Boolean(
+            curSlugClean &&
+            (curSlugClean === candidateSlug || new RegExp(`^${candidateSlug}-\\d+$`).test(curSlugClean))
+          );
+          if (curBp && !slugMatchesName) {
+            let nextBpSlug = candidateSlug;
+            let bpSlugSuffix = 1;
+            while (true) {
+              const dupChk = await db.query(
+                `SELECT 1 FROM business_profiles WHERE LOWER(slug) = LOWER($1) AND id <> $2 LIMIT 1`,
+                [nextBpSlug, curBp.id]
+              );
+              if (dupChk.rows.length === 0) break;
+              nextBpSlug = `${candidateSlug}-${bpSlugSuffix++}`;
+            }
+            syncedBpSlug = nextBpSlug;
+          }
+        }
+
         const bpUpdate = await db.query(
           `UPDATE business_profiles
            SET name = COALESCE($1, name),
+               slug = COALESCE($38, slug),
                legal_name = COALESCE($23, legal_name),
                tagline = COALESCE($24, tagline),
                logo_url = COALESCE($2, logo_url),
@@ -1288,6 +1320,7 @@ export async function PUT(req: Request) {
             finalGoal !== undefined ? finalGoal : null,
             finalWhatsapp,
             isPlatformAdminUser(user),
+            syncedBpSlug,
           ]
         );
 
@@ -1504,9 +1537,35 @@ export async function PUT(req: Request) {
 
       // Synchronize minimal core anchor fields in institution_profiles (required for FK constraints and views)
       try {
+        let syncedInstSlug: string | null = null;
+        if (hasExplicitNameInput && candidateSlug && instId) {
+          const curInstSlugRes = await db.query<{ slug: string | null }>(
+            `SELECT slug FROM institution_profiles WHERE id = $1 LIMIT 1`,
+            [instId]
+          );
+          const curInstSlug = String(curInstSlugRes.rows[0]?.slug || "").toLowerCase().trim();
+          const instSlugMatchesName = Boolean(
+            curInstSlug &&
+            (curInstSlug === candidateSlug || new RegExp(`^${candidateSlug}-\\d+$`).test(curInstSlug))
+          );
+          if (!instSlugMatchesName) {
+            let nextInstSlug = candidateSlug;
+            let instSlugSuffix = 1;
+            while (true) {
+              const dupChk = await db.query(
+                `SELECT 1 FROM institution_profiles WHERE LOWER(slug) = LOWER($1) AND id <> $2 LIMIT 1`,
+                [nextInstSlug, instId]
+              );
+              if (dupChk.rows.length === 0) break;
+              nextInstSlug = `${candidateSlug}-${instSlugSuffix++}`;
+            }
+            syncedInstSlug = nextInstSlug;
+          }
+        }
         await db.query(
           `UPDATE institution_profiles
            SET name = COALESCE($1, name),
+               slug = COALESCE($8, slug),
                logo_url = COALESCE($2, logo_url),
                phone = COALESCE($3, phone),
                email = COALESCE($4, email),
@@ -1522,6 +1581,7 @@ export async function PUT(req: Request) {
             website_url || null,
             finalAbout,
             instId,
+            syncedInstSlug,
           ]
         );
       } catch (instSyncErr) {
