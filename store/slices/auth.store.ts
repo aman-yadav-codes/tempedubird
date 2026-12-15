@@ -142,13 +142,13 @@ export function checkAuthOrPrompt(
   reason: string = "Please sign in to continue",
   e?: React.SyntheticEvent
 ): boolean {
-  if (e) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
   const state = useAuthStore.getState();
   if (state.isAuthenticated && state.user) {
     return true;
+  }
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
   }
   toast.error(reason);
   state.setAuthModalOpen(true, reason);
@@ -165,6 +165,10 @@ export function checkBuyerActionAllowed(
   }
   const user = useAuthStore.getState().user;
   if (isPlatformAdminRestrictedUser(user)) {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     toast.error(`Platform Admin Restriction: Platform Admin accounts cannot ${actionLabel}.`);
     return false;
   }

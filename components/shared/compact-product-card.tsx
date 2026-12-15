@@ -90,6 +90,7 @@ export function CompactProductCard({
   const currentCartQty = mounted ? getItemQuantity(cartItemId) : 0;
 
   const handleAddToCart = (e: React.MouseEvent) => {
+    e.preventDefault();
     e.stopPropagation();
 
     if (!checkAuthOrPrompt("Please sign in to add products to your cart", e)) {
