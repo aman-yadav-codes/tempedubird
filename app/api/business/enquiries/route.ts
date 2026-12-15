@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
 
 export async function GET(req: Request) {
   try {
@@ -71,6 +72,9 @@ export async function PATCH(req: Request) {
     }
 
     await db.query(`UPDATE platform_activities SET status = $1, updated_at = NOW() WHERE id = $2 AND record_type = 'enquiry'`, [status, Number(id)]);
+    try {
+      await syncSalesWorkChatDetails("enquiry", `ci_${Number(id)}`);
+    } catch {}
 
     return NextResponse.json({ success: true, message: "Enquiry status updated" });
   } catch (err: unknown) {

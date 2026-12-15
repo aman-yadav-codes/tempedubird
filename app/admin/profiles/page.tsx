@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback, Suspense } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { CATALOG_AVAILABLE_COUNTRIES, getCatalogCountryMeta } from "@/lib/config/country-config";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -215,6 +215,8 @@ function PlatformListingsManagementPageContent() {
     places: 0,
     finance: 0,
   });
+  const prevCountsRef = useRef<Record<string, number> | null>(null);
+  const [tabDeltas, setTabDeltas] = useState<Record<string, number>>({});
 
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -275,6 +277,22 @@ function PlatformListingsManagementPageContent() {
 
       setItems(data.data?.items || []);
       if (data.data?.counts) {
+        const nextCounts = data.data.counts as Record<string, number>;
+        if (prevCountsRef.current) {
+          const prev = prevCountsRef.current;
+          setTabDeltas((oldDeltas) => {
+            let changed = false;
+            const nextDeltas = { ...oldDeltas };
+            for (const [k, v] of Object.entries(nextCounts)) {
+              if (typeof prev[k] === "number" && Number(v) !== prev[k]) {
+                nextDeltas[k] = (nextDeltas[k] || 0) + (Number(v) - prev[k]);
+                changed = true;
+              }
+            }
+            return changed ? nextDeltas : oldDeltas;
+          });
+        }
+        prevCountsRef.current = { ...nextCounts };
         setCounts(data.data.counts);
       }
     } catch (err: unknown) {
@@ -334,6 +352,9 @@ function PlatformListingsManagementPageContent() {
       setDeleteConfirm(null);
       if (selectedProfile?.data.id === deleteConfirm.id) setSelectedProfile(null);
       loadListings();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+      }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Deletion failed");
     }
@@ -517,9 +538,18 @@ function PlatformListingsManagementPageContent() {
               >
                 <TabIcon className="size-3.5 shrink-0" />
                 <span>{tab.label}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${isActiveTab ? "bg-white/20 text-white" : "bg-muted text-foreground"}`}>
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${isActiveTab ? "bg-white/20 text-white" : "bg-muted text-foreground"}`}>
                   {counts[tab.id] || 0}
                 </span>
+                {(tabDeltas[tab.id] || 0) !== 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums text-white ${
+                      tabDeltas[tab.id] > 0 ? "bg-emerald-600" : "bg-amber-600"
+                    }`}
+                  >
+                    {tabDeltas[tab.id] > 0 ? `+${tabDeltas[tab.id]}` : String(tabDeltas[tab.id])}
+                  </span>
+                )}
               </button>
             );
           })}

@@ -27,6 +27,7 @@ export async function GET(
       const isOwnerOrSeller = Boolean(
         user.id === order.seller_user_id ||
         user.id === order.created_by ||
+        (user.email && order.customer_email && user.email.toLowerCase() === order.customer_email.toLowerCase()) ||
         user.role_codes?.includes("business_owner") ||
         user.role_codes?.includes("professional") ||
         user.memberships?.some(

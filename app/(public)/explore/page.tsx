@@ -67,6 +67,7 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
+import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
 import { toast } from "sonner";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -81,6 +82,7 @@ import { CompactServiceCard } from "@/components/shared/compact-service-card";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
 import { PortalBannerAd, type AdListingSection } from "@/components/public/portal-banner-ad";
 import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
+import { formatCombinedAddress } from "@/lib/utils/format-address";
 import {
   isListingTypeAllowedForBusinessCategory,
   resolveValidListingType,
@@ -460,6 +462,19 @@ function CustomerExplorePageContent({
   );
   const [locality, setLocality] = useState<string>("");
   const [postalCode, setPostalCode] = useState<string>("");
+  const userOverrideCityRef = useRef<string | null>(null);
+  const prevUrlRouteCityKeyRef = useRef<string>(`${initialType || ""}|${urlCity}`);
+  const [locDropdownOpen, setLocDropdownOpen] = useState<boolean>(false);
+  const [locSearchInput, setLocSearchInput] = useState<string>("");
+  const [locSuggestions, setLocSuggestions] = useState<Array<{
+    id: string;
+    place_id?: string;
+    name: string;
+    description?: string;
+    secondary_text?: string;
+  }>>([]);
+  const [locLoading, setLocLoading] = useState<boolean>(false);
+  const locBoxRef = useRef<HTMLDivElement>(null);
 
   // Cascading Category & Subcategory states
   const [businessCategories, setBusinessCategories] = useState<Array<{ id: number; name: string; slug?: string }>>([]);
@@ -528,23 +543,15 @@ function CustomerExplorePageContent({
     [activeType, city, selectedCategorySlug, selectedCategoryName, selectedSubcategorySlug, selectedSubcategoryName, selectedBusinessCategoryId, businessCategories, isBusinessMode, query]
   );
 
-  // Canonicalize any legacy /explore?type=... or query-string type/category/subcategory URLs into structured paths
+  // Sync browser URL on all discovery/listing pages so header location, filter box, heading, and URL always match
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sp = new URLSearchParams(window.location.search);
-    const hasLegacyQueryFilter =
-      window.location.pathname === "/explore" ||
-      sp.has("type") ||
-      sp.has("category") ||
-      sp.has("category_slug") ||
-      sp.has("categoryId") ||
-      sp.has("categoryName") ||
-      sp.has("subcategory") ||
-      sp.has("subcategory_slug") ||
-      sp.has("businessCategoryId") ||
-      sp.has("business_category_id");
+    if (typeof window === "undefined" || isBusinessMode) return;
+    if (window.location.pathname === "/") return;
 
-    if (!hasLegacyQueryFilter) return;
+    const effectiveCity =
+      userOverrideCityRef.current !== null
+        ? userOverrideCityRef.current
+        : (city || extractCleanCity(urlCity) || "");
 
     const canonicalBase = buildDiscoverySeoUrl({
       type: activeType,
@@ -553,7 +560,7 @@ function CustomerExplorePageContent({
         : (businessCategories.find((b) => b.id === selectedBusinessCategoryId)?.slug || null),
       category: isBusinessMode && !selectedSubcategorySlug ? null : (selectedCategorySlug || urlCategoryParam || selectedCategoryName),
       subcategory: selectedSubcategorySlug || urlSubcategoryParam || selectedSubcategoryName,
-      city: city || urlCity,
+      city: effectiveCity,
     });
     const qParam = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
     const canonicalUrl = `${canonicalBase}${qParam}`;
@@ -829,8 +836,16 @@ function CustomerExplorePageContent({
         .catch(() => { });
     }
 
-    const resolvedCity = extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || "";
-    setCity(resolvedCity);
+    const nextRouteLocKey = `${initialType || ""}|${urlCity}`;
+    if (prevUrlRouteCityKeyRef.current !== nextRouteLocKey) {
+      prevUrlRouteCityKeyRef.current = nextRouteLocKey;
+      userOverrideCityRef.current = null;
+    }
+
+    if (userOverrideCityRef.current === null) {
+      const resolvedCity = extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || "";
+      setCity(resolvedCity);
+    }
     if (urlCountry) setCountry(urlCountry);
 
     return () => {
@@ -838,20 +853,74 @@ function CustomerExplorePageContent({
     };
   }, [urlQ, urlType, initialType, inferredTypeFromCat, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation, businessCategories]);
 
+  // Helper called when user picks or clears location inside the filter bar
+  const selectExploreLocation = useCallback(
+    (nextLocRaw: string) => {
+      const clean = extractCleanCity(nextLocRaw);
+      userOverrideCityRef.current = clean;
+      setCity(clean);
+      setGlobalLocation(clean || "All Locations", false);
+      syncUrlParams({ city: clean });
+      setLocSearchInput("");
+      setLocSuggestions([]);
+      setLocDropdownOpen(false);
+    },
+    [setGlobalLocation, syncUrlParams]
+  );
+
+  // Close Google Places dropdown when clicking outside
+  useEffect(() => {
+    if (!locDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (locBoxRef.current && !locBoxRef.current.contains(e.target as Node)) {
+        setLocDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [locDropdownOpen]);
+
+  // Debounced Google Places worldwide location autocomplete for filter bar
+  useEffect(() => {
+    const trimmed = locSearchInput.trim();
+    if (trimmed.length < 2) {
+      setLocSuggestions([]);
+      setLocLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLocLoading(true);
+      try {
+        const res = await fetch(
+          `/api/public/places/autocomplete?input=${encodeURIComponent(trimmed)}&country=all`
+        );
+        const data = await res.json();
+        if (!cancelled) {
+          setLocSuggestions(Array.isArray(data?.predictions) ? data.predictions : []);
+        }
+      } catch {
+        if (!cancelled) setLocSuggestions([]);
+      } finally {
+        if (!cancelled) setLocLoading(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [locSearchInput]);
+
   // Sync with global header location / country change events (e.g. Pin button in header)
   useEffect(() => {
     const handleLocationChange = (e: any) => {
       const newLoc = e?.detail?.location;
       const newCountry = e?.detail?.countryCode;
-      if (newLoc) {
-        if (newLoc === "All Locations" || newLoc === "all") {
-          setCity("");
-          syncUrlParams({ city: "" });
-        } else {
-          const clean = extractCleanCity(newLoc) || newLoc;
-          setCity(clean);
-          syncUrlParams({ city: clean });
-        }
+      if (newLoc !== undefined) {
+        const clean = extractCleanCity(newLoc);
+        userOverrideCityRef.current = clean;
+        setCity(clean);
+        syncUrlParams({ city: clean });
       }
       if (newCountry) {
         setCountry(newCountry);
@@ -1885,8 +1954,9 @@ function CustomerExplorePageContent({
 
   const displayLocationText = useMemo(() => {
     if (city) return formatLocationAreaAndCity(city);
-    if (userGlobalLocation && userGlobalLocation !== "All Locations" && userGlobalLocation !== "all") {
-      return formatLocationAreaAndCity(userGlobalLocation);
+    const cleanGlobal = extractCleanCity(userGlobalLocation);
+    if (userOverrideCityRef.current === null && cleanGlobal) {
+      return formatLocationAreaAndCity(cleanGlobal);
     }
     if (country && country.toUpperCase() !== "ALL") {
       const cm = getCatalogCountryMeta(country);
@@ -1897,7 +1967,7 @@ function CustomerExplorePageContent({
 
   const effectiveFullLocation = formatLocationAreaAndCity(
     city ||
-    (userGlobalLocation && userGlobalLocation !== "All Locations" ? userGlobalLocation : "") ||
+    (userOverrideCityRef.current === null ? extractCleanCity(userGlobalLocation) : "") ||
     (country && country.toUpperCase() !== "ALL" ? getCatalogCountryMeta(country)?.name : "") ||
     ""
   );
@@ -2397,26 +2467,145 @@ function CustomerExplorePageContent({
               />
             </div>
 
-            {/* 2. Location Selector */}
-            <div className="flex items-center gap-1.5 h-10 px-2.5 bg-slate-50 border border-slate-200/80 rounded-xl shrink-0 w-full sm:w-auto">
-              <MapPin className="size-3.5 text-blue-600 shrink-0" />
-              <select
-                value={city}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setCity(val);
-                  syncUrlParams({ city: val });
-                }}
-                className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer appearance-none pr-4"
+            {/* 2. Google Places Worldwide Location Selector */}
+            <div ref={locBoxRef} className="relative shrink-0 w-full sm:w-auto sm:min-w-[210px]">
+              <div
+                onClick={() => setLocDropdownOpen(true)}
+                className="flex items-center gap-1.5 h-10 px-2.5 bg-slate-50 border border-slate-200/80 focus-within:border-amber-400 focus-within:bg-white rounded-xl transition-colors cursor-text"
               >
-                <option value="">All Locations</option>
-                {availableLocations.map((loc) => (
-                  <option key={loc.id} value={loc.name}>
-                    {loc.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="size-3 text-slate-400 pointer-events-none -ml-3.5" />
+                <MapPin className="size-3.5 text-blue-600 shrink-0" />
+                <input
+                  type="text"
+                  value={locDropdownOpen ? locSearchInput : (city || "")}
+                  placeholder={city || "All Locations"}
+                  onFocus={() => setLocDropdownOpen(true)}
+                  onChange={(e) => {
+                    setLocSearchInput(e.target.value);
+                    if (!locDropdownOpen) setLocDropdownOpen(true);
+                  }}
+                  className="bg-transparent text-xs font-semibold text-slate-800 placeholder:text-slate-700 focus:outline-none w-full min-w-[115px] pr-1"
+                  aria-label="Filter by location"
+                />
+                {locLoading ? (
+                  <Loader2 className="size-3.5 text-amber-500 animate-spin shrink-0" />
+                ) : city ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectExploreLocation("All Locations");
+                    }}
+                    className="p-0.5 rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                    title="Clear location (All Locations)"
+                    aria-label="Clear location"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLocDropdownOpen((prev) => !prev);
+                  }}
+                  className="p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
+                  aria-label="Toggle location suggestions"
+                >
+                  <ChevronDown className="size-3.5" />
+                </button>
+              </div>
+
+              {locDropdownOpen && (
+                <div className="absolute left-0 top-full mt-1.5 w-full sm:w-[320px] rounded-2xl border border-slate-200 bg-white shadow-xl z-50 overflow-hidden">
+                  <div className="p-1.5 border-b border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => selectExploreLocation("All Locations")}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                        !city ? "bg-blue-50 text-blue-700 font-bold" : "text-slate-700 hover:bg-slate-50 font-semibold"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Globe className="size-3.5 text-blue-600 shrink-0" />
+                        <span>All Locations</span>
+                      </span>
+                      {!city && <CheckCircle2 className="size-3.5 text-blue-600 shrink-0" />}
+                    </button>
+                  </div>
+
+                  {locSearchInput.trim().length >= 2 ? (
+                    <div className="max-h-64 overflow-y-auto py-1">
+                      <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-100">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 flex items-center gap-1.5">
+                          <Globe className="size-3" />
+                          Worldwide Suggestions
+                        </span>
+                        <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700">
+                          Google Places
+                        </span>
+                      </div>
+                      {locLoading ? (
+                        <div className="px-3 py-4 text-xs text-slate-400 flex items-center gap-2">
+                          <Loader2 className="size-3.5 animate-spin text-amber-500" />
+                          <span>Searching locations...</span>
+                        </div>
+                      ) : locSuggestions.length > 0 ? (
+                        locSuggestions.map((item) => (
+                          <button
+                            key={item.id || item.place_id}
+                            type="button"
+                            onClick={() =>
+                              selectExploreLocation(
+                                item.name || (item.description ? item.description.split(",")[0].trim() : "")
+                              )
+                            }
+                            className="w-full flex items-start gap-2.5 px-3 py-2 text-left hover:bg-amber-50/60 transition-colors cursor-pointer"
+                          >
+                            <div className="h-7 w-7 rounded-lg bg-amber-50 flex items-center justify-center shrink-0 mt-0.5">
+                              <MapPin className="size-3.5 text-amber-600" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-bold text-slate-900 truncate">{item.name}</div>
+                              {(item.secondary_text || item.description) && (
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {item.secondary_text || item.description}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="px-3 py-3 text-xs text-slate-400">
+                          No matching locations found.
+                        </div>
+                      )}
+                    </div>
+                  ) : availableLocations.length > 0 ? (
+                    <div className="max-h-56 overflow-y-auto py-1">
+                      <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Popular Locations
+                      </div>
+                      {availableLocations.map((loc) => (
+                        <button
+                          key={loc.id}
+                          type="button"
+                          onClick={() => selectExploreLocation(loc.name)}
+                          className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                            city.toLowerCase() === loc.name.toLowerCase()
+                              ? "bg-blue-50 text-blue-700 font-bold"
+                              : "text-slate-700 hover:bg-slate-50 font-medium"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <MapPin className="size-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{loc.name}</span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )}
             </div>
 
             {/* 3. Radius Filter */}
@@ -2783,6 +2972,13 @@ function CustomerExplorePageContent({
                                       <span className="font-bold text-slate-800">{pro.avg_rating || "0.0"}</span>
                                       <span className="text-slate-400">({pro.review_count || 0} reviews)</span>
                                     </div>
+
+                                    {formatCombinedAddress(pro as any) && (
+                                      <div className="flex items-start gap-1 text-[11px] text-slate-500 mt-1.5">
+                                        <MapPin className="size-3 text-rose-500 shrink-0 mt-0.5" />
+                                        <span className="line-clamp-2">{formatCombinedAddress(pro as any)}</span>
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
 
@@ -2862,7 +3058,7 @@ function CustomerExplorePageContent({
                       {firstVisibleSection === "product" && matchingCountBadge}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                       {filteredProducts.map((prod) => (
                         <CompactProductCard
                           key={prod.id}
@@ -2891,7 +3087,7 @@ function CustomerExplorePageContent({
                       {firstVisibleSection === "service" && matchingCountBadge}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                       {filteredServices.map((srv) => (
                         <CompactServiceCard
                           key={srv.id}
@@ -2965,12 +3161,27 @@ function CustomerExplorePageContent({
                                     </p>
                                   )}
                                 </div>
-                                <Link
-                                  href={courseUrl}
-                                  className="size-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors"
-                                >
-                                  <BookOpen className="size-4.5" />
-                                </Link>
+                                <div className="flex items-center gap-1.5 shrink-0" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="course"
+                                    targetId={c.id}
+                                    courseId={Number(c.id) || null}
+                                    businessId={Number(c.business_id) || null}
+                                    title={c.name}
+                                    subtitle={c.university_name || (c as any).institution_name || c.category_name}
+                                    imageUrl={c.thumbnail_url || c.icon_url}
+                                    targetUrl={courseUrl}
+                                    price={Number(c.price || (c as any).fee || (c as any).annual_fee || 0) || null}
+                                    businessName={c.university_name || (c as any).institution_name}
+                                  />
+                                  <Link
+                                    href={courseUrl}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="size-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors"
+                                  >
+                                    <BookOpen className="size-4.5" />
+                                  </Link>
+                                </div>
                               </div>
                             </CardHeader>
                             <CardContent className="p-4 pt-1 pb-3 text-xs space-y-2 flex-1">
@@ -3099,12 +3310,24 @@ function CustomerExplorePageContent({
                                     )
                                   )}
                                 </div>
-                                <Link
-                                  href={jobUrl}
-                                  className="size-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0 hover:bg-blue-500/20 transition-colors"
-                                >
-                                  <Briefcase className="size-4.5" />
-                                </Link>
+                                <div className="flex items-center gap-1.5 shrink-0" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="job"
+                                    targetId={j.id}
+                                    businessId={Number(j.business_id) || null}
+                                    title={j.title || j.name}
+                                    subtitle={employerName}
+                                    targetUrl={jobUrl}
+                                    businessName={employerName}
+                                  />
+                                  <Link
+                                    href={jobUrl}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="size-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0 hover:bg-blue-500/20 transition-colors"
+                                  >
+                                    <Briefcase className="size-4.5" />
+                                  </Link>
+                                </div>
                               </div>
                             </CardHeader>
                             <CardContent className="p-4 pt-1 pb-3 text-xs space-y-2 flex-1">
@@ -3209,6 +3432,19 @@ function CustomerExplorePageContent({
                                     </div>
                                   )}
                                 </Link>
+                                <div className="absolute top-2.5 left-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="property"
+                                    targetId={p.id}
+                                    businessId={Number(p.business_id) || null}
+                                    title={p.title || p.name}
+                                    subtitle={p.city || p.business_name}
+                                    imageUrl={p.image_url || p.default_image_url}
+                                    targetUrl={propUrl}
+                                    price={Number(p.price || 0) || null}
+                                    businessName={p.business_name}
+                                  />
+                                </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
                                   <Badge className="bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5">
                                     {p.rental_amount ? `₹${Number(p.rental_amount).toLocaleString()}/mo` : p.price ? `₹${Number(p.price).toLocaleString()}` : "Price on Request"}
@@ -3340,6 +3576,19 @@ function CustomerExplorePageContent({
                                     </div>
                                   )}
                                 </Link>
+                                <div className="absolute top-2.5 left-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="vehicle"
+                                    targetId={v.id}
+                                    businessId={Number(v.business_id) || null}
+                                    title={v.title || v.name}
+                                    subtitle={v.city || v.business_name}
+                                    imageUrl={v.image_url || v.default_image_url}
+                                    targetUrl={vehUrl}
+                                    price={Number(v.price || 0) || null}
+                                    businessName={v.business_name}
+                                  />
+                                </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
                                   <Badge className="bg-blue-600 text-white font-bold text-[10px] px-2 py-0.5">
                                     {v.price ? `₹${Number(v.price).toLocaleString()}` : "Price on Request"}
@@ -3476,6 +3725,19 @@ function CustomerExplorePageContent({
                                     </div>
                                   )}
                                 </Link>
+                                <div className="absolute top-2.5 left-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="event"
+                                    targetId={e.id}
+                                    businessId={Number(e.business_id) || null}
+                                    title={e.title || e.name}
+                                    subtitle={e.venue_name || e.city || e.business_name}
+                                    imageUrl={e.image_url || e.default_image_url}
+                                    targetUrl={eventUrl}
+                                    price={Number(e.price || 0) || null}
+                                    businessName={e.business_name}
+                                  />
+                                </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
                                   <Badge className={e.is_free ? "bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5" : "bg-purple-600 text-white font-bold text-[10px] px-2 py-0.5"}>
                                     {e.is_free ? "Free Entry" : e.price ? `₹${Number(e.price).toLocaleString()}` : "Pass Required"}
@@ -3610,6 +3872,19 @@ function CustomerExplorePageContent({
                                     </div>
                                   )}
                                 </Link>
+                                <div className="absolute top-2.5 left-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="dish"
+                                    targetId={d.id}
+                                    businessId={Number(d.business_id) || null}
+                                    title={d.title || d.name}
+                                    subtitle={d.business_name || d.city}
+                                    imageUrl={d.image_url || d.default_image_url}
+                                    targetUrl={dishUrl}
+                                    price={Number(d.price || 0) || null}
+                                    businessName={d.business_name}
+                                  />
+                                </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
                                   <Badge className="bg-rose-600 text-white font-bold text-[10px] px-2 py-0.5">
                                     {d.price ? `₹${Number(d.price).toLocaleString()}` : "Price on Request"}
@@ -3736,6 +4011,19 @@ function CustomerExplorePageContent({
                                     </div>
                                   )}
                                 </Link>
+                                <div className="absolute top-2.5 left-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="room"
+                                    targetId={r.id}
+                                    businessId={Number(r.business_id) || null}
+                                    title={r.title || r.name}
+                                    subtitle={r.business_name || r.city}
+                                    imageUrl={r.image_url || r.default_image_url}
+                                    targetUrl={roomUrl}
+                                    price={Number(r.price || 0) || null}
+                                    businessName={r.business_name}
+                                  />
+                                </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
                                   <Badge className="bg-indigo-600 text-white font-bold text-[10px] px-2 py-0.5">
                                     {r.price ? `₹${Number(r.price).toLocaleString()} / night` : "Check Rates"}

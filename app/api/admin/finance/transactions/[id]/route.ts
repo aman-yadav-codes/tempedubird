@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPersonalFinanceUser } from "@/lib/auth/permissions";
+import { isPersonalTransactionUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 
 export async function GET(
@@ -22,7 +22,7 @@ export async function GET(
       return NextResponse.json({ error: "Invalid transaction ID format" }, { status: 400 });
     }
 
-    const isPersonal = isPersonalFinanceUser(user);
+    const isPersonal = isPersonalTransactionUser(user);
 
     if (isIncome) {
       const res = await db.query(
@@ -190,7 +190,7 @@ export async function POST(
     }
 
     await client.query("BEGIN");
-    const isPersonal = isPersonalFinanceUser(user);
+    const isPersonal = isPersonalTransactionUser(user);
 
     if (isIncome) {
       const incRes = await client.query(
@@ -313,7 +313,7 @@ export async function DELETE(
     const isExpense = id.startsWith("TXN-EXP-");
     const rawId = parseInt(id.replace("TXN-INC-", "").replace("TXN-EXP-", ""), 10);
 
-    const isPersonal = isPersonalFinanceUser(user);
+    const isPersonal = isPersonalTransactionUser(user);
 
     if (isIncome) {
       const delRes = await db.query(

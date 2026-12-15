@@ -276,13 +276,26 @@ export function toRoleRoutePath(pathname: string, user: RoleRouteUser) {
     canonical = "/admin/complaints";
   } else if (canonical === "/admin/institutions/news") {
     canonical = "/admin/noticeboard";
+  } else if (canonical === "/admin/operations/tasks") {
+    canonical = "/admin/operations/work";
+  } else if (canonical.startsWith("/admin/operations/tasks?")) {
+    canonical = `/admin/operations/work${canonical.slice("/admin/operations/tasks".length)}`;
   }
   const base = getRoleRouteBase(user);
+
+  const isCompanyCreateRoute =
+    canonical === "/admin/company" ||
+    canonical.startsWith("/admin/company/") ||
+    canonical.startsWith("/admin/company?");
 
   if (base === "/workspace") {
     if (canonical === "/admin") return "/workspace";
     if (canonical.startsWith("/admin/")) return `/workspace${canonical.slice("/admin".length)}`;
     return canonical;
+  }
+
+  if (isCompanyCreateRoute && (base === "/students" || base === "/parents" || base === "/client" || base === "/customer" || base === "/consumer" || base === "/patient")) {
+    return `/workspace${canonical.slice("/admin".length)}`;
   }
 
   if (base === "/students") {
@@ -298,16 +311,13 @@ export function toRoleRoutePath(pathname: string, user: RoleRouteUser) {
   }
 
   if (base === "/client") {
-    if (canonical === "/admin" || canonical === "/admin/operations/tasks") return "/client/operations/tasks";
+    if (canonical === "/admin") return "/client";
     if (canonical.startsWith("/admin/")) return `/client${canonical.slice("/admin".length)}`;
     return canonical;
   }
 
   if (base === "/customer") {
     if (canonical === "/admin") return "/customer";
-    if (canonical === "/admin/company" || canonical.startsWith("/admin/company/") || canonical.startsWith("/admin/company?")) {
-      return `/workspace${canonical.slice("/admin".length)}`;
-    }
     if (canonical.startsWith("/admin/")) return `/customer${canonical.slice("/admin".length)}`;
     return canonical;
   }

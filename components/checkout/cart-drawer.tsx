@@ -47,6 +47,7 @@ export function CartDrawer() {
           institution_id: item.institution_id,
           institution_profile_id: item.institution_id,
           id: item.business_id,
+          user_id: item.seller_user_id,
         })
       )
       .map((item) => item.id)
@@ -93,6 +94,7 @@ export function CartDrawer() {
           businessId: items[0].business_id || null,
           institutionId: items[0].institution_id || null,
           professionalId: items[0].professional_id || null,
+          sellerUserId: items[0].seller_user_id ? Number(items[0].seller_user_id) : null,
           cartItems: items.map((i) => ({
             id: i.id,
             name: i.name,
@@ -107,9 +109,9 @@ export function CartDrawer() {
   return (
     <>
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent className="max-w-lg p-0 overflow-hidden rounded-2xl gap-0 border">
+        <DialogContent className="max-w-lg p-0 flex flex-col max-h-[90dvh] overflow-hidden rounded-2xl gap-0 border">
           {/* HEADER */}
-          <div className="bg-gradient-to-r from-sky-600 to-indigo-700 text-white p-4 sm:p-5">
+          <div className="shrink-0 bg-gradient-to-r from-sky-600 to-indigo-700 text-white p-4 sm:p-5 pr-11">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="size-9 rounded-xl bg-white/20 flex items-center justify-center text-white">
@@ -139,7 +141,7 @@ export function CartDrawer() {
           </div>
 
           {/* CART ITEMS BODY */}
-          <div className="p-4 sm:p-6 max-h-[70vh] overflow-y-auto">
+          <div className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto">
             {items.length === 0 ? (
               <div className="py-12 text-center space-y-4">
                 <div className="size-16 rounded-2xl bg-muted mx-auto flex items-center justify-center text-muted-foreground">
@@ -276,7 +278,7 @@ export function CartDrawer() {
           </div>
 
           {items.length > 0 && (
-            <div className="p-4 border-t bg-muted/10 flex items-center justify-between gap-3">
+            <div className="shrink-0 p-4 border-t bg-muted/10 flex items-center justify-between gap-3">
               <div>
                 <span className="text-[11px] text-muted-foreground block">Subtotal</span>
                 <span className="text-base font-black text-sky-600">₹{totalAmount}</span>

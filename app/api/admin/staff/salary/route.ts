@@ -7,6 +7,7 @@ import {
   isInstitutionAdminUser,
   isPlatformAdminUser,
   isPlatformFullAccess,
+  NON_STAFF_ROLE_CODES_SQL,
   type PermissionUser,
 } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
@@ -191,7 +192,7 @@ async function assertStaffMembership(userId: number, institutionId: number) {
         AND im.institution_id = $2
         AND im.is_active = TRUE
         AND COALESCE(im.is_deleted, FALSE) = FALSE
-        AND r.code <> 'student'
+        AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
         AND u.is_active = TRUE
         AND COALESCE(u.is_deleted, FALSE) = FALSE
       UNION
@@ -202,7 +203,7 @@ async function assertStaffMembership(userId: number, institutionId: number) {
       INNER JOIN users u ON u.id = up.user_id
       WHERE up.user_id = $1
         AND up.under_institution_id = $2
-        AND r.code <> 'student'
+        AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
         AND u.is_active = TRUE
         AND COALESCE(u.is_deleted, FALSE) = FALSE
       LIMIT 1
@@ -227,7 +228,7 @@ async function listMonthlySalary(institutionId: number, month: string, staffUser
           r.name AS role_name,
           im.join_date
         FROM institution_memberships im
-        INNER JOIN roles r ON r.id = im.role_id AND r.code <> 'student'
+        INNER JOIN roles r ON r.id = im.role_id AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
         INNER JOIN users u ON u.id = im.user_id
         WHERE im.institution_id = $1
           AND im.is_active = TRUE
@@ -247,11 +248,20 @@ async function listMonthlySalary(institutionId: number, month: string, staffUser
           up.joining_date AS join_date
         FROM user_profiles up
         INNER JOIN user_roles ur ON ur.user_id = up.user_id
-        INNER JOIN roles r ON r.id = ur.role_id AND r.code <> 'student'
+        INNER JOIN roles r ON r.id = ur.role_id AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
         INNER JOIN users u ON u.id = up.user_id
         WHERE up.under_institution_id = $1
           AND u.is_active = TRUE
           AND COALESCE(u.is_deleted, FALSE) = FALSE
+          AND NOT EXISTS (
+            SELECT 1 FROM institution_memberships im_ex
+            INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
+            WHERE im_ex.user_id = up.user_id
+              AND im_ex.institution_id = $1
+              AND im_ex.is_active = TRUE
+              AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+              AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+          )
           ${staffFilter}
       ),
       staff_scope AS (
@@ -515,6 +525,7 @@ async function listPaidHistory(institutionId: number, month: string, staffUserId
       LEFT JOIN users payer ON payer.id = ssp.paid_by
       WHERE ssp.institution_id = $1
         AND ssp.salary_month = $2
+        AND (r.id IS NULL OR LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL}))
         ${staffFilter}
       ORDER BY ssp.paid_at DESC, u.full_name ASC
     `,

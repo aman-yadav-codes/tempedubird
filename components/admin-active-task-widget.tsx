@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useCallback } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useAuthStore } from "@/store";
 import { toast } from "sonner";
 import {
@@ -15,6 +15,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { captureBrowserLocation, BrowserLocation } from "@/app/lib/geolocation";
+import { isSubtaskRunningForUser, stopUserSessionOnSubtask } from "@/lib/operations/work-for-helpers";
 
 interface SubTask {
   id: string | number;
@@ -66,10 +67,12 @@ export function AdminActiveTaskWidget() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isOperating, setIsOperating] = useState<boolean>(false);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const lastFetchedAtRef = useRef<number>(0);
 
   // Fetch tasks assigned to current user
   const fetchTasks = useCallback(async () => {
     if (!accessToken) return;
+    lastFetchedAtRef.current = Date.now();
     try {
       const res = await fetch("/api/admin/operations/tasks?scope=me&employee_id=me&lite=1", {
         headers: {
@@ -99,9 +102,14 @@ export function AdminActiveTaskWidget() {
         fetchTasks();
       }
     };
+    const handleFocus = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastFetchedAtRef.current >= 15_000) {
+        fetchTasks();
+      }
+    };
 
     window.addEventListener("task-status-updated", handleTaskUpdated);
-    window.addEventListener("focus", handleTaskUpdated);
+    window.addEventListener("focus", handleFocus);
 
     // Periodic sync every 60s when tab is visible
     const pollInterval = setInterval(() => {
@@ -112,7 +120,7 @@ export function AdminActiveTaskWidget() {
 
     return () => {
       window.removeEventListener("task-status-updated", handleTaskUpdated);
-      window.removeEventListener("focus", handleTaskUpdated);
+      window.removeEventListener("focus", handleFocus);
       clearInterval(pollInterval);
     };
   }, [fetchTasks]);
@@ -134,6 +142,12 @@ export function AdminActiveTaskWidget() {
     };
 
     const isRunningForMe = (sub: SubTask, t: TaskItem): boolean => {
+      if (user?.id && isSubtaskRunningForUser(sub, user.id)) {
+        return true;
+      }
+      if (sub && typeof (sub as any).user_sessions === "object" && (sub as any).user_sessions && Object.keys((sub as any).user_sessions).length > 0) {
+        return false;
+      }
       if (normalizeStatus(sub.status) !== "in_progress") return false;
 
       // 1. Explicit starter recorded on the subtask
@@ -215,7 +229,14 @@ export function AdminActiveTaskWidget() {
 
     let startTimestamp: number | null = null;
 
-    if (activeSubtask?.started_at) {
+    const mySessionStart =
+      user?.id && (activeSubtask as any)?.user_sessions
+        ? (activeSubtask as any).user_sessions[String(user.id)]?.started_at
+        : null;
+
+    if (mySessionStart) {
+      startTimestamp = new Date(mySessionStart).getTime();
+    } else if (activeSubtask?.started_at) {
       startTimestamp = new Date(activeSubtask.started_at).getTime();
     }
 
@@ -263,12 +284,18 @@ export function AdminActiveTaskWidget() {
         stopLoc = await captureBrowserLocation(2000);
       } catch {}
 
+      const nowIso = new Date().toISOString();
+      const myName = (user as any)?.name || (user as any)?.full_name || "User";
       const updatedSubs = Array.isArray(activeTask.sub_tasks)
         ? activeTask.sub_tasks.map((s) => {
-            const isMatch = activeSubtask ? String(s.id) === String(activeSubtask.id) : normalizeStatus(s.status) === "in_progress";
-            return isMatch
-              ? { ...s, status: "pending", stopped_at: new Date().toISOString(), stopped_by_id: user?.id, stopped_by_name: (user as any)?.name || (user as any)?.full_name }
-              : s;
+            const isMatch = activeSubtask
+              ? String(s.id) === String(activeSubtask.id)
+              : isSubtaskRunningForUser(s, user?.id) || normalizeStatus(s.status) === "in_progress";
+            if (!isMatch) return s;
+            if (user?.id) {
+              return stopUserSessionOnSubtask(s, user.id, myName, nowIso, "pending");
+            }
+            return { ...s, status: "pending", stopped_at: nowIso, stopped_by_id: user?.id, stopped_by_name: myName };
           })
         : [];
 

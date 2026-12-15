@@ -26,6 +26,7 @@ import { MultiSelect } from "@/components/ui/multi-select";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import { setStoredActiveInstitutionId } from "@/lib/auth/active-institution";
+import { MAX_BUSINESS_SUBCATEGORIES, validateSubcategoryLimit } from "@/lib/utils/subcategory-limit";
 import { CATALOG_AVAILABLE_COUNTRIES, getCountryConfig } from "@/lib/config/country-config";
 import { BusinessBranchSelect } from "@/components/admin/shared/business-branch-select";
 import {
@@ -724,6 +725,14 @@ export function CreateBusinessProfileDialog({
       return;
     }
 
+    const parsedSubIds = subcategoryIds.map(Number).filter((n) => !isNaN(n) && n > 0);
+    const subcatValidation = validateSubcategoryLimit(parsedSubIds, MAX_BUSINESS_SUBCATEGORIES);
+    if (!subcatValidation.valid) {
+      toast.error(subcatValidation.error || `Maximum ${MAX_BUSINESS_SUBCATEGORIES} subcategories can be selected.`);
+      setActiveTab("overview");
+      return;
+    }
+
     const mainBranch = branches[0] || createDefaultBranch();
 
     // Map main branch social links to record for backwards compatibility
@@ -1026,8 +1035,14 @@ export function CreateBusinessProfileDialog({
                           SUB CATEGORIES *
                         </Label>
                         {subcategoryIds.length > 0 && (
-                          <span className="text-[10px] text-sky-600 font-semibold">
-                            {subcategoryIds.length} selected
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              subcategoryIds.length > MAX_BUSINESS_SUBCATEGORIES
+                                ? "text-destructive"
+                                : "text-sky-600"
+                            }`}
+                          >
+                            {subcategoryIds.length} / {MAX_BUSINESS_SUBCATEGORIES} selected
                           </span>
                         )}
                       </div>
@@ -1054,12 +1069,19 @@ export function CreateBusinessProfileDialog({
                         }
                         disabled={!categoryId || categoryId === "none" || (filteredSubcategories.length === 0 && !loadingSubcategories)}
                         maxCount={2}
+                        maxSelected={MAX_BUSINESS_SUBCATEGORIES}
+                        onMaxSelectedReached={(max) => {
+                          toast.error(`Maximum ${max} subcategories can be selected.`);
+                        }}
                         responsive
                         searchable={filteredSubcategories.length > 5}
                         deduplicateOptions
                         className="w-full min-h-9 text-xs bg-background"
                         popoverClassName="z-[100]"
                       />
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        Max {MAX_BUSINESS_SUBCATEGORIES} subcategories can be selected
+                      </p>
                     </div>
                   </div>
                 </div>

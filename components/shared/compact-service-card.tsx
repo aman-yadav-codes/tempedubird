@@ -13,6 +13,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { buildServiceSeoUrl } from "@/lib/utils/seo-slug";
 
@@ -115,141 +116,156 @@ export function CompactServiceCard({
           }
         }
       }}
-      className={`p-3 rounded-xl border transition-all flex items-center gap-3 group relative bg-card hover:bg-muted/30 cursor-pointer ${
+      className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 group relative bg-card hover:bg-muted/20 hover:border-border cursor-pointer ${
         isHighlighted
           ? "ring-2 ring-primary border-primary bg-primary/10 shadow-sm"
-          : "shadow-2xs hover:shadow-xs border-border/70"
+          : "shadow-2xs hover:shadow-sm border-border/70"
       } ${className}`}
     >
-      {/* 1. Left Thumbnail Image */}
-      <Link
-        href={serviceDetailUrl}
-        onClick={handleOpenDetails}
-        className="relative size-16 sm:size-[70px] rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-600 shrink-0 overflow-hidden border flex items-center justify-center cursor-pointer group/img block"
-        title={`View ${serviceTitle}`}
-      >
-        {imageUrl ? (
-          <Image
-            src={imageUrl}
-            alt={serviceTitle}
-            fill
-            sizes="70px"
-            className="object-cover group-hover/img:scale-105 transition-transform"
-          />
-        ) : (
-          <Briefcase className="size-6 text-sky-600" />
-        )}
-        {isHighlighted && (
-          <span className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />
-        )}
-      </Link>
-
-      {/* 2. Right Content Spanning Full Card Width */}
-      <div className="min-w-0 flex-1 space-y-1">
-        {/* Top Row: Full Width Title */}
-        <div className="flex items-center gap-1 w-full">
-          <Link
-            href={serviceDetailUrl}
-            onClick={handleOpenDetails}
-            className="text-xs sm:text-[13px] font-bold text-foreground truncate hover:text-primary transition-colors cursor-pointer block w-full"
-            title={serviceTitle}
-          >
-            {serviceTitle}
-          </Link>
-          {isHighlighted && (
-            <span className="size-1.5 rounded-full bg-primary shrink-0" title="Selected Item" />
+      {/* 1. Top Row: Thumbnail + Title, Provider & Category */}
+      <div className="flex items-start gap-3 min-w-0">
+        <Link
+          href={serviceDetailUrl}
+          onClick={handleOpenDetails}
+          className="relative size-16 sm:size-[70px] rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 shrink-0 overflow-hidden border flex items-center justify-center cursor-pointer group/img block"
+          title={`View ${serviceTitle}`}
+        >
+          {imageUrl ? (
+            <Image
+              src={imageUrl}
+              alt={serviceTitle}
+              fill
+              sizes="70px"
+              className="object-cover group-hover/img:scale-105 transition-transform"
+            />
+          ) : (
+            <Briefcase className="size-6 text-sky-600" />
           )}
-        </div>
+          {isHighlighted && (
+            <span className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />
+          )}
+        </Link>
 
-        {/* Middle Row: Category + Right Actions ((i) Info + Book) */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <span
-              className="text-[11px] font-medium text-muted-foreground truncate block"
-              title={categoryLabel}
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-start gap-1">
+            <Link
+              href={serviceDetailUrl}
+              onClick={handleOpenDetails}
+              className="text-xs sm:text-[13px] font-bold text-foreground leading-snug line-clamp-2 hover:text-primary transition-colors cursor-pointer flex-1"
+              title={serviceTitle}
             >
+              {serviceTitle}
+            </Link>
+            {isHighlighted && (
+              <span className="size-1.5 rounded-full bg-primary shrink-0 mt-1.5" title="Selected Item" />
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap text-[11px] leading-tight">
+            {effectiveBusiness.name && effectiveBusiness.name !== "Service Provider" && (
+              <span className="text-muted-foreground font-semibold line-clamp-1" title={effectiveBusiness.name}>
+                {effectiveBusiness.name}
+              </span>
+            )}
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-medium">
               {categoryLabel}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-            {/* Short Description Popover Trigger */}
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="size-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors cursor-pointer border border-border/40 hover:border-border"
-                  title="Click to view short description"
-                  aria-label="Short description"
-                >
-                  <Info className="size-3.5" />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent className="w-72 p-3 text-xs rounded-xl shadow-xl border bg-background" side="top">
-                <div className="space-y-2">
-                  <div className="font-bold text-foreground text-xs line-clamp-1 border-b pb-1.5 flex items-center justify-between">
-                    <span>{serviceTitle}</span>
-                    <span className="text-[10px] text-primary font-extrabold">₹{Number(basePrice).toLocaleString()}</span>
-                  </div>
-                  <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    {s.description || s.short_description || "Professional service package delivered by verified specialists."}
-                  </p>
-                  <div className="pt-1.5 border-t flex flex-wrap gap-1.5 text-[10px] text-muted-foreground">
-                    <span className="bg-muted px-1.5 py-0.5 rounded font-medium">Category: {categoryLabel}</span>
-                    <span className="bg-muted px-1.5 py-0.5 rounded font-medium">Model: {pricingModel}</span>
-                    {durationText && (
-                      <span className="bg-muted px-1.5 py-0.5 rounded font-medium">Duration: {durationText}</span>
-                    )}
-                  </div>
-                  <div className="pt-1 border-t flex items-center justify-between">
-                    <span className="text-[10px] text-muted-foreground font-medium truncate max-w-[150px]">
-                      Provider: {effectiveBusiness.name}
-                    </span>
-                    <Link
-                      href={serviceDetailUrl}
-                      onClick={handleOpenDetails}
-                      className="text-[10px] font-bold text-primary hover:underline flex items-center gap-0.5"
-                    >
-                      Full Details <ExternalLink className="size-2.5" />
-                    </Link>
-                  </div>
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            {/* Action Button */}
-            {isOwner ? (
-              <Badge variant="outline" className="text-[10px] font-bold text-amber-700 bg-amber-500/10 border-amber-500/30 px-1.5 py-0.5">
-                Owner
-              </Badge>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleBook}
-                className="h-6 text-[10px] font-bold px-2.5 bg-foreground text-background hover:bg-foreground/90 cursor-pointer shadow-2xs shrink-0"
-              >
-                Book
-              </Button>
-            )}
-          </div>
+          {(s.short_description || s.description) && (
+            <p className="text-[11px] text-muted-foreground line-clamp-1 leading-snug">
+              {s.short_description || s.description}
+            </p>
+          )}
         </div>
+      </div>
 
-        {/* Bottom Row: Full Width Price & Pricing Type */}
-        <div className="flex items-center justify-between gap-2 w-full">
-          <div className="flex items-baseline gap-1.5 min-w-0">
-            <span className="text-xs sm:text-[13px] font-black text-foreground whitespace-nowrap">
-              ₹{Number(basePrice).toLocaleString()}
-            </span>
-            <span className="text-[10px] sm:text-[11px] font-medium text-muted-foreground truncate">
-              ({pricingModel})
-            </span>
-          </div>
+      {/* 2. Bottom Row: Price, Pricing Type, Duration & Actions */}
+      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60 w-full">
+        <div className="flex items-baseline gap-1.5 flex-wrap min-w-0">
+          <span className="text-sm font-black text-foreground whitespace-nowrap">
+            ₹{Number(basePrice).toLocaleString()}
+          </span>
+          <span className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
+            ({pricingModel})
+          </span>
           {durationText && (
-            <span className="text-[10px] text-muted-foreground shrink-0 flex items-center gap-0.5">
+            <span className="text-[10px] text-muted-foreground shrink-0 inline-flex items-center gap-0.5">
               <Clock className="size-2.5" />
               {durationText}
             </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <FavoriteHeartButton
+            targetType={s.vertical_type === "financial" || s.pricing_model === "financial" ? "financial" : "service"}
+            targetId={s.id}
+            serviceId={Number(s.id) || null}
+            businessId={Number(effectiveBusiness?.id) || null}
+            title={serviceTitle}
+            subtitle={effectiveBusiness?.name}
+            imageUrl={imageUrl}
+            targetUrl={serviceDetailUrl}
+            price={basePrice}
+            businessName={effectiveBusiness?.name}
+          />
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="size-7 rounded-full hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors cursor-pointer border border-border/60 hover:border-border"
+                title="Click to view short description"
+                aria-label="Short description"
+              >
+                <Info className="size-3.5" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="w-72 p-3 text-xs rounded-xl shadow-xl border bg-background" side="top">
+              <div className="space-y-2">
+                <div className="font-bold text-foreground text-xs line-clamp-2 border-b pb-1.5 flex items-center justify-between gap-2">
+                  <span>{serviceTitle}</span>
+                  <span className="text-[10px] text-primary font-extrabold shrink-0">₹{Number(basePrice).toLocaleString()}</span>
+                </div>
+                <p className="text-muted-foreground text-[11px] leading-relaxed">
+                  {s.description || s.short_description || "Professional service package delivered by verified specialists."}
+                </p>
+                <div className="pt-1.5 border-t flex flex-wrap gap-1.5 text-[10px] text-muted-foreground">
+                  <span className="bg-muted px-1.5 py-0.5 rounded font-medium">Category: {categoryLabel}</span>
+                  <span className="bg-muted px-1.5 py-0.5 rounded font-medium">Model: {pricingModel}</span>
+                  {durationText && (
+                    <span className="bg-muted px-1.5 py-0.5 rounded font-medium">Duration: {durationText}</span>
+                  )}
+                </div>
+                <div className="pt-1 border-t flex items-center justify-between">
+                  <span className="text-[10px] text-muted-foreground font-medium truncate max-w-[150px]">
+                    Provider: {effectiveBusiness.name}
+                  </span>
+                  <Link
+                    href={serviceDetailUrl}
+                    onClick={handleOpenDetails}
+                    className="text-[10px] font-bold text-primary hover:underline flex items-center gap-0.5"
+                  >
+                    Full Details <ExternalLink className="size-2.5" />
+                  </Link>
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          {isOwner ? (
+            <Badge variant="outline" className="text-[10px] font-bold text-amber-700 bg-amber-500/10 border-amber-500/30 px-2 py-0.5">
+              Owner
+            </Badge>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleBook}
+              className="h-7 text-[11px] font-bold px-3 bg-foreground text-background hover:bg-foreground/90 cursor-pointer shadow-2xs shrink-0"
+            >
+              Book
+            </Button>
           )}
         </div>
       </div>

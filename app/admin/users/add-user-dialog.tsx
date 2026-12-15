@@ -1489,7 +1489,7 @@ function getRoleDisplay(role: RoleOption) {
         ? {
           ...form.location,
           full_address:
-            safeTrim(form.full_address) || form.location.full_address || null,
+            safeTrim(form.location.full_address) || safeTrim(form.full_address) || null,
         }
         : null,
       experiences: compactExperiences.map((experience) => ({
@@ -2339,10 +2339,7 @@ function getRoleDisplay(role: RoleOption) {
                     setForm((prev) => ({
                       ...prev,
                       location,
-                      full_address:
-                        location.full_address ||
-                        location.formatted_address ||
-                        [location.city, location.state].filter(Boolean).join(", "),
+                      full_address: location.full_address || "",
                     }));
                   }}
                 />

@@ -1,7 +1,12 @@
 // /lib/queries/user.ts
 import type { AdminCreateUserInput } from "@/lib/validations";
-import { isPermissionAssignableToRole, type PermissionUser } from "@/lib/auth/permissions";
+import { isPermissionAssignableToRole, NON_STAFF_ROLE_CODES_SQL, type PermissionUser } from "@/lib/auth/permissions";
 import { closeMembershipLifecycle, recordMembershipLifecycle } from "@/lib/queries/lifecycle";
+import {
+  buildEffectiveRoleFilterSql,
+  ensureCategoryBusinessTypeRolesSchema,
+  resolveInstitutionBusinessCategoryScope,
+} from "@/lib/auth/category-business-type-roles";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { ensureUserPasswordsTable } from "./user-passwords";
 
@@ -411,7 +416,61 @@ export type AdminUserDetails = {
   } | null;
 };
 
+const USER_AUTH_CACHE_TTL_MS = 8_000;
+const globalForUserCache = globalThis as unknown as {
+  __userAuthCache?: Map<number, { expiresAt: number; user: PermissionUser | null }>;
+  __userAuthInFlight?: Map<number, Promise<PermissionUser | null>>;
+};
+const userAuthCache = (globalForUserCache.__userAuthCache ??= new Map());
+const userAuthInFlight = (globalForUserCache.__userAuthInFlight ??= new Map());
+
+export function invalidateUserAuthCache(userId?: number) {
+  if (typeof userId === "number" && Number.isFinite(userId)) {
+    userAuthCache.delete(userId);
+    return;
+  }
+  userAuthCache.clear();
+}
+
 export const getUserById = async (
+  db: Queryable,
+  id: number
+): Promise<PermissionUser | null> => {
+  const uid = Number(id);
+  if (Number.isInteger(uid) && uid > 0) {
+    const cached = userAuthCache.get(uid);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.user;
+    }
+    const inFlight = userAuthInFlight.get(uid);
+    if (inFlight) {
+      return inFlight;
+    }
+  }
+
+  const loadPromise = fetchUserByIdUncached(db, id)
+    .then((resolved) => {
+      if (Number.isInteger(uid) && uid > 0) {
+        userAuthCache.set(uid, {
+          expiresAt: Date.now() + USER_AUTH_CACHE_TTL_MS,
+          user: resolved,
+        });
+      }
+      return resolved;
+    })
+    .finally(() => {
+      if (Number.isInteger(uid) && uid > 0) {
+        userAuthInFlight.delete(uid);
+      }
+    });
+
+  if (Number.isInteger(uid) && uid > 0) {
+    userAuthInFlight.set(uid, loadPromise);
+  }
+  return loadPromise;
+};
+
+const fetchUserByIdUncached = async (
   db: Queryable,
   id: number
 ): Promise<PermissionUser | null> => {
@@ -485,7 +544,17 @@ export const getUserById = async (
         sm.id,
         sm.institution_id,
         ip.name AS institution_name,
-        ip.logo_url AS institution_logo_url,
+        COALESCE(
+          NULLIF(TRIM(ip.logo_url), ''),
+          (
+            SELECT NULLIF(TRIM(bp.logo_url), '')
+            FROM business_profiles bp
+            WHERE (bp.institution_profile_id = ip.id OR bp.id = ip.id)
+              AND NULLIF(TRIM(bp.logo_url), '') IS NOT NULL
+            ORDER BY COALESCE(bp.is_active, TRUE) DESC, bp.id ASC
+            LIMIT 1
+          )
+        ) AS institution_logo_url,
         ip.board_id AS institution_board_id,
         b.name AS institution_board_name,
         r.id AS role_id,
@@ -659,7 +728,7 @@ export const getUserById = async (
             "operation_head", "operations_head", "accountant", "admission_counselor", "academic_coordinator",
             "business_owner", "professional_provider", "sales_head", "hr_head", "finance_head",
             "business_operations_manager", "marketing_manager", "sales_manager", "store_manager", "inventory_manager",
-            "sales_executive", "cashier"
+            "sales_executive", "cashier", "client"
           ].includes(lower) ||
           lower.includes("head") ||
           lower.includes("manager") ||
@@ -976,7 +1045,7 @@ export const getUsersPaginatedQuery = async (
       filtersWhere.push(`
         (
           (u.id = $${currentParamIdx} AND EXISTS (
-            SELECT 1 FROM user_roles cur_ur JOIN roles cur_r ON cur_r.id = cur_ur.role_id WHERE cur_ur.user_id = u.id AND cur_r.code NOT IN ('student', 'guardian', 'parent')
+            SELECT 1 FROM user_roles cur_ur JOIN roles cur_r ON cur_r.id = cur_ur.role_id WHERE cur_ur.user_id = u.id AND LOWER(COALESCE(cur_r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           ))
           OR
           EXISTS (
@@ -987,16 +1056,28 @@ export const getUsersPaginatedQuery = async (
               AND staff_member.institution_id = $${institutionFilterIndex}
               AND staff_member.is_active = TRUE
               AND COALESCE(staff_member.is_deleted, FALSE) = FALSE
-              AND staff_role.code NOT IN ('student', 'guardian', 'parent')
+              AND LOWER(COALESCE(staff_role.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           )
-          OR EXISTS (
-            SELECT 1
-            FROM user_profiles scoped_up
-            JOIN user_roles scoped_ur ON scoped_ur.user_id = u.id
-            JOIN roles scoped_r ON scoped_r.id = scoped_ur.role_id
-            WHERE scoped_up.user_id = u.id
-              AND scoped_up.under_institution_id = $${institutionFilterIndex}
-              AND scoped_r.code NOT IN ('student', 'guardian', 'parent')
+          OR (
+            EXISTS (
+              SELECT 1
+              FROM user_profiles scoped_up
+              JOIN user_roles scoped_ur ON scoped_ur.user_id = u.id
+              JOIN roles scoped_r ON scoped_r.id = scoped_ur.role_id
+              WHERE scoped_up.user_id = u.id
+                AND scoped_up.under_institution_id = $${institutionFilterIndex}
+                AND LOWER(COALESCE(scoped_r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
+            )
+            AND NOT EXISTS (
+              SELECT 1
+              FROM institution_memberships excluded_member
+              INNER JOIN roles excluded_role ON excluded_role.id = excluded_member.role_id
+              WHERE excluded_member.user_id = u.id
+                AND excluded_member.institution_id = $${institutionFilterIndex}
+                AND excluded_member.is_active = TRUE
+                AND COALESCE(excluded_member.is_deleted, FALSE) = FALSE
+                AND LOWER(COALESCE(excluded_role.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+            )
           )
         )
       `);
@@ -1013,7 +1094,7 @@ export const getUsersPaginatedQuery = async (
               WHERE staff_member.user_id = u.id
                 AND staff_member.is_active = TRUE
                 AND COALESCE(staff_member.is_deleted, FALSE) = FALSE
-                AND staff_role.code NOT IN ('student', 'guardian', 'parent')
+                AND LOWER(COALESCE(staff_role.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
             )
             OR EXISTS (
               SELECT 1
@@ -1021,14 +1102,14 @@ export const getUsersPaginatedQuery = async (
               JOIN user_roles scoped_ur ON scoped_ur.user_id = u.id
               JOIN roles scoped_r ON scoped_r.id = scoped_ur.role_id
               WHERE scoped_up.user_id = u.id
-                AND scoped_r.code NOT IN ('student', 'guardian', 'parent')
+                AND LOWER(COALESCE(scoped_r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
             )
             OR EXISTS (
               SELECT 1
               FROM user_roles global_ur
               JOIN roles global_r ON global_r.id = global_ur.role_id
               WHERE global_ur.user_id = u.id
-                AND global_r.code NOT IN ('student', 'guardian', 'parent')
+                AND LOWER(COALESCE(global_r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
             )
           )
           AND (
@@ -1254,7 +1335,13 @@ export const insertUserRole = async (db: Queryable, userId: number, roleId: numb
   );
 };
 
-export const listRolesQuery = async (db: Queryable, institutionId?: number | null, businessTypeId?: number | null) => {
+export const listRolesQuery = async (
+  db: Queryable,
+  institutionId?: number | null,
+  businessTypeId?: number | null,
+  categoryScope?: { categoryId?: number | null; subcategoryId?: number | null } | null
+) => {
+  await ensureCategoryBusinessTypeRolesSchema();
   const params: unknown[] = [];
   let institutionFilter = "r.institution_id IS NULL";
   if (institutionId) {
@@ -1262,29 +1349,32 @@ export const listRolesQuery = async (db: Queryable, institutionId?: number | nul
     institutionFilter = `(r.institution_id IS NULL OR r.institution_id = $${params.length})`;
   }
 
+  let effectiveBtId = businessTypeId ?? null;
+  let effectiveCatId = categoryScope?.categoryId ?? null;
+  let effectiveSubId = categoryScope?.subcategoryId ?? null;
+
+  if (institutionId && effectiveCatId == null && effectiveSubId == null) {
+    const resolved = await resolveInstitutionBusinessCategoryScope(db, institutionId);
+    effectiveCatId = resolved.categoryId;
+    effectiveSubId = resolved.subcategoryId;
+    if (!effectiveBtId) {
+      effectiveBtId = resolved.businessTypeId;
+    }
+  }
+
   let businessTypeFilter = "";
-  if (businessTypeId) {
-    params.push(businessTypeId);
-    businessTypeFilter = `AND (
-      NOT EXISTS (SELECT 1 FROM business_type_roles WHERE business_type_id = $${params.length})
-      OR r.id IN (
-        SELECT btr.role_id FROM business_type_roles btr
-        WHERE btr.business_type_id = $${params.length} AND btr.is_enabled = TRUE
-      )
-    )`;
-  } else if (institutionId) {
-    businessTypeFilter = `AND (
-      NOT EXISTS (
-        SELECT 1 FROM business_type_roles btr
-        JOIN institution_profiles ip ON ip.institution_type_id = btr.business_type_id
-        WHERE ip.id = $1
-      )
-      OR r.id IN (
-        SELECT btr.role_id FROM business_type_roles btr
-        JOIN institution_profiles ip ON ip.institution_type_id = btr.business_type_id
-        WHERE ip.id = $1 AND btr.is_enabled = TRUE
-      )
-    )`;
+  const filterSql = buildEffectiveRoleFilterSql({
+    categoryId: effectiveCatId,
+    subcategoryId: effectiveSubId,
+    businessTypeId: effectiveBtId,
+    roleAlias: "r",
+    startParamIndex: params.length + 1,
+  });
+  if (filterSql.params.length > 0) {
+    params.push(...filterSql.params);
+    businessTypeFilter = institutionId
+      ? `AND (r.institution_id IS NOT NULL OR ${filterSql.clause})`
+      : `AND ${filterSql.clause}`;
   }
 
   const result = await db.query<RoleRow>(`
@@ -1772,10 +1862,61 @@ const hasLocationData = (
   return Boolean(
     location.formatted_address ||
     location.full_address ||
+    location.country ||
+    location.state ||
+    location.city ||
+    location.area ||
     location.latitude != null ||
     location.longitude != null ||
     location.pincode ||
     location.place_id
+  );
+};
+
+const syncUserLocationToProfessionalProfile = async (
+  client: Queryable,
+  userId: number,
+  location: NonNullable<AdminCreateUserInput["location"]>
+) => {
+  const countryRaw = String(location.country || "").trim();
+  const countryUpper = countryRaw.toUpperCase();
+  const resolvedCountryCode =
+    countryUpper === "INDIA" || countryUpper === "IN"
+      ? "IN"
+      : countryUpper === "UNITED STATES" || countryUpper === "USA" || countryUpper === "US"
+        ? "US"
+        : countryUpper === "SOUTH AFRICA" || countryUpper === "ZA"
+          ? "ZA"
+          : countryRaw.length === 2
+            ? countryUpper
+            : null;
+
+  await client.query(
+    `
+      UPDATE professional_profiles
+      SET
+        address = COALESCE(NULLIF($2, ''), address),
+        locality = COALESCE(NULLIF($3, ''), locality),
+        city = COALESCE(NULLIF($4, ''), city),
+        state = COALESCE(NULLIF($5, ''), state),
+        postal_code = COALESCE(NULLIF($6, ''), postal_code),
+        country_code = COALESCE($7, country_code),
+        latitude = COALESCE($8, latitude),
+        longitude = COALESCE($9, longitude),
+        updated_at = CURRENT_TIMESTAMP
+      WHERE user_id = $1
+    `,
+    [
+      userId,
+      location.full_address ?? location.formatted_address ?? null,
+      location.area ?? null,
+      location.city ?? null,
+      location.state ?? null,
+      location.pincode ?? null,
+      resolvedCountryCode,
+      location.latitude ?? null,
+      location.longitude ?? null,
+    ]
   );
 };
 
@@ -2242,6 +2383,7 @@ export const createAdminUserWithDetails = async (
           location.place_id ?? null,
         ]
       );
+      await syncUserLocationToProfessionalProfile(client, user.id, location);
     }
 
     for (const experience of data.experiences) {
@@ -2974,6 +3116,7 @@ export const updateAdminUserWithDetails = async (
           location.place_id ?? null,
         ]
       );
+      await syncUserLocationToProfessionalProfile(client, id, location);
     } else {
       await client.query(`DELETE FROM user_locations WHERE user_id = $1`, [id]);
     }

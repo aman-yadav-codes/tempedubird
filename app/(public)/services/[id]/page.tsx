@@ -2,6 +2,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicServiceDetailView } from "@/components/public/public-service-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { buildServiceSeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -242,13 +244,32 @@ export default async function ServiceDetailPage({
   // 1. Direct service view (renders modern PublicServiceDetailView directly)
   const data = await fetchServiceRecord(rawId);
   if (data?.service) {
+    const s = data.service;
+    const sUrl = `/services/${s.slug || rawId}`;
     return (
-      <PublicServiceDetailView
-        service={data.service}
-        provider={data.provider}
-        providerType={data.providerType}
-        reviews={data.reviews}
-      />
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "service",
+            url: sUrl,
+            service: s,
+            provider: data.provider,
+            providerType: data.providerType,
+            reviews: data.reviews,
+            breadcrumbs: [
+              { name: "Services", url: "/services" },
+              ...(s.category_name ? [{ name: s.category_name }] : []),
+              { name: s.name || s.title, url: sUrl },
+            ],
+          }}
+        />
+        <PublicServiceDetailView
+          service={s}
+          provider={data.provider}
+          providerType={data.providerType}
+          reviews={data.reviews}
+        />
+      </>
     );
   }
 

@@ -28,6 +28,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { OpenSalesChatButton } from "@/components/sales/open-sales-chat-button";
+import { SalesDirectionTabs, type SalesDirectionFilter } from "@/components/sales/sales-direction-tabs";
+import { BookingsCalendarBoard } from "@/components/sales/bookings-calendar-board";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
@@ -81,7 +84,13 @@ interface Booking {
   institution_name?: string;
   store_name?: string;
   seller_name?: string;
+  buyer_user_name?: string | null;
+  buyer_user_email?: string | null;
+  buyer_business_id?: number | null;
+  buyer_business_name?: string | null;
   source_url?: string;
+  direction?: "received" | "sent";
+  is_seller?: boolean;
 }
 
 const BOOKING_VERTICAL_LABELS: Record<string, string> = {
@@ -104,8 +113,10 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(scope === "workspace" ? "received" : "all");
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [viewMode, setViewMode] = useState<"table" | "calendar">("table");
 
   // Add Booking modal states matching service_bookings columns
   const [createOpen, setCreateOpen] = useState(false);
@@ -137,7 +148,7 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
   const loadBookings = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(endpoint, { headers: authHeaders });
+      const res = await fetch(`${endpoint}?direction=${directionFilter}`, { headers: authHeaders });
       const json = await res.json();
       if (res.ok && json.bookings) {
         setBookings(json.bookings);
@@ -149,7 +160,7 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
     } finally {
       setLoading(false);
     }
-  }, [endpoint, authHeaders]);
+  }, [endpoint, authHeaders, directionFilter]);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -234,7 +245,11 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
     if (!selectedBooking) return;
     setUpdatingStatus(true);
     try {
-      const res = await fetch(endpoint, {
+      const targetEndpoint =
+        selectedBooking.direction === "sent" && selectedBooking.is_seller === false
+          ? "/api/customer/bookings"
+          : endpoint;
+      const res = await fetch(targetEndpoint, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -343,6 +358,13 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
         </div>
       </div>
 
+      <SalesDirectionTabs
+        value={directionFilter}
+        onChange={setDirectionFilter}
+        receivedLabel="Bookings Received"
+        sentLabel="Booked / Sent"
+      />
+
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Card className="rounded-xl border shadow-2xs p-3.5">
@@ -376,6 +398,16 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={viewMode === "calendar" ? "default" : "outline"}
+            onClick={() => setViewMode((v) => (v === "calendar" ? "table" : "calendar"))}
+            className="h-9 text-xs gap-1.5"
+          >
+            <Calendar className="size-3.5" />
+            <span>{viewMode === "calendar" ? "Show Table" : "Show on Calendar"}</span>
+          </Button>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-36 text-xs h-9">
               <SelectValue placeholder="All Statuses" />
@@ -391,7 +423,18 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
         </div>
       </div>
 
-      {/* Bookings Table */}
+      {viewMode === "calendar" && !loading ? (
+        <BookingsCalendarBoard
+          bookings={filtered}
+          onSelectBooking={(b) => setSelectedBooking(b as Booking)}
+          onAddBookingOnDate={(isoDate) => {
+            resetCreateForm();
+            setFormBookingDate(isoDate);
+            setCreateOpen(true);
+          }}
+        />
+      ) : (
+      /* Bookings Table */
       <Card className="rounded-xl border shadow-xs overflow-hidden">
         {loading ? (
           <div className="py-16 text-center text-xs text-muted-foreground">
@@ -434,6 +477,12 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
                         {item.customer_phone && <span>{item.customer_phone}</span>}
                         {item.customer_email && <span>• {item.customer_email}</span>}
                       </div>
+                      {item.buyer_business_name && (
+                        <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+                          <Building2 className="size-2.5 shrink-0" />
+                          <span>Made by: {item.buyer_business_name}</span>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="text-xs font-medium">
                       <div className="space-y-1">
@@ -488,14 +537,24 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
                     </TableCell>
                     <TableCell>{getStatusBadge(item.status)}</TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 text-xs text-primary hover:text-primary"
-                        onClick={() => setSelectedBooking(item)}
-                      >
-                        Manage
-                      </Button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <OpenSalesChatButton
+                          sourceType="booking"
+                          sourceId={item.id}
+                          size="sm"
+                          variant="outline"
+                          label="Chat"
+                          className="h-7 px-2 text-xs"
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs text-primary hover:text-primary"
+                          onClick={() => setSelectedBooking(item)}
+                        >
+                          Manage
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -504,6 +563,7 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
           </div>
         )}
       </Card>
+      )}
 
       {/* Booking Details & Status Management Dialog */}
       <Dialog open={Boolean(selectedBooking)} onOpenChange={(open) => !open && setSelectedBooking(null)}>
@@ -596,40 +656,64 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
 
           <DialogFooter className="pt-3 flex flex-wrap gap-2 items-center justify-between border-t">
             <div className="flex items-center gap-1.5 flex-wrap">
+              {selectedBooking?.is_seller !== false && selectedBooking?.direction !== "sent" ? (
+                <>
+                  <Button
+                    size="sm"
+                    className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                    onClick={() => handleUpdateStatus("confirmed")}
+                    disabled={updatingStatus}
+                  >
+                    Confirm
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                    onClick={() => handleUpdateStatus("completed")}
+                    disabled={updatingStatus}
+                  >
+                    Complete
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    className="text-xs"
+                    onClick={() => handleUpdateStatus("cancelled")}
+                    disabled={updatingStatus}
+                  >
+                    Cancel
+                  </Button>
+                </>
+              ) : selectedBooking && selectedBooking.status !== "cancelled" && selectedBooking.status !== "completed" ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="text-xs"
+                  onClick={() => handleUpdateStatus("cancelled")}
+                  disabled={updatingStatus}
+                >
+                  Cancel Booking
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {selectedBooking?.id && (
+                <OpenSalesChatButton
+                  sourceType="booking"
+                  sourceId={selectedBooking.id}
+                  label="Open Chat"
+                  className="h-8 text-xs"
+                />
+              )}
               <Button
+                variant="outline"
                 size="sm"
-                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
-                onClick={() => handleUpdateStatus("confirmed")}
-                disabled={updatingStatus}
-              >
-                Confirm
-              </Button>
-              <Button
-                size="sm"
-                className="text-xs bg-blue-600 hover:bg-blue-700 text-white"
-                onClick={() => handleUpdateStatus("completed")}
-                disabled={updatingStatus}
-              >
-                Complete
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
                 className="text-xs"
-                onClick={() => handleUpdateStatus("cancelled")}
-                disabled={updatingStatus}
+                onClick={() => setSelectedBooking(null)}
               >
-                Cancel
+                Close
               </Button>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-xs"
-              onClick={() => setSelectedBooking(null)}
-            >
-              Close
-            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

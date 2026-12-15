@@ -12,6 +12,7 @@ import {
   isInstitutionAdminUser,
   isPlatformAdminUser,
   isPlatformFullAccess,
+  NON_STAFF_ROLE_CODES_SQL,
 } from "@/lib/auth/permissions";
 import type { PermissionUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
@@ -175,7 +176,7 @@ async function assertStaffMembership(
   allowedRoles?: string[]
 ) {
   const params: unknown[] = [userId, institutionId];
-  let roleCondition = "r.code <> 'student'";
+  let roleCondition = `LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})`;
   if (allowedRoles && allowedRoles.length > 0) {
     params.push(allowedRoles);
     roleCondition = `r.code = ANY($${params.length}::text[])`;
@@ -254,7 +255,8 @@ async function listStaffAttendance(
         INNER JOIN roles r ON r.id = im.role_id
         WHERE im.institution_id = $1
           AND im.is_active = TRUE
-          AND r.code <> 'student'
+          AND COALESCE(im.is_deleted, FALSE) = FALSE
+          AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           AND u.is_active = TRUE
           AND COALESCE(u.is_deleted, FALSE) = FALSE
         UNION
@@ -264,9 +266,18 @@ async function listStaffAttendance(
         INNER JOIN user_roles ur ON ur.user_id = up.user_id
         INNER JOIN roles r ON r.id = ur.role_id
         WHERE up.under_institution_id = $1
-          AND r.code <> 'student'
+          AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           AND u.is_active = TRUE
           AND COALESCE(u.is_deleted, FALSE) = FALSE
+          AND NOT EXISTS (
+            SELECT 1 FROM institution_memberships im_ex
+            INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
+            WHERE im_ex.user_id = up.user_id
+              AND im_ex.institution_id = $1
+              AND im_ex.is_active = TRUE
+              AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+              AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+          )
       ) staff_list
     `,
     [institutionId]
@@ -286,7 +297,8 @@ async function listStaffAttendance(
         INNER JOIN roles r ON r.id = im.role_id
         WHERE im.institution_id = $1
           AND im.is_active = TRUE
-          AND r.code <> 'student'
+          AND COALESCE(im.is_deleted, FALSE) = FALSE
+          AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           AND u.is_active = TRUE
           AND COALESCE(u.is_deleted, FALSE) = FALSE
 
@@ -303,9 +315,18 @@ async function listStaffAttendance(
         INNER JOIN user_roles ur ON ur.user_id = up.user_id
         INNER JOIN roles r ON r.id = ur.role_id
         WHERE up.under_institution_id = $1
-          AND r.code <> 'student'
+          AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           AND u.is_active = TRUE
           AND COALESCE(u.is_deleted, FALSE) = FALSE
+          AND NOT EXISTS (
+            SELECT 1 FROM institution_memberships im_ex
+            INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
+            WHERE im_ex.user_id = up.user_id
+              AND im_ex.institution_id = $1
+              AND im_ex.is_active = TRUE
+              AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+              AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+          )
       ),
       distinct_staff AS (
         SELECT DISTINCT ON (staff_user_id)
@@ -402,6 +423,7 @@ async function listLeaveRequests(queryable: Queryable, institutionId: number, st
       LEFT JOIN roles r ON r.id = im.role_id
       LEFT JOIN users approver ON approver.id = slr.decided_by
       WHERE slr.institution_id = $1
+        AND (r.id IS NULL OR LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL}))
         ${staffFilter}
       ORDER BY
         CASE slr.status WHEN 'PENDING' THEN 0 ELSE 1 END,
@@ -465,6 +487,7 @@ async function listAttendanceHistory(
   const filters = [
     "sa.institution_id = $1",
     "sa.attendance_date BETWEEN $2 AND $3",
+    `(r.id IS NULL OR LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL}))`,
   ];
   if (input.roleCode && input.roleCode !== "all") {
     params.push(input.roleCode);

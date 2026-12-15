@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ColumnDef, PaginationState } from "@tanstack/react-table";
+import { OpenSalesChatButton } from "@/components/sales/open-sales-chat-button";
+import { SalesDirectionTabs, type SalesDirectionFilter } from "@/components/sales/sales-direction-tabs";
 import {
     ArrowUpDown,
     BookOpen,
@@ -132,6 +134,8 @@ type EnquiryRecord = {
     store_name?: string | null;
     seller_name?: string | null;
     source_url?: string | null;
+    direction?: "received" | "sent";
+    is_seller?: boolean;
 };
 
 type EnquiryStatusValue =
@@ -202,6 +206,7 @@ export default function SalesEnquiriesPage() {
     const [searchTerm, setSearchTerm] = useState("");
     const [statusFilter, setStatusFilter] = useState<string>("all");
     const [scopeFilter, setScopeFilter] = useState<string>("all");
+    const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(isPlatformSide ? "all" : "received");
     const [timeframeFilter, setTimeframeFilter] = useState<string>("all");
     const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 20 });
     const [totalRows, setTotalRows] = useState(0);
@@ -311,7 +316,12 @@ export default function SalesEnquiriesPage() {
             });
             if (searchTerm.trim()) params.set("search", searchTerm.trim());
             if (statusFilter !== "all") params.set("status", statusFilter);
-            if (!isPlatformSide && scopedBizId) {
+            if (!isPlatformSide) {
+                params.set("direction", directionFilter);
+            } else if (directionFilter !== "all") {
+                params.set("direction", directionFilter);
+            }
+            if (directionFilter !== "sent" && !isPlatformSide && scopedBizId) {
                 params.set("businessId", scopedBizId);
             } else if (isPlatformSide && scopeFilter !== "all") {
                 params.set("scope", scopeFilter);
@@ -320,7 +330,7 @@ export default function SalesEnquiriesPage() {
             const res = await fetch(`/api/admin/sales/enquiries?${params.toString()}`, {
                 headers: {
                     Authorization: `Bearer ${accessToken}`,
-                    ...(scopedBizId ? { "x-business-id": scopedBizId, "x-institution-id": scopedBizId } : {}),
+                    ...(directionFilter !== "sent" && scopedBizId ? { "x-business-id": scopedBizId, "x-institution-id": scopedBizId } : {}),
                 },
             });
             const json = await readJsonResponse<{ data?: EnquiryRecord[]; total?: number; error?: string }>(res);
@@ -334,7 +344,7 @@ export default function SalesEnquiriesPage() {
         } finally {
             setLoading(false);
         }
-    }, [accessToken, pagination.pageIndex, pagination.pageSize, searchTerm, statusFilter, isPlatformSide, scopedBizId, scopeFilter]);
+    }, [accessToken, pagination.pageIndex, pagination.pageSize, searchTerm, statusFilter, isPlatformSide, scopedBizId, scopeFilter, directionFilter]);
 
     useEffect(() => {
         fetchEnquiries();
@@ -789,29 +799,43 @@ export default function SalesEnquiriesPage() {
             id: "actions",
             header: "Actions",
             cell: ({ row }) => (
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="size-8">
-                            <MoreHorizontal className="size-4" />
-                        </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                        <DropdownMenuLabel>Actions</DropdownMenuLabel>
-                        <DropdownMenuItem onClick={() => setSelectedEnquiry(row.original)}>
-                            View details
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                            onClick={() => {
-                                setStatusDialogEnquiry(row.original);
-                                setUpdateStatus(row.original.status);
-                                setUpdateNotes(row.original.notes || "");
-                            }}
-                        >
-                            Update status
-                        </DropdownMenuItem>
-                    </DropdownMenuContent>
-                </DropdownMenu>
+                <div className="flex items-center gap-1.5">
+                    <OpenSalesChatButton
+                        sourceType="enquiry"
+                        sourceId={row.original.id}
+                        size="sm"
+                        variant="outline"
+                        label="Chat"
+                        className="h-7 px-2 text-xs"
+                    />
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" className="size-8">
+                                <MoreHorizontal className="size-4" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                            <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                            <DropdownMenuItem onClick={() => setSelectedEnquiry(row.original)}>
+                                View details
+                            </DropdownMenuItem>
+                            {row.original.is_seller !== false && row.original.direction !== "sent" && (
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                        onClick={() => {
+                                            setStatusDialogEnquiry(row.original);
+                                            setUpdateStatus(row.original.status);
+                                            setUpdateNotes(row.original.notes || "");
+                                        }}
+                                    >
+                                        Update status
+                                    </DropdownMenuItem>
+                                </>
+                            )}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
             ),
         },
     ], []);
@@ -822,13 +846,25 @@ export default function SalesEnquiriesPage() {
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Sales — Enquiries</h1>
-                        <p className="text-muted-foreground">Track admission & course enquiries, follow up with parents/students, and manage admissions.</p>
+                        <p className="text-muted-foreground">Track enquiries received for your business and enquiries you have sent to other stores.</p>
                     </div>
                     <Button onClick={() => setCreateOpen(true)} className="gap-2 bg-rose-600 hover:bg-rose-700 text-white">
                         <Plus className="size-4" />
                         + Record New Enquiry
                     </Button>
                 </div>
+
+                {!isPlatformSide && (
+                    <SalesDirectionTabs
+                        value={directionFilter}
+                        onChange={(next) => {
+                            setDirectionFilter(next);
+                            setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                        }}
+                        receivedLabel="Enquiries Received"
+                        sentLabel="Enquiries Sent"
+                    />
+                )}
 
                 {/* Summary Metric Cards */}
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1407,6 +1443,15 @@ export default function SalesEnquiriesPage() {
                                 <div className="rounded-lg border p-4 space-y-1">
                                     <p className="font-semibold">Notes</p>
                                     <p className="text-muted-foreground text-xs">{selectedEnquiry.notes}</p>
+                                </div>
+                            )}
+                            {selectedEnquiry?.id && (
+                                <div className="pt-2 border-t flex justify-end">
+                                    <OpenSalesChatButton
+                                        sourceType="enquiry"
+                                        sourceId={selectedEnquiry.id}
+                                        label="Open Work Chat"
+                                    />
                                 </div>
                             )}
                         </div>

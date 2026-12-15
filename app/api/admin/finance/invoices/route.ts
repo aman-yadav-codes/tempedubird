@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import {
   listFinanceInvoices,
@@ -25,17 +25,23 @@ function userInstitutionIds(user: CurrentUser) {
   );
 }
 
-function resolveScope(user: CurrentUser, requestedInstitutionId?: number | null): { scope: FinanceScope; institutionId: number | null } {
+function resolveScope(
+  user: CurrentUser,
+  requestedInstitutionId?: number | null
+): { scope: FinanceScope; institutionId: number | null; personalUserId: number | null } {
+  if (isPersonalFinanceUser(user)) {
+    return { scope: "institution", institutionId: null, personalUserId: user.id };
+  }
   const isPlatform = isPlatformAdminUser(user) || hasPermission(user, "finance.income.view") || hasPermission(user, "finance.platform.income.view");
   const isInstitution = isInstitutionAdminUser(user) || hasPermission(user, "finance.income.view");
   const institutionIds = userInstitutionIds(user);
 
   if (isPlatform && requestedInstitutionId) {
-    return { scope: "institution", institutionId: requestedInstitutionId };
+    return { scope: "institution", institutionId: requestedInstitutionId, personalUserId: null };
   }
 
   if (isPlatform) {
-    return { scope: "platform", institutionId: null };
+    return { scope: "platform", institutionId: null, personalUserId: null };
   }
 
   if (isInstitution) {
@@ -45,7 +51,7 @@ function resolveScope(user: CurrentUser, requestedInstitutionId?: number | null)
     if (!institutionId) {
       throw new Error("No active institution found for invoices");
     }
-    return { scope: "institution", institutionId };
+    return { scope: "institution", institutionId, personalUserId: null };
   }
 
   throw new Error("Forbidden: You do not have permission to access invoice records");
@@ -59,7 +65,7 @@ export async function GET(req: Request) {
     const requestedInstitutionId = Number.isInteger(institutionIdRaw) && institutionIdRaw > 0
       ? institutionIdRaw
       : null;
-    const { scope, institutionId } = resolveScope(user, requestedInstitutionId);
+    const { scope, institutionId, personalUserId } = resolveScope(user, requestedInstitutionId);
 
     const page = Math.max(1, Number(url.searchParams.get("page") ?? 1));
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") ?? 20)));
@@ -67,6 +73,7 @@ export async function GET(req: Request) {
     const result = await listFinanceInvoices(db, {
       scope_type: scope,
       institution_id: institutionId,
+      personal_user_id: personalUserId,
       search: url.searchParams.get("search") ?? "",
       payment_method: url.searchParams.get("paymentMethod") ?? "all",
       status: url.searchParams.get("status") ?? "all",

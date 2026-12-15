@@ -23,6 +23,7 @@ import { getPublicCourseById } from "@/lib/api/public-courses";
 import { buildInstituteUrl, buildCourseSeoUrl, parseDiscoverySeoSlug } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { SeoBreadcrumbs } from "@/components/ui/seo-breadcrumbs";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { parseCourseTitle } from "../course-parser";
 import { RelatedPopularSidebar, type SidebarCourseItem } from "./related-popular-sidebar";
 import { CourseBatchesSection, type ProgramBatch } from "./course-batches-section";
@@ -409,22 +410,6 @@ export default async function CourseDetailPage({ params }: Props) {
     `${parsedCourse.programName} is a carefully structured program designed to help learners build strong concepts through engaging lessons, guided practice, regular assessments, and supportive mentoring.`
   );
 
-  const courseJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Course",
-    name: parsedCourse.programName,
-    description: aboutText,
-    provider: {
-      "@type": "EducationalOrganization",
-      name: course.institute || "EduBird Partner Institution",
-    },
-    hasCourseInstance: {
-      "@type": "CourseInstance",
-      courseMode: course.teachingMethod || "On-site / Hybrid",
-      duration: course.duration,
-    },
-  };
-
   const institutionId =
     extractNumericId((course as unknown as Record<string, unknown>)?.institutionId) ||
     extractNumericId((course as unknown as Record<string, unknown>)?.institution_id) ||
@@ -472,12 +457,30 @@ export default async function CourseDetailPage({ params }: Props) {
   const displayReviewsCount =
     dbTotalReviews > 0 ? dbTotalReviews : (Number(course.reviewsCount) || 0);
 
+  const canonicalCourseUrl = canonicalCourseSlug ? `/courses/${canonicalCourseSlug}` : `/courses/${rawId}`;
+
   return (
     <div className="min-h-screen bg-background pb-16">
-      {/* Schema.org JSON-LD */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(courseJsonLd) }}
+      <PageStructuredData
+        payload={{
+          pageType: "course",
+          url: canonicalCourseUrl,
+          course: { ...course, programName: parsedCourse.programName, description: aboutText },
+          institution: course.institute
+            ? { id: institutionId, name: course.institute, slug: (course as any).institutionSlug }
+            : null,
+          reviews: dbReviews.map((r) => ({
+            id: r.id,
+            rating: r.rating,
+            review: r.comment,
+            user_name: r.reviewer_name,
+            created_at: r.created_at,
+          })),
+          breadcrumbs: [
+            { name: "Courses & Programs", url: "/courses" },
+            { name: parsedCourse.programName, url: canonicalCourseUrl },
+          ],
+        }}
       />
 
       <div className="container mx-auto px-4 py-4">
@@ -494,6 +497,7 @@ export default async function CourseDetailPage({ params }: Props) {
 
           {/* SEO Breadcrumbs right after Back to Courses */}
           <SeoBreadcrumbs
+            omitJsonLd
             items={[
               { label: "Courses & Programs", href: "/courses" },
               { label: parsedCourse.programName },

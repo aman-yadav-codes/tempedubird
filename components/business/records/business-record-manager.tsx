@@ -393,6 +393,9 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
         toast.success(json.message || "Saved successfully!");
         setFormDialogOpen(false);
         fetchRecords();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+        }
       } else {
         toast.error(json.error || "Failed to save record");
       }
@@ -461,6 +464,9 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
       if (json.success) {
         toast.success(json.message || "Record duplicated successfully!");
         fetchRecords();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+        }
       } else {
         toast.error(json.error || "Failed to duplicate record");
       }
@@ -481,6 +487,9 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
       if (json.success) {
         toast.success(json.message || "Record archived");
         fetchRecords();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+        }
       } else {
         toast.error(json.error || "Failed to archive record");
       }
@@ -532,6 +541,9 @@ export function BusinessRecordManager({ vertical, title, description, icon: Head
         setImportDialogOpen(false);
         setImportText("");
         fetchRecords();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: { refresh: true } }));
+        }
       } else {
         toast.error(json.error || "Import failed");
       }

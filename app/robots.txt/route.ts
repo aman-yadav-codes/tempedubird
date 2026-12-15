@@ -1,59 +1,102 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getActiveSeoDefaults } from "@/lib/db/seo-defaults";
+import { NextResponse } from "next/server";
+import { isStagingHost } from "@/lib/auth/staging-gate";
 
 export const dynamic = "force-dynamic";
 
-function resolveOrigin(req: NextRequest, forceHttps: boolean, preferredDomain: string): string {
-  const rawHost = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(",")[0].trim();
-  const rawProto = (req.headers.get("x-forwarded-proto") || req.nextUrl.protocol.replace(":", "") || "https").split(",")[0].trim();
-  const hostnameOnly = rawHost.split(":")[0].toLowerCase();
-  const isLocal = hostnameOnly === "localhost" || hostnameOnly === "127.0.0.1" || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostnameOnly);
+export async function GET(req: Request) {
+  const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+  const isStaging = isStagingHost(rawHost);
 
-  let host = rawHost;
-  let proto = rawProto;
-  if (!isLocal && host) {
-    if (forceHttps) proto = "https";
-    if (preferredDomain === "www" && !hostnameOnly.startsWith("www.")) {
-      host = `www.${host}`;
-    } else if (preferredDomain === "non-www" && hostnameOnly.startsWith("www.")) {
-      host = host.replace(/^www\./i, "");
-    }
-  }
-  return host ? `${proto}://${host}` : (process.env.NEXT_PUBLIC_APP_URL || "https://localhost:3000").replace(/\/+$/, "");
-}
+  if (isStaging) {
+    const stagingRobots = [
+      "User-agent: *",
+      "Disallow: /",
+      "",
+    ].join("\n");
 
-export async function GET(req: NextRequest) {
-  const settings = await getActiveSeoDefaults();
-  const customContent = settings.robots_txt_content?.trim();
-
-  if (customContent) {
-    return new NextResponse(customContent, {
+    return new NextResponse(stagingRobots, {
       status: 200,
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "public, max-age=300",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
       },
     });
   }
 
-  const origin = resolveOrigin(req, settings.force_https, settings.preferred_domain);
-  const sitemapRef = settings.sitemap_url?.trim() || `${origin}/sitemap.xml`;
-  const defaultRobots = [
+  // On non-staging domains: restrict all non-Business verticals from bot crawling while allowing Business pages
+  const productionRobots = [
     "User-agent: *",
-    "Allow: /",
+    "Disallow: /products",
+    "Disallow: /products/",
+    "Disallow: /product/",
+    "Disallow: /services",
+    "Disallow: /services/",
+    "Disallow: /professionals",
+    "Disallow: /professionals/",
+    "Disallow: /professional/",
+    "Disallow: /jobs",
+    "Disallow: /jobs/",
+    "Disallow: /courses",
+    "Disallow: /courses/",
+    "Disallow: /properties",
+    "Disallow: /properties/",
+    "Disallow: /property/",
+    "Disallow: /real-estate",
+    "Disallow: /vehicles",
+    "Disallow: /vehicles/",
+    "Disallow: /events",
+    "Disallow: /events/",
+    "Disallow: /financial",
+    "Disallow: /financial/",
+    "Disallow: /dishes",
+    "Disallow: /dishes/",
+    "Disallow: /rooms",
+    "Disallow: /rooms/",
+    "Disallow: /places",
+    "Disallow: /places/",
+    "Disallow: /teachers",
+    "Disallow: /teachers/",
+    "Disallow: /hostels",
+    "Disallow: /hostels/",
+    "Disallow: /libraries",
+    "Disallow: /libraries/",
+    "Disallow: /exams",
+    "Disallow: /exams/",
+    "Disallow: /practice",
+    "Disallow: /practice/",
+    "Disallow: /notes",
+    "Disallow: /notes/",
+    "Disallow: /facilities",
+    "Disallow: /facilities/",
+    "Disallow: /explore?*type=product",
+    "Disallow: /explore?*type=service",
+    "Disallow: /explore?*type=professional",
+    "Disallow: /explore?*type=job",
+    "Disallow: /explore?*type=course",
+    "Disallow: /explore?*type=property",
+    "Disallow: /explore?*type=vehicle",
+    "Disallow: /explore?*type=event",
+    "Disallow: /explore?*type=financial",
+    "Disallow: /explore?*type=dish",
+    "Disallow: /explore?*type=room",
+    "Disallow: /explore?*type=places",
+    "Disallow: /admin",
+    "Disallow: /workspace",
+    "Disallow: /platformadmin",
     "Disallow: /api/",
-    "Disallow: /workspace/",
-    "Disallow: /admin/",
-    "Disallow: /platformadmin/",
+    "Allow: /",
+    "Allow: /business",
+    "Allow: /businesses",
+    "Allow: /institutes",
     "",
-    `Sitemap: ${sitemapRef}`,
   ].join("\n");
 
-  return new NextResponse(defaultRobots, {
+  return new NextResponse(productionRobots, {
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
     },
   });
 }

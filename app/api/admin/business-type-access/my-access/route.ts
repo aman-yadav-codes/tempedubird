@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isClientUser, isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 import { ensureSystemModulesSynced } from "@/lib/auth/system-modules-catalog";
 import {
   canUserManageInstitutionModuleAccess,
   computeLayeredModuleAccessMap,
+  maxAccessLevel,
   type AccessLevel,
 } from "@/lib/auth/role-module-access";
 import {
@@ -369,8 +370,40 @@ export async function GET(req: Request) {
       }
     }
 
+    const portalWithoutBusiness = isPortalUserWithoutBusiness(user);
+    const allowClientWork = isClientUser(user);
+
     // If still no business type found
     if (!businessTypeId) {
+      if (portalWithoutBusiness) {
+        return NextResponse.json({
+          success: true,
+          isPlatformAdmin,
+          allEnabled: false,
+          requiresBusinessRegistration: true,
+          businessTypeName: "Personal Portal",
+          enabledKeys: [
+            "dashboard",
+            "finance",
+            "finance_transactions",
+            "finance_invoice_builder",
+            "finance_recurring_expenses",
+            "finance_performance",
+            "sales",
+            "sales_enquiries",
+            "sales_bookings",
+            "sales_orders",
+            "sales_subscribers",
+            "sales_favorites",
+            "work_chat",
+          ],
+          disabledKeys: [],
+          disabledRoutes: [],
+          routeAccessLevels: {},
+          moduleAccessLevels: {},
+          addedListingTypes: Array.from(addedListingTypes),
+        });
+      }
       return NextResponse.json({
         success: true,
         isPlatformAdmin,
@@ -404,9 +437,10 @@ export async function GET(req: Request) {
 
     // Resolve user's active role IDs within this business (or global roles) for layered Role/Employee Access
     let activeRoleIds: number[] = [];
+    let activeRoleCodes: string[] = [];
     if (verifiedInstId) {
-      const memRoleRes = await db.query<{ role_id: number }>(
-        `SELECT im.role_id
+      const memRoleRes = await db.query<{ role_id: number; role_code: string }>(
+        `SELECT im.role_id, LOWER(COALESCE(r.code, '')) AS role_code
          FROM institution_memberships im
          JOIN roles r ON r.id = im.role_id AND COALESCE(r.is_deleted, false) = false
          WHERE im.user_id = $1 AND im.institution_id = $2
@@ -414,21 +448,48 @@ export async function GET(req: Request) {
         [user.id, verifiedInstId]
       );
       activeRoleIds = memRoleRes.rows.map((r) => Number(r.role_id));
+      activeRoleCodes = memRoleRes.rows.map((r) => String(r.role_code || ""));
+
+      // When a Platform Admin opens a specific business workspace without a direct membership row,
+      // preview using that business's Business Owner (institution_admin) role configuration.
+      if (isPlatformAdmin && activeRoleIds.length === 0) {
+        const ownerRoleRes = await db.query<{ id: number; code: string }>(
+          `SELECT id, LOWER(COALESCE(code, '')) AS code
+           FROM roles
+           WHERE LOWER(code) IN ('institution_admin', 'business_owner')
+             AND COALESCE(is_deleted, false) = false
+           ORDER BY (LOWER(code) = 'institution_admin') DESC, id ASC
+           LIMIT 1`
+        );
+        if (ownerRoleRes.rows.length > 0) {
+          activeRoleIds = [Number(ownerRoleRes.rows[0].id)];
+          activeRoleCodes = [String(ownerRoleRes.rows[0].code)];
+        }
+      }
     }
     if (activeRoleIds.length === 0) {
-      const userRoleRes = await db.query<{ role_id: number }>(
-        `SELECT ur.role_id
+      const userRoleRes = await db.query<{ role_id: number; role_code: string }>(
+        `SELECT ur.role_id, LOWER(COALESCE(r.code, '')) AS role_code
          FROM user_roles ur
          JOIN roles r ON r.id = ur.role_id AND COALESCE(r.is_deleted, false) = false
          WHERE ur.user_id = $1`,
         [user.id]
       );
       activeRoleIds = userRoleRes.rows.map((r) => Number(r.role_id));
+      activeRoleCodes = userRoleRes.rows.map((r) => String(r.role_code || ""));
     }
 
     const isOwnerOrBusinessAdmin = verifiedInstId
       ? await canUserManageInstitutionModuleAccess(db, user, verifiedInstId, isPlatformAdmin)
       : isPlatformAdmin;
+
+    const isPortalScopedInActiveInst =
+      !isPlatformAdmin &&
+      !isOwnerOrBusinessAdmin &&
+      activeRoleCodes.length > 0 &&
+      activeRoleCodes.every((c) => ["client", "customer", "consumer"].includes(c));
+    const effectivePortalNoBusiness = portalWithoutBusiness || isPortalScopedInActiveInst;
+    const effectiveAllowClientWork = allowClientWork || activeRoleCodes.includes("client");
 
     // Build business-type parent map & baseline map (new/unmapped modules & sections default to FALSE / disabled,
     // while active vertical listings unlock their corresponding business-type modules).
@@ -482,7 +543,8 @@ export async function GET(req: Request) {
       const isEnabled = level !== "none";
       moduleAccessLevels[r.module_key] = level;
       if (r.route) {
-        routeAccessLevels[r.route] = level;
+        const prev = routeAccessLevels[r.route];
+        routeAccessLevels[r.route] = prev ? maxAccessLevel(prev, level) : level;
       }
 
       if (!isEnabled) {
@@ -511,6 +573,7 @@ export async function GET(req: Request) {
         if (r.route === "/admin/operations" || r.module_key === "operations") {
           disabledRoutes.add("/admin/operations");
           disabledRoutes.add("/admin/operations/tasks");
+          disabledRoutes.add("/admin/operations/work");
           disabledRoutes.add("/admin/operations/projects");
           disabledRoutes.add("/admin/operations/work-logs");
           disabledRoutes.add("/admin/operations/project-types");
@@ -563,17 +626,31 @@ export async function GET(req: Request) {
           disabledRoutes.add("/admin/institutions/scholarships");
         }
 
-        // 5. Tasks child module disabled
-        if (r.module_key === "operations_tasks" || r.route === "/admin/operations/tasks") {
+        // 5. Tasks / Work child module disabled
+        if (r.module_key === "operations_tasks" || r.route === "/admin/operations/tasks" || r.route === "/admin/operations/work") {
           disabledRoutes.add("/admin/operations/tasks");
+          disabledRoutes.add("/admin/operations/work");
         }
 
         // 6. Projects child module disabled
         if (r.module_key === "operations_projects" || r.route === "/admin/operations/projects") {
           disabledRoutes.add("/admin/operations/projects");
         }
+        // 7. Listings module disabled -> block /admin/profiles & /workspace/profiles base paths
+        if (r.module_key === "listings" || r.route === "/admin/profiles") {
+          disabledRoutes.add("/admin/profiles");
+          disabledRoutes.add("/workspace/profiles");
+        }
       } else {
         enabledKeys.push(r.module_key);
+      }
+    }
+
+    // If two modules share a route (e.g. Admin -> Jobs vs Manage Staff -> Our Jobs) and at least one is enabled,
+    // keep the shared route accessible by URL (sidebar still hides the individually disabled tab via disabledKeys).
+    for (const [rt, lvl] of Object.entries(routeAccessLevels)) {
+      if (lvl !== "none") {
+        disabledRoutes.delete(rt);
       }
     }
 
@@ -594,10 +671,89 @@ export async function GET(req: Request) {
       }
     }
 
+    if (effectivePortalNoBusiness) {
+      const allowedPortalModuleKeys = new Set([
+        "dashboard",
+        "finance",
+        "finance_transactions",
+        "finance_invoice_builder",
+        "finance_recurring_expenses",
+        "finance_performance",
+        "sales",
+        "sales_enquiries",
+        "sales_bookings",
+        "sales_orders",
+        "sales_subscribers",
+        "sales_favorites",
+        "work_chat",
+        "my_account",
+      ]);
+      const allowedPortalRoutes = new Set([
+        "/admin",
+        "/admin/account",
+        "/admin/favorites",
+        "/admin/enquiries",
+        "/admin/sales/enquiries",
+        "/admin/bookings",
+        "/admin/sales/bookings",
+        "/admin/orders",
+        "/admin/sales/orders",
+        "/admin/sales/subscribers",
+        "/admin/finance",
+        "/admin/finance/transactions",
+        "/admin/finance/invoice",
+        "/admin/finance/invoices",
+        "/admin/finance/recurring-expenses",
+        "/admin/finance/performance",
+        "/admin/operations/work-chat",
+        "/admin/work-chat",
+      ]);
+      const clientWorkLevel =
+        moduleAccessLevels["operations_tasks"] ??
+        routeAccessLevels["/admin/operations/work"] ??
+        routeAccessLevels["/admin/operations/tasks"];
+      const clientHasWorkAccess = effectiveAllowClientWork && clientWorkLevel !== "none";
+
+      for (const r of modRes.rows) {
+        const mk = String(r.module_key || "");
+        const rt = r.route ? String(r.route) : "";
+        const isAllowedWorkKey = clientHasWorkAccess && (mk === "operations" || mk === "operations_tasks");
+        const isAllowedWorkRoute =
+          clientHasWorkAccess && (rt === "/admin/operations/work" || rt === "/admin/operations/tasks");
+
+        if (allowedPortalModuleKeys.has(mk) || isAllowedWorkKey) {
+          if (!enabledKeys.includes(mk)) enabledKeys.push(mk);
+          moduleAccessLevels[mk] = isAllowedWorkKey ? (moduleAccessLevels[mk] ?? "edit") : "edit";
+        } else {
+          moduleAccessLevels[mk] = "none";
+          if (!disabledKeySet.has(mk)) {
+            disabledKeySet.add(mk);
+            finalDisabledKeys.push(mk);
+          }
+          if (rt && !allowedPortalRoutes.has(rt) && !isAllowedWorkRoute) {
+            disabledRoutes.add(rt);
+            routeAccessLevels[rt] = "none";
+          }
+        }
+      }
+      for (const rt of allowedPortalRoutes) {
+        disabledRoutes.delete(rt);
+        routeAccessLevels[rt] = "edit";
+      }
+      if (clientHasWorkAccess) {
+        const effectiveWorkLevel = clientWorkLevel ?? "edit";
+        disabledRoutes.delete("/admin/operations/work");
+        disabledRoutes.delete("/admin/operations/tasks");
+        routeAccessLevels["/admin/operations/work"] = effectiveWorkLevel;
+        routeAccessLevels["/admin/operations/tasks"] = effectiveWorkLevel;
+      }
+    }
+
     return NextResponse.json({
       success: true,
       isPlatformAdmin,
       allEnabled: false,
+      requiresBusinessRegistration: effectivePortalNoBusiness,
       businessTypeId,
       businessTypeName,
       enabledKeys,

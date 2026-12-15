@@ -1,3 +1,39 @@
+const OWNER_MEMBERSHIP_ROLE_CODES = new Set([
+  "institution_admin",
+  "business_owner",
+  "professional_provider",
+  "professional_organization",
+  "school_owner",
+  "college_owner",
+  "university_owner",
+  "library_owner",
+  "pg_owner",
+]);
+
+const OWNER_MEMBERSHIP_ROLE_NAMES = new Set([
+  "institution admin",
+  "business owner",
+  "business admin",
+  "business & professional admin",
+  "professional provider",
+  "school owner",
+  "college owner",
+  "university owner",
+  "library owner",
+  "pg owner",
+]);
+
+function isOwnerRoleUser(user: any): boolean {
+  if (!user) return false;
+  if (user.has_business_profile || user.has_professional_profile) return true;
+  if (Array.isArray(user.role_codes)) {
+    return user.role_codes.some((r: string) =>
+      OWNER_MEMBERSHIP_ROLE_CODES.has(String(r || "").toLowerCase().trim())
+    );
+  }
+  return false;
+}
+
 /**
  * Helper to determine if a logged-in user is the owner or manager of a given business or professional profile.
  */
@@ -15,7 +51,6 @@ export function isUserStoreOwner(
 
   const currentUserId = user.id ? Number(user.id) : null;
   const userInstId = user.institution_id ? Number(user.institution_id) : null;
-  const userUnderInstId = user.under_institution_id ? Number(user.under_institution_id) : null;
 
   // 1. Direct profile user_id check
   if (currentUserId && profile.user_id && Number(profile.user_id) === currentUserId) {
@@ -27,7 +62,7 @@ export function isUserStoreOwner(
     return true;
   }
 
-  // 3. Institution ID check
+  // 3. Institution ID check (only when the user actually holds an owner/admin role for that institution)
   const profileInstId = profile.institution_profile_id
     ? Number(profile.institution_profile_id)
     : profile.institution_id
@@ -35,13 +70,18 @@ export function isUserStoreOwner(
       : null;
 
   if (profileInstId) {
-    if (userInstId && userInstId === profileInstId) {
+    if (userInstId && userInstId === profileInstId && isOwnerRoleUser(user)) {
       return true;
     }
-    if (userUnderInstId && userUnderInstId === profileInstId) {
-      return true;
-    }
-    if (Array.isArray(user.memberships) && user.memberships.some((m: any) => Number(m.institution_id) === profileInstId)) {
+    if (
+      Array.isArray(user.memberships) &&
+      user.memberships.some((m: any) => {
+        if (Number(m.institution_id) !== profileInstId) return false;
+        const code = String(m.role_code || "").toLowerCase().trim();
+        const name = String(m.role_name || "").toLowerCase().trim();
+        return OWNER_MEMBERSHIP_ROLE_CODES.has(code) || OWNER_MEMBERSHIP_ROLE_NAMES.has(name);
+      })
+    ) {
       return true;
     }
   }

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { formatCombinedAddress } from "@/lib/utils/format-address";
 import {
   Building2,
   MapPin,
@@ -85,6 +86,7 @@ import { StorefrontProductCard } from "@/components/profile/storefront-product-c
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
 import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
+import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { PortalBannerAd } from "@/components/public/portal-banner-ad";
 import { useUserCountry, getCatalogCountryMeta } from "@/hooks/use-user-country";
@@ -104,6 +106,7 @@ import {
   extractSocialLinkEntries,
 } from "@/components/public/company-extras-sections";
 import { NearbyBusinessesSection } from "@/components/profile/nearby-businesses-section";
+import { StorefrontBookingCalendar } from "@/components/profile/storefront-booking-calendar";
 import type { NearbyBusinessItem } from "@/lib/queries/nearby-businesses";
 
 interface BusinessProfileClientProps {
@@ -167,9 +170,10 @@ export function PublicBusinessProfileClient({
   const highlightId = highlightParam ? Number(highlightParam) : null;
 
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
+  const [calendarRefreshSignal, setCalendarRefreshSignal] = useState<number>(0);
 
   const [activeTab, setActiveTab] = useState<string>(() => {
-    if (urlTab && ["overview", "about", "branches", "products", "packages", "services", "finance", "courses", "jobs", "places", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
+    if (urlTab && ["overview", "about", "branches", "booking-calendar", "products", "packages", "services", "finance", "courses", "jobs", "places", "team", "reviews", "gallery", "properties", "vehicles", "events", "dishes", "rooms"].includes(urlTab)) {
       return urlTab;
     }
     if (properties.length > 0 && products.length === 0 && services.length === 0) return "properties";
@@ -237,6 +241,27 @@ export function PublicBusinessProfileClient({
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [allReviewsOpen, setAllReviewsOpen] = useState(false);
   const [enquiryOpen, setEnquiryOpen] = useState(false);
+  const [subcategoriesModalOpen, setSubcategoriesModalOpen] = useState(false);
+
+  const businessSubcategories = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const appendName = (raw: unknown) => {
+      if (typeof raw !== "string") return;
+      const trimmed = raw.trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(trimmed);
+      }
+    };
+    appendName(business?.subcategory_name);
+    if (Array.isArray(business?.subcategory_names)) {
+      business.subcategory_names.forEach(appendName);
+    }
+    return list;
+  }, [business?.subcategory_name, business?.subcategory_names]);
   // Photo Lightbox & In-Page Slider State
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [isLightboxAutoPlay, setIsLightboxAutoPlay] = useState(false);
@@ -1360,12 +1385,26 @@ export function PublicBusinessProfileClient({
                   <span className="font-semibold text-foreground">
                     {business.category_name || business.business_type || "Commercial Business"}
                   </span>
-                  {business.subcategory_name && (
+                  {businessSubcategories.length > 0 && (
                     <>
                       <span>•</span>
-                      <Badge variant="secondary" className="text-[11px] font-medium">
-                        {business.subcategory_name}
-                      </Badge>
+                      {businessSubcategories.length > 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => setSubcategoriesModalOpen(true)}
+                          className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-secondary-foreground hover:bg-primary/15 hover:text-primary transition-colors cursor-pointer"
+                          title="Click to view all subcategories"
+                        >
+                          <span>{businessSubcategories[0]}</span>
+                          <span className="font-semibold text-primary">
+                            (+{businessSubcategories.length - 1})
+                          </span>
+                        </button>
+                      ) : (
+                        <Badge variant="secondary" className="text-[11px] font-medium">
+                          {businessSubcategories[0]}
+                        </Badge>
+                      )}
                     </>
                   )}
                   {business.established_year && (
@@ -1663,6 +1702,10 @@ export function PublicBusinessProfileClient({
                         <Info className="size-4 shrink-0" />
                         <span>About</span>
                       </TabsTrigger>
+                      <TabsTrigger value="booking-calendar" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
+                        <CalendarDays className="size-4 shrink-0" />
+                        <span>Booking Calendar</span>
+                      </TabsTrigger>
                       {normalizedBranches.length > 0 && (
                         <TabsTrigger value="branches" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
                           <MapPin className="size-4 shrink-0" />
@@ -1851,7 +1894,20 @@ export function PublicBusinessProfileClient({
                                     {c.duration_value || 1} {c.duration_unit?.replace("_", " ") || "Year"}
                                   </span>
                                 </div>
-                                <h4 className="font-bold text-xs text-foreground line-clamp-1">{c.name}</h4>
+                                <div className="flex items-start justify-between gap-2">
+                                  <h4 className="font-bold text-xs text-foreground line-clamp-1">{c.name}</h4>
+                                  <FavoriteHeartButton
+                                    targetType="course"
+                                    targetId={c.id}
+                                    courseId={Number(c.id) || null}
+                                    businessId={Number(business?.id) || null}
+                                    title={c.name}
+                                    subtitle={business?.name}
+                                    imageUrl={c.thumbnail_url || c.icon_url}
+                                    targetUrl={`/courses/${c.slug || c.id}`}
+                                    businessName={business?.name}
+                                  />
+                                </div>
                                 <p className="text-[11px] text-muted-foreground line-clamp-2">{c.description || "Comprehensive syllabus and hands-on training."}</p>
                               </div>
                               <div className="pt-2 mt-2 border-t flex items-center justify-between text-xs">
@@ -1902,7 +1958,18 @@ export function PublicBusinessProfileClient({
                                   </Badge>
                                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">{j.employment_type || "Full-time"}</span>
                                 </div>
-                                <h4 className="font-bold text-xs text-foreground line-clamp-1">{j.title}</h4>
+                                <div className="flex items-start justify-between gap-2">
+                                  <h4 className="font-bold text-xs text-foreground line-clamp-1">{j.title}</h4>
+                                  <FavoriteHeartButton
+                                    targetType="job"
+                                    targetId={j.id}
+                                    businessId={Number(business?.id) || null}
+                                    title={j.title}
+                                    subtitle={business?.name}
+                                    targetUrl={`/jobs/${j.slug || j.id}`}
+                                    businessName={business?.name}
+                                  />
+                                </div>
                                 <p className="text-[11px] text-muted-foreground line-clamp-2">{j.description || "Career opportunities and job responsibilities."}</p>
                               </div>
                               <div className="pt-2 mt-2 border-t flex items-center justify-between text-xs">
@@ -2309,8 +2376,12 @@ export function PublicBusinessProfileClient({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                           {professionals.slice(0, 6).map((prof) => {
                             const isOwnerMember = Boolean(prof.is_owner || prof.member_type === "owner");
-                            const isProfessionalProfile = prof.member_type === "professional" && Boolean(prof.slug);
-                            const profUrl = isProfessionalProfile ? `/professional/${prof.slug}` : null;
+                            const resolvedProfSlug =
+                              prof.slug ||
+                              (prof.user_id
+                                ? `${String(prof.name || "member").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member"}-staff-${prof.user_id}`
+                                : null);
+                            const profUrl = resolvedProfSlug ? `/professional/${resolvedProfSlug}` : null;
                             const cardInner = (
                               <div
                                 className={cn(
@@ -2358,6 +2429,12 @@ export function PublicBusinessProfileClient({
                                   <p className="text-[11px] text-muted-foreground truncate mt-0.5">
                                     {prof.designation || prof.profession_type || "Team Member"}
                                   </p>
+                                  {formatCombinedAddress(prof) && (
+                                    <p className="text-[10px] text-muted-foreground/90 flex items-start gap-1 mt-1 line-clamp-2">
+                                      <MapPin className="size-2.5 shrink-0 mt-0.5 text-rose-500" />
+                                      <span>{formatCombinedAddress(prof)}</span>
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -2657,6 +2734,25 @@ export function PublicBusinessProfileClient({
                     </Card>
                   )}
 
+                  {/* Live Storefront Booking Calendar & Slot Availability */}
+                  <StorefrontBookingCalendar
+                    business={business}
+                    services={services}
+                    rooms={rooms}
+                    events={events}
+                    properties={properties}
+                    vehicles={vehicles}
+                    fullAddress={fullAddress}
+                    isOwner={isOwner}
+                    compact
+                    refreshSignal={calendarRefreshSignal}
+                    onOpenFullCalendar={() => setActiveTab("booking-calendar")}
+                    onBookSlot={(bookingItem) => {
+                      setSelectedBookingService(bookingItem);
+                      setBookingDialogOpen(true);
+                    }}
+                  />
+
                   {/* Official Store Policies & FAQ Quick Links */}
                   <OfficialPolicyLinksCard
                     businessId={business.id}
@@ -2737,8 +2833,21 @@ export function PublicBusinessProfileClient({
                       const propertyUrl = `/properties/${p.slug || p.id}`;
 
                       return (
-                        <Card key={p.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between">
+                        <Card key={p.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between relative">
                           <div>
+                            <div className="absolute top-2.5 right-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                              <FavoriteHeartButton
+                                targetType="property"
+                                targetId={p.id}
+                                businessId={Number(business?.id) || null}
+                                title={p.title || p.name}
+                                subtitle={business?.name}
+                                imageUrl={img}
+                                targetUrl={propertyUrl}
+                                price={price || null}
+                                businessName={business?.name}
+                              />
+                            </div>
                             <Link href={propertyUrl} className="block cursor-pointer">
                               <div className="relative aspect-[16/10] bg-muted overflow-hidden">
                                 <img
@@ -2851,8 +2960,21 @@ export function PublicBusinessProfileClient({
                       const vehicleUrl = `/vehicles/${v.slug || v.id}`;
 
                       return (
-                        <Card key={v.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between">
+                        <Card key={v.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between relative">
                           <div>
+                            <div className="absolute top-2.5 right-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                              <FavoriteHeartButton
+                                targetType="vehicle"
+                                targetId={v.id}
+                                businessId={Number(business?.id) || null}
+                                title={v.title || `${make} ${model}`.trim()}
+                                subtitle={business?.name}
+                                imageUrl={img}
+                                targetUrl={vehicleUrl}
+                                price={price || null}
+                                businessName={business?.name}
+                              />
+                            </div>
                             <Link href={vehicleUrl} className="block cursor-pointer">
                               <div className="relative aspect-[16/10] bg-muted overflow-hidden">
                                 <img
@@ -2960,8 +3082,21 @@ export function PublicBusinessProfileClient({
                       const eventUrl = `/events/${e.slug || e.id}`;
 
                       return (
-                        <Card key={e.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between">
+                        <Card key={e.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between relative">
                           <div>
+                            <div className="absolute top-2.5 right-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                              <FavoriteHeartButton
+                                targetType="event"
+                                targetId={e.id}
+                                businessId={Number(business?.id) || null}
+                                title={e.title || e.name}
+                                subtitle={venue}
+                                imageUrl={img}
+                                targetUrl={eventUrl}
+                                price={price || null}
+                                businessName={business?.name}
+                              />
+                            </div>
                             <Link href={eventUrl} className="block cursor-pointer">
                               <div className="relative aspect-[16/10] bg-muted overflow-hidden">
                                 <img
@@ -3053,8 +3188,21 @@ export function PublicBusinessProfileClient({
                       const img = d.image_url || d.featured_image || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&auto=format&fit=crop&q=80";
 
                       return (
-                        <Card key={d.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between">
+                        <Card key={d.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between relative">
                           <div>
+                            <div className="absolute top-2.5 right-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                              <FavoriteHeartButton
+                                targetType="dish"
+                                targetId={d.id}
+                                businessId={Number(business?.id) || null}
+                                title={d.title || d.name}
+                                subtitle={business?.name}
+                                imageUrl={img}
+                                targetUrl={`/dishes/${d.slug || d.id}`}
+                                price={price || null}
+                                businessName={business?.name}
+                              />
+                            </div>
                             <div className="relative aspect-[16/10] bg-muted overflow-hidden">
                               <img
                                 src={img}
@@ -3145,8 +3293,21 @@ export function PublicBusinessProfileClient({
                       const img = rm.image_url || rm.featured_image || "https://images.unsplash.com/photo-1590490360182-c33d57733427?w=600&auto=format&fit=crop&q=80";
 
                       return (
-                        <Card key={rm.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between">
+                        <Card key={rm.id} className="rounded-2xl overflow-hidden border shadow-2xs hover:shadow-md transition-all group flex flex-col justify-between relative">
                           <div>
+                            <div className="absolute top-2.5 right-2.5 z-10" onClick={(ev) => ev.stopPropagation()}>
+                              <FavoriteHeartButton
+                                targetType="room"
+                                targetId={rm.id}
+                                businessId={Number(business?.id) || null}
+                                title={rm.title || rm.name}
+                                subtitle={business?.name}
+                                imageUrl={img}
+                                targetUrl={`/rooms/${rm.slug || rm.id}`}
+                                price={price || null}
+                                businessName={business?.name}
+                              />
+                            </div>
                             <div className="relative aspect-[16/10] bg-muted overflow-hidden">
                               <img
                                 src={img}
@@ -4161,6 +4322,19 @@ export function PublicBusinessProfileClient({
                                   {c.name}
                                 </h4>
                               </Link>
+                              <div className="flex justify-end">
+                                <FavoriteHeartButton
+                                  targetType="course"
+                                  targetId={c.id}
+                                  courseId={Number(c.id) || null}
+                                  businessId={Number(business?.id) || null}
+                                  title={c.name}
+                                  subtitle={business?.name}
+                                  imageUrl={c.thumbnail_url || c.icon_url}
+                                  targetUrl={`/courses/${c.slug || c.id}`}
+                                  businessName={business?.name}
+                                />
+                              </div>
 
                               {c.branch_name && (
                                 <Badge variant="secondary" className="text-[10px] font-medium gap-1">
@@ -4482,6 +4656,17 @@ export function PublicBusinessProfileClient({
                                   {j.title}
                                 </h4>
                               </Link>
+                              <div className="flex justify-end">
+                                <FavoriteHeartButton
+                                  targetType="job"
+                                  targetId={j.id}
+                                  businessId={Number(business?.id) || null}
+                                  title={j.title}
+                                  subtitle={business?.name}
+                                  targetUrl={`/jobs/${j.slug || j.id}`}
+                                  businessName={business?.name}
+                                />
+                              </div>
 
                               {j.branch_name && (
                                 <Badge variant="secondary" className="text-[10px] font-medium gap-1">
@@ -4528,9 +4713,13 @@ export function PublicBusinessProfileClient({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
                   {professionals.map((prof) => {
-                    const isProfessionalProfile = prof.member_type === "professional" && Boolean(prof.slug);
                     const isOwnerMember = Boolean(prof.is_owner || prof.member_type === "owner");
-                    const profUrl = isProfessionalProfile ? `/professional/${prof.slug}` : null;
+                    const resolvedProfSlug =
+                      prof.slug ||
+                      (prof.user_id
+                        ? `${String(prof.name || "member").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member"}-staff-${prof.user_id}`
+                        : null);
+                    const profUrl = resolvedProfSlug ? `/professional/${resolvedProfSlug}` : null;
                     return (
                     <Card
                       key={prof.id}
@@ -4606,8 +4795,13 @@ export function PublicBusinessProfileClient({
                         </div>
                       </div>
 
-                      <div className="pt-4 mt-3 border-t flex items-center justify-between">
-                        <span className="text-xs text-muted-foreground truncate">{prof.city || business.city || "Headquarters"}</span>
+                      <div className="pt-4 mt-3 border-t flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground line-clamp-2 flex items-start gap-1 min-w-0">
+                          <MapPin className="size-3 shrink-0 mt-0.5 text-rose-500" />
+                          <span>
+                            {formatCombinedAddress(prof) || formatCombinedAddress(business) || "Headquarters"}
+                          </span>
+                        </span>
                         {profUrl ? (
                           <Link href={profUrl}>
                             <Button size="sm" variant="outline" className="text-xs h-7 px-2.5 font-bold cursor-pointer">
@@ -5126,6 +5320,25 @@ export function PublicBusinessProfileClient({
               </TabsContent>
             )}
 
+            {/* ================= BOOKING CALENDAR TAB ================= */}
+            <TabsContent value="booking-calendar" className="mt-6 space-y-6">
+              <StorefrontBookingCalendar
+                business={business}
+                services={services}
+                rooms={rooms}
+                events={events}
+                properties={properties}
+                vehicles={vehicles}
+                fullAddress={fullAddress}
+                isOwner={isOwner}
+                refreshSignal={calendarRefreshSignal}
+                onBookSlot={(bookingItem) => {
+                  setSelectedBookingService(bookingItem);
+                  setBookingDialogOpen(true);
+                }}
+              />
+            </TabsContent>
+
           </Tabs>
 
           {!isHomePage && nearbyBusinesses.length > 0 && (
@@ -5242,6 +5455,7 @@ export function PublicBusinessProfileClient({
         open={bookingDialogOpen}
         onOpenChange={setBookingDialogOpen}
         service={selectedBookingService}
+        onSuccess={() => setCalendarRefreshSignal((n) => n + 1)}
       />
 
       {/* ================= UNIVERSAL FEEDBACK / REVIEW DIALOG ================= */}
@@ -5539,6 +5753,33 @@ export function PublicBusinessProfileClient({
             <div className="text-muted-foreground leading-relaxed whitespace-pre-line text-xs sm:text-sm bg-muted/20 p-4 rounded-xl border">
               {business.owner_about || business.founder_about}
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= ALL SUBCATEGORIES DIALOG ================= */}
+      <Dialog open={subcategoriesModalOpen} onOpenChange={setSubcategoriesModalOpen}>
+        <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <Tag className="size-4 text-primary" />
+              <span>All Subcategories ({businessSubcategories.length})</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {business.name}
+              {business.category_name ? ` • ${business.category_name}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-2 pt-2">
+            {businessSubcategories.map((subName, idx) => (
+              <Badge
+                key={`${subName}-${idx}`}
+                variant={idx === 0 ? "default" : "secondary"}
+                className="px-3 py-1 text-xs font-medium rounded-full"
+              >
+                {subName}
+              </Badge>
+            ))}
           </div>
         </DialogContent>
       </Dialog>

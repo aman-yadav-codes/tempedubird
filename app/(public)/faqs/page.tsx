@@ -6,6 +6,7 @@ import { db } from "@/lib/db/db";
 import { getAllCompanyFaqs, getCompanyPageBySlug } from "@/lib/queries/company";
 import { getCurrentPublicCompanyScope } from "@/lib/api/public-institutions";
 import { resolvePageMetadata } from "@/lib/seo/metadata";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export async function generateMetadata() {
 }
 
 export default async function FaqsPage() {
-  const { businessId } = await getCurrentPublicCompanyScope(await getHost());
+  const { businessId, brandName } = await getCurrentPublicCompanyScope(await getHost());
   const [page, faqs] = await Promise.all([
     getCompanyPageBySlug(db, "faqs", businessId),
     getAllCompanyFaqs(db, true, businessId),
@@ -41,6 +42,16 @@ export default async function FaqsPage() {
 
   return (
     <div className="bg-background min-h-screen">
+      <PageStructuredData
+        payload={{
+          pageType: "faq",
+          url: "/faqs",
+          title: page?.title || `Frequently Asked Questions | ${brandName}`,
+          description: page?.subtitle || `Commonly asked questions about ${brandName}.`,
+          faqs,
+          breadcrumbs: [{ name: "FAQs", url: "/faqs" }],
+        }}
+      />
       <section className="border-b border-border bg-card/50">
         <div className="container mx-auto px-4 py-12 lg:py-16 max-w-4xl">
           <div className="flex items-center gap-2 mb-3">

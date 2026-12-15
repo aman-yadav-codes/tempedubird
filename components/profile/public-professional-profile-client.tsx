@@ -32,6 +32,7 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import { toast } from "sonner";
+import { formatCombinedAddress } from "@/lib/utils/format-address";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
@@ -267,9 +268,7 @@ export function PublicProfessionalProfileClient({
     "https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1400&q=80";
   const avatarImg = professional.avatar_url;
 
-  const fullAddress = [professional.address, professional.locality, professional.city, professional.state, professional.postal_code]
-    .filter(Boolean)
-    .join(", ");
+  const fullAddress = formatCombinedAddress(professional);
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
     `${professional.name} ${fullAddress}`
   )}`;

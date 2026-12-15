@@ -71,8 +71,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { isInstitutionAdminUser, isPlatformAdminUser, isStaffUser, isStudentUser, isParentUser } from "@/lib/auth/permissions";
+import { isInstitutionAdminUser, isPlatformAdminUser, isStaffUser, isStudentUser, isParentUser, NON_STAFF_PORTAL_ROLE_CODES } from "@/lib/auth/permissions";
 import { setStoredActiveInstitutionId } from "@/lib/auth/active-institution";
+import { MAX_BUSINESS_SUBCATEGORIES, validateSubcategoryLimit } from "@/lib/utils/subcategory-limit";
 
 type CompanyPageData = {
   id: number;
@@ -171,37 +172,77 @@ export default function AdminCompanyPage() {
   const isPlatformAdmin = isPlatformAdminUser(user);
   const isInstAdmin = isInstitutionAdminUser(user);
   const isPlatformRoute = Boolean(pathname?.startsWith("/platformadmin"));
-  const isCreateMode = searchParams.get("mode") === "create" || searchParams.get("new") === "1";
+  const isExplicitNew = searchParams.get("new") === "1";
+  const hasModeCreate = searchParams.get("mode") === "create";
   const scopeParam = isPlatformRoute ? "platform" : "workspace";
-  const userHasExistingBusiness = Boolean(
-    institutions.length > 0 ||
+
+  const managedMembershipIds = useMemo(() => {
+    const portalSet = new Set(NON_STAFF_PORTAL_ROLE_CODES.map((c) => c.toLowerCase()));
+    const ids: number[] = [];
+    for (const m of user?.memberships ?? []) {
+      const instId = Number(m?.institution_id);
+      if (!Number.isInteger(instId) || instId <= 0) continue;
+      const roleCode = String(m?.role_code ?? "").toLowerCase();
+      if (!portalSet.has(roleCode)) {
+        ids.push(instId);
+      }
+    }
+    return Array.from(new Set(ids));
+  }, [user?.memberships]);
+
+  const userHasOwnedBusiness = Boolean(
+    isInstAdmin ||
     user?.has_business_profile ||
     user?.has_professional_profile ||
-    (user?.memberships && user.memberships.length > 0) ||
-    (user as any)?.under_institution_id ||
-    (user as any)?.institution_id
+    managedMembershipIds.length > 0
   );
-  const effectiveInstId = useMemo(() => {
-    if (isCreateMode) return "";
+
+  const resolvedManagedInstId = useMemo(() => {
     if (isPlatformRoute) return activeInstitutionId || "";
-    // Only scope to an existing business if this user actually owns/belongs to one (or Platform Admin switched to one)
-    if (isPlatformAdmin) {
-      return activeInstitution?.id || activeInstitutionId || "";
+    if (isPlatformAdmin) return activeInstitution?.id || activeInstitutionId || "";
+    if (!userHasOwnedBusiness) return "";
+    if (
+      activeInstitution?.id &&
+      (managedMembershipIds.length === 0 || managedMembershipIds.includes(Number(activeInstitution.id)))
+    ) {
+      return activeInstitution.id;
     }
-    if (!userHasExistingBusiness) {
-      return "";
+    if (
+      activeInstitutionId &&
+      (managedMembershipIds.length === 0 || managedMembershipIds.includes(Number(activeInstitutionId)))
+    ) {
+      return activeInstitutionId;
     }
     return (
+      managedMembershipIds[0] ||
       activeInstitution?.id ||
       activeInstitutionId ||
       defaultEnvInstitutionId ||
       ""
     );
-  }, [isCreateMode, isPlatformRoute, isPlatformAdmin, userHasExistingBusiness, activeInstitution?.id, activeInstitutionId, defaultEnvInstitutionId]);
+  }, [
+    isPlatformRoute,
+    isPlatformAdmin,
+    userHasOwnedBusiness,
+    managedMembershipIds,
+    activeInstitution?.id,
+    activeInstitutionId,
+    defaultEnvInstitutionId,
+  ]);
+
+  const isCreateMode =
+    !isPlatformRoute && !resolvedManagedInstId && (isExplicitNew || hasModeCreate);
+
+  const effectiveInstId = useMemo(() => {
+    if (isCreateMode) return "";
+    return resolvedManagedInstId || "";
+  }, [isCreateMode, resolvedManagedInstId]);
+
   const buildCompanyQueryUrl = useCallback(
     (baseUrl: string, extraParams: Record<string, string | null | undefined> = {}) => {
       const params = new URLSearchParams();
       params.set("scope", scopeParam);
+      if (isExplicitNew) params.set("new", "1");
       if (isCreateMode) params.set("mode", "create");
       for (const [k, v] of Object.entries(extraParams)) {
         if (v !== undefined && v !== null && v !== "") params.set(k, v);
@@ -209,9 +250,9 @@ export default function AdminCompanyPage() {
       const sep = baseUrl.includes("?") ? "&" : "?";
       return `${baseUrl}${sep}${params.toString()}`;
     },
-    [scopeParam, isCreateMode]
+    [scopeParam, isExplicitNew, isCreateMode]
   );
-  const canCreateProfileFromIdentity = Boolean(user && !isStaffUser(user) && !isStudentUser(user) && !isParentUser(user));
+  const canCreateProfileFromIdentity = Boolean(user && !isStaffUser(user));
   const canAccessCompany = isPlatformAdmin || isInstAdmin || canCreateProfileFromIdentity;
 
   const rawTab = searchParams.get("tab");
@@ -845,6 +886,11 @@ export default function AdminCompanyPage() {
   };
 
   const handleSaveCompanyInfo = async () => {
+    const subcatCheck = validateSubcategoryLimit(companyInfo.subcategory_ids || [], MAX_BUSINESS_SUBCATEGORIES);
+    if (!subcatCheck.valid) {
+      toast.error(subcatCheck.error || `Maximum ${MAX_BUSINESS_SUBCATEGORIES} subcategories can be selected.`);
+      return;
+    }
     setSavingCompanyInfo(true);
     try {
       const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
@@ -855,8 +901,9 @@ export default function AdminCompanyPage() {
       const payload = {
         ...companyInfo,
         scope: scopeParam,
+        new: isExplicitNew ? "1" : undefined,
         mode: isCreateMode ? "create" : undefined,
-        institution_id: activeInstId ? Number(activeInstId) : undefined,
+        institution_id: !isCreateMode && activeInstId ? Number(activeInstId) : undefined,
         working_hours: companyInfo.working_hours || summaryText,
       };
 
@@ -865,13 +912,20 @@ export default function AdminCompanyPage() {
         headers: {
           "Content-Type": "application/json",
           ...authHeader,
-          ...(activeInstId ? { "x-institution-id": activeInstId, "x-business-id": activeInstId } : {}),
-          ...((companyInfo as any)?.business_id ? { "x-business-id": String((companyInfo as any).business_id) } : {}),
+          ...(!isCreateMode && activeInstId ? { "x-institution-id": activeInstId, "x-business-id": activeInstId } : {}),
+          ...(!isCreateMode && (companyInfo as any)?.business_id ? { "x-business-id": String((companyInfo as any).business_id) } : {}),
         },
         body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to update company info");
+      if (json.data) {
+        setCompanyInfo((prev) => ({
+          ...prev,
+          ...json.data,
+          opening_hours: prev.opening_hours,
+        }));
+      }
       if (json.createdInstitutionId) {
         const createdId = Number(json.createdInstitutionId);
         setStoredActiveInstitutionId(createdId, {
@@ -889,7 +943,11 @@ export default function AdminCompanyPage() {
             setAuth(meJson.user, accessToken);
           }
         }
+        router.replace(`${basePath}?tab=${activeTab}`);
+      } else if (hasModeCreate || isExplicitNew) {
+        router.replace(`${basePath}?tab=${activeTab}`);
       }
+      void fetchBranches();
       toast.success(
         companyInfo.listing_type === "professional"
           ? "Professional profile & working hours updated successfully!"
@@ -1605,13 +1663,23 @@ export default function AdminCompanyPage() {
   const handleDeleteBranch = async (id: number) => {
     if (!confirm("Are you sure you want to delete this branch?")) return;
     try {
-      const res = await fetch(`/api/admin/company/branches?id=${id}`, {
+      const activeInstId = effectiveInstId ? String(effectiveInstId) : "";
+      const url = buildCompanyQueryUrl(`/api/admin/company/branches?id=${id}`, {
+        businessId: activeInstId,
+      });
+      const res = await fetch(url, {
         method: "DELETE",
-        headers: authHeader,
+        headers: {
+          ...authHeader,
+          ...(activeInstId ? { "x-institution-id": activeInstId, "x-business-id": activeInstId } : {}),
+        },
       });
       if (res.ok) {
         toast.success("Branch deleted!");
         void fetchBranches();
+      } else {
+        const json = await res.json().catch(() => ({}));
+        toast.error(json.error || "Failed to delete branch");
       }
     } catch (e) {
       toast.error("Failed to delete branch");
@@ -2620,8 +2688,14 @@ export default function AdminCompanyPage() {
                               {companyInfo.listing_type === "professional" ? "Specialization / Subcategories" : "Business Subcategories"}
                             </span>
                             {companyInfo.subcategory_ids && companyInfo.subcategory_ids.length > 0 && (
-                              <span className="text-[10px] text-primary font-medium">
-                                {companyInfo.subcategory_ids.length} selected
+                              <span
+                                className={`text-[10px] font-medium ${
+                                  companyInfo.subcategory_ids.length > MAX_BUSINESS_SUBCATEGORIES
+                                    ? "text-destructive font-semibold"
+                                    : "text-primary"
+                                }`}
+                              >
+                                {companyInfo.subcategory_ids.length} / {MAX_BUSINESS_SUBCATEGORIES} selected
                               </span>
                             )}
                           </Label>
@@ -2648,6 +2722,10 @@ export default function AdminCompanyPage() {
                             }
                             disabled={!companyInfo.category_id || loadingSubcategories}
                             maxCount={2}
+                            maxSelected={MAX_BUSINESS_SUBCATEGORIES}
+                            onMaxSelectedReached={(max) => {
+                              toast.error(`Maximum ${max} subcategories can be selected.`);
+                            }}
                             responsive
                             searchable={subcategories.length > 5}
                             deduplicateOptions
@@ -2655,7 +2733,7 @@ export default function AdminCompanyPage() {
                             popoverClassName="z-100"
                           />
                           <p className="text-[11px] text-muted-foreground">
-                            Specific domain niches or specializations (multiple can be selected)
+                            Specific domain niches or specializations (max {MAX_BUSINESS_SUBCATEGORIES} subcategories can be selected)
                           </p>
                         </div>
                       </div>

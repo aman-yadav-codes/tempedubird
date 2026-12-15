@@ -64,57 +64,93 @@ export function extractIdFromSlug(param: string | number | undefined): { id: num
   };
 }
 
+export function stripLocationSuffixFromSlug(
+  rawSlug: string,
+  opts?: { locality?: string | null; city?: string | null; state?: string | null }
+): string {
+  let clean = slugify(rawSlug);
+  if (!clean) return "";
+
+  const lastInIdx = clean.lastIndexOf("-in-");
+  if (lastInIdx > 2) {
+    const afterIn = clean.substring(lastInIdx + 4);
+    if (afterIn && !/\d+$/.test(afterIn) && !afterIn.includes("-store") && afterIn !== "store") {
+      clean = clean.substring(0, lastInIdx);
+    }
+  }
+
+  const loc = slugify(opts?.locality);
+  const city = slugify(opts?.city);
+  const state = slugify(opts?.state);
+  const rawCandidates = [
+    [loc, city, state].filter(Boolean).join("-"),
+    [loc, city].filter(Boolean).join("-"),
+    [city, state].filter(Boolean).join("-"),
+    loc && state ? `${loc}-${state}` : "",
+    loc,
+    city,
+    state,
+  ].filter(Boolean);
+
+  const uniqueCandidates = Array.from(new Set(rawCandidates)).sort((a, b) => b.length - a.length);
+  for (const cand of uniqueCandidates) {
+    const suffix = `-${cand}`;
+    if (clean.endsWith(suffix) && clean.length - suffix.length >= 3) {
+      clean = clean.slice(0, clean.length - suffix.length);
+      break;
+    }
+  }
+
+  return clean;
+}
+
 /**
  * Build SEO-friendly URL for an Institution
- * Format: /institutes/{id}-{slugified-name}-{slugified-city}
+ * Format: /institutes/{id}-{slugified-name}
  */
-export function buildInstituteUrl(id: number | string, name: string, city?: string | null): string {
+export function buildInstituteUrl(id: number | string, name: string, _city?: string | null): string {
   const nameSlug = slugify(name);
-  const citySlug = slugify(city);
-  const parts = [id, nameSlug, citySlug].filter(Boolean);
+  const parts = [id, nameSlug].filter(Boolean);
   return `/institutes/${parts.join("-")}`;
 }
 
 /**
  * Build SEO-friendly URL for a Course
- * Format: /courses/{id}-{slugified-course-name}-{slugified-institution-name}-{slugified-city}
+ * Format: /courses/{id}-{slugified-course-name}-{slugified-institution-name}
  */
 export function buildCourseUrl(
   id: number | string,
   courseTitle: string,
   institutionName?: string | null,
-  city?: string | null
+  _city?: string | null
 ): string {
   const courseSlug = slugify(courseTitle);
   const instSlug = slugify(institutionName);
-  const citySlug = slugify(city);
-  const parts = [id, courseSlug, instSlug, citySlug].filter(Boolean);
+  const parts = [id, courseSlug, instSlug].filter(Boolean);
   return `/courses/${parts.join("-")}`;
 }
 
 /**
  * Build SEO-friendly URL for a Teacher / Faculty Member
- * Format: /teachers/{id}-{slugified-teacher-name}-{slugified-designation}-{slugified-institution-name}-{slugified-city}
+ * Format: /teachers/{id}-{slugified-teacher-name}-{slugified-designation}-{slugified-institution-name}
  */
 export function buildTeacherUrl(
   id: number | string,
   teacherName: string,
   designation?: string | null,
   institutionName?: string | null,
-  city?: string | null
+  _city?: string | null
 ): string {
   const nameSlug = slugify(teacherName);
   const desigSlug = slugify(designation);
   const instSlug = slugify(institutionName);
-  const citySlug = slugify(city);
-  const parts = [id, nameSlug, desigSlug, instSlug, citySlug].filter(Boolean);
+  const parts = [id, nameSlug, desigSlug, instSlug].filter(Boolean);
   return `/teachers/${parts.join("-")}`;
 }
 
 /**
  * Build rich SEO-friendly URL for a Business Profile
- * Format: /{main-category}/{sub-category}-{business-name}-in-{locality}-{city}
- * Example: /salons-personal-care/beauty-parlour-anjali-arora-pvt-ltd-in-pandeypur-varanasi
+ * Format: /{main-category}/{sub-category}-{business-name}
  */
 export function buildBusinessSeoUrl(biz: {
   id?: number | string;
@@ -129,7 +165,10 @@ export function buildBusinessSeoUrl(biz: {
   state?: string | null;
   country_code?: string | null;
 }): string {
-  const baseBizSlug = slugify(biz.slug || biz.name || `business-${biz.id}`);
+  const baseBizSlug = stripLocationSuffixFromSlug(
+    biz.slug || biz.name || `business-${biz.id}`,
+    { locality: biz.locality, city: biz.city, state: biz.state }
+  );
   const rawCat = biz.category_name || biz.category_slug || "";
   const catSlug = slugify(rawCat);
   if (!catSlug || catSlug === "services" || catSlug === "general" || catSlug === "businesses") {
@@ -137,18 +176,10 @@ export function buildBusinessSeoUrl(biz: {
   }
   const subcatSlug = slugify(biz.subcategory_name || biz.subcategory_slug || "");
 
-  // Format location: locality, city, state
-  const locParts = [biz.locality, biz.city, biz.state].filter(Boolean).map((s) => slugify(s));
-  const locSlug = locParts.length > 0 ? locParts.join("-") : "";
-
   let itemPart = baseBizSlug;
   // Prepend subcategory if present and not already part of business slug
   if (subcatSlug && !baseBizSlug.includes(subcatSlug)) {
     itemPart = `${subcatSlug}-${baseBizSlug}`;
-  }
-  // Append location with "-in-" if location present and not already in slug
-  if (locSlug && !itemPart.includes(locSlug)) {
-    itemPart = `${itemPart}-in-${locSlug}`;
   }
 
   return `/${catSlug}/${itemPart}`;
@@ -156,8 +187,7 @@ export function buildBusinessSeoUrl(biz: {
 
 /**
  * Build rich SEO-friendly URL for a Professional Profile
- * Format: /{profession-type-or-category}/{designation-or-subcategory}-{name}-in-{locality}-{city}
- * Example: /agri-supply-manager/quality-sourcing-ramesh-kumar-in-new-delhi
+ * Format: /{profession-type-or-category}/{designation-or-subcategory}-{name}
  */
 export function buildProfessionalSeoUrl(prof: {
   id?: number | string;
@@ -175,17 +205,14 @@ export function buildProfessionalSeoUrl(prof: {
 }): string {
   const catSlug = slugify(prof.category_name || prof.category_slug || prof.profession_type || "consultants") || "consultants";
   const subcatSlug = slugify(prof.subcategory_name || prof.subcategory_slug || prof.designation || "");
-  const baseProfSlug = slugify(prof.slug || prof.name || `professional-${prof.id}`);
-
-  const locParts = [prof.locality, prof.city, prof.state].filter(Boolean).map((s) => slugify(s));
-  const locSlug = locParts.length > 0 ? locParts.join("-") : "varanasi";
+  const baseProfSlug = stripLocationSuffixFromSlug(
+    prof.slug || prof.name || `professional-${prof.id}`,
+    { locality: prof.locality, city: prof.city, state: prof.state }
+  );
 
   let itemPart = baseProfSlug;
   if (subcatSlug && !baseProfSlug.includes(subcatSlug)) {
     itemPart = `${subcatSlug}-${baseProfSlug}`;
-  }
-  if (locSlug && !itemPart.includes(locSlug)) {
-    itemPart = `${itemPart}-in-${locSlug}`;
   }
 
   return `/${catSlug}/${itemPart}`;
@@ -193,8 +220,7 @@ export function buildProfessionalSeoUrl(prof: {
 
 /**
  * Build rich SEO-friendly URL for a Service
- * Format: /{category}/{service-title}-in-{locality}-{city}
- * Example: /home-services/ac-repair-installation-in-pandeypur-varanasi
+ * Format: /{category}/{service-title}
  */
 export function buildServiceSeoUrl(service: {
   id?: number | string;
@@ -212,24 +238,16 @@ export function buildServiceSeoUrl(service: {
 }): string {
   const catSlug = slugify(service.category_name || service.category_slug || "services") || "services";
   const title = service.title || service.name || `service-${service.id}`;
-  const baseSlug = slugify(service.slug || title);
-  const city = service.city || service.seller_info?.city || service.state || "varanasi";
-  const locality = service.locality || service.seller_info?.locality || "";
-  const locParts = [locality, city].filter(Boolean).map((s) => slugify(s));
-  const locSlug = locParts.length > 0 ? locParts.join("-") : "varanasi";
+  const city = service.city || service.seller_info?.city || service.state || null;
+  const locality = service.locality || service.seller_info?.locality || null;
+  const baseSlug = stripLocationSuffixFromSlug(service.slug || title, { locality, city, state: service.state });
 
-  let itemPart = baseSlug;
-  if (locSlug && !itemPart.includes(locSlug)) {
-    itemPart = `${itemPart}-in-${locSlug}`;
-  }
-
-  return `/${catSlug}/${itemPart}`;
+  return `/${catSlug}/${baseSlug}`;
 }
 
 /**
  * Build rich SEO-friendly URL for a Course / Academic Program
- * Format: /{category}/{course-name}-in-{locality}-{city}
- * Example: /education-coaching/iit-jee-neet-foundation-in-pandeypur-varanasi
+ * Format: /{category}/{course-name}
  */
 export function buildCourseSeoUrl(course: {
   id?: number | string;
@@ -246,24 +264,18 @@ export function buildCourseSeoUrl(course: {
 }): string {
   const catSlug = slugify(course.category_name || course.category_slug || "education-coaching") || "education-coaching";
   const title = course.name || course.title || `course-${course.id}`;
-  const baseSlug = slugify(course.slug || title);
-  const city = course.city || "varanasi";
-  const locality = course.locality || "";
-  const locParts = [locality, city].filter(Boolean).map((s) => slugify(s));
-  const locSlug = locParts.length > 0 ? locParts.join("-") : "varanasi";
+  const baseSlug = stripLocationSuffixFromSlug(course.slug || title, {
+    locality: course.locality,
+    city: course.city,
+    state: course.state,
+  });
 
-  let itemPart = baseSlug;
-  if (locSlug && !itemPart.includes(locSlug)) {
-    itemPart = `${itemPart}-in-${locSlug}`;
-  }
-
-  return `/${catSlug}/${itemPart}`;
+  return `/${catSlug}/${baseSlug}`;
 }
 
 /**
  * Build rich SEO-friendly URL for a Job Opening / Career Vacancy
- * Format: /{category}/{job-title}-in-{locality}-{city}
- * Example: /jobs/senior-physics-faculty-in-pandeypur-varanasi
+ * Format: /jobs/{job-title}
  */
 export function buildJobSeoUrl(job: {
   id?: number | string;
@@ -277,14 +289,16 @@ export function buildJobSeoUrl(job: {
   location?: string | null;
   city?: string | null;
 }): string {
-  const baseSlug = job.slug || slugify(job.title || job.name || `job-${job.id}`);
+  const baseSlug = stripLocationSuffixFromSlug(
+    job.slug || job.title || job.name || `job-${job.id}`,
+    { locality: job.locality, city: job.city || job.location }
+  );
   return `/jobs/${baseSlug}`;
 }
 
 /**
  * Build rich SEO-friendly URL for a Product / Merchandise Listing
- * Format: /{category}/{product-title}-in-{locality}-{city}
- * Example: /education-coaching/neet-jee-physics-question-bank-in-varanasi
+ * Format: /{category}/{product-title}
  */
 export function buildProductSeoUrl(product: {
   id?: number | string;
@@ -301,24 +315,16 @@ export function buildProductSeoUrl(product: {
 }): string {
   const catSlug = slugify(product.category_name || product.category_slug || "products") || "products";
   const title = product.title || product.name || `product-${product.id}`;
-  const baseSlug = slugify(product.slug || title);
-  const city = product.city || product.seller_info?.city || product.state || "varanasi";
-  const locality = product.locality || product.seller_info?.locality || "";
-  const locParts = [locality, city].filter(Boolean).map((s) => slugify(s));
-  const locSlug = locParts.length > 0 ? locParts.join("-") : "varanasi";
+  const city = product.city || product.seller_info?.city || product.state || null;
+  const locality = product.locality || product.seller_info?.locality || null;
+  const baseSlug = stripLocationSuffixFromSlug(product.slug || title, { locality, city, state: product.state });
 
-  let itemPart = baseSlug;
-  if (locSlug && !itemPart.includes(locSlug)) {
-    itemPart = `${itemPart}-in-${locSlug}`;
-  }
-
-  return `/${catSlug}/${itemPart}`;
+  return `/${catSlug}/${baseSlug}`;
 }
 
 /**
  * Build rich SEO-friendly URL for Real Estate / Property Listing
- * Format: /{category}/{property-title}-in-{locality}-{city}
- * Example: /real-estate/coaching-center-commercial-floor-in-pandeypur-varanasi
+ * Format: /{category}/{property-title}
  */
 export function buildPropertySeoUrl(prop: {
   id?: number | string;
@@ -334,18 +340,13 @@ export function buildPropertySeoUrl(prop: {
 }): string {
   const catSlug = slugify(prop.category_name || prop.category_slug || prop.property_type || "property") || "property";
   const title = prop.title || prop.name || `property-${prop.id}`;
-  const baseSlug = slugify(prop.slug || title);
-  const city = prop.city || prop.state || "varanasi";
-  const locality = prop.locality || "";
-  const locParts = [locality, city].filter(Boolean).map((s) => slugify(s));
-  const locSlug = locParts.length > 0 ? locParts.join("-") : "varanasi";
+  const baseSlug = stripLocationSuffixFromSlug(prop.slug || title, {
+    locality: prop.locality,
+    city: prop.city,
+    state: prop.state,
+  });
 
-  let itemPart = baseSlug;
-  if (locSlug && !itemPart.includes(locSlug)) {
-    itemPart = `${itemPart}-in-${locSlug}`;
-  }
-
-  return `/${catSlug}/${itemPart}`;
+  return `/${catSlug}/${baseSlug}`;
 }
 
 const KNOWN_COUNTRIES = new Set([

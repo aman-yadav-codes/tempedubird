@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
 import { getUserInstitutionIds } from "@/lib/auth/institution-scope";
-import { isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isInstitutionAdminUser, isPersonalTransactionUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { ensureFinanceIncomeSchema } from "@/lib/queries/finance";
 
 type CurrentUser = Awaited<ReturnType<typeof getAuthenticatedUser>>;
@@ -26,7 +26,7 @@ function resolveScope(
   user: CurrentUser,
   requestedInstitutionId?: number | null
 ): { scope: "platform" | "institution" | "personal"; institutionId: number | null } {
-  if (isPersonalFinanceUser(user)) {
+  if (isPersonalTransactionUser(user)) {
     return { scope: "personal", institutionId: null };
   }
   const isPlatform = isPlatformAdminUser(user);

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
+import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
     try {
@@ -36,6 +37,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
                 [status, notes, numericId]
             );
             if (updatedCi.rows[0]) {
+                try {
+                    await syncSalesWorkChatDetails("enquiry", `ci_${updatedCi.rows[0].id}`);
+                } catch {}
                 return NextResponse.json({
                     data: { ...updatedCi.rows[0], id: `ci_${updatedCi.rows[0].id}` },
                     message: "Enquiry updated successfully",
@@ -60,6 +64,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
             );
 
             if (updated.rows[0]) {
+                try {
+                    await syncSalesWorkChatDetails("enquiry", `vs_${updated.rows[0].id}`);
+                } catch {}
                 return NextResponse.json({
                     data: {
                         ...updated.rows[0],

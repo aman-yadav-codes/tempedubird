@@ -4,6 +4,7 @@ import { parseSearchIntent } from "@/lib/utils/search-intent";
 import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
+import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
 
 export async function GET(req: NextRequest) {
   try {
@@ -211,7 +212,7 @@ export async function GET(req: NextRequest) {
           LIMIT 6`,
           params
         );
-        return res.rows.map((r: any) => ({
+        const ppRows = res.rows.map((r: any) => ({
           id: r.id,
           title: r.name,
           category_name: r.category_name || "Professional",
@@ -225,6 +226,74 @@ export async function GET(req: NextRequest) {
           logo_url: r.avatar_url,
           type: "professional",
         }));
+
+        const staffLocFilter = filterLocation
+          ? `AND (COALESCE(ul_city.name, bp_assoc.city, '') ILIKE $3 OR COALESCE(ul_state.name, bp_assoc.state, '') ILIKE $3 OR COALESCE(ul_area.name, bp_assoc.locality, '') ILIKE $3)`
+          : "";
+        const staffSearchRes = await db.query(
+          `SELECT DISTINCT ON (u.id)
+            u.id,
+            COALESCE(NULLIF(TRIM(u.full_name), ''), u.email) AS name,
+            COALESCE(d.name, up.designation, r.name, 'Business Owner') AS designation,
+            COALESCE(r.name, 'Professional') AS profession_type,
+            COALESCE(NULLIF(ul_city.name, ''), bp_assoc.city) AS city,
+            COALESCE(NULLIF(ul_state.name, ''), bp_assoc.state) AS state,
+            COALESCE(up.avatar_url, u.avatar_url) AS avatar_url,
+            c.name AS category_name,
+            sc.name AS subcategory_name
+          FROM users u
+          LEFT JOIN institution_memberships im ON im.user_id = u.id AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
+          LEFT JOIN roles r ON r.id = im.role_id
+          LEFT JOIN user_profiles up ON up.user_id = u.id
+          LEFT JOIN designations d ON d.id = up.designation_id
+          LEFT JOIN user_locations ul ON ul.user_id = u.id
+          LEFT JOIN locations ul_state ON ul_state.id = ul.state_id
+          LEFT JOIN locations ul_city ON ul_city.id = ul.city_id
+          LEFT JOIN locations ul_area ON ul_area.id = ul.area_id
+          JOIN business_profiles bp_assoc
+            ON COALESCE(bp_assoc.is_active, TRUE) = TRUE
+           AND (
+             bp_assoc.user_id = u.id
+             OR (im.institution_id IS NOT NULL AND bp_assoc.institution_profile_id = im.institution_id)
+             OR (up.under_institution_id IS NOT NULL AND (bp_assoc.institution_profile_id = up.under_institution_id OR bp_assoc.id = up.under_institution_id))
+           )
+          LEFT JOIN categories c ON c.id = bp_assoc.category_id
+          LEFT JOIN categories sc ON sc.id = bp_assoc.subcategory_id
+          WHERE COALESCE(u.is_deleted, FALSE) = FALSE
+            AND COALESCE(u.is_active, TRUE) = TRUE
+            AND COALESCE(r.code, '') NOT IN ('student', 'guardian', 'parent', 'customer', 'client')
+            AND NOT EXISTS (SELECT 1 FROM professional_profiles pp2 WHERE pp2.user_id = u.id AND COALESCE(pp2.is_active, TRUE) = TRUE)
+            ${scopedBusinessId ? `AND (bp_assoc.id = ${scopedBusinessId} ${scopedInstitutionId ? `OR bp_assoc.institution_profile_id = ${scopedInstitutionId}` : ''})` : ''}
+            AND (
+              u.full_name ILIKE $1 OR COALESCE(r.name, '') ILIKE $1 OR COALESCE(d.name, '') ILIKE $1 OR COALESCE(up.designation, '') ILIKE $1
+              OR COALESCE(c.name, '') ILIKE $1 OR COALESCE(sc.name, '') ILIKE $1
+              OR u.full_name ILIKE $2
+            )
+            ${staffLocFilter}
+          ORDER BY u.id DESC
+          LIMIT 6`,
+          params
+        );
+
+        const staffRows = staffSearchRes.rows.map((r: any) => {
+          const staffSlug = buildStaffProfessionalSlug(r.name, r.id);
+          return {
+            id: r.id,
+            title: r.name,
+            category_name: r.category_name || r.profession_type || "Professional",
+            subcategory_name: r.subcategory_name,
+            designation: r.designation || r.profession_type || "Professional",
+            subtitle: [r.designation || r.profession_type, r.category_name, r.subcategory_name, r.city, r.state].filter(Boolean).join(" • "),
+            slug: staffSlug,
+            href: `/professional/${staffSlug}`,
+            profileHref: `/professional/${staffSlug}`,
+            listingHref: `/professionals?q=${encodeURIComponent(r.name)}`,
+            logo_url: r.avatar_url,
+            type: "professional",
+          };
+        });
+
+        return [...ppRows, ...staffRows].slice(0, 8);
       } catch (err) {
         console.error("Professional search query error:", err);
         return [];
@@ -430,10 +499,10 @@ export async function GET(req: NextRequest) {
         const res = await db.query(
           `SELECT
             p.id,
-            p.name AS title,
-            COALESCE(p.degree_level, 'Course') AS degree_level,
-            COALESCE(p.duration, '1 Year') AS duration,
-            p.annual_fee,
+            p.title,
+            COALESCE(p.teaching_method, 'Course') AS degree_level,
+            CASE WHEN p.duration_value IS NOT NULL THEN CONCAT(p.duration_value, ' ', COALESCE(p.duration_unit, 'Months')) ELSE 'Flexible' END AS duration,
+            p.fee_amount AS annual_fee,
             ip.name AS institution_name,
             p.institution_id
           FROM institution_programs p
@@ -441,8 +510,8 @@ export async function GET(req: NextRequest) {
           WHERE COALESCE(p.is_deleted, FALSE) = FALSE
             AND COALESCE(p.is_active, TRUE) = TRUE
             AND (
-              p.name ILIKE $1 OR COALESCE(p.description, '') ILIKE $1 OR COALESCE(p.category, '') ILIKE $1 OR COALESCE(ip.name, '') ILIKE $1
-              OR p.name ILIKE $2 OR COALESCE(p.description, '') ILIKE $2 OR COALESCE(p.category, '') ILIKE $2
+              p.title ILIKE $1 OR COALESCE(p.about, '') ILIKE $1 OR COALESCE(ip.name, '') ILIKE $1
+              OR p.title ILIKE $2 OR COALESCE(p.about, '') ILIKE $2
             )
           ORDER BY p.id DESC
           LIMIT 6`,
@@ -469,15 +538,17 @@ export async function GET(req: NextRequest) {
             p.id,
             p.name,
             p.slug,
-            p.city,
-            p.location_name,
-            p.type_name,
+            loc.city AS city,
+            COALESCE(loc.name, loc.city) AS location_name,
+            it.name AS type_name,
             p.logo_url
           FROM institution_profiles p
+          LEFT JOIN locations loc ON loc.id = p.location_id
+          LEFT JOIN institution_types it ON it.id = p.institution_type_id
           WHERE COALESCE(p.is_deleted, FALSE) = FALSE
             AND p.is_active = TRUE
             AND (
-              p.name ILIKE $1 OR COALESCE(p.about, '') ILIKE $1 OR COALESCE(p.city, '') ILIKE $1 OR COALESCE(p.type_name, '') ILIKE $1
+              p.name ILIKE $1 OR COALESCE(p.about, '') ILIKE $1 OR COALESCE(loc.city, '') ILIKE $1 OR COALESCE(loc.name, '') ILIKE $1 OR COALESCE(it.name, '') ILIKE $1
               OR p.name ILIKE $2 OR COALESCE(p.about, '') ILIKE $2
             )
           ORDER BY p.id DESC

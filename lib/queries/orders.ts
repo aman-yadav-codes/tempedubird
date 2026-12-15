@@ -1,5 +1,6 @@
 import { db } from "@/lib/db/db";
 import { ensurePlatformActivitiesTable } from "@/lib/queries/platform-activities";
+import { ensureOrCreateSalesWorkChat, syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
 
 export type SalesOrderItem = {
   id?: number;
@@ -22,6 +23,9 @@ export type SalesOrder = {
   professional_name?: string | null;
   seller_user_id?: number | null;
   seller_name?: string | null;
+  buyer_user_name?: string | null;
+  buyer_business_id?: number | null;
+  buyer_business_name?: string | null;
   store_name?: string | null;
   source_url?: string | null;
   order_type?: string | null;
@@ -321,7 +325,8 @@ export async function getSalesOrdersList(params: {
       params.sellerBusinessId ||
       params.sellerProfessionalId ||
       (Array.isArray(params.sellerBusinessIds) && params.sellerBusinessIds.length > 0) ||
-      (Array.isArray(params.sellerProfessionalIds) && params.sellerProfessionalIds.length > 0)
+      (Array.isArray(params.sellerProfessionalIds) && params.sellerProfessionalIds.length > 0) ||
+      (Array.isArray(params.institutionIds) && params.institutionIds.length > 0)
     ) {
       const sellerConds: string[] = [];
       if (params.sellerUserId) {
@@ -344,13 +349,17 @@ export async function getSalesOrdersList(params: {
         values.push(params.sellerProfessionalIds);
         sellerConds.push(`o.professional_id = ANY($${values.length})`);
       }
+      if (Array.isArray(params.institutionIds) && params.institutionIds.length > 0) {
+        values.push(params.institutionIds);
+        sellerConds.push(`o.institution_id = ANY($${values.length})`);
+      }
       conditions.push(`(${sellerConds.join(" OR ")})`);
     }
   }
 
   if (params.orderType && params.orderType !== "all") {
     values.push(params.orderType);
-    conditions.push(`o.order_type = $${values.length}`);
+    conditions.push(`o.target_type = $${values.length}`);
   }
 
   if (params.institutionId) {
@@ -371,7 +380,7 @@ export async function getSalesOrdersList(params: {
   if (params.search && params.search.trim()) {
     values.push(`%${params.search.trim()}%`);
     const idx = values.length;
-    conditions.push(`(o.order_number ILIKE $${idx} OR o.customer_name ILIKE $${idx} OR o.customer_email ILIKE $${idx} OR o.customer_phone ILIKE $${idx} OR i.name ILIKE $${idx})`);
+    conditions.push(`(o.order_number ILIKE $${idx} OR o.customer_name ILIKE $${idx} OR o.customer_email ILIKE $${idx} OR o.customer_phone ILIKE $${idx} OR COALESCE(i.name, '') ILIKE $${idx} OR COALESCE(o.title, '') ILIKE $${idx})`);
   }
 
   const whereClause = `o.record_type = 'order' AND ${conditions.join(" AND ")}`.replace(/o\.created_by/g, "o.user_id").replace(/o\.order_number/g, "o.reference_code").replace(/o\.total_amount/g, "o.amount");
@@ -401,6 +410,9 @@ export async function getSalesOrdersList(params: {
       o.amount AS total_amount,
       o.message AS notes,
       o.user_id AS created_by,
+      u_buyer.full_name AS buyer_user_name,
+      bp_buyer.id AS buyer_business_id,
+      COALESCE(NULLIF(o.metadata->>'buyer_business_name', ''), bp_buyer.name) AS buyer_business_name,
       i.name AS institution_name,
       bp.name AS business_name,
       pp.name AS professional_name,
@@ -414,6 +426,10 @@ export async function getSalesOrdersList(params: {
         ''
       ) AS items_summary
     FROM platform_activities o
+    LEFT JOIN users u_buyer ON u_buyer.id = o.user_id
+    LEFT JOIN LATERAL (
+      SELECT id, name FROM business_profiles WHERE user_id = o.user_id ORDER BY id ASC LIMIT 1
+    ) bp_buyer ON TRUE
     LEFT JOIN institution_profiles i ON i.id = o.institution_id
     LEFT JOIN business_profiles bp ON bp.id = o.business_id
     LEFT JOIN users u_bp ON u_bp.id = bp.user_id
@@ -535,7 +551,18 @@ export async function createSalesOrder(data: {
   ];
 
   const res = await db.query(query, values);
-  return getSalesOrderById(res.rows[0].id);
+  const createdId = res.rows[0]?.id;
+  if (createdId) {
+    try {
+      await ensureOrCreateSalesWorkChat({
+        sourceType: "order",
+        sourceId: String(createdId),
+      });
+    } catch (chatErr) {
+      console.error("[createSalesOrder] auto work-chat error:", chatErr);
+    }
+  }
+  return getSalesOrderById(createdId);
 }
 
 export async function updateSalesOrderStatus(id: number, data: {
@@ -574,6 +601,9 @@ export async function updateSalesOrderStatus(id: number, data: {
   `;
 
   await db.query(query, values);
+  try {
+    await syncSalesWorkChatDetails("order", String(id));
+  } catch {}
   return getSalesOrderById(id);
 }
 

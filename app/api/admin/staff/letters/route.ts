@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireAdmin, requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
 import { canAccessInstitution } from "@/lib/auth/institution-scope";
-import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser, NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getPageCount, getPagination } from "@/lib/queries/pagination";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
@@ -111,6 +111,7 @@ async function getStaffMembership(staffUserId: number, institutionId: number | n
         WHERE u.id = $1
           AND u.is_active = TRUE
           AND COALESCE(u.is_deleted, FALSE) = FALSE
+          AND (im.id IS NULL OR LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL}))
         LIMIT 1
       `,
       [staffUserId, institutionId]
@@ -134,6 +135,7 @@ async function getStaffMembership(staffUserId: number, institutionId: number | n
         WHERE u.id = $1
           AND u.is_active = TRUE
           AND COALESCE(u.is_deleted, FALSE) = FALSE
+          AND (im.id IS NULL OR LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL}))
         LIMIT 1
       `,
       [staffUserId]
@@ -223,6 +225,18 @@ export async function GET(req: Request) {
 
     const whereClauses: string[] = ["COALESCE(sgl.is_deleted, FALSE) = FALSE"];
     const filterParams: unknown[] = [];
+
+    if (effectiveMode === "admin") {
+      whereClauses.push(`NOT EXISTS (
+        SELECT 1 FROM institution_memberships im_ex
+        INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
+        WHERE im_ex.user_id = sgl.staff_user_id
+          AND im_ex.institution_id = sgl.institution_id
+          AND im_ex.is_active = TRUE
+          AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+          AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+      )`);
+    }
 
     if (scope.isBusinessMode && scope.scopeIds.length > 0 && !isPlatform) {
       filterParams.push(scope.scopeIds);

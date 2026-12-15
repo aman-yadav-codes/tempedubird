@@ -1,7 +1,7 @@
 "use client";
 
 import NextImage from "next/image";
-import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { ArrowLeftRight, Gift, Clock, Pill } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -86,6 +86,7 @@ import {
     MousePointerClick,
     Eye,
     Compass,
+    Database,
     Layers,
     History,
     Boxes,
@@ -97,6 +98,7 @@ import {
     CalendarCheck2,
     Heart,
     Link2,
+    Code2,
 } from "lucide-react";
 import { CreateBusinessProfileDialog } from "@/components/business/create-business-profile-dialog";
 import { AdminStorefrontHeaderButton } from "@/components/business/admin-storefront-header-button";
@@ -173,23 +175,25 @@ import {
     hasPermission,
     isAdminPathVisibleForRole,
     isInstitutionAdminUser,
+    isPortalUserWithoutBusiness,
     isStaffUser,
+    NON_STAFF_PORTAL_ROLE_CODES,
     normalizeAdminPath,
 } from "@/lib/auth/permissions";
-import { matchesDisabledBusinessRoute } from "@/lib/auth/route-access";
+import { hasExplicitRoleAccessGrant, matchesDisabledBusinessRoute } from "@/lib/auth/route-access";
 import { toCanonicalAdminPath, toRoleRoutePath } from "@/lib/auth/role-routes";
 
 const navItems: SidebarItem[] = [
     { title: "Dashboard", url: "/admin", icon: LayoutDashboard },
     {
         title: "Operations",
-        url: "/admin/operations/tasks",
+        url: "/admin/operations/work",
         icon: Briefcase,
         children: [
-            { title: "Task Management", url: "/admin/operations/tasks", icon: ClipboardList },
-            { title: "Daily Work Logs", url: "/admin/operations/work-logs", icon: Activity },
-            { title: "Work Types", url: "/admin/operations/project-types", icon: FolderKanban },
-            { title: "Penalty Rules", url: "/admin/operations/penalty-rules", icon: AlertTriangle },
+            { title: "Task Management", url: "/admin/operations/work", moduleKey: "operations_tasks", icon: ClipboardList },
+            { title: "Daily Work Logs", url: "/admin/operations/work-logs", moduleKey: "operations_work_logs", icon: Activity },
+            { title: "Work Types", url: "/admin/operations/project-types", moduleKey: "operations_project_types", icon: FolderKanban },
+            { title: "Penalty Rules", url: "/admin/operations/penalty-rules", moduleKey: "operations_penalty_rules", icon: AlertTriangle },
         ],
     },
     {
@@ -222,37 +226,35 @@ const navItems: SidebarItem[] = [
     {
         title: "Listings",
         url: "/admin/profiles",
+        moduleKey: "listings",
         icon: Layers,
         children: [
-            { title: "Businesses", url: "/admin/profiles?tab=business", icon: Building2 },
-            { title: "Professionals", url: "/admin/profiles?tab=professional", icon: UserCheck },
-            { title: "Courses", url: "/admin/profiles?tab=course", icon: GraduationCap },
-            { title: "Jobs", url: "/admin/profiles?tab=job", icon: Briefcase },
-            { title: "Products", url: "/admin/profiles?tab=products", icon: Package },
-            { title: "Services", url: "/admin/profiles?tab=services", icon: Layers },
-            { title: "Room & Stay", url: "/admin/profiles?tab=room", icon: BedDouble },
-            { title: "Vehicles", url: "/admin/profiles?tab=vehicle", icon: Car },
-            { title: "Dishes", url: "/admin/profiles?tab=dish", icon: UtensilsCrossed },
-            { title: "Events", url: "/admin/profiles?tab=event", icon: CalendarDays },
-            { title: "Properties", url: "/admin/profiles?tab=property", icon: Building2 },
-            { title: "Places to Visit", url: "/admin/profiles?tab=places", icon: MapPin },
-            { title: "Finance", url: "/admin/profiles?tab=finance", icon: Landmark },
+            { title: "Businesses", url: "/admin/profiles?tab=business", moduleKey: "listings_business", icon: Building2 },
+            { title: "Professionals", url: "/admin/profiles?tab=professional", moduleKey: "listings_professional", icon: UserCheck },
+            { title: "Courses", url: "/admin/profiles?tab=course", moduleKey: "listings_course", icon: GraduationCap },
+            { title: "Jobs", url: "/admin/profiles?tab=job", moduleKey: "listings_job", icon: Briefcase },
+            { title: "Products", url: "/admin/profiles?tab=products", moduleKey: "listings_products", icon: Package },
+            { title: "Services", url: "/admin/profiles?tab=services", moduleKey: "listings_services", icon: Layers },
+            { title: "Room & Stay", url: "/admin/profiles?tab=room", moduleKey: "listings_room", icon: BedDouble },
+            { title: "Vehicles", url: "/admin/profiles?tab=vehicle", moduleKey: "listings_vehicle", icon: Car },
+            { title: "Dishes", url: "/admin/profiles?tab=dish", moduleKey: "listings_dish", icon: UtensilsCrossed },
+            { title: "Events", url: "/admin/profiles?tab=event", moduleKey: "listings_event", icon: CalendarDays },
+            { title: "Properties", url: "/admin/profiles?tab=property", moduleKey: "listings_property", icon: Building2 },
+            { title: "Places to Visit", url: "/admin/profiles?tab=places", moduleKey: "listings_places", icon: MapPin },
+            { title: "Finance", url: "/admin/profiles?tab=finance", moduleKey: "listings_finance", icon: Landmark },
         ],
-    },
-    {
-        title: "Business Type Access Management",
-        url: "/admin/business-type-access",
-        icon: SlidersHorizontal,
     },
     {
         title: "SEO & Marketing",
         url: "/platformadmin/seo-locations",
+        moduleKey: "seo_marketing",
         icon: Globe,
         children: [
-            { title: "SEO Locations", url: "/platformadmin/seo-locations", icon: MapPin },
-            { title: "Links", url: "/platformadmin/seo-links", icon: Link2 },
-            { title: "Page Creation with SEO Tags", url: "/platformadmin/marketing/seo", icon: Tags },
-            { title: "Advertisements", url: "/platformadmin/marketing/ads", icon: Megaphone },
+            { title: "SEO Locations", url: "/platformadmin/seo-locations", moduleKey: "seo_locations", icon: MapPin },
+            { title: "Links", url: "/platformadmin/seo-links", moduleKey: "seo_links", icon: Link2 },
+            { title: "Structured Data & Schema", url: "/platformadmin/seo-schema", moduleKey: "seo_schema", icon: Code2 },
+            { title: "Page Creation with SEO Tags", url: "/platformadmin/marketing/seo", moduleKey: "seo_tag_pages", icon: Tags },
+            { title: "Advertisements", url: "/platformadmin/marketing/ads", moduleKey: "seo_ads", icon: Megaphone },
             { title: "Search History", url: "/admin/analytics?tab=searches", permissionPath: "/admin/analytics", icon: Search },
             { title: "User Journey", url: "/admin/analytics?tab=journeys", permissionPath: "/admin/analytics", icon: Compass },
             { title: "Social Media", url: "/admin/marketing/social-media", icon: Share2 },
@@ -263,48 +265,25 @@ const navItems: SidebarItem[] = [
         ],
     },
     {
+        title: "Marketing",
+        url: "/admin/marketing/packages",
+        moduleKey: "marketing",
+        icon: Megaphone,
+        children: [
+            { title: "Pricing Packages", url: "/admin/marketing/packages", moduleKey: "marketing_packages", icon: Package },
+            { title: "Social Media", url: "/admin/marketing/social-media", moduleKey: "marketing_social", icon: Share2 },
+            { title: "Form Builder", url: "/admin/marketing/form-builder", moduleKey: "marketing_form_builder", icon: FileText },
+            { title: "Email Template Builder", url: "/admin/marketing/email-templates", moduleKey: "marketing_email_templates", icon: Mail },
+            { title: "Ads Builder", url: "/admin/marketing/ads-builder", moduleKey: "marketing_ads_builder", icon: Megaphone },
+            { title: "New Offers", url: "/admin/marketing/offers", moduleKey: "marketing_offers", icon: Sparkles },
+            { title: "SEO & Meta Tags", url: "/admin/marketing/seo", moduleKey: "marketing_seo", icon: Tags },
+            { title: "Listing Page SEO", url: "/admin/marketing/listing-seo", moduleKey: "marketing_listing_seo", icon: Globe },
+        ],
+    },
+    {
         title: "Articles & Blog",
         url: "/platformadmin/content/blog",
         icon: FileText,
-    },
-    {
-        title: "Categories",
-        url: "/admin/categories?type=business",
-        icon: FolderTree,
-        children: [
-            { title: "Business Categories", url: "/admin/categories?type=business", icon: Building2 },
-            { title: "Product Categories", url: "/admin/categories?type=product", icon: Package },
-            { title: "Service Categories", url: "/admin/categories?type=service", icon: Briefcase },
-            { title: "Finance Categories", url: "/admin/categories?type=finance", icon: Landmark },
-            { title: "Professional Categories", url: "/admin/categories?type=professional", icon: UserCheck },
-            { title: "Course Categories", url: "/admin/categories?type=course", icon: BookOpen },
-            { title: "Job Categories", url: "/admin/categories?type=job", icon: Briefcase },
-            { title: "Vehicle Categories", url: "/admin/categories?type=vehicle", icon: Car },
-            { title: "Property Categories", url: "/admin/categories?type=property", icon: Building2 },
-            { title: "Event Categories", url: "/admin/categories?type=event", icon: CalendarDays },
-            { title: "Dish Categories", url: "/admin/categories?type=dish", icon: UtensilsCrossed },
-            { title: "Room Categories", url: "/admin/categories?type=room", icon: BedDouble },
-        ],
-    },
-    {
-        title: "Master Catalogs",
-        url: "/admin/catalog/products",
-        icon: Package,
-        children: [
-            { title: "Master Products", url: "/admin/catalog/products", icon: Package },
-            { title: "Master Services", url: "/admin/catalog/services", icon: Briefcase },
-            { title: "Master Courses", url: "/admin/catalog/courses", icon: BookOpen },
-            { title: "Master Jobs", url: "/admin/catalog/jobs", icon: Briefcase },
-            { title: "Master Vehicles", url: "/admin/catalog/vehicles", icon: Car },
-            { title: "Master Properties", url: "/admin/catalog/properties", icon: Building2 },
-            { title: "Master Events", url: "/admin/catalog/events", icon: CalendarDays },
-            { title: "Master Dishes", url: "/admin/catalog/dishes", icon: UtensilsCrossed },
-            { title: "Master Rooms", url: "/admin/catalog/rooms", icon: BedDouble },
-            { title: "Master Places", url: "/admin/catalog/places", icon: MapPin },
-            { title: "Blog", url: "/admin/content/blog", icon: FileText },
-            { title: "Languages", url: "/admin/institutions/languages", icon: BookOpen },
-            { title: "Academic & Business Sessions", url: "/admin/institutions/academic-years", icon: CalendarDays },
-        ],
     },
     {
         title: "Roles & Permissions",
@@ -313,17 +292,19 @@ const navItems: SidebarItem[] = [
         children: [
             { title: "Roles", url: "/admin/access-control?section=roles", permissionPath: "/admin/access-control/roles", icon: UserCog },
             { title: "Role Access", url: "/admin/access-control?section=role-access", permissionPath: "/admin/access-control/role-access", icon: SlidersHorizontal },
+            { title: "Business Type Access", url: "/admin/business-type-access", icon: SlidersHorizontal },
         ],
     },
     {
         title: "Manage Students",
         url: "/admin/students",
+        moduleKey: "students",
         icon: GraduationCap,
         children: [
-            { title: "All Students", url: "/admin/students", icon: GraduationCap },
-            { title: "Fee Management", url: "/admin/students/fee-management", icon: CreditCard },
-            { title: "Attendance", url: "/admin/students/attendance", icon: ClipboardCheck },
-            { title: "Students Performance", url: "/admin/students/performance", icon: TrendingUp },
+            { title: "All Students", url: "/admin/students", moduleKey: "students_all", icon: GraduationCap },
+            { title: "Fee Management", url: "/admin/students/fee-management", moduleKey: "students_fee_management", icon: CreditCard },
+            { title: "Attendance", url: "/admin/students/attendance", moduleKey: "students_attendance", icon: ClipboardCheck },
+            { title: "Students Performance", url: "/admin/students/performance", moduleKey: "students_performance", icon: TrendingUp },
         ],
     },
     {
@@ -331,57 +312,62 @@ const navItems: SidebarItem[] = [
         url: "/admin/staff",
         icon: Users,
         children: [
-            { title: "All Staff", url: "/admin/staff", icon: UsersRound },
-            { title: "Generate Documents", url: "/admin/staff/generate-documents", icon: Sparkles },
-            { title: "Noticeboard", url: "/admin/noticeboard", icon: Bell },
-            { title: "Staff Performance", url: "/admin/staff/performance", icon: TrendingUp },
-            { title: "Leaderboard", url: "/admin/performance/leaderboard", icon: Trophy },
-            { title: "Queries & Complaints", url: "/admin/complaints", icon: MessageSquareWarning },
-            { title: "Our Jobs", url: "/admin/staff/jobs", icon: Briefcase },
+            { title: "All Staff", url: "/admin/staff", moduleKey: "staff_all", icon: UsersRound },
+            { title: "Generate Documents", url: "/admin/staff/generate-documents", moduleKey: "staff_generate_documents", icon: Sparkles },
+            { title: "Noticeboard", url: "/admin/noticeboard", moduleKey: "staff_noticeboard", icon: Bell },
+            { title: "Staff Performance", url: "/admin/staff/performance", moduleKey: "staff_performance", icon: TrendingUp },
+            { title: "Leaderboard", url: "/admin/performance/leaderboard", moduleKey: "staff_leaderboard", icon: Trophy },
+            { title: "Queries & Complaints", url: "/admin/complaints", moduleKey: "staff_complaints", icon: MessageSquareWarning },
+            { title: "Our Jobs", url: "/admin/staff/jobs", moduleKey: "staff_jobs", icon: Briefcase },
         ],
     },
     {
         title: "Academics",
         url: "/admin/content/notes",
+        moduleKey: "academics",
         icon: BookOpen,
         children: [
-            { title: "Notes", url: "/admin/content/notes", icon: StickyNote },
-            { title: "Assignments", url: "/admin/content/assignments", icon: ClipboardList },
-            { title: "Exams", url: "/admin/content/exams", icon: Landmark },
-            { title: "Practice Exams", url: "/admin/content/practice-exams", icon: ClipboardCheck },
-            { title: "Government & Selection Exams", url: "/admin/content/public-exams", icon: Landmark },
+            { title: "Academic & Business Sessions", url: "/admin/institutions/academic-years", moduleKey: "academics_sessions", icon: CalendarDays },
+            { title: "Notes", url: "/admin/content/notes", moduleKey: "academics_notes", icon: StickyNote },
+            { title: "Assignments", url: "/admin/content/assignments", moduleKey: "academics_assignments", icon: ClipboardList },
+            { title: "Exams", url: "/admin/content/exams", moduleKey: "academics_exams", icon: Landmark },
+            { title: "Practice Exams", url: "/admin/content/practice-exams", moduleKey: "academics_practice_exams", icon: ClipboardCheck },
+            { title: "Government & Selection Exams", url: "/admin/content/public-exams", moduleKey: "academics_public_exams", icon: Landmark },
         ],
     },
     {
         title: "My Classroom",
         url: "/admin/classroom/attendance",
+        moduleKey: "classroom",
         icon: School,
         children: [
-            { title: "Attendance", url: "/admin/classroom/attendance", icon: ClipboardCheck },
-            { title: "Achievements", url: "/admin/classroom/achievements", icon: Trophy },
-            { title: "Assignments", url: "/admin/classroom/assignments", icon: ClipboardList },
-            { title: "Practice Exams", url: "/admin/classroom/practice-exams", icon: ClipboardCheck },
-            { title: "Exams", url: "/admin/classroom/exams", icon: FileText },
-            { title: "Results", url: "/admin/classroom/results", icon: FileCheck2 },
-            { title: "My Timetable", url: "/admin/classroom/my-timetable", icon: CalendarDays },
-            { title: "ID Card", url: "/admin/classroom/id-card", icon: IdCard },
-            { title: "My Fee", url: "/admin/classroom/fees", icon: CreditCard },
-            { title: "Notes", url: "/admin/students/notes", icon: StickyNote },
+            { title: "Attendance", url: "/admin/classroom/attendance", moduleKey: "classroom_attendance", icon: ClipboardCheck },
+            { title: "Achievements", url: "/admin/classroom/achievements", moduleKey: "classroom_achievements", icon: Trophy },
+            { title: "Assignments", url: "/admin/classroom/assignments", moduleKey: "classroom_assignments", icon: ClipboardList },
+            { title: "Practice Exams", url: "/admin/classroom/practice-exams", moduleKey: "classroom_practice_exams", icon: ClipboardCheck },
+            { title: "Exams", url: "/admin/classroom/exams", moduleKey: "classroom_exams", icon: FileText },
+            { title: "Results", url: "/admin/classroom/results", moduleKey: "classroom_results", icon: FileCheck2 },
+            { title: "My Timetable", url: "/admin/classroom/my-timetable", moduleKey: "classroom_timetable", icon: CalendarDays },
+            { title: "ID Card", url: "/admin/classroom/id-card", moduleKey: "classroom_id_card", icon: IdCard },
+            { title: "My Fee", url: "/admin/classroom/fees", moduleKey: "classroom_fees", icon: CreditCard },
+            { title: "Notes", url: "/admin/students/notes", moduleKey: "classroom_notes", icon: StickyNote },
         ],
     },
     {
         title: "My Program",
         url: "/admin/my-program",
+        moduleKey: "my_program",
         icon: LibraryBig,
     },
     {
         title: "My Institution",
         url: "/admin/institution/calendar",
+        moduleKey: "my_institution",
         icon: Building,
         children: [
             { title: "Institution Calendar", url: "/admin/institution/calendar", icon: CalendarDays },
             { title: "My Attendance", url: "/admin/institution/my-attendance", icon: ClipboardCheck },
-            { title: "My Tasks", url: "/admin/operations/tasks?scope=me", icon: ClipboardList },
+            { title: "My Tasks", url: "/admin/operations/work?scope=me", icon: ClipboardList },
             { title: "My Salary", url: "/admin/institution/my-salary", icon: IndianRupee },
             { title: "My Letters", url: "/admin/institution/my-letters", icon: FileText },
             { title: "Noticeboard", url: "/admin/noticeboard", icon: Bell },
@@ -395,15 +381,15 @@ const navItems: SidebarItem[] = [
         url: "/admin/finance/transactions",
         icon: IndianRupee,
         children: [
-            { title: "Transactions", url: "/admin/finance/transactions", icon: ArrowLeftRight },
-            { title: "Purchase & Sell Requests", url: "/admin/finance/requests", icon: ArrowLeftRight },
-            { title: "Invoice", url: "/admin/finance/invoice", icon: FileText },
-            { title: "Allowance", url: "/admin/finance/allowance", icon: BadgeDollarSign },
-            { title: "Recurring Expenses", url: "/admin/finance/recurring-expenses", icon: CalendarDays },
-            { title: "Financial Performance", url: "/admin/finance/performance", icon: BarChart3 },
-            { title: "Payment Methods", url: "/admin/finance/payment-methods", icon: Landmark },
-            { title: "Finance Categories", url: "/admin/finance/categories", icon: Tags },
-            { title: "Transportation Fee", url: "/admin/finance/transportation-fee", icon: Bus },
+            { title: "Transactions", url: "/admin/finance/transactions", moduleKey: "finance_transactions", icon: ArrowLeftRight },
+            { title: "Purchase & Sell Requests", url: "/admin/finance/requests", moduleKey: "finance_requests", icon: ArrowLeftRight },
+            { title: "Invoice", url: "/admin/finance/invoice", moduleKey: "finance_invoice_builder", icon: FileText },
+            { title: "Allowance", url: "/admin/finance/allowance", moduleKey: "finance_allowance", icon: BadgeDollarSign },
+            { title: "Recurring Expenses", url: "/admin/finance/recurring-expenses", moduleKey: "finance_recurring_expenses", icon: CalendarDays },
+            { title: "Financial Performance", url: "/admin/finance/performance", moduleKey: "finance_performance", icon: BarChart3 },
+            { title: "Payment Methods", url: "/admin/finance/payment-methods", moduleKey: "finance_payment_methods", icon: Landmark },
+            { title: "Finance Categories", url: "/admin/finance/categories", moduleKey: "finance_categories", icon: Tags },
+            { title: "Transportation Fee", url: "/admin/finance/transportation-fee", moduleKey: "finance_transport", icon: Bus },
         ],
     },
     {
@@ -411,65 +397,213 @@ const navItems: SidebarItem[] = [
         url: "/admin/sales/pipeline",
         icon: BadgeDollarSign,
         children: [
-            { title: "Enquiry", url: "/admin/sales/enquiries", icon: Mail },
-            { title: "Bookings", url: "/admin/sales/bookings", icon: CalendarCheck2 },
-            { title: "Orders", url: "/admin/sales/orders", icon: ShoppingCart },
-            { title: "Subscribers", url: "/admin/sales/subscribers", icon: Mail },
-            { title: "Pipeline", url: "/admin/sales/pipeline", icon: TrendingUp },
-            { title: "Leads", url: "/admin/sales/leads", icon: UserCheck },
-            { title: "Proposals", url: "/admin/sales/proposals", icon: FileSignature },
-            { title: "Commissions", url: "/admin/sales/commissions", icon: Percent },
-            { title: "Generate Documents", url: "/admin/sales/generate-documents", icon: Sparkles },
+            { title: "Enquiry", url: "/admin/sales/enquiries", moduleKey: "sales_enquiries", icon: Mail },
+            { title: "Bookings", url: "/admin/sales/bookings", moduleKey: "sales_bookings", icon: CalendarCheck2 },
+            { title: "Orders", url: "/admin/sales/orders", moduleKey: "sales_orders", icon: ShoppingCart },
+            { title: "Subscribers", url: "/admin/sales/subscribers", moduleKey: "sales_subscribers", icon: Mail },
+            { title: "Favorites", url: "/admin/favorites", moduleKey: "sales_favorites", icon: Heart },
+            { title: "Sales Pipeline", url: "/admin/sales/pipeline", moduleKey: "sales_pipeline", icon: TrendingUp },
+            { title: "Leads", url: "/admin/sales/leads", moduleKey: "sales_leads", icon: UserCheck },
+            { title: "Proposals", url: "/admin/sales/proposals", moduleKey: "sales_proposals", icon: FileSignature },
+            { title: "Commissions", url: "/admin/sales/commissions", moduleKey: "sales_commissions", icon: Percent },
+            { title: "Generate Documents", url: "/admin/sales/generate-documents", moduleKey: "sales_generate_documents", icon: Sparkles },
         ],
     },
 
     {
-        title: "Master Data",
-        url: "/admin/master-data",
-        icon: Briefcase,
+        title: "Master Database",
+        url: "/platformadmin/master-data",
+        permissionPath: "/admin/master-data",
+        icon: Database,
         children: [
-            { title: "Synonyms & Keywords", url: "/platformadmin/master-data/synonyms", icon: Sparkles },
-            { title: "Skills", url: "/platformadmin/master-data/skills", icon: BookOpen },
-            { title: "Designations", url: "/platformadmin/master-data/designations", icon: UserCog },
-            { title: "Locations", url: "/platformadmin/master-data/locations", icon: MapPin },
-            { title: "Card Categories", url: "/platformadmin/master-data/card-categories", icon: LibraryBig },
-            { title: "Card Templates", url: "/platformadmin/master-data/card-templates", icon: IdCard },
-            { title: "Default Calendar", url: "/platformadmin/master-data/default-calendar", icon: CalendarDays },
-            { title: "Facility Types", url: "/admin/institutions/facility-types", icon: Building },
-        ],
-    },
-    {
-        title: "Education & Coaching Master Data",
-        url: "/platformadmin/education-master",
-        icon: GraduationCap,
-        children: [
-            { title: "Overview", url: "/platformadmin/education-master", icon: LayoutDashboard },
-            { title: "Education Systems", url: "/platformadmin/education-master?section=education-systems", icon: Layers },
-            { title: "Education Boards", url: "/platformadmin/education-master?section=education-boards", icon: BookOpen },
-            { title: "Universities", url: "/platformadmin/education-master?section=universities", icon: Building2 },
-            { title: "Schools & Colleges", url: "/platformadmin/education-master?section=schools-colleges", icon: School },
-            { title: "Academic Levels", url: "/platformadmin/education-master?section=academic-levels", icon: GraduationCap },
-            { title: "Classes / Grades", url: "/platformadmin/education-master?section=classes-grades", icon: BookOpen },
-            { title: "Courses / Programmes", url: "/platformadmin/education-master?section=courses-programmes", icon: BookCheck },
-            { title: "Curriculums", url: "/platformadmin/education-master?section=curriculums", icon: FolderTree },
-            { title: "Subjects", url: "/platformadmin/education-master?section=subjects", icon: FileText },
-            { title: "Academic Years", url: "/platformadmin/education-master?section=academic-years", icon: CalendarDays },
-            { title: "Years / Academic Stages", url: "/platformadmin/education-master?section=academic-stages", icon: Clock },
-            { title: "Semesters", url: "/platformadmin/education-master?section=semesters", icon: CalendarDays },
-            { title: "Coaching Categories", url: "/platformadmin/education-master?section=coaching-categories", icon: Tags },
-            { title: "Competitive Examinations", url: "/platformadmin/education-master?section=competitive-examinations", icon: Trophy },
-            { title: "Specialisations", url: "/platformadmin/education-master?section=specialisations", icon: Sparkles },
-            { title: "Other Academic Master Data", url: "/platformadmin/education-master?section=other-master-data", icon: Boxes },
-            { title: "Hierarchy Relationships", url: "/platformadmin/education-master?section=hierarchy-links", icon: GitFork },
-            { title: "Master Books", url: "/platformadmin/education-master?section=books-catalog", icon: LibraryBig },
-            { title: "Book Academic Mappings", url: "/platformadmin/education-master?section=book-mappings", icon: Link2 },
-            { title: "Category Tree", url: "/platformadmin/content/tree", icon: FolderTree },
-            { title: "Manage Categories", url: "/platformadmin/content/categories", icon: Edit2 },
-            { title: "Affiliated By / Certifications", url: "/platformadmin/content/certifications", icon: BadgeCheck },
-            { title: "Assignments", url: "/admin/content/assignments", icon: ClipboardList },
-            { title: "Practice Exams", url: "/admin/content/practice-exams", icon: ClipboardCheck },
-            { title: "Notes", url: "/admin/content/notes", icon: StickyNote },
-            { title: "Program & Service Types", url: "/admin/institutions/program-types", icon: BookOpen },
+            {
+                title: "Common Data",
+                url: "/platformadmin/master-data",
+                icon: Layers,
+                children: [
+                    { title: "Overview", url: "/platformadmin/master-data", icon: LayoutDashboard },
+                    { title: "Synonyms & Keywords", url: "/platformadmin/master-data/synonyms", icon: Sparkles },
+                    { title: "Skills", url: "/platformadmin/master-data/skills", icon: BookOpen },
+                    { title: "Designations", url: "/platformadmin/master-data/designations", icon: UserCog },
+                    { title: "Locations", url: "/platformadmin/master-data/locations", icon: MapPin },
+                    { title: "Card Categories", url: "/platformadmin/master-data/card-categories", icon: LibraryBig },
+                    { title: "Card Templates", url: "/platformadmin/master-data/card-templates", icon: IdCard },
+                    { title: "Default Calendar", url: "/platformadmin/master-data/default-calendar", icon: CalendarDays },
+                    { title: "Facility Types", url: "/admin/institutions/facility-types", icon: Building },
+                    { title: "Languages", url: "/admin/institutions/languages", icon: BookOpen },
+                    { title: "Academic & Business Sessions", url: "/admin/institutions/academic-years", icon: CalendarDays },
+                ],
+            },
+            {
+                title: "Education & Coaching",
+                url: "/platformadmin/education-master",
+                icon: GraduationCap,
+                children: [
+                    { title: "Overview", url: "/platformadmin/education-master", icon: LayoutDashboard },
+                    { title: "Education Systems", url: "/platformadmin/education-master?section=education-systems", icon: Layers },
+                    { title: "Education Boards", url: "/platformadmin/education-master?section=education-boards", icon: BookOpen },
+                    { title: "Universities", url: "/platformadmin/education-master?section=universities", icon: Building2 },
+                    { title: "Schools & Colleges", url: "/platformadmin/education-master?section=schools-colleges", icon: School },
+                    { title: "Academic Levels", url: "/platformadmin/education-master?section=academic-levels", icon: GraduationCap },
+                    { title: "Classes / Grades", url: "/platformadmin/education-master?section=classes-grades", icon: BookOpen },
+                    { title: "Courses / Programmes", url: "/platformadmin/education-master?section=courses-programmes", icon: BookCheck },
+                    { title: "Curriculums", url: "/platformadmin/education-master?section=curriculums", icon: FolderTree },
+                    { title: "Subjects", url: "/platformadmin/education-master?section=subjects", icon: FileText },
+                    { title: "Academic Years", url: "/platformadmin/education-master?section=academic-years", icon: CalendarDays },
+                    { title: "Years / Academic Stages", url: "/platformadmin/education-master?section=academic-stages", icon: Clock },
+                    { title: "Semesters", url: "/platformadmin/education-master?section=semesters", icon: CalendarDays },
+                    { title: "Coaching Categories", url: "/platformadmin/education-master?section=coaching-categories", icon: Tags },
+                    { title: "Competitive Examinations", url: "/platformadmin/education-master?section=competitive-examinations", icon: Trophy },
+                    { title: "Specialisations", url: "/platformadmin/education-master?section=specialisations", icon: Sparkles },
+                    { title: "Other Academic Master Data", url: "/platformadmin/education-master?section=other-master-data", icon: Boxes },
+                    { title: "Hierarchy Relationships", url: "/platformadmin/education-master?section=hierarchy-links", icon: GitFork },
+                    { title: "Category Tree", url: "/platformadmin/content/tree", icon: FolderTree },
+                    { title: "Manage Categories", url: "/platformadmin/content/categories", icon: Edit2 },
+                    { title: "Affiliated By / Certifications", url: "/platformadmin/content/certifications", icon: BadgeCheck },
+                    { title: "Assignments", url: "/admin/content/assignments", icon: ClipboardList },
+                    { title: "Practice Exams", url: "/admin/content/practice-exams", icon: ClipboardCheck },
+                    { title: "Notes", url: "/admin/content/notes", icon: StickyNote },
+                    { title: "Program & Service Types", url: "/admin/institutions/program-types", icon: BookOpen },
+                ],
+            },
+            {
+                title: "Library & Books",
+                url: "/admin/institutions/libraries",
+                icon: LibraryBig,
+                children: [
+                    { title: "Digital & Central Libraries", url: "/admin/institutions/libraries", icon: LibraryBig },
+                    { title: "Master Books", url: "/platformadmin/education-master?section=books-catalog", icon: BookOpen },
+                    { title: "Book Academic Mappings", url: "/platformadmin/education-master?section=book-mappings", icon: BookCheck },
+                ],
+            },
+            {
+                title: "Business",
+                url: "/platformadmin/categories?type=business",
+                icon: Building2,
+                children: [
+                    { title: "Business Categories", url: "/platformadmin/categories?type=business", icon: FolderTree },
+                    { title: "Business Profiles", url: "/platformadmin/institutions/list", icon: Building2 },
+                    { title: "Business Type Access", url: "/platformadmin/business-type-access", icon: SlidersHorizontal },
+                    { title: "Healthcare Master Data", url: "/platformadmin/master-data/healthcare", icon: HeartPulse },
+                ],
+            },
+            {
+                title: "Shopping",
+                url: "/platformadmin/catalog/products",
+                icon: ShoppingBag,
+                children: [
+                    { title: "Master Products", url: "/platformadmin/catalog/products", icon: Package },
+                    { title: "Master Services", url: "/platformadmin/catalog/services", icon: Briefcase },
+                    { title: "Product Categories", url: "/platformadmin/categories?type=product", icon: FolderTree },
+                    { title: "Service Categories", url: "/platformadmin/categories?type=service", icon: FolderTree },
+                ],
+            },
+            {
+                title: "Professionals",
+                url: "/platformadmin/categories?type=professional",
+                icon: UserCheck,
+                children: [
+                    { title: "Professional Categories", url: "/platformadmin/categories?type=professional", icon: FolderTree },
+                    { title: "All Professionals", url: "/platformadmin/professionals", icon: UserCheck },
+                ],
+            },
+            {
+                title: "Jobs",
+                url: "/platformadmin/catalog/jobs",
+                icon: Briefcase,
+                children: [
+                    { title: "Master Jobs", url: "/platformadmin/catalog/jobs", icon: Briefcase },
+                    { title: "Job Categories", url: "/platformadmin/categories?type=job", icon: FolderTree },
+                ],
+            },
+            {
+                title: "Courses",
+                url: "/platformadmin/catalog/courses",
+                icon: BookOpen,
+                children: [
+                    { title: "Master Courses", url: "/platformadmin/catalog/courses", icon: BookOpen },
+                    { title: "Course Categories", url: "/platformadmin/categories?type=course", icon: FolderTree },
+                    { title: "Education Vertical Master", url: "/platformadmin/master-data/education", icon: GraduationCap },
+                ],
+            },
+            {
+                title: "Property",
+                url: "/platformadmin/catalog/properties",
+                icon: Building,
+                children: [
+                    { title: "Master Properties", url: "/platformadmin/catalog/properties", icon: Building2 },
+                    { title: "Property Master Data", url: "/platformadmin/master-data/properties", icon: Layers },
+                    { title: "Property Categories", url: "/platformadmin/categories?type=property", icon: FolderTree },
+                ],
+            },
+            {
+                title: "Vehicle",
+                url: "/platformadmin/catalog/vehicles",
+                icon: Car,
+                children: [
+                    { title: "Master Vehicles", url: "/platformadmin/catalog/vehicles", icon: Car },
+                    { title: "Vehicle Master Data", url: "/platformadmin/master-data/vehicles", icon: Layers },
+                    { title: "Vehicle Categories", url: "/platformadmin/categories?type=vehicle", icon: FolderTree },
+                ],
+            },
+            {
+                title: "Events",
+                url: "/platformadmin/catalog/events",
+                icon: CalendarDays,
+                children: [
+                    { title: "Master Events", url: "/platformadmin/catalog/events", icon: CalendarDays },
+                    { title: "Event Master Data", url: "/platformadmin/master-data/events", icon: Layers },
+                    { title: "Event Categories", url: "/platformadmin/categories?type=event", icon: FolderTree },
+                ],
+            },
+            {
+                title: "Financial",
+                url: "/platformadmin/categories?type=finance",
+                icon: Landmark,
+                children: [
+                    { title: "Finance Categories", url: "/platformadmin/categories?type=finance", icon: FolderTree },
+                    { title: "Finance Services Catalog", url: "/platformadmin/marketing/services?type=finance", icon: Landmark },
+                ],
+            },
+            {
+                title: "Dishes",
+                url: "/platformadmin/catalog/dishes",
+                icon: UtensilsCrossed,
+                children: [
+                    { title: "Master Dishes", url: "/platformadmin/catalog/dishes", icon: UtensilsCrossed },
+                    { title: "Restaurant & Dish Master", url: "/platformadmin/master-data/restaurants", icon: Layers },
+                    { title: "Dish Categories", url: "/platformadmin/categories?type=dish", icon: FolderTree },
+                    { title: "Menu Categories", url: "/platformadmin/master-data/restaurants?type=menu_categories", icon: FolderTree },
+                    { title: "Menu Subcategories", url: "/platformadmin/master-data/restaurants?type=menu_subcategories", icon: Layers },
+                    { title: "Dishes", url: "/platformadmin/master-data/restaurants?type=dishes", icon: UtensilsCrossed },
+                    { title: "Cuisines", url: "/platformadmin/master-data/restaurants?type=cuisines", icon: Sparkles },
+                    { title: "Dietary Types", url: "/platformadmin/master-data/restaurants?type=dietary_types", icon: Heart },
+                    { title: "Food Types", url: "/platformadmin/master-data/restaurants?type=food_types", icon: UtensilsCrossed },
+                    { title: "Serving Units", url: "/platformadmin/master-data/restaurants?type=serving_units", icon: SlidersHorizontal },
+                    { title: "Meal Types", url: "/platformadmin/master-data/restaurants?type=meal_types", icon: Clock },
+                    { title: "Ingredients", url: "/platformadmin/master-data/restaurants?type=ingredients", icon: Package },
+                    { title: "Allergen Types", url: "/platformadmin/master-data/restaurants?type=allergen_types", icon: AlertTriangle },
+                ],
+            },
+            {
+                title: "Rooms",
+                url: "/platformadmin/catalog/rooms",
+                icon: BedDouble,
+                children: [
+                    { title: "Master Rooms", url: "/platformadmin/catalog/rooms", icon: BedDouble },
+                    { title: "Hotel & Room Master", url: "/platformadmin/master-data/hotels", icon: Layers },
+                    { title: "Room Categories", url: "/platformadmin/categories?type=room", icon: FolderTree },
+                ],
+            },
+            {
+                title: "Places to Visit",
+                url: "/platformadmin/catalog/places",
+                icon: MapPin,
+                children: [
+                    { title: "Master Places", url: "/platformadmin/catalog/places", icon: MapPin },
+                    { title: "Place Categories", url: "/platformadmin/categories?type=business", icon: FolderTree },
+                ],
+            },
         ],
     },
 
@@ -530,28 +664,28 @@ const navItems: SidebarItem[] = [
         url: "/admin/vendors",
         icon: ShieldCheck,
         children: [
-            { title: "Products", url: "/admin/marketing/products", icon: ShoppingBag },
-            { title: "Services", url: "/admin/marketing/services", icon: Briefcase },
-            { title: "Courses", url: "/admin/marketing/courses", icon: BookOpen },
-            { title: "Vehicles", url: "/admin/marketing/vehicles", icon: Car },
-            { title: "Properties", url: "/admin/marketing/properties", icon: Building2 },
-            { title: "Events", url: "/admin/marketing/events", icon: CalendarDays },
-            { title: "Dishes & Menu", url: "/admin/marketing/dishes", icon: UtensilsCrossed },
-            { title: "Rooms & Stays", url: "/admin/marketing/rooms", icon: BedDouble },
-            { title: "Places to Visit", url: "/admin/marketing/places", icon: MapPin },
-            { title: "Jobs", url: "/admin/staff/jobs", icon: Briefcase },
-            { title: "Professionals", url: "/admin/profiles?tab=professional", icon: UserCheck },
-            { title: "Finance", url: "/admin/marketing/services?type=finance", icon: Landmark },
-            { title: "Patients", url: "/admin/sales/patients", icon: HeartPulse },
-            { title: "Students", url: "/admin/sales/students", icon: GraduationCap },
-            { title: "Clients", url: "/admin/sales/clients", icon: Building2 },
-            { title: "Vendors", url: "/admin/vendors", icon: Store },
-            { title: "Inventory", url: "/admin/inventory", icon: Boxes },
-            { title: "Team", url: "/admin/team", icon: Users },
-            { title: "Business Calendar", url: "/admin/calendar", icon: CalendarDays },
-            { title: "Attendance Setup", url: "/admin/master-data/attendance-setup", icon: ClipboardCheck },
-            { title: "Noticeboard", url: "/admin/noticeboard", icon: Bell },
-            { title: "Generate Documents", url: "/admin/administration/generate-documents", icon: Sparkles },
+            { title: "Products", url: "/admin/marketing/products", moduleKey: "admin_products", icon: ShoppingBag },
+            { title: "Services", url: "/admin/marketing/services", moduleKey: "admin_services", icon: Briefcase },
+            { title: "Courses", url: "/admin/marketing/courses", moduleKey: "admin_courses", icon: BookOpen },
+            { title: "Vehicles", url: "/admin/marketing/vehicles", moduleKey: "admin_vehicles", icon: Car },
+            { title: "Properties", url: "/admin/marketing/properties", moduleKey: "admin_properties", icon: Building2 },
+            { title: "Events", url: "/admin/marketing/events", moduleKey: "admin_events", icon: CalendarDays },
+            { title: "Dishes & Menu", url: "/admin/marketing/dishes", moduleKey: "admin_dishes", icon: UtensilsCrossed },
+            { title: "Rooms & Stays", url: "/admin/marketing/rooms", moduleKey: "admin_rooms", icon: BedDouble },
+            { title: "Places to Visit", url: "/admin/marketing/places", moduleKey: "admin_places", icon: MapPin },
+            { title: "Jobs", url: "/admin/staff/jobs", moduleKey: "admin_jobs", icon: Briefcase },
+            { title: "Professionals", url: "/admin/profiles?tab=professional", moduleKey: "admin_professionals", icon: UserCheck },
+            { title: "Finance", url: "/admin/marketing/services?type=finance", moduleKey: "admin_finance_services", icon: Landmark },
+            { title: "Patients", url: "/admin/sales/patients", moduleKey: "admin_patients", icon: HeartPulse },
+            { title: "Students", url: "/admin/sales/students", moduleKey: "admin_students", icon: GraduationCap },
+            { title: "Clients", url: "/admin/sales/clients", moduleKey: "admin_clients", icon: Building2 },
+            { title: "Vendors", url: "/admin/vendors", moduleKey: "admin_vendors", icon: Store },
+            { title: "Inventory", url: "/admin/inventory", moduleKey: "admin_inventory", icon: Boxes },
+            { title: "Team", url: "/admin/team", moduleKey: "admin_team", icon: Users },
+            { title: "Business Calendar", url: "/admin/calendar", moduleKey: "admin_calendar", icon: CalendarDays },
+            { title: "Attendance Setup", url: "/admin/master-data/attendance-setup", moduleKey: "admin_attendance_setup", icon: ClipboardCheck },
+            { title: "Noticeboard", url: "/admin/noticeboard", moduleKey: "admin_noticeboard", icon: Bell },
+            { title: "Generate Documents", url: "/admin/administration/generate-documents", moduleKey: "admin_generate_documents", icon: Sparkles },
         ],
     },
     {
@@ -619,6 +753,7 @@ interface SidebarItem {
     title: string;
     url: string;
     permissionPath?: string;
+    moduleKey?: string;
     icon?: ComponentType<{ className?: string }>;
     children?: SidebarItem[];
     badge?: string;
@@ -628,7 +763,8 @@ function getActiveSidebarLeaf(
     items: SidebarItem[],
     pathname: string,
     searchParam?: string | null,
-    searchTab?: string | null
+    searchTab?: string | null,
+    searchType?: string | null
 ): string | null {
     const matches: Array<{ key: string; pathLength: number }> = [];
 
@@ -731,16 +867,32 @@ function getActiveSidebarLeaf(
             return;
         }
 
-        if (item.url.startsWith("/admin/categories")) {
+        if (item.url.startsWith("/admin/categories") || item.url.startsWith("/platformadmin/categories")) {
             const itemType = item.url.includes("type=")
                 ? item.url.split("type=")[1]?.split("&")[0]
                 : null;
-            const currentType = searchParam || searchTab || "business";
+            const currentType = searchType || searchParam || searchTab || "business";
             if (
                 normalizeAdminPath(pathname) === "/admin/categories" &&
                 itemType === currentType
             ) {
                 matches.push({ key: item.url, pathLength: item.url.length + 15 });
+            }
+            return;
+        }
+
+        if (item.url.startsWith("/platformadmin/master-data/restaurants")) {
+            const itemType = item.url.includes("type=")
+                ? item.url.split("type=")[1]?.split("&")[0]
+                : null;
+            const currentType = searchType || searchTab || null;
+            const normPath = normalizeAdminPath(pathname);
+            if (normPath === "/admin/master-data/restaurants") {
+                if (itemType && currentType && itemType === currentType) {
+                    matches.push({ key: item.url, pathLength: item.url.length + 25 });
+                } else if (!itemType && !currentType) {
+                    matches.push({ key: item.url, pathLength: item.url.length + 10 });
+                }
             }
             return;
         }
@@ -825,12 +977,13 @@ async function getCachedInstitutionOptions(
         headers: { Authorization: `Bearer ${accessToken}` },
     })
         .then(async (res) => {
-            const json = await readJsonResponse<{ institutions?: Array<{ id: number; name: string; type_name?: string }> }>(res);
+            const json = await readJsonResponse<{ institutions?: Array<{ id: number; name: string; type_name?: string; logo_url?: string | null }> }>(res);
             if (!res.ok) return [];
             const rows = (json.institutions ?? []).map((inst) => ({
                 id: inst.id,
                 name: inst.name,
                 roleName: isPlatformAdmin ? "Platform Admin" : "Business Workspace",
+                logoUrl: inst.logo_url ?? null,
                 boardId: null,
                 boardName: null,
             }));
@@ -851,6 +1004,25 @@ export function AppSidebar() {
     const searchParams = useSearchParams();
     const router = useRouter();
     const { user, accessToken, clearAuth } = useAuthStore();
+    const moduleAccessLevels = useAuthStore((s) => s.moduleAccessLevels) || {};
+    const routeAccessLevels = useAuthStore((s) => s.routeAccessLevels) || {};
+    const hasRoleModuleAccess = useCallback(
+        (keys: string[]) =>
+            keys.some((k) => {
+                const lvl = moduleAccessLevels[k];
+                return lvl === "view" || lvl === "edit";
+            }),
+        [moduleAccessLevels]
+    );
+    const hasRoleModulePrefixAccess = useCallback(
+        (prefixes: string[]) =>
+            Object.entries(moduleAccessLevels).some(
+                ([k, lvl]) =>
+                    (lvl === "view" || lvl === "edit") &&
+                    prefixes.some((p) => k === p || k.startsWith(`${p}_`))
+            ),
+        [moduleAccessLevels]
+    );
     const canonicalPathname = toCanonicalAdminPath(pathname);
     const roleHref = (url: string) => {
         if (url === "/workspace/subscription") return "/workspace/subscription";
@@ -860,7 +1032,9 @@ export function AppSidebar() {
     const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [createBusinessOpen, setCreateBusinessOpen] = useState(false);
-    const isPlatformAdmin = Boolean(user?.role_codes?.includes("platform_admin") || user?.is_super_admin || pathname?.startsWith("/platformadmin"));
+    const isPlatformAccount = Boolean(user?.role_codes?.includes("platform_admin") || user?.is_super_admin || pathname?.startsWith("/platformadmin"));
+    const isWorkspaceMode = Boolean(pathname?.startsWith("/workspace"));
+    const isPlatformAdmin = isPlatformAccount && !isWorkspaceMode;
     const hasBusinessOrProfessional = Boolean(
         user?.has_business_profile ||
         user?.has_professional_profile ||
@@ -868,21 +1042,35 @@ export function AppSidebar() {
         user?.role_codes?.includes("business_owner") ||
         user?.role_codes?.includes("professional_provider")
     );
-    const isInstitutionAdmin = Boolean((user?.role_codes?.includes("institution_admin") || isInstitutionAdminUser(user) || hasBusinessOrProfessional) && !isPlatformAdmin);
+    const isInstitutionAdmin = Boolean((user?.role_codes?.includes("institution_admin") || isInstitutionAdminUser(user) || hasBusinessOrProfessional || (isPlatformAccount && isWorkspaceMode)) && !isPlatformAdmin);
     const isParent = Boolean(user?.role_codes?.includes("parent") && !isPlatformAdmin && !isInstitutionAdmin);
     const isStudent = Boolean((user?.role_codes?.includes("student") || (user as { roles?: string[] })?.roles?.includes("student") || user?.primary_role === "student") && !isPlatformAdmin && !isInstitutionAdmin && !isParent);
     const isTeacher = Boolean((user?.role_codes?.includes("teacher") || (user as { roles?: string[] })?.roles?.includes("teacher") || user?.primary_role === "teacher" || user?.primary_role?.toLowerCase() === "teacher") && !isPlatformAdmin && !isInstitutionAdmin);
-    const isClient = Boolean((user?.role_codes?.includes("client") || (user as { roles?: string[] })?.roles?.includes("client") || user?.primary_role === "client") && !isPlatformAdmin && !isInstitutionAdmin);
+    const isClient = Boolean(
+        (
+            user?.role_codes?.some((r) => String(r).toLowerCase() === "client") ||
+            (user as { roles?: string[] })?.roles?.some((r) => String(r).toLowerCase() === "client") ||
+            String(user?.primary_role ?? "").toLowerCase() === "client" ||
+            user?.memberships?.some((m) => String(m.role_code ?? "").toLowerCase() === "client")
+        ) &&
+        !isPlatformAdmin &&
+        !isInstitutionAdmin
+    );
     const isStaff = isStaffUser(user as any);
+    const isPortalNoBusiness = isPortalUserWithoutBusiness(user as any);
     const isCustomer = Boolean(
         !isStaff &&
+        !isClient &&
         !isPlatformAdmin &&
         !isInstitutionAdmin &&
         !hasBusinessOrProfessional && (
             user?.is_customer === true ||
             user?.role_codes?.includes("customer") ||
+            user?.role_codes?.includes("consumer") ||
             (user as { roles?: string[] })?.roles?.includes("customer") ||
+            (user as { roles?: string[] })?.roles?.includes("consumer") ||
             user?.primary_role === "customer" ||
+            user?.primary_role === "consumer" ||
             (!user?.has_business_profile && !user?.has_professional_profile && !isTeacher && !isStudent && !isParent && !isClient)
         )
     );
@@ -917,57 +1105,155 @@ export function AppSidebar() {
     const [accessRefreshTick, setAccessRefreshTick] = useState(0);
 
     useEffect(() => {
-        const handleRefresh = () => setAccessRefreshTick((t) => t + 1);
-        window.addEventListener("role-module-access-updated", handleRefresh);
-        return () => window.removeEventListener("role-module-access-updated", handleRefresh);
+        let lastFocusAt = 0;
+        const handleExplicitRefresh = () => setAccessRefreshTick((t) => t + 1);
+        const handleFocusRefresh = () => {
+            if (Date.now() - lastFocusAt < 60_000) return;
+            lastFocusAt = Date.now();
+            setAccessRefreshTick((t) => t + 1);
+        };
+        window.addEventListener("role-module-access-updated", handleExplicitRefresh);
+        window.addEventListener("focus", handleFocusRefresh);
+        return () => {
+            window.removeEventListener("role-module-access-updated", handleExplicitRefresh);
+            window.removeEventListener("focus", handleFocusRefresh);
+        };
     }, []);
     const [activityCountsByRoute, setActivityCountsByRoute] = useState<Record<string, number>>({});
+    const [totalCountsByRoute, setTotalCountsByRoute] = useState<Record<string, number>>({});
+    const [baselineTotalsByRoute, setBaselineTotalsByRoute] = useState<Record<string, number>>({});
+
+    const countBaselineStorageKey = useMemo(() => {
+        if (!user?.id) return null;
+        const scopeKey = isPlatformAdmin && !activeInstitutionId ? "platform" : `biz_${activeInstitutionId ?? "none"}`;
+        return `sidebar_count_baseline_${user.id}_${scopeKey}`;
+    }, [user?.id, isPlatformAdmin, activeInstitutionId]);
+
+    const applyTotalCountsSnapshot = useCallback(
+        (incoming: Record<string, number> | undefined) => {
+            if (!incoming) return;
+            setTotalCountsByRoute(incoming);
+            if (!countBaselineStorageKey || typeof window === "undefined") return;
+            try {
+                const raw = window.localStorage.getItem(countBaselineStorageKey);
+                const parsed: Record<string, number> = raw ? JSON.parse(raw) : {};
+                let mutated = false;
+                for (const [k, v] of Object.entries(incoming)) {
+                    if (typeof parsed[k] !== "number") {
+                        parsed[k] = Number(v || 0);
+                        mutated = true;
+                    }
+                }
+                if (mutated) {
+                    window.localStorage.setItem(countBaselineStorageKey, JSON.stringify(parsed));
+                }
+                setBaselineTotalsByRoute(parsed);
+            } catch {
+                // ignore storage errors
+            }
+        },
+        [countBaselineStorageKey]
+    );
+
+    const resolveLookupKeysForUrl = useCallback((rawUrl?: string | null): string[] => {
+        if (!rawUrl) return [];
+        const cleanFull = rawUrl.split("#")[0];
+        const [pathPart, queryPart] = cleanFull.split("?");
+        const canonicalPath = toCanonicalAdminPath(pathPart);
+        const canonicalFull = queryPart ? `${canonicalPath}?${queryPart}` : canonicalPath;
+        if (queryPart) {
+            return Array.from(new Set([cleanFull, canonicalFull]));
+        }
+        return Array.from(new Set([cleanFull, canonicalFull, pathPart, canonicalPath]));
+    }, []);
+
+    const lastVisitedKeyRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (!countBaselineStorageKey || typeof window === "undefined") return;
+        const qs = searchParams.toString();
+        const currentFullKey = qs ? `${canonicalPathname}?${qs}` : canonicalPathname;
+        if (lastVisitedKeyRef.current === currentFullKey) return;
+        const hadPreviousRoute = lastVisitedKeyRef.current !== null;
+        lastVisitedKeyRef.current = currentFullKey;
+        if (!hadPreviousRoute || Object.keys(totalCountsByRoute).length === 0) return;
+
+        const keys = resolveLookupKeysForUrl(currentFullKey);
+        const matchedKey = keys.find((k) => typeof totalCountsByRoute[k] === "number");
+        if (!matchedKey) return;
+
+        try {
+            const raw = window.localStorage.getItem(countBaselineStorageKey);
+            const parsed: Record<string, number> = raw ? JSON.parse(raw) : {};
+            if (parsed[matchedKey] !== totalCountsByRoute[matchedKey]) {
+                parsed[matchedKey] = totalCountsByRoute[matchedKey];
+                window.localStorage.setItem(countBaselineStorageKey, JSON.stringify(parsed));
+                setBaselineTotalsByRoute(parsed);
+            }
+        } catch {
+            // ignore storage errors
+        }
+    }, [canonicalPathname, searchParams, countBaselineStorageKey, totalCountsByRoute, resolveLookupKeysForUrl]);
 
     useEffect(() => {
         if (!accessToken || isStudent || isParent || isCustomer) return;
         let cancelled = false;
 
         let lastFetchAt = 0;
-        const fetchCounts = async (force = false) => {
-            if (!force && Date.now() - lastFetchAt < 3000) return;
+        const fetchCounts = async (force = false, bypassServerCache = false) => {
+            if (!force && Date.now() - lastFetchAt < 15_000) return;
             lastFetchAt = Date.now();
             try {
-                const res = await fetch("/api/admin/activity-counts", {
+                const url = bypassServerCache ? "/api/admin/activity-counts?refresh=1" : "/api/admin/activity-counts";
+                const res = await fetch(url, {
                     headers: { Authorization: `Bearer ${accessToken}` },
                     credentials: "include",
                     cache: "no-store",
                 });
                 if (!res.ok) return;
                 const data = await res.json();
-                if (!cancelled && data?.success && data.countsByRoute) {
-                    setActivityCountsByRoute(data.countsByRoute);
+                if (!cancelled && data?.success) {
+                    if (data.countsByRoute) setActivityCountsByRoute(data.countsByRoute);
+                    if (data.totalCountsByRoute) applyTotalCountsSnapshot(data.totalCountsByRoute);
                 }
             } catch {
                 // ignore background badge fetch failures
             }
         };
 
-        void fetchCounts(true);
+        const initialRoute = (canonicalPathname || "").split("?")[0].split("#")[0];
+        const willPostMarkSeen = Boolean(initialRoute.startsWith("/admin/") || initialRoute === "/workspace/subscription");
+        if (!willPostMarkSeen) {
+            void fetchCounts(true);
+        }
         const intervalId = window.setInterval(() => {
             if (document.visibilityState === "visible") void fetchCounts(true);
-        }, 45000);
-        const handleRefresh = () => { void fetchCounts(true); };
+        }, 60_000);
+        const handleRefresh = (e: Event) => {
+            const detail = (e as CustomEvent<{ countsByRoute?: Record<string, number>; totalCountsByRoute?: Record<string, number>; refresh?: boolean }>).detail;
+            if (detail?.countsByRoute || detail?.totalCountsByRoute) {
+                if (detail.countsByRoute) setActivityCountsByRoute(detail.countsByRoute);
+                if (detail.totalCountsByRoute) applyTotalCountsSnapshot(detail.totalCountsByRoute);
+                lastFetchAt = Date.now();
+                return;
+            }
+            void fetchCounts(true, Boolean(detail?.refresh));
+        };
         const handleVisibility = () => {
             if (document.visibilityState === "visible") void fetchCounts();
         };
 
         window.addEventListener("admin-activity-counts-updated", handleRefresh);
-        window.addEventListener("focus", handleRefresh);
+        window.addEventListener("focus", handleVisibility);
         document.addEventListener("visibilitychange", handleVisibility);
 
         return () => {
             cancelled = true;
             window.clearInterval(intervalId);
             window.removeEventListener("admin-activity-counts-updated", handleRefresh);
-            window.removeEventListener("focus", handleRefresh);
+            window.removeEventListener("focus", handleVisibility);
             document.removeEventListener("visibilitychange", handleVisibility);
         };
-    }, [accessToken, isStudent, isParent, isCustomer]);
+    }, [accessToken, isStudent, isParent, isCustomer, activeInstitutionId, applyTotalCountsSnapshot]);
 
     useEffect(() => {
         if (!accessToken || !canonicalPathname || isStudent || isParent || isCustomer) return;
@@ -986,9 +1272,10 @@ export function AppSidebar() {
         })
             .then((res) => (res.ok ? res.json() : null))
             .then((data) => {
-                if (!cancelled && data?.success && data.countsByRoute) {
-                    setActivityCountsByRoute(data.countsByRoute);
-                    window.dispatchEvent(new CustomEvent("admin-activity-counts-updated"));
+                if (!cancelled && data?.success) {
+                    if (data.countsByRoute) setActivityCountsByRoute(data.countsByRoute);
+                    if (data.totalCountsByRoute) applyTotalCountsSnapshot(data.totalCountsByRoute);
+                    window.dispatchEvent(new CustomEvent("admin-activity-counts-updated", { detail: data }));
                 }
             })
             .catch(() => {});
@@ -996,27 +1283,38 @@ export function AppSidebar() {
         return () => {
             cancelled = true;
         };
-    }, [accessToken, canonicalPathname, isStudent, isParent, isCustomer]);
+    }, [accessToken, canonicalPathname, isStudent, isParent, isCustomer, activeInstitutionId, applyTotalCountsSnapshot]);
 
     useEffect(() => {
-        if ((!isInstitutionAdmin && !isPlatformAdmin) || !accessToken) return;
-        const key = `${user?.id ?? "anon"}_${isPlatformAdmin ? "platform" : "inst"}`;
+        if ((!isInstitutionAdmin && !isPlatformAccount && userInstitutionOptions.length === 0) || !accessToken) return;
+        const key = `${user?.id ?? "anon"}_${isPlatformAccount ? "platform" : "inst"}`;
         if (cachedInstitutionOptionsKey === key && cachedInstitutionOptions) {
             setFetchedInstitutions(cachedInstitutionOptions);
             return;
         }
         let cancelled = false;
-        getCachedInstitutionOptions(accessToken, isPlatformAdmin, user?.id).then((rows) => {
+        getCachedInstitutionOptions(accessToken, isPlatformAccount, user?.id).then((rows) => {
             if (cancelled || rows.length === 0) return;
             setFetchedInstitutions(rows);
         });
         return () => { cancelled = true; };
-    }, [accessToken, isInstitutionAdmin, isPlatformAdmin, user?.id]);
+    }, [accessToken, isInstitutionAdmin, isPlatformAccount, user?.id, userInstitutionOptions.length]);
 
     const institutionTeams = useMemo(() => {
-        if (!isInstitutionAdmin && !isPlatformAdmin) return [];
+        if (!isInstitutionAdmin && !isPlatformAccount) return [];
+        const portalRoles = new Set(NON_STAFF_PORTAL_ROLE_CODES.map((c) => c.toLowerCase()));
         const unique = new Map<number, ActiveInstitutionSummary>();
         for (const inst of userInstitutionOptions) {
+            if (!isPlatformAccount) {
+                const membership = (user?.memberships ?? []).find(
+                    (m) => Number(m.institution_id) === Number(inst.id)
+                );
+                const roleCode = String(membership?.role_code ?? "").toLowerCase();
+                const roleName = String(inst.roleName ?? "").toLowerCase();
+                if ((roleCode && portalRoles.has(roleCode)) || portalRoles.has(roleName)) {
+                    continue;
+                }
+            }
             unique.set(inst.id, inst);
         }
         for (const inst of fetchedInstitutions) {
@@ -1025,14 +1323,14 @@ export function AppSidebar() {
             }
         }
         return Array.from(unique.values()).sort((a, b) => a.name.localeCompare(b.name));
-    }, [isInstitutionAdmin, isPlatformAdmin, userInstitutionOptions, fetchedInstitutions]);
+    }, [isInstitutionAdmin, isPlatformAccount, userInstitutionOptions, fetchedInstitutions, user?.memberships]);
 
     const activeInstitution =
         institutionTeams.find((membership) => membership.id === activeInstitutionId) ??
         institutionTeams[0] ??
         null;
     const activeInstitutionStorageId = activeInstitution?.id ?? null;
-    const effectiveInstitutionId = activeInstitutionStorageId ?? activeInstitutionId;
+    const effectiveInstitutionId = activeInstitutionStorageId ?? activeInstitutionId ?? userInstitutionOptions[0]?.id ?? null;
 
     // Automatically sync activeInstitutionId to effective institution when user belongs to an institution
     useEffect(() => {
@@ -1042,10 +1340,11 @@ export function AppSidebar() {
         }
     }, [activeInstitutionStorageId, activeInstitutionId]);
 
+    const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
+
     useEffect(() => {
         if (!accessToken) return;
         // If Platform Admin is viewing the platform management panel itself (/platformadmin), never filter by an institution's business type
-        const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
         if (isPlatformAdminPanel) {
             setDisabledBusinessTypeRoutes([]);
             setDisabledBusinessTypeKeys([]);
@@ -1109,6 +1408,7 @@ export function AppSidebar() {
                         window.sessionStorage.setItem(
                             cacheKey,
                             JSON.stringify({
+                                savedAt: Date.now(),
                                 disabledRoutes: nextDisabledRoutes,
                                 disabledKeys: nextDisabledKeys,
                                 addedListingTypes: nextAddedTypes,
@@ -1133,15 +1433,14 @@ export function AppSidebar() {
         return () => {
             cancelled = true;
         };
-    }, [isPlatformAdmin, accessToken, effectiveInstitutionId, pathname, accessRefreshTick, user?.id]);
+    }, [isPlatformAdminPanel, accessToken, effectiveInstitutionId, accessRefreshTick, user?.id]);
 
     const canAddBusinessProfile = Boolean(
         !isStaff &&
         !isHeadOfOperations &&
         !isPlatformAdmin &&
-        !hasBusinessOrProfessional &&
-        (user?.memberships?.length ?? 0) === 0 &&
-        institutionTeams.length === 0
+        !isInstitutionAdmin &&
+        !hasBusinessOrProfessional
     );
     const staffInstitution = useMemo(() => {
         if (isPlatformAdmin || isInstitutionAdmin || isParent || isStudent) return null;
@@ -1181,16 +1480,24 @@ export function AppSidebar() {
             if (pathname === "/admin/students" || pathname.startsWith("/admin/students/")) return false;
             return true;
         }
-        if (isCustomer || isClient) {
+        if (isPortalNoBusiness || isCustomer) {
             const norm = normalizeAdminPath(pathname);
             return norm === "/admin" ||
                 norm.startsWith("/admin/enquiries") ||
+                norm.startsWith("/admin/sales/enquiries") ||
                 norm.startsWith("/admin/bookings") ||
+                norm.startsWith("/admin/sales/bookings") ||
                 norm.startsWith("/admin/orders") ||
+                norm.startsWith("/admin/sales/orders") ||
+                norm.startsWith("/admin/sales/subscribers") ||
                 norm.startsWith("/admin/favorites") ||
-                norm.startsWith("/admin/finance") ||
-                norm.startsWith("/admin/my-profile") ||
-                norm.startsWith("/admin/operations/tasks") ||
+                norm === "/admin/finance" ||
+                norm.startsWith("/admin/finance/transactions") ||
+                norm.startsWith("/admin/finance/invoice") ||
+                norm.startsWith("/admin/finance/recurring-expenses") ||
+                norm.startsWith("/admin/finance/performance") ||
+                norm.startsWith("/admin/account") ||
+                (isClient && (norm.startsWith("/admin/operations/tasks") || norm.startsWith("/admin/operations/work"))) ||
                 norm.startsWith("/admin/work-chat") ||
                 norm.startsWith("/admin/operations/work-chat");
         }
@@ -1203,72 +1510,74 @@ export function AppSidebar() {
         if (isInstitutionAdmin && pathname === "/admin/classroom/my-timetable") {
             return true;
         }
+        if (
+            !isPlatformAdmin &&
+            hasExplicitRoleAccessGrant(pathname, searchParams, routeAccessLevels, moduleAccessLevels)
+        ) {
+            return true;
+        }
         return (
             isAdminPathVisibleForRole(user, pathname) &&
             hasAdminPagePermission(user, pathname)
         );
-    }, [user, isStudent, isParent, isInstitutionAdmin, isCustomer, isClient, isPlatformAdmin]);
+    }, [user, isStudent, isParent, isInstitutionAdmin, isCustomer, isClient, isPortalNoBusiness, isPlatformAdmin, routeAccessLevels, moduleAccessLevels, searchParams]);
     const roleAwareNavItems = useMemo(
         () => {
-            const customerClientFinanceItem: SidebarItem = {
+            const portalFinanceItem: SidebarItem = {
                 title: "Finance",
                 url: "/admin/finance/transactions",
                 icon: IndianRupee,
                 children: [
                     { title: "Transactions", url: "/admin/finance/transactions", icon: ArrowLeftRight },
-                    { title: "Allowance", url: "/admin/finance/allowance", icon: BadgeDollarSign },
+                    { title: "Invoice", url: "/admin/finance/invoice", icon: FileText },
                     { title: "Recurring Expenses", url: "/admin/finance/recurring-expenses", icon: CalendarDays },
                     { title: "Financial Performance", url: "/admin/finance/performance", icon: BarChart3 },
-                    { title: "Finance Categories", url: "/admin/finance/categories", icon: Tags },
                 ],
             };
-            if (isCustomer) {
+            const portalSalesItem: SidebarItem = {
+                title: "Sales",
+                url: "/admin/sales/enquiries",
+                icon: BadgeDollarSign,
+                children: [
+                    { title: "Enquiry", url: "/admin/sales/enquiries", icon: Mail },
+                    { title: "Bookings", url: "/admin/sales/bookings", icon: CalendarCheck2 },
+                    { title: "Orders", url: "/admin/sales/orders", icon: ShoppingCart },
+                    { title: "Subscribers", url: "/admin/sales/subscribers", icon: Mail },
+                ],
+            };
+            if (isPortalNoBusiness || isCustomer) {
+                const clientCanViewWork = Boolean(
+                    isClient &&
+                    !disabledBusinessTypeRoutes.some((dr) => matchesDisabledBusinessRoute("/admin/operations/work", dr)) &&
+                    (hasRoleModuleAccess(["operations_tasks", "operations"]) || moduleAccessLevels["operations_tasks"] !== "none")
+                );
                 return [
                     {
                         title: "Dashboard",
                         url: "/admin",
                         icon: LayoutDashboard,
                     },
-                    {
-                        title: "Enquiry",
-                        url: "/admin/enquiries",
-                        icon: Mail,
-                    },
-                    {
-                        title: "Bookings",
-                        url: "/admin/bookings",
-                        icon: CalendarCheck2,
-                    },
-                    {
-                        title: "Orders",
-                        url: "/admin/orders",
-                        icon: ShoppingCart,
-                    },
+                    ...(clientCanViewWork
+                        ? [{
+                            title: "Operations",
+                            url: "/admin/operations/work",
+                            icon: Briefcase,
+                            children: [
+                                { title: "Task Management", url: "/admin/operations/work", moduleKey: "operations_tasks", icon: ClipboardList },
+                            ],
+                        }]
+                        : []),
                     {
                         title: "Favorites",
                         url: "/admin/favorites",
                         icon: Heart,
                     },
-                    customerClientFinanceItem,
+                    portalFinanceItem,
+                    portalSalesItem,
                     {
                         title: "Work Chat",
                         url: "/admin/operations/work-chat",
                         icon: MessageSquare,
-                    },
-                ];
-            }
-            if (isClient) {
-                return [
-                    {
-                        title: "My Work & Tasks",
-                        url: "/admin/operations/tasks",
-                        icon: Briefcase,
-                    },
-                    customerClientFinanceItem,
-                    {
-                        title: "My Profile",
-                        url: "/admin/my-profile",
-                        icon: UserCog,
                     },
                 ];
             }
@@ -1296,7 +1605,7 @@ export function AppSidebar() {
                         return [{
                             ...item,
                             children: (item.children || []).filter(c =>
-                                ["Enquiry", "Bookings", "Orders", "Orders & Bookings", "Subscribers", "Subscriber", "Pipeline", "Leads"].includes(c.title)
+                                ["Enquiry", "Bookings", "Orders", "Orders & Bookings", "Subscribers", "Subscriber", "Favorites", "Pipeline", "Leads"].includes(c.title)
                             )
                         }];
                     }
@@ -1333,11 +1642,19 @@ export function AppSidebar() {
                         return [item];
                     }
                     if (item.url === "/admin/business-type-access") return [];
+                    if (item.url === "/admin/access-control?section=roles" && item.children) {
+                        return [{
+                            ...item,
+                            children: item.children.filter((c) => c.url !== "/admin/business-type-access"),
+                        }];
+                    }
                     if (item.title === "SEO, Marketing & Analytics" || item.title === "SEO & Marketing" || item.url === "/platformadmin/seo-locations" || item.url === "/admin/seo-locations") {
                         if (isStudent || isParent) return [];
                         return [item];
                     }
-                    if (item.url === "/platformadmin/content/blog") return [];
+                    if (item.url === "/platformadmin/content/blog") {
+                        return hasRoleModuleAccess(["articles_blog"]) ? [item] : [];
+                    }
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [];
                     if (item.url === "/admin/catalog/products") return [];
                 }
@@ -1354,16 +1671,23 @@ export function AppSidebar() {
                     return [item];
                 }
                 if (!isStudent && item.url === "/admin/my-program") {
-                    return [];
+                    return hasRoleModuleAccess(["my_program"]) ? [item] : [];
                 }
                 if (item.url === "/admin/students") {
-                    if (isTeacher || isInstitutionAdmin) {
+                    if ((isTeacher || isInstitutionAdmin) && !hasRoleModulePrefixAccess(["students"])) {
                         return [];
                     }
                     return [item];
                 }
-                if (item.url === "/admin/master-data") {
+                if (item.title === "Master Database" || item.url === "/admin/master-data") {
                     if (!isPlatformAdmin) {
+                        return [];
+                    }
+                    return [item];
+                }
+                if (item.title === "Library & Books") {
+                    // For Platform Admin, Library & Books lives inside Master Database
+                    if (isPlatformAdmin) {
                         return [];
                     }
                     return [item];
@@ -1384,7 +1708,8 @@ export function AppSidebar() {
                             hasPermission(user, "managestaff.view") ||
                             hasPermission(user, "staff.view") ||
                             hasPermission(user, "managestaff.manage") ||
-                            Boolean(user?.permissions?.some((p: string) => p.startsWith("managestaff.")));
+                            Boolean(user?.permissions?.some((p: string) => p.startsWith("managestaff."))) ||
+                            hasRoleModuleAccess(["manage_staff", "managestaff_allstaff", "managestaff_onboarding", "managestaff_leave_approvals", "managestaff_payroll", "managestaff_jobs"]);
                         if (!hasStaffManagementAccess) {
                             return [{
                                 ...item,
@@ -1392,7 +1717,7 @@ export function AppSidebar() {
                                 children: [
                                     { title: "My Data", url: "/admin/staff/my-data", icon: Sparkles },
                                     { title: "My Attendance", url: "/admin/institution/my-attendance", icon: ClipboardCheck },
-                                    { title: "My Tasks", url: "/admin/operations/tasks?scope=me", icon: ClipboardList },
+                                    { title: "My Tasks", url: "/admin/operations/work?scope=me", icon: ClipboardList },
                                     { title: "Staff Performance", url: "/admin/staff/performance", icon: TrendingUp },
                                     { title: "Leaderboard", url: "/admin/performance/leaderboard", icon: Trophy },
                                     { title: "My Salary", url: "/admin/institution/my-salary", icon: IndianRupee },
@@ -1406,19 +1731,23 @@ export function AppSidebar() {
                     return [item];
                 }
                 if (item.url === "/admin/marketing/packages") {
-                    const hasMarketingAccess = isPlatformAdmin || isInstitutionAdmin ||
-                        hasPermission(user, "marketing.packages.view") ||
-                        hasPermission(user, "marketing.ads.view") ||
-                        hasPermission(user, "marketing.view") ||
-                        Boolean(user?.permissions?.some((p: string) => p.startsWith("marketing.")));
+                    const hasMarketingAccess = isPlatformAdmin ||
+                        hasRoleModulePrefixAccess(["marketing"]) ||
+                        (Object.keys(moduleAccessLevels).length === 0 && (
+                            isInstitutionAdmin ||
+                            hasPermission(user, "marketing.packages.view") ||
+                            hasPermission(user, "marketing.ads.view") ||
+                            hasPermission(user, "marketing.view") ||
+                            Boolean(user?.permissions?.some((p: string) => p.startsWith("marketing.")))
+                        ));
                     if (!hasMarketingAccess) return [];
                     if (!isPlatformAdmin && item.children) {
                         return [{
                             ...item,
                             children: item.children.filter((child) => {
-                                if (child.url === "/admin/marketing/packages") return false;
-                                if (child.url === "/admin/marketing/business-analytics") return isInstitutionAdmin;
-                                if (child.url === "/admin/marketing/search-history") return isInstitutionAdmin;
+                                if (child.moduleKey && moduleAccessLevels[child.moduleKey]) {
+                                    return moduleAccessLevels[child.moduleKey] !== "none";
+                                }
                                 return canPage(child.permissionPath ?? child.url);
                             }),
                         }];
@@ -1432,7 +1761,8 @@ export function AppSidebar() {
                         hasPermission(user, "sales.orders.view") ||
                         hasPermission(user, "sales.view") ||
                         hasPermission(user, "leads.view") ||
-                        Boolean(user?.permissions?.some((p: string) => p.startsWith("sales.") || p.startsWith("leads.")));
+                        Boolean(user?.permissions?.some((p: string) => p.startsWith("sales.") || p.startsWith("leads."))) ||
+                        hasRoleModuleAccess(["sales", "sales_pipeline", "sales_leads", "sales_clients", "sales_enquiries", "sales_bookings", "sales_orders"]);
                     if (!hasSalesAccess) return [];
                     return [{
                         ...item,
@@ -1440,6 +1770,9 @@ export function AppSidebar() {
                     }];
                 }
                 if ((item.url === "/admin/content" || item.url === "/admin/content/notes" || item.title === "Academics") && item.children) {
+                    if (!isPlatformAdmin && hasRoleModulePrefixAccess(["academics"])) {
+                        return [item];
+                    }
                     if (isPlatformAdmin || isStudent || isParent || isTeacher || isInstitutionAdmin) return [];
                     return [item];
                 }
@@ -1447,7 +1780,8 @@ export function AppSidebar() {
                     const hasVendorAccess = isPlatformAdmin || isInstitutionAdmin || isHeadOfOperations ||
                         hasPermission(user, "admin.vendors.view") ||
                         hasPermission(user, "inventory.view") ||
-                        Boolean(user?.permissions?.some((p: string) => p.startsWith("vendors.") || p.startsWith("inventory.")));
+                        Boolean(user?.permissions?.some((p: string) => p.startsWith("vendors.") || p.startsWith("inventory."))) ||
+                        hasRoleModuleAccess(["admin_general"]);
                     if (!hasVendorAccess) {
                         return [];
                     }
@@ -1473,7 +1807,8 @@ export function AppSidebar() {
                         hasPermission(user, "sales.leads.view") ||
                         hasPermission(user, "sales.view") ||
                         hasPermission(user, "leads.view") ||
-                        Boolean(user?.permissions?.some((p: string) => p.startsWith("sales.") || p.startsWith("leads.")));
+                        Boolean(user?.permissions?.some((p: string) => p.startsWith("sales.") || p.startsWith("leads."))) ||
+                        hasRoleModuleAccess(["sales", "sales_pipeline", "sales_leads", "sales_clients", "sales_enquiries", "sales_bookings", "sales_orders"]);
                     return hasSalesAccess ? [item] : [];
                 }
                 if ((item.url === "/admin/finance/income" || item.url === "/admin/finance/transactions") && item.children) {
@@ -1481,6 +1816,7 @@ export function AppSidebar() {
                         return [{
                             ...item,
                             children: [
+                                { title: "Transactions", url: "/admin/finance/transactions", icon: ArrowLeftRight },
                                 { title: "Purchase & Sell Requests", url: "/admin/finance/requests", icon: ArrowLeftRight },
                                 { title: "Allowance", url: "/admin/finance/allowance", icon: BadgeDollarSign },
                             ],
@@ -1502,12 +1838,21 @@ export function AppSidebar() {
                     return [item];
                 }
                 if ((isRoleInstitutionUser || isInstitutionAdmin || isPlatformAdmin) && item.url === "/admin/institutions") {
+                    if (!isPlatformAdmin && hasRoleModulePrefixAccess(["institutions"])) {
+                        return [item];
+                    }
                     return [];
                 }
                 if ((isPlatformAdmin || isInstitutionAdmin) && item.url === "/admin/institution/calendar") {
+                    if (!isPlatformAdmin && hasRoleModulePrefixAccess(["my_institution"])) {
+                        return [item];
+                    }
                     return [];
                 }
                 if ((isPlatformAdmin || isInstitutionAdmin) && item.url === "/admin/classroom/attendance") {
+                    if (!isPlatformAdmin && hasRoleModulePrefixAccess(["classroom"])) {
+                        return [item];
+                    }
                     return [];
                 }
                 if (item.url === "/admin/classroom/attendance") {
@@ -1581,7 +1926,8 @@ export function AppSidebar() {
                     const hasSettingsAccess = isPlatformAdmin || isInstitutionAdmin ||
                         hasPermission(user, "settings.general.view") ||
                         hasPermission(user, "institution.general_settings.view") ||
-                        Boolean(user?.permissions?.some((p: string) => p.startsWith("settings.")));
+                        Boolean(user?.permissions?.some((p: string) => p.startsWith("settings."))) ||
+                        hasRoleModuleAccess(["settings", "settings_general", "settings_notifications", "settings_ai", "settings_help_center", "settings_subscription"]);
                     if (!hasSettingsAccess) {
                         return [];
                     }
@@ -1609,7 +1955,7 @@ export function AppSidebar() {
                 return [item];
             });
         },
-        [canPage, isClient, isInstitutionAdmin, isParent, isPlatformAdmin, isRoleInstitutionUser, isStudent, isTeacher, pathname, disabledBusinessTypeRoutes]
+        [canPage, hasRoleModuleAccess, isClient, isCustomer, isPortalNoBusiness, isInstitutionAdmin, isParent, isPlatformAdmin, isRoleInstitutionUser, isStudent, isTeacher, pathname, disabledBusinessTypeRoutes, moduleAccessLevels]
     );
     const businessTypeFilteredNavItems = useMemo(() => {
         const isPlatformAdminPanel = isPlatformAdmin && Boolean(pathname?.startsWith("/platformadmin"));
@@ -1617,7 +1963,7 @@ export function AppSidebar() {
             return roleAwareNavItems;
         }
 
-        if (isCustomer || isClient) {
+        if (isCustomer || isPortalNoBusiness) {
             return roleAwareNavItems;
         }
         const disabledKeySet = new Set(disabledBusinessTypeKeys);
@@ -1631,6 +1977,7 @@ export function AppSidebar() {
             "Articles & Blog": "articles_blog",
             Categories: "categories",
             "Master Catalogs": "master_catalogs",
+            "Master Database": "master_catalogs",
             "Master Data": "master_catalogs",
             "Roles & Permissions": "roles_permissions",
             "Manage Students": "students",
@@ -1666,8 +2013,12 @@ export function AppSidebar() {
 
         return roleAwareNavItems
             .map((item) => {
+                const directKey = item.moduleKey;
+                if (directKey && (disabledKeySet.has(directKey) || moduleAccessLevels[directKey] === "none")) {
+                    return null;
+                }
                 const mappedParentKey = parentKeyByTitle[item.title];
-                if (mappedParentKey && disabledKeySet.has(mappedParentKey)) {
+                if (mappedParentKey && (disabledKeySet.has(mappedParentKey) || moduleAccessLevels[mappedParentKey] === "none")) {
                     return null;
                 }
 
@@ -1706,6 +2057,15 @@ export function AppSidebar() {
 
                     // Filter child items recursively (supporting nested children like Settings -> Help Center -> Categories)
                     const filterChildItem = (child: SidebarItem): SidebarItem | null => {
+                        if (child.moduleKey) {
+                            const keyLevel = moduleAccessLevels[child.moduleKey];
+                            if (disabledKeySet.has(child.moduleKey) || keyLevel === "none") {
+                                return null;
+                            }
+                            if (keyLevel === "view" || keyLevel === "edit") {
+                                return child;
+                            }
+                        }
                         if (child.children && child.children.length > 0) {
                             const nested = child.children.map(filterChildItem).filter((c): c is SidebarItem => c !== null);
                             if (nested.length === 0) return null;
@@ -1717,6 +2077,13 @@ export function AppSidebar() {
                         }
                         if (item.url === "/admin/profiles" && child.url.includes("tab=")) {
                             const tabName = child.url.split("tab=")[1]?.split("&")[0];
+                            if (
+                                disabledKeySet.has("listings") ||
+                                moduleAccessLevels["listings"] === "none" ||
+                                (child.moduleKey && (disabledKeySet.has(child.moduleKey) || moduleAccessLevels[child.moduleKey] === "none"))
+                            ) {
+                                return null;
+                            }
                             if (tabName && addedListingTypes.includes(tabName)) return child;
                             const tabRouteMap: Record<string, string> = {
                                 vehicle: "/admin/marketing/vehicles",
@@ -1767,7 +2134,7 @@ export function AppSidebar() {
                 return item;
             })
             .filter((item): item is SidebarItem => item !== null);
-    }, [isPlatformAdmin, isCustomer, isClient, pathname, activeInstitutionId, disabledBusinessTypeRoutes, disabledBusinessTypeKeys, addedListingTypes, roleAwareNavItems]);
+    }, [isPlatformAdmin, isCustomer, isClient, pathname, activeInstitutionId, disabledBusinessTypeRoutes, disabledBusinessTypeKeys, moduleAccessLevels, addedListingTypes, roleAwareNavItems]);
 
     const visibleNavItems = filterNavItems(
         businessTypeFilteredNavItems,
@@ -1777,7 +2144,8 @@ export function AppSidebar() {
         visibleNavItems,
         canonicalPathname,
         searchParams.get("section"),
-        searchParams.get("tab")
+        searchParams.get("tab"),
+        searchParams.get("type")
     );
 
     const getRouteUpdateCount = useCallback(
@@ -1790,11 +2158,38 @@ export function AppSidebar() {
         [activityCountsByRoute]
     );
 
+    const getRouteTotalCount = useCallback(
+        (rawUrl?: string | null): number | null => {
+            const keys = resolveLookupKeysForUrl(rawUrl);
+            for (const key of keys) {
+                if (typeof totalCountsByRoute[key] === "number") {
+                    return totalCountsByRoute[key];
+                }
+            }
+            return null;
+        },
+        [resolveLookupKeysForUrl, totalCountsByRoute]
+    );
+
+    const getRouteChangeDelta = useCallback(
+        (rawUrl?: string | null): number => {
+            const keys = resolveLookupKeysForUrl(rawUrl);
+            for (const key of keys) {
+                if (typeof totalCountsByRoute[key] === "number" && typeof baselineTotalsByRoute[key] === "number") {
+                    const diff = totalCountsByRoute[key] - baselineTotalsByRoute[key];
+                    if (diff !== 0) return diff;
+                }
+            }
+            return 0;
+        },
+        [resolveLookupKeysForUrl, totalCountsByRoute, baselineTotalsByRoute]
+    );
+
     const getParentUpdateCount = useCallback(
         (item: SidebarItem): number => {
             if (item.children?.length) {
                 return item.children.reduce(
-                    (sum, child) => sum + getRouteUpdateCount(child.permissionPath ?? child.url),
+                    (sum, child) => sum + getParentUpdateCount(child),
                     0
                 );
             }
@@ -1802,6 +2197,96 @@ export function AppSidebar() {
         },
         [getRouteUpdateCount]
     );
+
+    const getParentTotalAndDelta = useCallback(
+        (item: SidebarItem): { total: number | null; delta: number } => {
+            if (item.children?.length) {
+                let hasAny = false;
+                let totalSum = 0;
+                let deltaSum = 0;
+                for (const child of item.children) {
+                    // Avoid double counting aggregate overview link inside Dishes
+                    if (child.url === "/platformadmin/master-data/restaurants" && item.children.length > 3) {
+                        continue;
+                    }
+                    const res = getParentTotalAndDelta(child);
+                    if (res.total !== null) {
+                        hasAny = true;
+                        totalSum += res.total;
+                    }
+                    deltaSum += res.delta;
+                }
+                return { total: hasAny ? totalSum : null, delta: deltaSum };
+            }
+            const urlKey = item.url || item.permissionPath;
+            return {
+                total: getRouteTotalCount(urlKey),
+                delta: getRouteChangeDelta(urlKey),
+            };
+        },
+        [getRouteTotalCount, getRouteChangeDelta]
+    );
+
+    const formatCompactNumber = (n: number): string => {
+        if (n >= 10000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+        return String(n);
+    };
+
+    const renderCountBadges = (opts: {
+        total?: number | null;
+        changeDelta?: number;
+        updateCount?: number;
+        staticBadge?: string;
+        isParent?: boolean;
+    }) => {
+        const total = opts.total ?? null;
+        const changeDelta = opts.changeDelta ?? 0;
+        const updateCount = opts.updateCount ?? 0;
+        const effectiveDelta = changeDelta !== 0 ? changeDelta : updateCount > 0 ? updateCount : 0;
+
+        if (!opts.staticBadge && total === null && effectiveDelta === 0) {
+            return null;
+        }
+
+        const deltaColor =
+            effectiveDelta < 0
+                ? "bg-amber-600 text-white"
+                : updateCount > 0 && changeDelta === 0
+                  ? "bg-rose-600 text-white"
+                  : "bg-emerald-600 text-white";
+
+        return (
+            <span className={`inline-flex items-center gap-1 shrink-0 ${opts.isParent ? "mr-1" : "ml-auto"}`}>
+                {opts.staticBadge && (
+                    <span className="rounded bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 border border-rose-800/40">
+                        {opts.staticBadge}
+                    </span>
+                )}
+                {total !== null && (
+                    <span
+                        className="inline-flex min-w-5 h-4.5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-bold leading-none text-foreground/80 tabular-nums"
+                        title={`Total: ${total}`}
+                    >
+                        {formatCompactNumber(total)}
+                    </span>
+                )}
+                {effectiveDelta !== 0 && (
+                    <span
+                        className={`inline-flex min-w-5 h-4.5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold leading-none tabular-nums ${deltaColor}`}
+                        title={
+                            effectiveDelta > 0
+                                ? `+${effectiveDelta} new / added`
+                                : `${effectiveDelta} removed`
+                        }
+                    >
+                        {effectiveDelta > 0
+                            ? `+${effectiveDelta > 99 ? "99+" : effectiveDelta}`
+                            : String(effectiveDelta)}
+                    </span>
+                )}
+            </span>
+        );
+    };
 
     const displayName = user?.full_name ?? "Admin";
     const displayEmail = user?.primary_role ?? "";
@@ -1822,24 +2307,32 @@ export function AppSidebar() {
     const isCustomerPortal = Boolean(
         pathname?.startsWith("/customer") ||
         (Array.isArray(user?.role_codes)
-            ? user.role_codes.includes("customer") && !user.role_codes.some(r => ["platform_admin", "super_admin", "admin", "institution_admin", "staff"].includes(r))
-            : (user as any)?.role === "customer" || (user as any)?.primary_role === "customer")
+            ? user.role_codes.some((r) => ["customer", "consumer"].includes(String(r).toLowerCase())) && !user.role_codes.some(r => ["platform_admin", "super_admin", "admin", "institution_admin", "staff"].includes(r))
+            : ["customer", "consumer"].includes(String((user as any)?.role ?? (user as any)?.primary_role ?? "").toLowerCase()))
     );
+
+    const resolvedInstLogo =
+        staffInstitution?.logoUrl ??
+        fetchedInstitutions.find((f) => f.id === (staffInstitution?.id ?? activeInstitution?.id))?.logoUrl ??
+        fetchedInstitutions[0]?.logoUrl ??
+        activeInstitution?.logoUrl ??
+        (user?.memberships?.[0] as any)?.institution_logo_url ??
+        null;
 
     const activeWorkspaceLogo = isPlatformAdmin
         ? null
         : isParent
             ? null
             : isStudent
-                ? (activeStudentEnrollment as any)?.institutionLogo ?? (activeStudentEnrollment as any)?.institution_logo_url ?? (studentInstitution as any)?.institution_logo ?? (studentInstitution as any)?.institution_logo_url ?? null
+                ? (activeStudentEnrollment as any)?.institutionLogo ?? (activeStudentEnrollment as any)?.institution_logo_url ?? (studentInstitution as any)?.institution_logo ?? (studentInstitution as any)?.institution_logo_url ?? resolvedInstLogo ?? null
                 : isCustomerPortal
-                    ? staffInstitution?.logoUrl ?? activeInstitution?.logoUrl ?? "/images/143panda-logo.png"
-                    : staffInstitution?.logoUrl ?? activeInstitution?.logoUrl ?? null;
+                    ? resolvedInstLogo ?? "/images/143panda-logo.png"
+                    : resolvedInstLogo ?? null;
 
     const activeWorkspaceName = isPlatformAdmin
         ? "EduBird Platform"
         : isClient
-            ? "Client Portal"
+            ? staffInstitution?.name ?? activeInstitution?.name ?? user?.memberships?.[0]?.institution_name ?? "Client Portal"
             : isParent
                 ? activeChild?.name ?? "EduBird"
                 : isStudent
@@ -2019,14 +2512,19 @@ export function AppSidebar() {
                 <SidebarHeader className="border-b border-sidebar-border/60 pb-2">
                     <SidebarMenu>
                         <SidebarMenuItem>
-                            {canSwitchInstitution || canSwitchChild || canSwitchStudentEnrollment ? (
+                            {(canSwitchChild || canSwitchStudentEnrollment || (canSwitchInstitution && institutionTeams.length > 1)) ? (
                                 <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                         <SidebarMenuButton
                                             size="lg"
                                             className="data-[state=open]:bg-destructive/15 data-[state=open]:text-destructive"
                                         >
-                                            <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-destructive/10 text-xs font-bold text-destructive-foreground overflow-hidden border border-border/40 shrink-0">
+                                            <Link
+                                                href="/"
+                                                title="Open Website Home"
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="flex aspect-square size-8 items-center justify-center rounded-lg bg-destructive/10 text-xs font-bold text-destructive-foreground overflow-hidden border border-border/40 shrink-0"
+                                            >
                                                 {activeWorkspaceLogo ? (
                                                     <img
                                                         src={activeWorkspaceLogo}
@@ -2038,7 +2536,7 @@ export function AppSidebar() {
                                                         {activeWorkspaceInitial}
                                                     </div>
                                                 )}
-                                            </div>
+                                            </Link>
                                             <div className="grid flex-1 text-left text-sm leading-tight">
                                                 <span className="truncate font-semibold">{activeWorkspaceName}</span>
                                                 <span className="truncate text-xs text-muted-foreground">{activeWorkspaceRole}</span>
@@ -2052,6 +2550,13 @@ export function AppSidebar() {
                                         side="bottom"
                                         sideOffset={4}
                                     >
+                                        <DropdownMenuItem asChild className="gap-2 p-2 font-semibold text-primary cursor-pointer">
+                                            <Link href="/">
+                                                <Globe className="size-4" />
+                                                <span>Open Website Home</span>
+                                            </Link>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
                                         <DropdownMenuLabel className="text-xs text-muted-foreground">
                                             {canSwitchChild ? "Children" : canSwitchStudentEnrollment ? "Enrolled Institutions & Programs" : "Businesses & Workspaces"}
                                         </DropdownMenuLabel>
@@ -2123,11 +2628,11 @@ export function AppSidebar() {
                                                             <>
                                                                 <DropdownMenuSeparator />
                                                                 <DropdownMenuItem
-                                                                    onClick={() => router.push("/workspace/company?tab=contact-branches")}
+                                                                    onClick={() => router.push("/workspace/company?tab=contact-branches&mode=create")}
                                                                     className="gap-2 p-2 text-primary font-medium cursor-pointer"
                                                                 >
                                                                     <Plus className="size-4" />
-                                                                    <span>Add Business Profile</span>
+                                                                    <span>List Business</span>
                                                                 </DropdownMenuItem>
                                                             </>
                                                         )}
@@ -2235,8 +2740,7 @@ export function AppSidebar() {
                                     ))
                                 ) : group.items.map((item) => {
                                     const parentUpdateCount = getParentUpdateCount(item);
-                                    const parentBadgeLabel = item.badge || (parentUpdateCount > 0 ? (parentUpdateCount > 99 ? "99+" : String(parentUpdateCount)) : undefined);
-                                    const isNumericParentBadge = !item.badge && parentUpdateCount > 0;
+                                    const { total: parentTotalCount, delta: parentChangeDelta } = getParentTotalAndDelta(item);
                                     return item.children ? (
                                         <Collapsible
                                             key={item.title}
@@ -2252,18 +2756,14 @@ export function AppSidebar() {
                                                         className="data-[active=true]:bg-destructive/15 data-[active=true]:text-destructive hover:bg-destructive/10 hover:text-destructive"
                                                     >
                                                         {item.icon && <item.icon className="size-4 text-current" />}
-                                                        <span className="flex-1">{item.title}</span>
-                                                        {parentBadgeLabel && (
-                                                            <span
-                                                                className={
-                                                                    isNumericParentBadge
-                                                                        ? "mr-1 inline-flex min-w-5 h-4.5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white tabular-nums"
-                                                                        : "mr-1 rounded bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 border border-rose-800/40"
-                                                                }
-                                                            >
-                                                                {parentBadgeLabel}
-                                                            </span>
-                                                        )}
+                                                        <span className="flex-1 truncate">{item.title}</span>
+                                                        {renderCountBadges({
+                                                            total: parentTotalCount,
+                                                            changeDelta: parentChangeDelta,
+                                                            updateCount: parentUpdateCount,
+                                                            staticBadge: item.badge,
+                                                            isParent: true,
+                                                        })}
                                                         <ChevronRight className="ml-auto size-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
                                                     </SidebarMenuButton>
                                                 </CollapsibleTrigger>
@@ -2271,6 +2771,69 @@ export function AppSidebar() {
                                                     <SidebarMenuSub>
                                                         {item.children.map((child) => {
                                                             const childUpdateCount = getRouteUpdateCount(child.permissionPath ?? child.url);
+                                                            const { total: childTotalCount, delta: childChangeDelta } = getParentTotalAndDelta(child);
+                                                            if (child.children && child.children.length > 0) {
+                                                                return (
+                                                                    <Collapsible
+                                                                        key={child.title}
+                                                                        asChild
+                                                                        defaultOpen={isPathActive(child, activeSidebarLeaf)}
+                                                                        className="group/subcollapsible"
+                                                                    >
+                                                                        <SidebarMenuSubItem>
+                                                                            <CollapsibleTrigger asChild>
+                                                                                <SidebarMenuSubButton
+                                                                                    asChild
+                                                                                    isActive={isPathActive(child, activeSidebarLeaf)}
+                                                                                    className="cursor-pointer w-full data-[active=true]:bg-destructive/15 data-[active=true]:text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                                                >
+                                                                                    <button type="button" className="flex items-center w-full gap-2 text-left">
+                                                                                        {child.icon && <child.icon className="size-3.5 text-current shrink-0" />}
+                                                                                        <span className="flex-1 truncate">{child.title}</span>
+                                                                                        {renderCountBadges({
+                                                                                            total: childTotalCount,
+                                                                                            changeDelta: childChangeDelta,
+                                                                                            updateCount: childUpdateCount,
+                                                                                            staticBadge: child.badge,
+                                                                                            isParent: true,
+                                                                                        })}
+                                                                                        <ChevronRight className="ml-auto size-3.5 transition-transform duration-200 group-data-[state=open]/subcollapsible:rotate-90 shrink-0" />
+                                                                                    </button>
+                                                                                </SidebarMenuSubButton>
+                                                                            </CollapsibleTrigger>
+                                                                            <CollapsibleContent>
+                                                                                <SidebarMenuSub className="ml-2 mr-0 pl-2 pr-0">
+                                                                                    {child.children.map((grandChild) => {
+                                                                                        const gcUpdateCount = getRouteUpdateCount(grandChild.permissionPath ?? grandChild.url);
+                                                                                        const gcTotalCount = getRouteTotalCount(grandChild.url || grandChild.permissionPath);
+                                                                                        const gcChangeDelta = getRouteChangeDelta(grandChild.url || grandChild.permissionPath);
+                                                                                        return (
+                                                                                            <SidebarMenuSubItem key={grandChild.title}>
+                                                                                                <SidebarMenuSubButton
+                                                                                                    asChild
+                                                                                                    isActive={isPathActive(grandChild, activeSidebarLeaf)}
+                                                                                                    className="data-[active=true]:bg-destructive/15 data-[active=true]:text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                                                                >
+                                                                                                    <Link href={roleHref(grandChild.url)} className="flex items-center w-full gap-2">
+                                                                                                        {grandChild.icon && <grandChild.icon className="size-3.5 text-current shrink-0" />}
+                                                                                                        <span className="flex-1 truncate">{grandChild.title}</span>
+                                                                                                        {renderCountBadges({
+                                                                                                            total: gcTotalCount,
+                                                                                                            changeDelta: gcChangeDelta,
+                                                                                                            updateCount: gcUpdateCount,
+                                                                                                            staticBadge: grandChild.badge,
+                                                                                                        })}
+                                                                                                    </Link>
+                                                                                                </SidebarMenuSubButton>
+                                                                                            </SidebarMenuSubItem>
+                                                                                        );
+                                                                                    })}
+                                                                                </SidebarMenuSub>
+                                                                            </CollapsibleContent>
+                                                                        </SidebarMenuSubItem>
+                                                                    </Collapsible>
+                                                                );
+                                                            }
                                                             return (
                                                                 <SidebarMenuSubItem key={child.title}>
                                                                     <SidebarMenuSubButton
@@ -2281,11 +2844,12 @@ export function AppSidebar() {
                                                                         <Link href={roleHref(child.url)} className="flex items-center w-full gap-2">
                                                                             {child.icon && <child.icon className="size-3.5 text-current shrink-0" />}
                                                                             <span className="flex-1 truncate">{child.title}</span>
-                                                                            {childUpdateCount > 0 && (
-                                                                                <span className="ml-auto inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-none text-white tabular-nums shrink-0">
-                                                                                    {childUpdateCount > 99 ? "99+" : childUpdateCount}
-                                                                                </span>
-                                                                            )}
+                                                                            {renderCountBadges({
+                                                                                total: childTotalCount,
+                                                                                changeDelta: childChangeDelta,
+                                                                                updateCount: childUpdateCount,
+                                                                                staticBadge: child.badge,
+                                                                            })}
                                                                         </Link>
                                                                     </SidebarMenuSubButton>
                                                                 </SidebarMenuSubItem>
@@ -2305,18 +2869,13 @@ export function AppSidebar() {
                                             >
                                                 <Link href={roleHref(item.url)} className="flex items-center w-full">
                                                     {item.icon && <item.icon className="size-4 text-current" />}
-                                                    <span className="flex-1 ml-2">{item.title}</span>
-                                                    {parentBadgeLabel && (
-                                                        <span
-                                                            className={
-                                                                isNumericParentBadge
-                                                                    ? "ml-auto inline-flex min-w-5 h-4.5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white tabular-nums"
-                                                                    : "ml-auto rounded bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 border border-rose-800/40"
-                                                            }
-                                                        >
-                                                            {parentBadgeLabel}
-                                                        </span>
-                                                    )}
+                                                    <span className="flex-1 ml-2 truncate">{item.title}</span>
+                                                    {renderCountBadges({
+                                                        total: parentTotalCount,
+                                                        changeDelta: parentChangeDelta,
+                                                        updateCount: parentUpdateCount,
+                                                        staticBadge: item.badge,
+                                                    })}
                                                 </Link>
                                             </SidebarMenuButton>
                                         </SidebarMenuItem>

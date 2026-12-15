@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
-import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 
 export const dynamic = "force-dynamic";
@@ -41,9 +41,10 @@ function authStatus(err: unknown): number {
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await requireBusinessOrPlatformAdmin(req);
+    const user = await getAuthenticatedUser(req);
     await ensureSubscribersTable();
     const businessScope = await resolveBusinessScopeContext(db);
+    const portalNoBiz = isPortalUserWithoutBusiness(user);
 
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search")?.trim() || "";
@@ -59,7 +60,25 @@ export async function GET(req: NextRequest) {
     const conditions: string[] = ["1=1"];
     const params: any[] = [];
 
-    if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+    if (portalNoBiz) {
+      params.push(String(user.id));
+      const uIdx = params.length;
+      const userEmail = String((user as any)?.email || "").trim().toLowerCase();
+      if (userEmail) {
+        params.push(userEmail);
+        const eIdx = params.length;
+        conditions.push(`(
+          COALESCE(metadata, '{}'::jsonb)->>'user_id' = $${uIdx}
+          OR COALESCE(metadata, '{}'::jsonb)->>'created_by' = $${uIdx}
+          OR LOWER(email) = $${eIdx}
+        )`);
+      } else {
+        conditions.push(`(
+          COALESCE(metadata, '{}'::jsonb)->>'user_id' = $${uIdx}
+          OR COALESCE(metadata, '{}'::jsonb)->>'created_by' = $${uIdx}
+        )`);
+      }
+    } else if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
       const [bpRes, ppRes, instRes] = await Promise.all([
         db.query(`SELECT id, name, slug FROM business_profiles WHERE id = ANY($1::int[]) OR institution_profile_id = ANY($1::int[])`, [businessScope.scopeIds]).catch(() => ({ rows: [] })),
         db.query(`SELECT id, name, slug FROM professional_profiles WHERE id = ANY($1::int[]) OR institution_profile_id = ANY($1::int[])`, [businessScope.scopeIds]).catch(() => ({ rows: [] })),
@@ -252,7 +271,7 @@ export async function GET(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    await requireBusinessOrPlatformAdmin(req);
+    const user = await getAuthenticatedUser(req);
     await ensureSubscribersTable();
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
@@ -264,7 +283,25 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    await db.query(`DELETE FROM newsletter_subscribers WHERE id = $1`, [id]);
+    if (isPortalUserWithoutBusiness(user)) {
+      const userEmail = String((user as any)?.email || "").trim().toLowerCase();
+      const delRes = await db.query(
+        `DELETE FROM newsletter_subscribers
+         WHERE id = $1
+           AND (
+             COALESCE(metadata, '{}'::jsonb)->>'user_id' = $2
+             OR COALESCE(metadata, '{}'::jsonb)->>'created_by' = $2
+             ${userEmail ? "OR LOWER(email) = $3" : ""}
+           )
+         RETURNING id`,
+        userEmail ? [id, String(user.id), userEmail] : [id, String(user.id)]
+      );
+      if (delRes.rowCount === 0) {
+        return NextResponse.json({ success: false, error: "Forbidden: Cannot delete another user's subscription" }, { status: 403 });
+      }
+    } else {
+      await db.query(`DELETE FROM newsletter_subscribers WHERE id = $1`, [id]);
+    }
 
     return NextResponse.json({
       success: true,
@@ -281,7 +318,7 @@ export async function DELETE(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await requireBusinessOrPlatformAdmin(req);
+    const user = await getAuthenticatedUser(req);
     await ensureSubscribersTable();
     const body = await req.json();
     const { id, status } = body;
@@ -293,10 +330,29 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    await db.query(
-      `UPDATE newsletter_subscribers SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
-      [status, id]
-    );
+    if (isPortalUserWithoutBusiness(user)) {
+      const userEmail = String((user as any)?.email || "").trim().toLowerCase();
+      const updRes = await db.query(
+        `UPDATE newsletter_subscribers
+         SET status = $1, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2
+           AND (
+             COALESCE(metadata, '{}'::jsonb)->>'user_id' = $3
+             OR COALESCE(metadata, '{}'::jsonb)->>'created_by' = $3
+             ${userEmail ? "OR LOWER(email) = $4" : ""}
+           )
+         RETURNING id`,
+        userEmail ? [status, id, String(user.id), userEmail] : [status, id, String(user.id)]
+      );
+      if (updRes.rowCount === 0) {
+        return NextResponse.json({ success: false, error: "Forbidden: Cannot modify another user's subscription" }, { status: 403 });
+      }
+    } else {
+      await db.query(
+        `UPDATE newsletter_subscribers SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
+        [status, id]
+      );
+    }
 
     return NextResponse.json({
       success: true,

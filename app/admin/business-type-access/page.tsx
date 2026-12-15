@@ -100,6 +100,22 @@ interface BusinessTypeRoleItem {
   scope_code?: string;
   scope_name?: string;
   is_enabled: boolean;
+  source?: "subcategory" | "category" | "business_type" | "default";
+}
+
+interface MainBusinessCategoryItem {
+  id: number;
+  name: string;
+  slug: string;
+  business_type_id: number | null;
+  business_type_name: string | null;
+}
+
+interface BusinessSubcategoryItem {
+  id: number;
+  name: string;
+  slug: string;
+  parent_id: number;
 }
 
 interface SystemModuleChild {
@@ -148,16 +164,37 @@ export default function BusinessTypeAccessManagementPage() {
   const [businessTypes, setBusinessTypes] = useState<BusinessTypeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<"all" | "commercial" | "academic">("all");
+
+  // Category & Subcategory state for role assignment
+  const [mainCategories, setMainCategories] = useState<MainBusinessCategoryItem[]>([]);
+  const [allSubcategories, setAllSubcategories] = useState<BusinessSubcategoryItem[]>([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("0");
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>("0");
+  const [loadingCategoryMeta, setLoadingCategoryMeta] = useState(false);
+
+  const selectedMainCategory = useMemo(() => {
+    const id = Number(selectedCategoryId);
+    if (!id) return null;
+    return mainCategories.find((c) => c.id === id) ?? null;
+  }, [mainCategories, selectedCategoryId]);
+
+  const toolbarSubcategories = useMemo(() => {
+    const id = Number(selectedCategoryId);
+    if (!id) return [];
+    return allSubcategories.filter((s) => s.parent_id === id);
+  }, [allSubcategories, selectedCategoryId]);
 
   const filteredBusinessTypes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const mappedBtId = selectedMainCategory?.business_type_id ?? null;
     return businessTypes.filter((bt) => {
-      const isAcademic = ["coaching", "college", "institute", "school", "university"].includes(bt.slug);
-      if (categoryFilter === "commercial") return !isAcademic;
-      if (categoryFilter === "academic") return isAcademic;
+      if (mappedBtId && bt.id !== mappedBtId) return false;
+      if (q && !bt.name.toLowerCase().includes(q) && !bt.slug.toLowerCase().includes(q)) {
+        return false;
+      }
       return true;
     });
-  }, [businessTypes, categoryFilter]);
+  }, [businessTypes, selectedMainCategory, search]);
 
   // Create Business Type modal state
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -179,7 +216,11 @@ export default function BusinessTypeAccessManagementPage() {
   const [resetting, setResetting] = useState(false);
 
   // Manage Roles modal state
+  const [rolesDialogOpen, setRolesDialogOpen] = useState(false);
   const [selectedTypeForRoles, setSelectedTypeForRoles] = useState<BusinessTypeItem | null>(null);
+  const [modalCategoryId, setModalCategoryId] = useState<string>("0");
+  const [modalSubcategoryId, setModalSubcategoryId] = useState<string>("0");
+  const [hasSubcategoryOverride, setHasSubcategoryOverride] = useState(false);
   const [rolesList, setRolesList] = useState<BusinessTypeRoleItem[]>([]);
   const [loadingRoles, setLoadingRoles] = useState(false);
   const [savingRoles, setSavingRoles] = useState(false);
@@ -188,6 +229,24 @@ export default function BusinessTypeAccessManagementPage() {
   const [roleAccessMap, setRoleAccessMap] = useState<Record<number, boolean>>({});
   const [resetRolesDialogOpen, setResetRolesDialogOpen] = useState(false);
   const [resettingRoles, setResettingRoles] = useState(false);
+
+  const modalMainCategory = useMemo(() => {
+    const id = Number(modalCategoryId);
+    if (!id) return null;
+    return mainCategories.find((c) => c.id === id) ?? null;
+  }, [mainCategories, modalCategoryId]);
+
+  const modalSubcategories = useMemo(() => {
+    const id = Number(modalCategoryId);
+    if (!id) return [];
+    return allSubcategories.filter((s) => s.parent_id === id);
+  }, [allSubcategories, modalCategoryId]);
+
+  const modalSubcategory = useMemo(() => {
+    const id = Number(modalSubcategoryId);
+    if (!id) return null;
+    return modalSubcategories.find((s) => s.id === id) ?? null;
+  }, [modalSubcategories, modalSubcategoryId]);
 
   // --- System Modules Management State ---
   const [modulesModalOpen, setModulesModalOpen] = useState(false);
@@ -237,9 +296,27 @@ export default function BusinessTypeAccessManagementPage() {
     }
   }, [accessToken, search]);
 
+  const loadCategoryMetadata = useCallback(async () => {
+    setLoadingCategoryMeta(true);
+    try {
+      const res = await fetch("/api/admin/business-type-access/category-roles?categoryId=0", {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to load categories");
+      setMainCategories(json.categories || []);
+      setAllSubcategories(json.allSubcategories || []);
+    } catch (err: unknown) {
+      console.error("Failed to load categories for business type access:", err);
+    } finally {
+      setLoadingCategoryMeta(false);
+    }
+  }, [accessToken]);
+
   useEffect(() => {
     loadBusinessTypes();
-  }, [loadBusinessTypes]);
+    loadCategoryMetadata();
+  }, [loadBusinessTypes, loadCategoryMetadata]);
 
   // Load All System Modules for the Modules Management modal
   const loadAllModules = useCallback(async () => {
@@ -525,33 +602,108 @@ export default function BusinessTypeAccessManagementPage() {
     }
   };
 
-  // Open Manage Roles modal for a business type
-  const handleOpenManageRoles = async (bt: BusinessTypeItem) => {
-    setSelectedTypeForRoles(bt);
-    setLoadingRoles(true);
-    setRoleSearch("");
-    setRoleFilter("all");
+  const loadRolesForSelection = useCallback(
+    async (opts: { categoryId: number; subcategoryId: number; businessTypeId?: number | null }) => {
+      setLoadingRoles(true);
+      try {
+        const params = new URLSearchParams({
+          categoryId: String(opts.categoryId),
+          subcategoryId: String(opts.subcategoryId),
+        });
+        if (opts.businessTypeId) {
+          params.set("businessTypeId", String(opts.businessTypeId));
+        }
 
-    try {
-      const res = await fetch(`/api/admin/business-type-access/${bt.id}/roles`, {
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to load roles for business type");
+        const res = await fetch(`/api/admin/business-type-access/category-roles?${params.toString()}`, {
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Failed to load assigned roles");
 
-      setRolesList(json.roles || []);
-      const initialMap: Record<number, boolean> = {};
-      if (Array.isArray(json.roles)) {
-        json.roles.forEach((r: any) => {
+        if (Array.isArray(json.categories)) setMainCategories(json.categories);
+        if (Array.isArray(json.allSubcategories)) setAllSubcategories(json.allSubcategories);
+
+        const resolvedCatId = opts.categoryId > 0 ? opts.categoryId : json.selectedCategory?.id ? Number(json.selectedCategory.id) : 0;
+        const resolvedSubId = opts.subcategoryId > 0 && resolvedCatId > 0 ? opts.subcategoryId : 0;
+        setModalCategoryId(String(resolvedCatId));
+        setModalSubcategoryId(String(resolvedSubId));
+        setHasSubcategoryOverride(Boolean(json.hasSubcategoryOverride));
+
+        const matchedBt: BusinessTypeItem | null =
+          businessTypes.find((b) => b.id === (opts.businessTypeId ?? json.selectedBusinessType?.id)) ??
+          (json.selectedBusinessType
+            ? {
+                id: Number(json.selectedBusinessType.id),
+                name: String(json.selectedBusinessType.name ?? ""),
+                slug: String(json.selectedBusinessType.slug ?? ""),
+                is_active: true,
+                last_updated: "",
+                total_modules: 0,
+                enabled_modules: 0,
+                disabled_modules: 0,
+              }
+            : null);
+        setSelectedTypeForRoles(matchedBt);
+
+        const loadedRoles: BusinessTypeRoleItem[] = json.roles || [];
+        setRolesList(loadedRoles);
+        const initialMap: Record<number, boolean> = {};
+        loadedRoles.forEach((r) => {
           initialMap[r.id] = Boolean(r.is_enabled);
         });
+        setRoleAccessMap(initialMap);
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Error loading assigned roles");
+      } finally {
+        setLoadingRoles(false);
       }
-      setRoleAccessMap(initialMap);
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Error loading roles");
-    } finally {
-      setLoadingRoles(false);
-    }
+    },
+    [accessToken, businessTypes]
+  );
+
+  // Open Assign Roles modal from toolbar / header button using selected Main Category & Subcategory
+  const handleOpenAssignRolesModal = () => {
+    const initialCatId =
+      Number(selectedCategoryId) > 0
+        ? Number(selectedCategoryId)
+        : mainCategories[0]?.id ?? 0;
+    const initialSubId =
+      Number(selectedCategoryId) > 0 ? Number(selectedSubcategoryId) : 0;
+    const mappedBtId =
+      mainCategories.find((c) => c.id === initialCatId)?.business_type_id ?? null;
+
+    setRoleSearch("");
+    setRoleFilter("all");
+    setRolesDialogOpen(true);
+    loadRolesForSelection({
+      categoryId: initialCatId,
+      subcategoryId: initialSubId,
+      businessTypeId: mappedBtId,
+    });
+  };
+
+  // Open Manage Roles modal for a business type row
+  const handleOpenManageRoles = async (bt: BusinessTypeItem) => {
+    const activeCatMatches =
+      selectedMainCategory && selectedMainCategory.business_type_id === bt.id
+        ? selectedMainCategory
+        : mainCategories.find((c) => c.business_type_id === bt.id) ?? null;
+
+    const catId = activeCatMatches ? activeCatMatches.id : 0;
+    const subId =
+      activeCatMatches && activeCatMatches.id === Number(selectedCategoryId)
+        ? Number(selectedSubcategoryId)
+        : 0;
+
+    setSelectedTypeForRoles(bt);
+    setRoleSearch("");
+    setRoleFilter("all");
+    setRolesDialogOpen(true);
+    await loadRolesForSelection({
+      categoryId: catId,
+      subcategoryId: subId,
+      businessTypeId: bt.id,
+    });
   };
 
   const handleToggleRole = (roleId: number) => {
@@ -582,27 +734,46 @@ export default function BusinessTypeAccessManagementPage() {
   };
 
   const handleSaveRoles = async () => {
-    if (!selectedTypeForRoles) return;
-    setSavingRoles(true);
+    const catId = Number(modalCategoryId);
+    const subId = Number(modalSubcategoryId);
+    const btId = selectedTypeForRoles?.id ?? modalMainCategory?.business_type_id ?? null;
 
+    if (catId <= 0 && (!btId || btId <= 0)) {
+      toast.error("Please select a Main Category or Business Type");
+      return;
+    }
+
+    setSavingRoles(true);
     try {
       const enabledIds = Object.entries(roleAccessMap)
         .filter(([, isEnabled]) => isEnabled)
         .map(([id]) => Number(id));
 
-      const res = await fetch(`/api/admin/business-type-access/${selectedTypeForRoles.id}/roles`, {
+      const res = await fetch("/api/admin/business-type-access/category-roles", {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
-        body: JSON.stringify({ enabledRoleIds: enabledIds }),
+        body: JSON.stringify({
+          categoryId: catId,
+          subcategoryId: subId,
+          businessTypeId: btId,
+          enabledRoleIds: enabledIds,
+        }),
       });
 
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to save role configuration");
+      if (!res.ok) throw new Error(json.error || "Failed to save role assignment");
 
-      toast.success(json.message || "Role access configuration updated");
+      toast.success(
+        modalSubcategory
+          ? `Assigned ${json.enabledCount} role(s) for ${modalMainCategory?.name} > ${modalSubcategory.name}`
+          : modalMainCategory
+            ? `Assigned ${json.enabledCount} role(s) for ${modalMainCategory.name}`
+            : json.message || "Role assignment updated"
+      );
+      setRolesDialogOpen(false);
       setSelectedTypeForRoles(null);
       loadBusinessTypes();
     } catch (err: unknown) {
@@ -613,11 +784,42 @@ export default function BusinessTypeAccessManagementPage() {
   };
 
   const handleResetRolesToDefault = async () => {
-    if (!selectedTypeForRoles) return;
+    const catId = Number(modalCategoryId);
+    const subId = Number(modalSubcategoryId);
+    const btId = selectedTypeForRoles?.id ?? modalMainCategory?.business_type_id ?? null;
     setResettingRoles(true);
 
     try {
-      const res = await fetch(`/api/admin/business-type-access/${selectedTypeForRoles.id}/roles/reset`, {
+      if (catId > 0 && subId > 0 && hasSubcategoryOverride) {
+        const res = await fetch("/api/admin/business-type-access/category-roles", {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify({
+            categoryId: catId,
+            subcategoryId: subId,
+            businessTypeId: btId,
+            resetToParent: true,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Reset failed");
+
+        toast.success("Subcategory override cleared — reverted to Main Category role defaults");
+        setResetRolesDialogOpen(false);
+        await loadRolesForSelection({ categoryId: catId, subcategoryId: subId, businessTypeId: btId });
+        return;
+      }
+
+      if (!btId) {
+        toast.info("No linked business type default to reset");
+        setResetRolesDialogOpen(false);
+        return;
+      }
+
+      const res = await fetch(`/api/admin/business-type-access/${btId}/roles/reset`, {
         method: "POST",
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
       });
@@ -627,7 +829,7 @@ export default function BusinessTypeAccessManagementPage() {
 
       toast.success(json.message || "Roles reset to default");
       setResetRolesDialogOpen(false);
-      handleOpenManageRoles(selectedTypeForRoles);
+      await loadRolesForSelection({ categoryId: catId, subcategoryId: subId, businessTypeId: btId });
       loadBusinessTypes();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Reset failed");
@@ -780,7 +982,7 @@ export default function BusinessTypeAccessManagementPage() {
               <SlidersHorizontal className="size-5" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">Business Type Access Management</h1>
+              <h1 className="text-2xl font-bold tracking-tight">Business Type Access</h1>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Control which modules, tabs, and system operations are accessible to business owners and staff based on their registered business type.
               </p>
@@ -789,19 +991,6 @@ export default function BusinessTypeAccessManagementPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="text-xs h-9 gap-1.5 font-semibold"
-          >
-            <Link href="/platformadmin/access-control?section=role-access">
-              <UserCog className="size-3.5 text-primary" />
-              Role Access
-            </Link>
-          </Button>
-
-          {/* Modules Button Highlighted by User */}
           <Button
             variant="outline"
             size="sm"
@@ -814,22 +1003,12 @@ export default function BusinessTypeAccessManagementPage() {
 
           <Button
             size="sm"
-            onClick={() => setCreateDialogOpen(true)}
-            className="text-xs h-9 gap-1.5 bg-primary text-primary-foreground font-semibold shadow-xs"
+            onClick={handleOpenAssignRolesModal}
+            disabled={loadingCategoryMeta && mainCategories.length === 0 && businessTypes.length === 0}
+            className="text-xs h-9 gap-1.5 bg-purple-600 hover:bg-purple-700 text-white font-semibold shadow-xs"
           >
-            <Plus className="size-3.5" />
-            Add Business Type
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadBusinessTypes}
-            disabled={loading}
-            className="text-xs h-9 gap-1.5"
-          >
-            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
+            <UserCog className="size-3.5" />
+            Assign Roles for Business Type
           </Button>
         </div>
       </div>
@@ -852,41 +1031,69 @@ export default function BusinessTypeAccessManagementPage() {
         </div>
       </div>
 
-      {/* Category Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant={categoryFilter === "all" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setCategoryFilter("all")}
-          className="text-xs h-8 gap-1.5 cursor-pointer font-bold"
-        >
-          <span>All Business Types</span>
-          <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-mono">
-            {businessTypes.length}
-          </Badge>
-        </Button>
-        <Button
-          variant={categoryFilter === "commercial" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setCategoryFilter("commercial")}
-          className="text-xs h-8 gap-1.5 cursor-pointer font-bold"
-        >
-          <span>Main Business Categories</span>
-          <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-mono bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
-            {businessTypes.filter((b) => !["coaching", "college", "institute", "school", "university"].includes(b.slug)).length}
-          </Badge>
-        </Button>
-        <Button
-          variant={categoryFilter === "academic" ? "default" : "outline"}
-          size="sm"
-          onClick={() => setCategoryFilter("academic")}
-          className="text-xs h-8 gap-1.5 cursor-pointer font-bold"
-        >
-          <span>Academic Institutions</span>
-          <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-mono bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-            {businessTypes.filter((b) => ["coaching", "college", "institute", "school", "university"].includes(b.slug)).length}
-          </Badge>
-        </Button>
+      {/* Main Category & Subcategory Selection + Assign Roles Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 rounded-xl border bg-card/70 p-4 shadow-2xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+          <div className="space-y-1.5">
+            <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Main Category
+            </Label>
+            <Select
+              value={selectedCategoryId}
+              onValueChange={(val) => {
+                setSelectedCategoryId(val);
+                setSelectedSubcategoryId("0");
+              }}
+            >
+              <SelectTrigger className="h-9 text-xs bg-background">
+                <SelectValue placeholder="Choose Main Category..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">All Main Categories</SelectItem>
+                {mainCategories.map((cat) => (
+                  <SelectItem key={cat.id} value={String(cat.id)}>
+                    {cat.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Subcategory
+            </Label>
+            <Select
+              value={selectedSubcategoryId}
+              onValueChange={setSelectedSubcategoryId}
+              disabled={selectedCategoryId === "0" || toolbarSubcategories.length === 0}
+            >
+              <SelectTrigger className="h-9 text-xs bg-background">
+                <SelectValue placeholder="All Subcategories" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">All Subcategories</SelectItem>
+                {toolbarSubcategories.map((sub) => (
+                  <SelectItem key={sub.id} value={String(sub.id)}>
+                    {sub.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            size="sm"
+            onClick={handleOpenAssignRolesModal}
+            disabled={loadingCategoryMeta && mainCategories.length === 0 && businessTypes.length === 0}
+            className="h-9 text-xs font-semibold gap-1.5 bg-purple-600 hover:bg-purple-700 text-white shadow-2xs"
+          >
+            <UserCog className="size-3.5" />
+            Assign Roles for Business Type
+          </Button>
+        </div>
       </div>
 
       {/* Business Types Table */}
@@ -900,7 +1107,7 @@ export default function BusinessTypeAccessManagementPage() {
                 <TableHead className="font-bold text-xs uppercase tracking-wider text-muted-foreground text-center">Enabled Modules</TableHead>
                 <TableHead className="font-bold text-xs uppercase tracking-wider text-muted-foreground text-center">Disabled Modules</TableHead>
                 <TableHead className="font-bold text-xs uppercase tracking-wider text-muted-foreground">Last Updated</TableHead>
-                <TableHead className="font-bold text-xs uppercase tracking-wider text-muted-foreground text-right pr-6">Access Management</TableHead>
+                <TableHead className="font-bold text-xs uppercase tracking-wider text-muted-foreground text-right pr-6">Role Assignment</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -984,7 +1191,7 @@ export default function BusinessTypeAccessManagementPage() {
                             size="sm"
                             onClick={() => handleOpenManageRoles(bt)}
                             className="h-8 text-xs font-semibold gap-1.5 border-purple-500/30 text-purple-600 dark:text-purple-400 bg-purple-50/50 hover:bg-purple-100/50 dark:bg-purple-950/20 shadow-2xs"
-                            title="Configure allowed roles for this business type"
+                            title="Assign allowed roles for this business type"
                           >
                             <UserCog className="size-3.5" />
                             Roles
@@ -993,14 +1200,6 @@ export default function BusinessTypeAccessManagementPage() {
                                 {bt.enabled_roles}
                               </Badge>
                             )}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() => handleOpenManageAccess(bt)}
-                            className="h-8 text-xs font-semibold gap-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20"
-                          >
-                            <SlidersHorizontal className="size-3.5" />
-                            Manage Access
                           </Button>
                         </div>
                       </TableCell>
@@ -1764,8 +1963,14 @@ export default function BusinessTypeAccessManagementPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* --- CONFIGURE ROLES MODAL (TRIGGERED BY "ROLES" BUTTON PER BUSINESS TYPE) --- */}
-      <Dialog open={!!selectedTypeForRoles} onOpenChange={(open) => !open && setSelectedTypeForRoles(null)}>
+      {/* --- ASSIGN ROLES FOR BUSINESS TYPE / CATEGORY MODAL --- */}
+      <Dialog
+        open={rolesDialogOpen}
+        onOpenChange={(open) => {
+          setRolesDialogOpen(open);
+          if (!open) setSelectedTypeForRoles(null);
+        }}
+      >
         <DialogContent className="max-w-4xl max-h-[88vh] flex flex-col p-0 overflow-hidden">
           {/* Header */}
           <div className="p-6 border-b bg-muted/20">
@@ -1776,16 +1981,84 @@ export default function BusinessTypeAccessManagementPage() {
                 </div>
                 <div>
                   <DialogTitle className="text-lg font-bold">
-                    Configure Allowed Roles: {selectedTypeForRoles?.name}
+                    Assign Roles for{" "}
+                    {modalSubcategory
+                      ? `${modalMainCategory?.name} > ${modalSubcategory.name}`
+                      : modalMainCategory?.name || selectedTypeForRoles?.name || "Business Type"}
                   </DialogTitle>
                   <DialogDescription className="text-xs mt-0.5">
-                    Select which roles are valid and assignable for businesses under{" "}
-                    <code className="text-primary font-mono font-bold uppercase">{selectedTypeForRoles?.slug}</code>.
-                    Unchecked roles will be hidden from staff and user creation dropdowns.
+                    Choose which roles are available for businesses under this main category and subcategory. Unchecked roles will be hidden from Role Access and staff assignment dropdowns.
                   </DialogDescription>
                 </div>
               </div>
             </div>
+
+            {/* Category & Subcategory Selection Inside Modal */}
+            {mainCategories.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Main Category</Label>
+                  <Select
+                    value={modalCategoryId}
+                    onValueChange={(val) => {
+                      const catId = Number(val);
+                      const cat = mainCategories.find((c) => c.id === catId);
+                      setModalCategoryId(val);
+                      setModalSubcategoryId("0");
+                      loadRolesForSelection({
+                        categoryId: catId,
+                        subcategoryId: 0,
+                        businessTypeId: cat?.business_type_id ?? null,
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="h-8 text-xs bg-background">
+                      <SelectValue placeholder="Select Main Category" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {modalCategoryId === "0" && (
+                        <SelectItem value="0">Direct Business Type ({selectedTypeForRoles?.name || "None"})</SelectItem>
+                      )}
+                      {mainCategories.map((cat) => (
+                        <SelectItem key={cat.id} value={String(cat.id)}>
+                          {cat.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Subcategory</Label>
+                  <Select
+                    value={modalSubcategoryId}
+                    onValueChange={(val) => {
+                      const subId = Number(val);
+                      const catId = Number(modalCategoryId);
+                      setModalSubcategoryId(val);
+                      loadRolesForSelection({
+                        categoryId: catId,
+                        subcategoryId: subId,
+                        businessTypeId: modalMainCategory?.business_type_id ?? selectedTypeForRoles?.id ?? null,
+                      });
+                    }}
+                    disabled={modalCategoryId === "0" || modalSubcategories.length === 0}
+                  >
+                    <SelectTrigger className="h-8 text-xs bg-background">
+                      <SelectValue placeholder="All Subcategories" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">All Subcategories</SelectItem>
+                      {modalSubcategories.map((sub) => (
+                        <SelectItem key={sub.id} value={String(sub.id)}>
+                          {sub.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
 
             {/* Filter and Search Bar */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4">
@@ -1901,13 +2174,19 @@ export default function BusinessTypeAccessManagementPage() {
           {/* Footer */}
           <div className="p-4 border-t bg-muted/20 flex items-center justify-between">
             <span className="text-xs text-muted-foreground">
-              {Object.values(roleAccessMap).filter(Boolean).length} roles enabled for {selectedTypeForRoles?.name}
+              {Object.values(roleAccessMap).filter(Boolean).length} roles enabled for{" "}
+              {modalSubcategory
+                ? `${modalMainCategory?.name} > ${modalSubcategory.name}`
+                : modalMainCategory?.name || selectedTypeForRoles?.name || "selected business type"}
             </span>
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setSelectedTypeForRoles(null)}
+                onClick={() => {
+                  setRolesDialogOpen(false);
+                  setSelectedTypeForRoles(null);
+                }}
                 disabled={savingRoles}
                 className="text-xs h-8"
               >
@@ -1920,7 +2199,7 @@ export default function BusinessTypeAccessManagementPage() {
                 className="text-xs h-8 gap-1.5 font-bold bg-purple-600 hover:bg-purple-700 text-white"
               >
                 {savingRoles && <Loader2 className="size-3.5 animate-spin" />}
-                Save Role Access
+                Save Role Assignment
               </Button>
             </div>
           </div>

@@ -4,6 +4,7 @@ import { db } from "@/lib/db/db";
 import { getCompanyPageBySlug } from "@/lib/queries/company";
 import { AboutPageView } from "@/components/public/about-page-view";
 import { resolvePageMetadata } from "@/lib/seo/metadata";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +23,21 @@ export async function generateMetadata() {
 }
 
 export default async function AboutPage() {
-  const { profile, businessId } = await getCurrentPublicCompanyScope(await getHost());
+  const { profile, businessId, brandName } = await getCurrentPublicCompanyScope(await getHost());
   const companyPage = await getCompanyPageBySlug(db, "about-us", businessId);
 
-  return <AboutPageView initialProfile={profile} companyPage={companyPage} />;
+  return (
+    <>
+      <PageStructuredData
+        payload={{
+          pageType: "about",
+          url: "/about",
+          title: `About ${brandName}`,
+          description: profile?.about?.slice(0, 260) || companyPage?.subtitle || null,
+          breadcrumbs: [{ name: "About Us", url: "/about" }],
+        }}
+      />
+      <AboutPageView initialProfile={profile} companyPage={companyPage} />
+    </>
+  );
 }

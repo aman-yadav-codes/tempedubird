@@ -204,7 +204,16 @@ export async function handlePublicInstitutionsGet(req: Request) {
 export async function getPlatformCompanyPublicProfile(): Promise<PublicInstitutionProfile | null> {
   try {
     let pciRes = await db.query(
-      `SELECT * FROM platform_company_info WHERE business_id IS NULL ORDER BY id ASC LIMIT 1`
+      `SELECT * FROM platform_company_info
+       WHERE business_id IS NULL
+          OR LOWER(COALESCE(website_url, '')) LIKE '%143panda%'
+          OR LOWER(COALESCE(company_name, '')) LIKE '%143 panda%'
+          OR LOWER(COALESCE(brand_name, '')) LIKE '%143 panda%'
+       ORDER BY
+         CASE WHEN business_id IS NULL THEN 0 ELSE 1 END,
+         CASE WHEN LOWER(COALESCE(website_url, '')) LIKE '%143panda%' THEN 0 ELSE 1 END,
+         id ASC
+       LIMIT 1`
     );
     if (pciRes.rows.length === 0) {
       pciRes = await db.query(`SELECT * FROM platform_company_info ORDER BY id ASC LIMIT 1`);

@@ -387,20 +387,6 @@ export function UnifiedDashboardView({
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-              <Button
-                size="sm"
-                asChild
-                className="font-bold text-xs gap-1.5 bg-primary text-white hover:bg-primary/90 shadow-xs cursor-pointer"
-              >
-                <a
-                  href={businessStorefrontUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <ExternalLink className="size-3.5" />
-                  View Profile Page
-                </a>
-              </Button>
               <Link href="/admin/profiles">
                 <Button size="sm" variant="outline" className="text-xs font-semibold gap-1.5">
                   <Settings className="size-3.5 text-muted-foreground" />
@@ -481,21 +467,6 @@ export function UnifiedDashboardView({
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-              <Button
-                size="sm"
-                asChild
-                className="font-bold text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white shadow-xs cursor-pointer"
-              >
-                <a
-                  href={professionalStorefrontUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <Store className="size-3.5" />
-                  Store Front
-                  <ExternalLink className="size-3 opacity-75" />
-                </a>
-              </Button>
               <Link href="/admin/profiles">
                 <Button size="sm" variant="outline" className="text-xs font-semibold gap-1.5">
                   <Settings className="size-3.5 text-muted-foreground" />
@@ -556,59 +527,6 @@ export function UnifiedDashboardView({
 
             {/* ACTION BUTTONS */}
             <div className="flex flex-wrap items-center gap-3 shrink-0">
-              {/* STORE FRONT BUTTON FOR BUSINESS / PROFESSIONAL ADMIN */}
-              {businessProfile ? (
-                <Button
-                  size="lg"
-                  variant="secondary"
-                  asChild
-                  className="font-bold text-xs gap-2 bg-white text-slate-900 hover:bg-slate-100 shadow-md cursor-pointer border border-white/20"
-                >
-                  <a
-                    href={businessStorefrontUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <Store className="h-4 w-4 text-primary" />
-                    Store Front
-                    <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
-                  </a>
-                </Button>
-              ) : professionalProfile ? (
-                <Button
-                  size="lg"
-                  variant="secondary"
-                  asChild
-                  className="font-bold text-xs gap-2 bg-white text-slate-900 hover:bg-slate-100 shadow-md cursor-pointer border border-white/20"
-                >
-                  <a
-                    href={professionalStorefrontUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <Store className="h-4 w-4 text-purple-600" />
-                    Store Front
-                    <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
-                  </a>
-                </Button>
-              ) : (
-                <Button
-                  size="lg"
-                  variant="secondary"
-                  asChild
-                  className="font-bold text-xs gap-2 bg-white text-slate-900 hover:bg-slate-100 shadow-md cursor-pointer border border-white/20"
-                >
-                  <a
-                    href={fallbackStorefrontUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <Store className="h-4 w-4 text-primary" />
-                    Store Front
-                    <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
-                  </a>
-                </Button>
-              )}
               {primaryButtonText && (
                 <Link href={primaryButtonHref}>
                   <Button

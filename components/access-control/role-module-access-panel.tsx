@@ -206,6 +206,7 @@ export function RoleModuleAccessPanel({
   const [loadingCategories, setLoadingCategories] = useState(false);
   const [loadingRoles, setLoadingRoles] = useState(false);
   const [loadingModules, setLoadingModules] = useState(false);
+  const [loadingAllSections, setLoadingAllSections] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
@@ -425,6 +426,91 @@ export function RoleModuleAccessPanel({
     selectedSubcategoryId,
     targetType,
   ]);
+
+  // When searching or filtering by permission level, hydrate unloaded sections on demand so all matching tabs appear
+  const loadAllSectionsForFilter = useCallback(async () => {
+    if (!accessToken || loadingAllSections) return;
+    if (!modulesTree.some((m) => !m.childrenLoaded && (m.children_count || 0) > 0)) return;
+    if (effectiveInstId) {
+      if (targetType === "role" && !selectedRoleId) return;
+      if (targetType === "employee" && !selectedEmployeeId) return;
+    } else if (!selectedCategoryId || !selectedRoleId) {
+      return;
+    }
+
+    setLoadingAllSections(true);
+    try {
+      const params = new URLSearchParams({ includeAll: "1" });
+      if (effectiveInstId) {
+        params.set("institutionId", String(effectiveInstId));
+      } else {
+        params.set("categoryId", selectedCategoryId);
+        params.set("subcategoryId", selectedSubcategoryId || "0");
+      }
+      if (targetType === "employee") {
+        params.set("employeeUserId", selectedEmployeeId);
+      } else {
+        params.set("roleId", selectedRoleId);
+      }
+
+      const res = await fetch(`/api/admin/role-module-access?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const json = await res.json();
+      if (!res.ok || !Array.isArray(json.modules)) return;
+
+      const fullModules: ModuleNode[] = json.modules;
+      const byId = new Map<number, ModuleNode>(fullModules.map((m) => [m.id, m]));
+      const gatedByType = Boolean(effectiveInstId);
+
+      setModulesTree((prev) =>
+        prev.map((m) => {
+          const full = byId.get(m.id);
+          if (!full) return m;
+          return { ...m, children: full.children || [], childrenLoaded: true };
+        }),
+      );
+      setLevelMap((prev) => {
+        const next = { ...prev };
+        for (const full of fullModules) {
+          const pending = pendingParentCascadeRef.current[full.id];
+          for (const child of full.children || []) {
+            if (pending) {
+              if (pending === "none" || !gatedByType || child.business_type_enabled) {
+                next[child.id] = pending;
+              }
+            } else if (!(child.id in next)) {
+              next[child.id] = child.access_level || (child.is_enabled ? "edit" : "none");
+            }
+          }
+          if (pending) {
+            delete pendingParentCascadeRef.current[full.id];
+          }
+        }
+        return next;
+      });
+    } catch {
+      // Ignore background search hydration errors
+    } finally {
+      setLoadingAllSections(false);
+    }
+  }, [
+    accessToken,
+    effectiveInstId,
+    loadingAllSections,
+    modulesTree,
+    selectedCategoryId,
+    selectedEmployeeId,
+    selectedRoleId,
+    selectedSubcategoryId,
+    targetType,
+  ]);
+
+  useEffect(() => {
+    if ((search.trim().length > 0 || statusFilter !== "all") && !loadingModules) {
+      void loadAllSectionsForFilter();
+    }
+  }, [search, statusFilter, loadingModules, loadAllSectionsForFilter]);
 
   const handleCategoryChange = (catId: string) => {
     setSelectedCategoryId(catId);
@@ -1128,7 +1214,7 @@ export function RoleModuleAccessPanel({
                     size="sm"
                     className="h-8.5 gap-1.5 text-xs font-semibold"
                     onClick={handleSave}
-                    disabled={loadingModules || saving || !isTargetSelected}
+                    disabled={loadingModules || loadingAllSections || Object.values(loadingSectionsMap).some(Boolean) || saving || !isTargetSelected}
                   >
                     {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
                     {saving ? "Saving..." : "Save Permissions"}
@@ -1173,7 +1259,10 @@ export function RoleModuleAccessPanel({
           {filteredTree.map((parent) => {
             const sectionCount = parent.childrenLoaded ? parent.children.length : (parent.children_count ?? 0);
             const hasChildren = sectionCount > 0;
-            const isExpanded = Boolean(expandedParents[parent.id]) || selectedModuleId !== "all";
+            const isExpanded =
+              Boolean(expandedParents[parent.id]) ||
+              selectedModuleId !== "all" ||
+              ((search.trim().length > 0 || statusFilter !== "all") && parent.children.length > 0);
             const isSectionsLoading = Boolean(loadingSectionsMap[parent.id]);
             const parentLevel = levelMap[parent.id] ?? "none";
             const parentLocked = Boolean(effectiveInstId && !parent.business_type_enabled);

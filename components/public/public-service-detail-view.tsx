@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 import { useAuthStore, useCartStore, checkAuthOrPrompt } from "@/store";
+import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { buildBusinessSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -64,6 +65,21 @@ export function PublicServiceDetailView({
     : "#";
 
   const handleBookNow = () => {
+    if (!checkAuthOrPrompt("Please sign in to book services")) {
+      return;
+    }
+    const sellerUserId = provider?.user_id ?? service?.seller_user_id ?? service?.user_id ?? null;
+    if (
+      isUserStoreOwner(user, {
+        id: provider?.id,
+        institution_id: provider?.institution_profile_id ?? provider?.institution_id,
+        institution_profile_id: provider?.institution_profile_id ?? provider?.institution_id,
+        user_id: sellerUserId,
+      })
+    ) {
+      toast.error("Store Owner Restriction: You cannot book your own listing.");
+      return;
+    }
     const added = addItem(
       {
         id: `srv_${service.id}`,
@@ -76,6 +92,9 @@ export function PublicServiceDetailView({
         business_id: provider?.id,
         business_name: providerName,
         business_slug: provider?.slug,
+        institution_id: provider?.institution_profile_id ?? provider?.institution_id ?? null,
+        professional_id: providerType === "professional" ? provider?.id : null,
+        seller_user_id: sellerUserId,
         item_type: "service",
       },
       1

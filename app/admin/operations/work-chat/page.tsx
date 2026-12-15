@@ -5,7 +5,7 @@ export default function WorkChatPage() {
   return (
     <Suspense
       fallback={
-        <div className="h-[calc(100vh-7.5rem)] min-h-[540px] rounded-2xl border border-border bg-card animate-pulse" />
+        <div className="flex-1 h-full min-h-0 rounded-2xl border border-border bg-card animate-pulse" />
       }
     >
       <WorkChatPageView />

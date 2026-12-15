@@ -49,7 +49,7 @@ import {
 } from "@/components/ui/select";
 import { useAdminGuard } from "@/hooks/use-admin-guard";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
-import { hasPermission, isInstitutionAdminUser, isPlatformAdminUser } from "@/lib/auth/permissions";
+import { hasPermission, isInstitutionAdminUser, isPersonalFinanceUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import type { FinanceInvoiceRow } from "@/lib/queries/finance";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
@@ -85,8 +85,9 @@ export function InvoicesClient() {
   const { accessToken, user } = useAuthStore();
   const { activeInstitutionId, activeInstitution } = useActiveInstitution();
   const isPlatformAdmin = isPlatformAdminUser(user);
+  const isPersonalFinance = isPersonalFinanceUser(user);
   const isPlatformScope = isPlatformAdmin || hasPermission(user, "finance.income.view") || hasPermission(user, "finance.platform.income.view");
-  const targetInstitutionId = isPlatformScope ? null : activeInstitutionId;
+  const targetInstitutionId = (isPlatformScope || isPersonalFinance) ? null : activeInstitutionId;
 
   const authHeader = useMemo(
     () => (accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
@@ -112,7 +113,7 @@ export function InvoicesClient() {
 
   const fetchInvoices = useCallback(async () => {
     if (!isReady || !accessToken) return;
-    if (!isPlatformScope && !targetInstitutionId) {
+    if (!isPlatformScope && !isPersonalFinance && !targetInstitutionId) {
       setLoading(false);
       return;
     }
@@ -149,6 +150,7 @@ export function InvoicesClient() {
     accessToken,
     authHeader,
     fromDate,
+    isPersonalFinance,
     isPlatformScope,
     isReady,
     pagination.pageIndex,

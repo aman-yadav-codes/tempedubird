@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback, useId } from "react";
+import { OpenSalesChatButton } from "@/components/sales/open-sales-chat-button";
+import { SalesDirectionTabs, type SalesDirectionFilter } from "@/components/sales/sales-direction-tabs";
 import {
   ShoppingCart,
   Search,
@@ -82,7 +84,7 @@ type InstitutionOption = {
 };
 
 export default function SalesOrdersPage() {
-  const { user } = useAuthStore();
+  const { user, accessToken } = useAuthStore();
   const isPlatformAdmin = Boolean(user?.role_codes?.includes("platform_admin") || user?.is_super_admin);
 
   const [orders, setOrders] = useState<SalesOrder[]>([]);
@@ -97,6 +99,7 @@ export default function SalesOrdersPage() {
   const [search, setSearch] = useState("");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState("all");
   const [fulfillmentStatusFilter, setFulfillmentStatusFilter] = useState("all");
+  const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(isPlatformAdmin ? "all" : "received");
   const [selectedInstId, setSelectedInstId] = useState<string>("all");
   const [institutions, setInstitutions] = useState<InstitutionOption[]>([]);
 
@@ -165,9 +168,18 @@ export default function SalesOrdersPage() {
       if (search.trim()) params.set("search", search.trim());
       if (paymentStatusFilter !== "all") params.set("paymentStatus", paymentStatusFilter);
       if (fulfillmentStatusFilter !== "all") params.set("fulfillmentStatus", fulfillmentStatusFilter);
-      if (isPlatformAdmin && selectedInstId !== "all") params.set("institutionId", selectedInstId);
+      if (!isPlatformAdmin) {
+        params.set("direction", directionFilter);
+      } else if (directionFilter !== "all") {
+        params.set("direction", directionFilter);
+      }
+      if (isPlatformAdmin && selectedInstId !== "all" && directionFilter !== "sent") {
+        params.set("institutionId", selectedInstId);
+      }
 
-      const res = await fetch(`/api/admin/sales/orders?${params.toString()}`);
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      const res = await fetch(`/api/admin/sales/orders?${params.toString()}`, { headers });
       const data = await res.json();
       if (data.success) {
         setOrders(data.data || []);
@@ -180,7 +192,7 @@ export default function SalesOrdersPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, paymentStatusFilter, fulfillmentStatusFilter, selectedInstId, isPlatformAdmin]);
+  }, [accessToken, search, paymentStatusFilter, fulfillmentStatusFilter, selectedInstId, isPlatformAdmin, directionFilter]);
 
   useEffect(() => {
     loadOrders();
@@ -409,6 +421,15 @@ export default function SalesOrdersPage() {
         </div>
       </div>
 
+      {!isPlatformAdmin && (
+        <SalesDirectionTabs
+          value={directionFilter}
+          onChange={setDirectionFilter}
+          receivedLabel="Orders Received"
+          sentLabel="Orders Sent"
+        />
+      )}
+
       {/* KPI Stats */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Card className="border-border/80 bg-card">
@@ -634,6 +655,12 @@ export default function SalesOrdersPage() {
                           <span>{ord.customer_email}</span>
                           {ord.customer_phone && <span>· {ord.customer_phone}</span>}
                         </div>
+                        {ord.buyer_business_name && (
+                          <div className="mt-1 inline-flex items-center gap-1 rounded bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+                            <Building2 className="size-2.5 shrink-0" />
+                            <span>Made by: {ord.buyer_business_name}</span>
+                          </div>
+                        )}
                       </td>
 
                       <td className="p-3.5">
@@ -689,7 +716,11 @@ export default function SalesOrdersPage() {
                       </td>
 
                       <td className="p-3.5 min-w-[170px]">
-                        {ord.fulfillment_status === "Received" ? (
+                        {(ord as any).is_seller === false || (ord as any).direction === "sent" ? (
+                          <Badge variant="outline" className="text-[11px] font-bold">
+                            {ord.fulfillment_status}
+                          </Badge>
+                        ) : ord.fulfillment_status === "Received" ? (
                           <div className="flex flex-col gap-1.5 items-start">
                             <Badge
                               variant="outline"
@@ -757,6 +788,14 @@ export default function SalesOrdersPage() {
 
                       <td className="p-3.5 text-right pr-4">
                         <div className="flex items-center justify-end gap-1.5">
+                          <OpenSalesChatButton
+                            sourceType="order"
+                            sourceId={ord.id}
+                            size="sm"
+                            variant="outline"
+                            label="Chat"
+                            className="h-7 px-2 text-xs"
+                          />
                           <Button
                             variant="ghost"
                             size="sm"
@@ -778,16 +817,20 @@ export default function SalesOrdersPage() {
                               <DropdownMenuItem onClick={() => handleViewReceipt(ord)} className="gap-2">
                                 <Printer className="size-3.5" /> View & Print Receipt
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleOpenStatusModal(ord)} className="gap-2">
-                                <Truck className="size-3.5" /> Update Status & Notes
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onClick={() => handleDeleteOrder(ord.id)}
-                                className="gap-2 text-destructive focus:text-destructive"
-                              >
-                                <Trash2 className="size-3.5" /> Delete Order
-                              </DropdownMenuItem>
+                              {(ord as any).is_seller !== false && (ord as any).direction !== "sent" && (
+                                <>
+                                  <DropdownMenuItem onClick={() => handleOpenStatusModal(ord)} className="gap-2">
+                                    <Truck className="size-3.5" /> Update Status & Notes
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    onClick={() => handleDeleteOrder(ord.id)}
+                                    className="gap-2 text-destructive focus:text-destructive"
+                                  >
+                                    <Trash2 className="size-3.5" /> Delete Order
+                                  </DropdownMenuItem>
+                                </>
+                              )}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
@@ -1224,7 +1267,15 @@ export default function SalesOrdersPage() {
               </div>
 
               {/* Footer Actions */}
-              <DialogFooter className="pt-2 border-t">
+              <DialogFooter className="pt-2 border-t flex-wrap gap-2">
+                {viewOrder?.id && (
+                  <OpenSalesChatButton
+                    sourceType="order"
+                    sourceId={viewOrder.id}
+                    label="Open Work Chat"
+                    className="h-8 text-xs font-bold"
+                  />
+                )}
                 <Button
                   type="button"
                   variant="outline"

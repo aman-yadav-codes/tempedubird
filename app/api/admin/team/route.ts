@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { isPlatformAdminUser, NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 
@@ -73,6 +73,7 @@ export async function GET(req: Request) {
         LEFT JOIN designations d ON d.id = up.designation_id
         WHERE COALESCE(u.is_deleted, FALSE) = FALSE
           AND (u.show_in_team = TRUE OR up.show_in_team = TRUE)
+          AND LOWER(COALESCE(r.code, pr.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
           AND (
             ($1::int IS NULL AND (im.institution_id IS NULL AND up.under_institution_id IS NULL OR pr.code = 'platform_admin'))
             OR ($1::int IS NOT NULL AND (

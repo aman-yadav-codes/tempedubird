@@ -9,9 +9,25 @@ declare global {
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Script from "next/script";
-import { Loader2, MapPin, Search } from "lucide-react";
+import { Globe, Loader2, MapPin, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+
+type PlaceSuggestion = {
+  id: string;
+  place_id: string;
+  name: string;
+  description: string;
+  secondary_text?: string;
+  area?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  pincode?: string;
+  lat?: string | number;
+  lng?: string | number;
+  source?: string;
+};
 
 export type PickedLocation = {
   latitude: string;
@@ -46,7 +62,7 @@ export function GoogleLocationPicker({
   value,
   onChange,
   apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY,
-  countryRestriction = "in",
+  countryRestriction = "all",
   showStructuredInputs = true,
   showCoordinates = true,
   className = "",
@@ -54,8 +70,13 @@ export function GoogleLocationPicker({
 }: StandardLocationProps) {
   const mapRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const suppressAutocompleteRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [googleReady, setGoogleReady] = useState(false);
   const [googleError, setGoogleError] = useState(false);
   const [leafletReady, setLeafletReady] = useState(false);
@@ -356,14 +377,244 @@ export function GoogleLocationPicker({
     }
   }, [value?.latitude, value?.longitude]);
 
+  const moveMapPin = useCallback((latStr: string, lngStr: string) => {
+    const latNumParsed = parseFloat(latStr);
+    const lngNumParsed = parseFloat(lngStr);
+    if (isNaN(latNumParsed) || isNaN(lngNumParsed) || !mapInstanceRef.current) return;
+
+    if (isGoogleInstance.current && typeof mapInstanceRef.current.panTo === "function") {
+      const pos = { lat: latNumParsed, lng: lngNumParsed };
+      mapInstanceRef.current.panTo(pos);
+      mapInstanceRef.current.setZoom(15);
+      markerInstanceRef.current?.setPosition(pos);
+      markerInstanceRef.current?.setVisible(true);
+    } else if ((window as any).L) {
+      const L = (window as any).L;
+      mapInstanceRef.current.panTo([latNumParsed, lngNumParsed]);
+      mapInstanceRef.current.setZoom(15);
+
+      if (markerInstanceRef.current) {
+        markerInstanceRef.current.setLatLng([latNumParsed, lngNumParsed]);
+      } else {
+        const pinIcon = L.divIcon({
+          className: "custom-pin",
+          html: `
+            <div style="
+              width: 32px;
+              height: 32px;
+              background: #e11d48;
+              border: 2.5px solid #ffffff;
+              border-radius: 50% 50% 50% 0;
+              transform: rotate(-45deg);
+              box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            ">
+              <div style="width: 10px; height: 10px; background: #ffffff; border-radius: 50%;"></div>
+            </div>
+          `,
+          iconSize: [32, 32],
+          iconAnchor: [16, 32],
+        });
+        const marker = L.marker([latNumParsed, lngNumParsed], {
+          icon: pinIcon,
+          draggable: true,
+        }).addTo(mapInstanceRef.current);
+        markerInstanceRef.current = marker;
+      }
+    }
+  }, []);
+
+  // Close Google suggestions on click outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  // Fetch debounced Google Places suggestions while typing
+  useEffect(() => {
+    if (suppressAutocompleteRef.current) {
+      suppressAutocompleteRef.current = false;
+      return;
+    }
+
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoadingSuggestions(true);
+      try {
+        const res = await fetch(
+          `/api/public/places/autocomplete?input=${encodeURIComponent(q)}&country=${encodeURIComponent(
+            countryRestriction || "all"
+          )}`,
+          { signal: controller.signal }
+        );
+        const data = await res.json();
+        const preds = Array.isArray(data?.predictions) ? data.predictions : [];
+        setSuggestions(preds);
+        setShowSuggestions(preds.length > 0);
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          setSuggestions([]);
+        }
+      } finally {
+        setLoadingSuggestions(false);
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, countryRestriction]);
+
+  const handleSelectSuggestion = async (item: PlaceSuggestion) => {
+    suppressAutocompleteRef.current = true;
+    setSearchQuery(item.description || item.name);
+    setShowSuggestions(false);
+    setSearching(true);
+
+    try {
+      let resolved: {
+        lat?: number | string;
+        lng?: number | string;
+        country?: string;
+        state?: string;
+        city?: string;
+        area?: string;
+        pincode?: string;
+        formatted_address?: string;
+      } | null = null;
+
+      if (item.source !== "nominatim" && item.place_id) {
+        try {
+          const detailRes = await fetch(
+            `/api/public/places/autocomplete?action=details&place_id=${encodeURIComponent(item.place_id)}`
+          );
+          if (detailRes.ok) {
+            const detailData = await detailRes.json();
+            if (detailData?.success && detailData.lat != null && detailData.lng != null) {
+              resolved = detailData;
+            }
+          }
+        } catch (err) {
+          console.warn("Place details lookup failed", err);
+        }
+      }
+
+      // Nominatim fallback if Google details were unavailable or suggestion came from Nominatim
+      if (!resolved && item.lat != null && item.lng != null) {
+        resolved = {
+          lat: item.lat,
+          lng: item.lng,
+          country: item.country,
+          state: item.state,
+          city: item.city,
+          area: item.area,
+          pincode: item.pincode,
+          formatted_address: item.description,
+        };
+      }
+
+      if (resolved && resolved.lat != null && resolved.lng != null) {
+        const lat = parseFloat(String(resolved.lat)).toFixed(4);
+        const lng = parseFloat(String(resolved.lng)).toFixed(4);
+        moveMapPin(lat, lng);
+
+        let area = resolved.area || item.area || "";
+        let city = resolved.city || item.city || "";
+        let state = resolved.state || item.state || "";
+        let country = resolved.country || item.country || value?.country || "India";
+        let pincode = resolved.pincode || item.pincode || "";
+        let fullAddress = resolved.formatted_address || item.description || value?.full_address || "";
+
+        // Enrich missing area / pincode via Nominatim reverse lookup when needed
+        if (!area || !pincode || !city) {
+          try {
+            const revRes = await fetch(
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`
+            );
+            const revData = await revRes.json();
+            const addr = revData?.address || {};
+            if (!area) {
+              area = addr.suburb || addr.neighbourhood || addr.residential || addr.road || addr.quarter || "";
+            }
+            if (!city) {
+              city = addr.city || addr.town || addr.village || addr.state_district || addr.county || "";
+            }
+            if (!state) state = addr.state || "";
+            if (!country) country = addr.country || "India";
+            if (!pincode) pincode = addr.postcode || "";
+          } catch {
+            // Non-blocking enrichment
+          }
+        }
+
+        if (!area && item.name && item.name !== city && item.name !== state && item.name !== country) {
+          area = item.name;
+        }
+
+        onChange({
+          latitude: lat,
+          longitude: lng,
+          country,
+          state,
+          city,
+          area,
+          pincode,
+          full_address: fullAddress,
+          formatted_address: fullAddress,
+          place_id: item.place_id || "",
+        });
+      }
+    } catch (err) {
+      console.error("Failed to select place suggestion", err);
+    } finally {
+      setSearching(false);
+    }
+  };
+
   // Search Address / Landmark
   const handleSearchSubmit = async (e?: React.FormEvent | React.KeyboardEvent) => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
     if (!searchQuery.trim()) return;
 
+    if (suggestions.length > 0 && showSuggestions) {
+      await handleSelectSuggestion(suggestions[0]);
+      return;
+    }
+
+    setShowSuggestions(false);
     setSearching(true);
     try {
+      const acRes = await fetch(
+        `/api/public/places/autocomplete?input=${encodeURIComponent(
+          searchQuery.trim()
+        )}&country=${encodeURIComponent(countryRestriction || "all")}`
+      );
+      const acData = await acRes.json();
+      if (Array.isArray(acData?.predictions) && acData.predictions.length > 0) {
+        setSearching(false);
+        await handleSelectSuggestion(acData.predictions[0]);
+        return;
+      }
+
       const res = await fetch(
         `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
           searchQuery.trim()
@@ -374,51 +625,7 @@ export function GoogleLocationPicker({
         const item = data[0];
         const lat = parseFloat(item.lat).toFixed(4);
         const lng = parseFloat(item.lon).toFixed(4);
-
-        if (mapInstanceRef.current) {
-          if (isGoogleInstance.current && typeof mapInstanceRef.current.panTo === "function") {
-            const pos = { lat: parseFloat(lat), lng: parseFloat(lng) };
-            mapInstanceRef.current.panTo(pos);
-            mapInstanceRef.current.setZoom(15);
-            markerInstanceRef.current?.setPosition(pos);
-            markerInstanceRef.current?.setVisible(true);
-          } else if ((window as any).L) {
-            const L = (window as any).L;
-            mapInstanceRef.current.panTo([parseFloat(lat), parseFloat(lng)]);
-            mapInstanceRef.current.setZoom(15);
-
-            if (markerInstanceRef.current) {
-              markerInstanceRef.current.setLatLng([parseFloat(lat), parseFloat(lng)]);
-            } else {
-              const pinIcon = L.divIcon({
-                className: "custom-pin",
-                html: `
-                  <div style="
-                    width: 32px;
-                    height: 32px;
-                    background: #e11d48;
-                    border: 2.5px solid #ffffff;
-                    border-radius: 50% 50% 50% 0;
-                    transform: rotate(-45deg);
-                    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                  ">
-                    <div style="width: 10px; height: 10px; background: #ffffff; border-radius: 50%;"></div>
-                  </div>
-                `,
-                iconSize: [32, 32],
-                iconAnchor: [16, 32],
-              });
-              const marker = L.marker([parseFloat(lat), parseFloat(lng)], {
-                icon: pinIcon,
-                draggable: true,
-              }).addTo(mapInstanceRef.current);
-              markerInstanceRef.current = marker;
-            }
-          }
-        }
+        moveMapPin(lat, lng);
 
         const address = item.address || {};
         const area =
@@ -491,42 +698,93 @@ export function GoogleLocationPicker({
       <div className={isSideBySide ? "grid grid-cols-1 sm:grid-cols-2 gap-4 items-start" : "space-y-3"}>
         {/* Map Surface (Left Column in side-by-side layout) */}
         <div className="space-y-2">
-          <div className={`relative rounded-2xl overflow-hidden border border-border/80 shadow-xs ${isSideBySide ? "h-[250px] sm:h-[285px]" : "h-64"} bg-muted/30`}>
-            <div
-              className={`absolute left-3 right-3 top-3 z-500 ${isSideBySide ? "sm:left-3 sm:right-3 sm:w-auto max-w-[280px]" : "sm:left-4 sm:right-auto sm:w-[380px]"} flex items-center shadow-lg rounded-xl overflow-hidden border bg-white dark:bg-slate-900`}
-            >
-              <div className="pl-3 text-muted-foreground">
-                {searching ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                ) : (
-                  <Search className="h-4 w-4 text-muted-foreground" />
-                )}
-              </div>
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    handleSearchSubmit(e);
-                  }
-                }}
-                placeholder="Search location..."
-                className="w-full pl-2.5 pr-3 py-2 text-xs bg-transparent text-foreground outline-none font-medium placeholder:text-muted-foreground/70"
-              />
+          <div className="relative">
+            <div className={`relative rounded-2xl overflow-hidden border border-border/80 shadow-xs ${isSideBySide ? "h-[250px] sm:h-[285px]" : "h-64"} bg-muted/30`}>
+              <div ref={mapRef} className="w-full h-full z-0 cursor-crosshair" />
+
+              {!mapLoaded && (
+                <div className="absolute inset-0 bg-background/80 backdrop-blur-xs flex items-center justify-center gap-2 z-10">
+                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                  <span className="text-xs font-semibold text-muted-foreground">Loading interactive map...</span>
+                </div>
+              )}
             </div>
 
-            <div ref={mapRef} className="w-full h-full z-0 cursor-crosshair" />
-
-            {!mapLoaded && (
-              <div className="absolute inset-0 bg-background/80 backdrop-blur-xs flex items-center justify-center gap-2 z-10">
-                <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                <span className="text-xs font-semibold text-muted-foreground">Loading interactive map...</span>
+            {/* Floating Google Places Search & Dropdown (outside map overflow-hidden) */}
+            <div
+              ref={searchContainerRef}
+              className={`absolute left-3 right-3 top-3 z-[600] ${isSideBySide ? "sm:left-3 sm:right-3 max-w-[320px]" : "sm:left-4 sm:right-auto sm:w-[380px]"}`}
+            >
+              <div className="flex items-center shadow-lg rounded-xl overflow-hidden border bg-white dark:bg-slate-900">
+                <div className="pl-3 text-muted-foreground">
+                  {searching || loadingSuggestions ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                  ) : (
+                    <Search className="h-4 w-4 text-muted-foreground" />
+                  )}
+                </div>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => {
+                    if (suggestions.length > 0) setShowSuggestions(true);
+                  }}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleSearchSubmit(e);
+                    } else if (e.key === "Escape") {
+                      setShowSuggestions(false);
+                    }
+                  }}
+                  placeholder="Search location..."
+                  className="w-full pl-2.5 pr-3 py-2 text-xs bg-transparent text-foreground outline-none font-medium placeholder:text-muted-foreground/70"
+                />
               </div>
-            )}
+
+              {showSuggestions && suggestions.length > 0 && (
+                <div className="mt-1.5 rounded-xl border bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
+                  <div className="flex items-center justify-between px-3 py-1.5 border-b bg-muted/30">
+                    <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-600">
+                      <Globe className="h-3 w-3" />
+                      Worldwide Suggestions
+                    </span>
+                    <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                      {suggestions[0]?.source === "nominatim" ? "OpenStreetMap" : "Google Places"}
+                    </span>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto divide-y divide-border/50">
+                    {suggestions.map((item) => (
+                      <button
+                        key={item.id || item.place_id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleSelectSuggestion(item);
+                        }}
+                        className="w-full flex items-start gap-2.5 px-3 py-2 text-left hover:bg-muted/60 transition-colors cursor-pointer"
+                      >
+                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 border border-amber-200/70">
+                          <MapPin className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-foreground truncate">
+                            {item.name}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground truncate">
+                            {item.secondary_text || item.description}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Location Info Banner */}

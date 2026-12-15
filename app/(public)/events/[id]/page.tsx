@@ -2,6 +2,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicEventDetailView } from "@/components/public/public-event-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -166,7 +168,37 @@ export default async function EventAliasOrListingPage({
   // 1. Check if this is a single event detail view
   const data = await fetchEventRecord(rawId);
   if (data?.event) {
-    return <PublicEventDetailView event={data.event} owner={data.owner} />;
+    const ev = data.event;
+    const evUrl = `/events/${ev.slug || rawId}`;
+    return (
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "event",
+            url: evUrl,
+            event: ev,
+            owner: data.owner,
+            breadcrumbs: [
+              { name: "Events", url: "/events" },
+              ...(ev.category_name
+                ? [
+                    {
+                      name: ev.category_name,
+                      url: buildDiscoverySeoUrl({
+                        type: "event",
+                        category: ev.category_name,
+                        location: ev.city,
+                      }),
+                    },
+                  ]
+                : []),
+              { name: ev.title || ev.name, url: evUrl },
+            ],
+          }}
+        />
+        <PublicEventDetailView event={ev} owner={data.owner} />
+      </>
+    );
   }
 
   // 2. Otherwise treat as a category/location filter alias

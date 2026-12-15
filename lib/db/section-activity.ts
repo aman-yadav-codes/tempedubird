@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
+import { NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
 
 export type ActivityGroupKey = "operations" | "manage_staff" | "sales" | "settings";
 
@@ -100,20 +101,8 @@ export async function resolveUserActivityScope(
   user: { id: number; memberships?: Array<{ institution_id?: number | null }> },
   isPlatformAdmin: boolean
 ): Promise<SectionScopeIds> {
-  const scope = await resolveBusinessScopeContext(db);
-  const isScopedBusinessMode = Boolean(scope.isBusinessMode && scope.businessId);
-
-  if (isPlatformAdmin && !isScopedBusinessMode) {
-    return {
-      isPlatformGlobal: true,
-      institutionIds: [],
-      businessIds: [],
-      professionalIds: [],
-      userId: user.id,
-    };
-  }
-
-  const [bpRes, ppRes, instRes] = await Promise.all([
+  const [scope, bpRes, ppRes, instRes] = await Promise.all([
+    resolveBusinessScopeContext(db),
     db.query<{ id: number; institution_profile_id: number | null }>(
       `SELECT id, institution_profile_id FROM business_profiles WHERE user_id = $1`,
       [user.id]
@@ -129,6 +118,18 @@ export async function resolveUserActivityScope(
       [user.id]
     ).catch(() => ({ rows: [] })),
   ]);
+
+  const isScopedBusinessMode = Boolean(scope.isBusinessMode && scope.businessId);
+
+  if (isPlatformAdmin && !isScopedBusinessMode) {
+    return {
+      isPlatformGlobal: true,
+      institutionIds: [],
+      businessIds: [],
+      professionalIds: [],
+      userId: user.id,
+    };
+  }
 
   const businessIds = Array.from(
     new Set([
@@ -204,6 +205,10 @@ function invalidateActivityCacheForUser(userId: number): void {
   }
 }
 
+export function invalidateUserActivityCountsCache(userId: number): void {
+  invalidateActivityCacheForUser(userId);
+}
+
 async function safeCount(db: QueryOnlyDb, sql: string, params: unknown[]): Promise<number> {
   try {
     const res = await db.query<{ cnt: number }>(sql, params);
@@ -237,6 +242,7 @@ export async function markSectionsSeen(
 export interface ActivityCountsPayload {
   countsByKey: Record<string, number>;
   countsByRoute: Record<string, number>;
+  totalCountsByRoute: Record<string, number>;
   groupTotals: Record<ActivityGroupKey, number>;
   totalSectionUpdates: number;
   unreadNotifications: number;
@@ -288,7 +294,7 @@ async function computeUserActivityCounts(
 ): Promise<ActivityCountsPayload> {
   await ensureSectionSeenTable(rawDb);
 
-  const runLimited = createConcurrencyLimiter(4);
+  const runLimited = createConcurrencyLimiter(14);
   const db: QueryOnlyDb = {
     query: ((...args: unknown[]) =>
       runLimited(() => (rawDb.query as (...qArgs: unknown[]) => Promise<unknown>)(...args))) as Pool["query"],
@@ -314,6 +320,9 @@ async function computeUserActivityCounts(
 
   const instFilter = (col = "institution_id", paramIdx = 2) =>
     g ? "TRUE" : `${col} = ANY($${paramIdx}::int[])`;
+
+  const bizArr = bizIds.length > 0 ? bizIds : [-1];
+  const instArr = instIds.length > 0 ? instIds : [-1];
 
   const [
     opTasks,
@@ -345,6 +354,11 @@ async function computeUserActivityCounts(
     seLogs,
     sePackages,
     chatUnread,
+    listingTotalsRow,
+    sectionTotalsRow,
+    masterTypeTotalsRows,
+    categoryTotalsRows,
+    platformCatalogRow,
   ] = await Promise.all([
     // Operations
     safeCount(
@@ -394,9 +408,13 @@ async function computeUserActivityCounts(
     // Manage Staff
     safeCount(
       db,
-      `SELECT COUNT(*)::int AS cnt FROM institution_memberships
-       WHERE COALESCE(updated_at, created_at) > $1::timestamptz
-         AND ${instFilter("institution_id", 2)}`,
+      `SELECT COUNT(*)::int AS cnt FROM institution_memberships im
+       INNER JOIN roles r ON r.id = im.role_id
+       WHERE COALESCE(im.updated_at, im.created_at) > $1::timestamptz
+         AND im.is_active = TRUE
+         AND COALESCE(im.is_deleted, FALSE) = FALSE
+         AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
+         AND ${instFilter("im.institution_id", 2)}`,
       g ? [since("staff.all")] : [since("staff.all"), instIds]
     ),
     safeCount(
@@ -618,6 +636,182 @@ async function computeUserActivityCounts(
              AND wcm.id > COALESCE(wcr.last_read_message_id, 0)`,
       g ? [uid] : [uid, instIds]
     ),
+
+    // Total counts for all 13 listing verticals (Platform Global vs Scoped Business)
+    (async (): Promise<Record<string, number>> => {
+      try {
+        const res = await db.query<Record<string, number>>(
+          g
+            ? `SELECT
+                (SELECT COUNT(*)::int FROM business_profiles) AS business,
+                (SELECT COUNT(*)::int FROM professional_profiles) AS professional,
+                (COALESCE((SELECT COUNT(*)::int FROM institution_courses), 0) + COALESCE((SELECT COUNT(*)::int FROM business_courses), 0)) AS course,
+                (SELECT COUNT(*)::int FROM staff_job_postings) AS job,
+                (COALESCE((SELECT COUNT(*)::int FROM products), 0) + COALESCE((SELECT COUNT(*)::int FROM business_products), 0)) AS products,
+                (COALESCE((SELECT COUNT(*)::int FROM services), 0) + COALESCE((SELECT COUNT(*)::int FROM business_services), 0)) AS services,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('hotels', 'rooms', 'room') AND COALESCE(is_deleted, FALSE) = FALSE) AS room,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('vehicles', 'vehicle') AND COALESCE(is_deleted, FALSE) = FALSE) AS vehicle,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('restaurants', 'dishes', 'dish') AND COALESCE(is_deleted, FALSE) = FALSE) AS dish,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('events', 'event') AND COALESCE(is_deleted, FALSE) = FALSE) AS event,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('properties', 'property') AND COALESCE(is_deleted, FALSE) = FALSE) AS property,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('places', 'place') AND COALESCE(is_deleted, FALSE) = FALSE) AS places,
+                (
+                  COALESCE((SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('finance', 'financial') AND COALESCE(is_deleted, FALSE) = FALSE), 0) +
+                  COALESCE((SELECT COUNT(*)::int FROM services s LEFT JOIN categories c ON c.id = s.category_id WHERE LOWER(COALESCE(c.category_type, '')) = 'finance' OR LOWER(COALESCE(s.category, '')) LIKE '%financ%' OR LOWER(COALESCE(s.title, '')) LIKE '%financ%'), 0)
+                ) AS finance`
+            : `SELECT
+                (SELECT COUNT(*)::int FROM business_profiles WHERE (id = ANY($1::int[]) OR institution_profile_id = ANY($2::int[]) OR user_id = $3)) AS business,
+                (SELECT COUNT(*)::int FROM professional_profiles WHERE (business_profile_id = ANY($1::int[]) OR institution_profile_id = ANY($2::int[]) OR user_id = $3)) AS professional,
+                (COALESCE((SELECT COUNT(*)::int FROM institution_courses WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[])), 0) + COALESCE((SELECT COUNT(*)::int FROM business_courses WHERE institution_id = ANY($2::int[])), 0)) AS course,
+                (SELECT COUNT(*)::int FROM staff_job_postings WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3) AS job,
+                (COALESCE((SELECT COUNT(*)::int FROM products WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3), 0) + COALESCE((SELECT COUNT(*)::int FROM business_products WHERE business_profile_id = ANY($1::int[]) OR business_id = ANY($1::int[])), 0)) AS products,
+                (COALESCE((SELECT COUNT(*)::int FROM services WHERE business_profile_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3), 0) + COALESCE((SELECT COUNT(*)::int FROM business_services WHERE business_id = ANY($1::int[])), 0)) AS services,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('hotels', 'rooms', 'room') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) AS room,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('vehicles', 'vehicle') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) AS vehicle,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('restaurants', 'dishes', 'dish') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) AS dish,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('events', 'event') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) AS event,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('properties', 'property') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) AS property,
+                (SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('places', 'place') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)) AS places,
+                (
+                  COALESCE((SELECT COUNT(*)::int FROM business_records WHERE vertical_code IN ('finance', 'financial') AND COALESCE(is_deleted, FALSE) = FALSE AND (business_id = ANY($1::int[]) OR institution_id = ANY($2::int[]) OR created_by = $3)), 0) +
+                  COALESCE((SELECT COUNT(*)::int FROM services s LEFT JOIN categories c ON c.id = s.category_id WHERE (s.business_profile_id = ANY($1::int[]) OR s.institution_id = ANY($2::int[]) OR s.created_by = $3) AND (LOWER(COALESCE(c.category_type, '')) = 'finance' OR LOWER(COALESCE(s.category, '')) LIKE '%financ%' OR LOWER(COALESCE(s.title, '')) LIKE '%financ%')), 0)
+                ) AS finance`,
+          g ? [] : [bizArr, instArr, uid]
+        );
+        return res.rows[0] || {};
+      } catch {
+        return {};
+      }
+    })(),
+
+    // Total counts for Operations, Staff, Sales, Admin & Settings sections
+    (async (): Promise<Record<string, number>> => {
+      try {
+        const res = await db.query<Record<string, number>>(
+          g
+            ? `SELECT
+                (SELECT COUNT(*)::int FROM operations_tasks) AS op_tasks,
+                (SELECT COUNT(*)::int FROM operations_project_types) AS op_types,
+                (SELECT COUNT(*)::int FROM penalty_rules) AS op_penalty,
+                (SELECT COUNT(*)::int FROM institution_memberships im INNER JOIN roles r ON r.id = im.role_id WHERE im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})) AS staff_all,
+                (SELECT COUNT(*)::int FROM institution_news WHERE COALESCE(is_deleted, FALSE) = FALSE) AS noticeboard,
+                (SELECT COUNT(*)::int FROM institution_complaints) AS complaints,
+                (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'enquiry') AS enquiries,
+                (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'booking') AS bookings,
+                (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'order') AS orders,
+                (SELECT COUNT(*)::int FROM newsletter_subscribers) AS subscribers,
+                (SELECT COUNT(*)::int FROM user_favorites WHERE user_id = $1) AS favorites,
+                (SELECT COUNT(*)::int FROM sales_contacts WHERE COALESCE(is_deleted, FALSE) = FALSE AND pipeline_stage IS NOT NULL) AS pipeline,
+                (SELECT COUNT(*)::int FROM sales_contacts WHERE COALESCE(is_deleted, FALSE) = FALSE) AS leads,
+                (SELECT COUNT(*)::int FROM sales_proposals) AS proposals,
+                (SELECT COUNT(*)::int FROM sales_commissions) AS commissions,
+                (SELECT COUNT(*)::int FROM patients) AS patients,
+                (COALESCE((SELECT COUNT(*)::int FROM students), 0) + COALESCE((SELECT COUNT(*)::int FROM sales_students), 0)) AS students,
+                (SELECT COUNT(*)::int FROM clients) AS clients,
+                (SELECT COUNT(*)::int FROM vendors) AS vendors,
+                (SELECT COUNT(*)::int FROM inventory_items) AS inventory,
+                (SELECT COUNT(*)::int FROM internal_team_members) AS team,
+                (COALESCE((SELECT COUNT(*)::int FROM finance_income_entries), 0) + COALESCE((SELECT COUNT(*)::int FROM finance_expense_entries), 0)) AS transactions,
+                (SELECT COUNT(*)::int FROM finance_invoices) AS invoices,
+                (SELECT COUNT(*)::int FROM support_tickets WHERE COALESCE(is_deleted, FALSE) = FALSE) AS support,
+                (COALESCE((SELECT COUNT(*)::int FROM entity_reviews), 0) + COALESCE((SELECT COUNT(*)::int FROM platform_reviews), 0)) AS reviews,
+                (SELECT COUNT(*)::int FROM notification_recipients WHERE user_id = $1) AS notifications`
+            : `SELECT
+                (SELECT COUNT(*)::int FROM operations_tasks WHERE institution_id = ANY($2::int[])) AS op_tasks,
+                (SELECT COUNT(*)::int FROM operations_project_types WHERE institution_id = ANY($2::int[])) AS op_types,
+                (SELECT COUNT(*)::int FROM penalty_rules WHERE institution_id = ANY($2::int[])) AS op_penalty,
+                (SELECT COUNT(*)::int FROM institution_memberships im INNER JOIN roles r ON r.id = im.role_id WHERE im.institution_id = ANY($2::int[]) AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})) AS staff_all,
+                (SELECT COUNT(*)::int FROM institution_news WHERE institution_id = ANY($2::int[]) AND COALESCE(is_deleted, FALSE) = FALSE) AS noticeboard,
+                (SELECT COUNT(*)::int FROM institution_complaints WHERE institution_id = ANY($2::int[])) AS complaints,
+                (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'enquiry' AND (user_id = $1 OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))) AS enquiries,
+                (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'booking' AND (user_id = $1 OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))) AS bookings,
+                (SELECT COUNT(*)::int FROM platform_activities WHERE record_type = 'order' AND (seller_user_id = $1 OR user_id = $1 OR institution_id = ANY($2::int[]) OR business_id = ANY($3::int[]) OR professional_id = ANY($4::int[]))) AS orders,
+                0 AS subscribers,
+                (SELECT COUNT(*)::int FROM user_favorites WHERE user_id = $1) AS favorites,
+                (SELECT COUNT(*)::int FROM sales_contacts WHERE COALESCE(is_deleted, FALSE) = FALSE AND pipeline_stage IS NOT NULL AND (created_by = $1 OR assigned_to = $1)) AS pipeline,
+                (SELECT COUNT(*)::int FROM sales_contacts WHERE COALESCE(is_deleted, FALSE) = FALSE AND (created_by = $1 OR assigned_to = $1)) AS leads,
+                (SELECT COUNT(*)::int FROM sales_proposals WHERE institution_id = ANY($2::int[])) AS proposals,
+                (SELECT COUNT(*)::int FROM sales_commissions WHERE institution_id = ANY($2::int[])) AS commissions,
+                (SELECT COUNT(*)::int FROM patients p JOIN business_records br ON br.id = p.record_id WHERE COALESCE(br.is_deleted, FALSE) = FALSE AND (br.business_id = ANY($3::int[]) OR br.institution_id = ANY($2::int[]) OR br.created_by = $1)) AS patients,
+                (
+                  COALESCE((SELECT COUNT(*)::int FROM students s JOIN business_records br ON br.id = s.record_id WHERE COALESCE(br.is_deleted, FALSE) = FALSE AND (br.business_id = ANY($3::int[]) OR br.institution_id = ANY($2::int[]) OR br.created_by = $1)), 0) +
+                  COALESCE((SELECT COUNT(*)::int FROM sales_students WHERE institution_id = ANY($2::int[]) OR business_profile_id = ANY($3::int[]) OR created_by = $1), 0)
+                ) AS students,
+                (SELECT COUNT(*)::int FROM clients WHERE institution_id = ANY($2::int[])) AS clients,
+                (SELECT COUNT(*)::int FROM vendors WHERE institution_id = ANY($2::int[])) AS vendors,
+                (SELECT COUNT(*)::int FROM inventory_items WHERE institution_id = ANY($2::int[])) AS inventory,
+                (SELECT COUNT(*)::int FROM internal_team_members WHERE institution_id = ANY($2::int[])) AS team,
+                (
+                  COALESCE((SELECT COUNT(*)::int FROM finance_income_entries WHERE institution_id = ANY($2::int[])), 0) +
+                  COALESCE((SELECT COUNT(*)::int FROM finance_expense_entries WHERE institution_id = ANY($2::int[])), 0)
+                ) AS transactions,
+                (SELECT COUNT(*)::int FROM finance_invoices WHERE institution_id = ANY($2::int[])) AS invoices,
+                (SELECT COUNT(*)::int FROM support_tickets WHERE institution_id = ANY($2::int[]) AND COALESCE(is_deleted, FALSE) = FALSE) AS support,
+                (
+                  COALESCE((SELECT COUNT(*)::int FROM entity_reviews WHERE institution_id = ANY($2::int[])), 0) +
+                  COALESCE((SELECT COUNT(*)::int FROM platform_reviews WHERE business_id = ANY($3::int[]) OR professional_id = ANY($4::int[])), 0)
+                ) AS reviews,
+                (SELECT COUNT(*)::int FROM notification_recipients WHERE user_id = $1) AS notifications`,
+          g ? [uid] : [uid, instArr, bizArr, profIds.length > 0 ? profIds : [-1]]
+        );
+        return res.rows[0] || {};
+      } catch {
+        return {};
+      }
+    })(),
+
+    // Platform Admin: master_records counts grouped by vertical & master_type code
+    g
+      ? db
+          .query<{ vertical_code: string; type_code: string; cnt: number }>(
+            `SELECT LOWER(v.code) AS vertical_code, LOWER(mt.code) AS type_code,
+                    COUNT(mr.id) FILTER (WHERE mr.status <> 'archived')::int AS cnt
+             FROM master_verticals v
+             JOIN master_types mt ON mt.vertical_id = v.id
+             LEFT JOIN master_records mr ON mr.master_type_id = mt.id
+             WHERE v.is_active = TRUE AND mt.is_active = TRUE
+             GROUP BY LOWER(v.code), LOWER(mt.code)`
+          )
+          .then((r) => r.rows)
+          .catch(() => [])
+      : Promise.resolve([]),
+
+    // Platform Admin: category counts grouped by category_type
+    g
+      ? db
+          .query<{ category_type: string; cnt: number }>(
+            `SELECT LOWER(COALESCE(category_type, '')) AS category_type, COUNT(*)::int AS cnt
+             FROM categories
+             GROUP BY LOWER(COALESCE(category_type, ''))`
+          )
+          .then((r) => r.rows)
+          .catch(() => [])
+      : Promise.resolve([]),
+
+    // Platform Admin: catalog & users totals
+    g
+      ? (async (): Promise<Record<string, number>> => {
+          try {
+            const res = await db.query<Record<string, number>>(
+              `SELECT
+                (SELECT COUNT(*)::int FROM users WHERE COALESCE(is_deleted, FALSE) = FALSE) AS all_users,
+                (SELECT COUNT(*)::int FROM affiliates) AS affiliates,
+                (SELECT COUNT(*)::int FROM blog_posts) AS blog_posts,
+                (SELECT COUNT(*)::int FROM master_products) AS master_products,
+                (SELECT COUNT(*)::int FROM master_services) AS master_services,
+                (SELECT COUNT(*)::int FROM master_courses) AS master_courses,
+                (SELECT COUNT(*)::int FROM master_jobs) AS master_jobs,
+                (SELECT COUNT(*)::int FROM master_books) AS master_books,
+                (SELECT COUNT(*)::int FROM book_academic_mappings) AS book_mappings,
+                (SELECT COUNT(*)::int FROM institution_libraries) AS libraries,
+                (SELECT COUNT(*)::int FROM institution_profiles WHERE COALESCE(is_deleted, FALSE) = FALSE) AS institutions`
+            );
+            return res.rows[0] || {};
+          } catch {
+            return {};
+          }
+        })()
+      : Promise.resolve({} as Record<string, number>),
   ]);
 
   const countsByKey: Record<string, number> = {
@@ -681,9 +875,111 @@ async function computeUserActivityCounts(
   const totalSectionUpdates =
     groupTotals.operations + groupTotals.manage_staff + groupTotals.sales + groupTotals.settings;
 
+  const totalCountsByRoute: Record<string, number> = {
+    // 13 Listing Verticals (/admin/profiles?tab=...)
+    "/admin/profiles?tab=business": Number(listingTotalsRow.business || 0),
+    "/admin/profiles?tab=professional": Number(listingTotalsRow.professional || 0),
+    "/admin/profiles?tab=course": Number(listingTotalsRow.course || 0),
+    "/admin/profiles?tab=job": Number(listingTotalsRow.job || 0),
+    "/admin/profiles?tab=products": Number(listingTotalsRow.products || 0),
+    "/admin/profiles?tab=services": Number(listingTotalsRow.services || 0),
+    "/admin/profiles?tab=room": Number(listingTotalsRow.room || 0),
+    "/admin/profiles?tab=vehicle": Number(listingTotalsRow.vehicle || 0),
+    "/admin/profiles?tab=dish": Number(listingTotalsRow.dish || 0),
+    "/admin/profiles?tab=event": Number(listingTotalsRow.event || 0),
+    "/admin/profiles?tab=property": Number(listingTotalsRow.property || 0),
+    "/admin/profiles?tab=places": Number(listingTotalsRow.places || 0),
+    "/admin/profiles?tab=finance": Number(listingTotalsRow.finance || 0),
+
+    // Admin section routes (scoped in Business Mode, global in Platform Mode)
+    "/admin/marketing/products": Number(listingTotalsRow.products || 0),
+    "/admin/marketing/services": Number(listingTotalsRow.services || 0),
+    "/admin/marketing/courses": Number(listingTotalsRow.course || 0),
+    "/admin/marketing/vehicles": Number(listingTotalsRow.vehicle || 0),
+    "/admin/marketing/properties": Number(listingTotalsRow.property || 0),
+    "/admin/marketing/events": Number(listingTotalsRow.event || 0),
+    "/admin/marketing/dishes": Number(listingTotalsRow.dish || 0),
+    "/admin/marketing/rooms": Number(listingTotalsRow.room || 0),
+    "/admin/marketing/places": Number(listingTotalsRow.places || 0),
+    "/admin/staff/jobs": Number(listingTotalsRow.job || 0),
+    "/admin/marketing/services?type=finance": Number(listingTotalsRow.finance || 0),
+
+    // Operations / Staff / Sales / Admin Extra / Finance / Settings totals
+    "/admin/operations/work": Number(sectionTotalsRow.op_tasks || 0),
+    "/admin/operations/tasks": Number(sectionTotalsRow.op_tasks || 0),
+    "/admin/operations/project-types": Number(sectionTotalsRow.op_types || 0),
+    "/admin/operations/penalty-rules": Number(sectionTotalsRow.op_penalty || 0),
+    "/admin/staff": Number(sectionTotalsRow.staff_all || 0),
+    "/admin/noticeboard": Number(sectionTotalsRow.noticeboard || 0),
+    "/admin/complaints": Number(sectionTotalsRow.complaints || 0),
+    "/admin/sales/enquiries": Number(sectionTotalsRow.enquiries || 0),
+    "/admin/sales/bookings": Number(sectionTotalsRow.bookings || 0),
+    "/admin/sales/orders": Number(sectionTotalsRow.orders || 0),
+    "/admin/sales/subscribers": Number(sectionTotalsRow.subscribers || 0),
+    "/admin/favorites": Number(sectionTotalsRow.favorites || 0),
+    "/admin/sales/pipeline": Number(sectionTotalsRow.pipeline || 0),
+    "/admin/sales/leads": Number(sectionTotalsRow.leads || 0),
+    "/admin/sales/proposals": Number(sectionTotalsRow.proposals || 0),
+    "/admin/sales/commissions": Number(sectionTotalsRow.commissions || 0),
+    "/admin/sales/patients": Number(sectionTotalsRow.patients || 0),
+    "/admin/sales/students": Number(sectionTotalsRow.students || 0),
+    "/admin/sales/clients": Number(sectionTotalsRow.clients || 0),
+    "/admin/vendors": Number(sectionTotalsRow.vendors || 0),
+    "/admin/inventory": Number(sectionTotalsRow.inventory || 0),
+    "/admin/team": Number(sectionTotalsRow.team || 0),
+    "/admin/finance/transactions": Number(sectionTotalsRow.transactions || 0),
+    "/admin/finance/invoice": Number(sectionTotalsRow.invoices || 0),
+    "/admin/support": Number(sectionTotalsRow.support || 0),
+    "/admin/reviews": Number(sectionTotalsRow.reviews || 0),
+    "/admin/settings/notifications": Number(sectionTotalsRow.notifications || 0),
+  };
+
+  if (g) {
+    // Master vertical types (including all Restaurant & Dish tabs: Cuisines, Dietary Types, Dishes, etc.)
+    const verticalSums: Record<string, number> = {};
+    for (const row of masterTypeTotalsRows) {
+      const cnt = Number(row.cnt || 0);
+      verticalSums[row.vertical_code] = (verticalSums[row.vertical_code] || 0) + cnt;
+      totalCountsByRoute[`/platformadmin/master-data/${row.vertical_code}?type=${row.type_code}`] = cnt;
+    }
+    for (const [vcode, sum] of Object.entries(verticalSums)) {
+      totalCountsByRoute[`/platformadmin/master-data/${vcode}`] = sum;
+    }
+
+    // Categories by category_type
+    for (const row of categoryTotalsRows) {
+      if (row.category_type) {
+        totalCountsByRoute[`/platformadmin/categories?type=${row.category_type}`] = Number(row.cnt || 0);
+      }
+    }
+
+    // Platform catalog & users totals
+    totalCountsByRoute["/admin/users"] = Number(platformCatalogRow.all_users || 0);
+    totalCountsByRoute["/admin/users/affiliates"] = Number(platformCatalogRow.affiliates || 0);
+    totalCountsByRoute["/platformadmin/content/blog"] = Number(platformCatalogRow.blog_posts || 0);
+    totalCountsByRoute["/admin/content/blog"] = Number(platformCatalogRow.blog_posts || 0);
+    totalCountsByRoute["/platformadmin/catalog/products"] = Number(platformCatalogRow.master_products || 0);
+    totalCountsByRoute["/platformadmin/catalog/services"] = Number(platformCatalogRow.master_services || 0);
+    totalCountsByRoute["/platformadmin/catalog/courses"] = Number(platformCatalogRow.master_courses || 0);
+    totalCountsByRoute["/platformadmin/catalog/jobs"] = Number(platformCatalogRow.master_jobs || 0);
+    totalCountsByRoute["/platformadmin/catalog/dishes"] = Number(listingTotalsRow.dish || 0);
+    totalCountsByRoute["/platformadmin/catalog/rooms"] = Number(listingTotalsRow.room || 0);
+    totalCountsByRoute["/platformadmin/catalog/vehicles"] = Number(listingTotalsRow.vehicle || 0);
+    totalCountsByRoute["/platformadmin/catalog/events"] = Number(listingTotalsRow.event || 0);
+    totalCountsByRoute["/platformadmin/catalog/properties"] = Number(listingTotalsRow.property || 0);
+    totalCountsByRoute["/platformadmin/catalog/places"] = Number(listingTotalsRow.places || 0);
+    totalCountsByRoute["/platformadmin/professionals"] = Number(listingTotalsRow.professional || 0);
+    totalCountsByRoute["/platformadmin/institutions/list"] = Number(platformCatalogRow.institutions || 0);
+    totalCountsByRoute["/admin/institutions/list"] = Number(platformCatalogRow.institutions || 0);
+    totalCountsByRoute["/admin/institutions/libraries"] = Number(platformCatalogRow.libraries || 0);
+    totalCountsByRoute["/platformadmin/education-master?section=books-catalog"] = Number(platformCatalogRow.master_books || 0);
+    totalCountsByRoute["/platformadmin/education-master?section=book-mappings"] = Number(platformCatalogRow.book_mappings || 0);
+  }
+
   return {
     countsByKey,
     countsByRoute,
+    totalCountsByRoute,
     groupTotals,
     totalSectionUpdates,
     unreadNotifications: seNotifs,

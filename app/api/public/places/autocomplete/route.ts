@@ -29,6 +29,7 @@ export async function GET(req: Request) {
             const res = detailData.result;
             const components: any[] = res.address_components || [];
 
+            let area = "";
             let city = "";
             let state = "";
             let pincode = "";
@@ -36,6 +37,16 @@ export async function GET(req: Request) {
 
             for (const comp of components) {
               const types: string[] = comp.types || [];
+              if (
+                types.includes("sublocality_level_1") ||
+                types.includes("sublocality_level_2") ||
+                types.includes("sublocality") ||
+                types.includes("neighborhood")
+              ) {
+                if (!area) area = comp.long_name;
+              } else if (!area && types.includes("route")) {
+                area = comp.long_name;
+              }
               if (types.includes("locality")) {
                 city = comp.long_name;
               } else if (!city && (types.includes("administrative_area_level_2") || types.includes("administrative_area_level_3"))) {
@@ -65,6 +76,7 @@ export async function GET(req: Request) {
             return NextResponse.json({
               success: true,
               formatted_address: res.formatted_address || "",
+              area,
               city,
               state,
               pincode,
@@ -144,8 +156,10 @@ export async function GET(req: Request) {
             secondary_text: [addr.city || addr.town || addr.village, addr.state, addr.postcode]
               .filter(Boolean)
               .join(", "),
+            area: addr.suburb || addr.neighbourhood || addr.residential || addr.road || addr.quarter || "",
             city: addr.city || addr.town || addr.village || addr.county || "",
             state: addr.state || "",
+            country: addr.country || "",
             pincode: addr.postcode || "",
             lat: item.lat,
             lng: item.lon,

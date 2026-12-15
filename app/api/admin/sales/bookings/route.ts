@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
-import { requireBusinessOrPlatformAdmin } from "@/lib/auth/auth";
-import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { isPlatformAdminUser, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 import { buildBookingSourceUrl, createServiceBooking, ensureServiceBookingsTable } from "@/lib/queries/bookings";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
+import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +17,9 @@ function authErrorStatus(err: unknown): number {
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await requireBusinessOrPlatformAdmin(req);
+    const user = await getAuthenticatedUser(req);
     const isPlatformAdmin = isPlatformAdminUser(user);
+    const portalNoBiz = isPortalUserWithoutBusiness(user);
     await ensureServiceBookingsTable();
 
     const businessScope = await resolveBusinessScopeContext(db);
@@ -26,57 +28,92 @@ export async function GET(req: NextRequest) {
     const status = searchParams.get("status")?.trim() || "";
     const businessId = searchParams.get("businessId")?.trim() || "";
     const verticalType = searchParams.get("verticalType")?.trim() || "";
+    const direction = (searchParams.get("direction") || "").trim().toLowerCase(); // "received" | "sent" | "all" | ""
+    const userEmail = String((user as any)?.email || "").trim().toLowerCase();
 
     const whereClauses: string[] = [];
     const params: any[] = [];
 
-    if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
-      params.push(businessScope.scopeIds);
-      whereClauses.push(`(
-        b.business_id = ANY($${params.length}::int[])
-        OR b.institution_id = ANY($${params.length}::int[])
-        OR bp.institution_profile_id = ANY($${params.length}::int[])
-        OR pp.institution_profile_id = ANY($${params.length}::int[])
-      )`);
-    } else if (!isPlatformAdmin) {
+    let userBizIds: number[] = [];
+    let userProfIds: number[] = [];
+    let userInstIds: number[] = [];
+    if (!portalNoBiz && (!businessScope.isBusinessMode || !isPlatformAdmin)) {
       const [bpRes, ppRes, instRes] = await Promise.all([
         db.query(`SELECT id FROM business_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
         db.query(`SELECT id FROM professional_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
         db.query(
-          `SELECT institution_id FROM institution_memberships WHERE user_id = $1
+          `SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE AND COALESCE(is_deleted, FALSE) = FALSE
            UNION SELECT id AS institution_id FROM institution_profiles WHERE created_by = $1`,
           [user.id]
         ).catch(() => ({ rows: [] })),
       ]);
-      const businessIds: number[] = bpRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
-      const professionalIds: number[] = ppRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
-      const institutionIds: number[] = instRes.rows.map((r: any) => Number(r.institution_id)).filter(Boolean);
+      userBizIds = bpRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
+      userProfIds = ppRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
+      const membershipIds = ((user as any)?.memberships || []).map((m: any) => Number(m?.institution_id)).filter(Boolean);
+      userInstIds = Array.from(new Set([...instRes.rows.map((r: any) => Number(r.institution_id)).filter(Boolean), ...membershipIds]));
+    }
 
-      params.push(user.id);
-      const uIdx = params.length;
-      params.push(businessIds);
-      const bIdx = params.length;
-      params.push(professionalIds);
-      const pIdx = params.length;
-      params.push(institutionIds);
-      const iIdx = params.length;
+    const buildSentClause = () => {
+      params.push(user.id, userEmail);
+      const uIdx = params.length - 1;
+      const eIdx = params.length;
+      return `(b.user_id = $${uIdx} OR ($${eIdx} <> '' AND LOWER(COALESCE(b.customer_email, '')) = $${eIdx}))`;
+    };
 
-      whereClauses.push(`(
-        b.customer_user_id = $${uIdx}
-        OR b.seller_user_id = $${uIdx}
-        OR bp.user_id = $${uIdx}
-        OR pp.user_id = $${uIdx}
-        OR ip.created_by = $${uIdx}
-        OR (b.business_id IS NOT NULL AND b.business_id = ANY($${bIdx}))
-        OR (b.professional_id IS NOT NULL AND b.professional_id = ANY($${pIdx}))
-        OR (b.institution_id IS NOT NULL AND b.institution_id = ANY($${iIdx}))
-      )`);
+    const buildReceivedClause = (): string | null => {
+      if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+        params.push(businessScope.scopeIds);
+        const sIdx = params.length;
+        return `(
+          b.business_id = ANY($${sIdx}::int[])
+          OR b.institution_id = ANY($${sIdx}::int[])
+          OR bp.institution_profile_id = ANY($${sIdx}::int[])
+          OR pp.institution_profile_id = ANY($${sIdx}::int[])
+        )`;
+      }
+      if (!isPlatformAdmin) {
+        params.push(user.id, userBizIds, userProfIds, userInstIds);
+        const uIdx = params.length - 3;
+        const bIdx = params.length - 2;
+        const pIdx = params.length - 1;
+        const iIdx = params.length;
+        return `(
+          b.seller_user_id = $${uIdx}
+          OR bp.user_id = $${uIdx}
+          OR pp.user_id = $${uIdx}
+          OR ip.created_by = $${uIdx}
+          OR (b.business_id IS NOT NULL AND b.business_id = ANY($${bIdx}::int[]))
+          OR (b.professional_id IS NOT NULL AND b.professional_id = ANY($${pIdx}::int[]))
+          OR (b.institution_id IS NOT NULL AND b.institution_id = ANY($${iIdx}::int[]))
+        )`;
+      }
+      return null;
+    };
+
+    if (portalNoBiz) {
+      whereClauses.push(buildSentClause());
+    } else if (direction === "sent") {
+      whereClauses.push(buildSentClause());
+    } else if (direction === "received") {
+      const rec = buildReceivedClause();
+      if (rec) whereClauses.push(rec);
+    } else if (direction === "all") {
+      const rec = buildReceivedClause();
+      const sent = buildSentClause();
+      if (rec) whereClauses.push(`(${rec} OR ${sent})`);
+    } else if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+      const rec = buildReceivedClause();
+      if (rec) whereClauses.push(rec);
+    } else if (!isPlatformAdmin) {
+      const rec = buildReceivedClause();
+      const sent = buildSentClause();
+      whereClauses.push(rec ? `(${rec} OR ${sent})` : sent);
     }
 
     if (search) {
       params.push(`%${search}%`);
       whereClauses.push(
-        `(b.booking_number ILIKE $${params.length} OR b.customer_name ILIKE $${params.length} OR b.customer_phone ILIKE $${params.length} OR b.service_name ILIKE $${params.length} OR bp.name ILIKE $${params.length} OR ip.name ILIKE $${params.length})`
+        `(b.reference_code ILIKE $${params.length} OR b.customer_name ILIKE $${params.length} OR b.customer_email ILIKE $${params.length} OR b.customer_phone ILIKE $${params.length} OR b.title ILIKE $${params.length} OR bp.name ILIKE $${params.length} OR pp.name ILIKE $${params.length} OR ip.name ILIKE $${params.length} OR COALESCE(bp_buyer.name, '') ILIKE $${params.length})`
       );
     }
 
@@ -87,12 +124,12 @@ export async function GET(req: NextRequest) {
 
     if (verticalType && verticalType !== "all") {
       params.push(verticalType);
-      whereClauses.push(`COALESCE(b.vertical_type, 'service') = $${params.length}`);
+      whereClauses.push(`COALESCE(b.target_type, 'service') = $${params.length}`);
     }
 
     if (businessId && businessId !== "all") {
       params.push(Number(businessId));
-      whereClauses.push(`b.business_id = $${params.length}`);
+      whereClauses.push(`(b.business_id = $${params.length} OR b.institution_id = $${params.length} OR bp.institution_profile_id = $${params.length})`);
     }
 
     const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
@@ -108,6 +145,10 @@ export async function GET(req: NextRequest) {
          b.scheduled_time AS booking_time,
          b.message AS notes,
          b.amount AS total_price,
+         u_buyer.full_name AS buyer_user_name,
+         u_buyer.email AS buyer_user_email,
+         bp_buyer.id AS buyer_business_id,
+         COALESCE(NULLIF(b.metadata->>'buyer_business_name', ''), bp_buyer.name) AS buyer_business_name,
          COALESCE(bp.name, pp.name, ip.name, 'Store') AS store_name,
          bp.name AS business_name,
          bp.city AS business_city,
@@ -116,6 +157,10 @@ export async function GET(req: NextRequest) {
          ip.name AS institution_name,
          COALESCE(u_bp.full_name, u_pp.full_name, u_ip.full_name, 'Business Owner') AS seller_name
        FROM platform_activities b
+       LEFT JOIN users u_buyer ON u_buyer.id = b.user_id
+       LEFT JOIN LATERAL (
+         SELECT id, name FROM business_profiles WHERE user_id = b.user_id ORDER BY id ASC LIMIT 1
+       ) bp_buyer ON TRUE
        LEFT JOIN business_profiles bp ON bp.id = b.business_id
        LEFT JOIN users u_bp ON u_bp.id = bp.user_id
        LEFT JOIN professional_profiles pp ON pp.id = b.professional_id
@@ -124,14 +169,28 @@ export async function GET(req: NextRequest) {
        LEFT JOIN users u_ip ON u_ip.id = ip.created_by
        ${whereStr ? `${whereStr} AND b.record_type = 'booking'` : `WHERE b.record_type = 'booking'`}
        ORDER BY b.id DESC
-       LIMIT 100`,
+       LIMIT 250`,
       params
     );
 
-    const bookings = res.rows.map((r: any) => ({
-      ...r,
-      source_url: buildBookingSourceUrl(r),
-    }));
+    const ownScopeSet = new Set<number>([...(businessScope.scopeIds || []), ...userBizIds, ...userInstIds]);
+    const bookings = res.rows.map((r: any) => {
+      const isSeller = isPlatformAdmin ||
+        Number(r.seller_user_id) === Number(user.id) ||
+        (r.business_id && ownScopeSet.has(Number(r.business_id))) ||
+        (r.institution_id && ownScopeSet.has(Number(r.institution_id)));
+      const isSent = !isPlatformAdmin && (
+        Number(r.customer_user_id) === Number(user.id) ||
+        (userEmail && String(r.customer_email || "").trim().toLowerCase() === userEmail)
+      );
+      const rowDir = direction === "sent" ? "sent" : direction === "received" ? "received" : (isSent && !isSeller ? "sent" : "received");
+      return {
+        ...r,
+        source_url: buildBookingSourceUrl(r),
+        direction: rowDir,
+        is_seller: Boolean(isSeller),
+      };
+    });
 
     return NextResponse.json({
       success: true,
@@ -145,7 +204,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await requireBusinessOrPlatformAdmin(req);
+    const user = await getAuthenticatedUser(req);
     await ensureServiceBookingsTable();
 
     const businessScope = await resolveBusinessScopeContext(db);
@@ -219,8 +278,9 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const user = await requireBusinessOrPlatformAdmin(req);
+    const user = await getAuthenticatedUser(req);
     const isPlatformAdmin = isPlatformAdminUser(user);
+    const portalNoBiz = isPortalUserWithoutBusiness(user);
     await ensureServiceBookingsTable();
 
     const businessScope = await resolveBusinessScopeContext(db);
@@ -231,7 +291,15 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Booking ID and status are required" }, { status: 400 });
     }
 
-    if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
+    if (portalNoBiz) {
+      const checkRes = await db.query(
+        `SELECT b.id FROM platform_activities b WHERE b.id = $1 AND b.record_type = 'booking' AND b.user_id = $2`,
+        [Number(id), user.id]
+      );
+      if (checkRes.rows.length === 0) {
+        return NextResponse.json({ error: "Unauthorized to update this booking" }, { status: 403 });
+      }
+    } else if (businessScope.isBusinessMode && businessScope.scopeIds.length > 0) {
       const checkRes = await db.query(
         `SELECT b.id FROM platform_activities b
          LEFT JOIN business_profiles bp ON bp.id = b.business_id
@@ -274,6 +342,10 @@ export async function PATCH(req: NextRequest) {
     if (res.rows.length === 0) {
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
     }
+
+    try {
+      await syncSalesWorkChatDetails("booking", String(res.rows[0].id));
+    } catch {}
 
     return NextResponse.json({
       success: true,

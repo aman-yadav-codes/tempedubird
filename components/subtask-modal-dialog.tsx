@@ -20,7 +20,7 @@ import {
   Check,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MAX_TASK_ASSIGNEES, getSubtaskAssignees } from "@/lib/operations/work-for-helpers";
+import { getSubtaskAssignees } from "@/lib/operations/work-for-helpers";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store";
 import {
@@ -225,7 +225,6 @@ export function SubtaskModalDialog({
           : "0"
       );
       const existingAssignees = getSubtaskAssignees(editingSubtask)
-        .slice(0, MAX_TASK_ASSIGNEES)
         .map((a) => String(a.work_for_key && !a.user_id ? a.work_for_key : a.id));
       setSelectedStaffIds(existingAssignees);
       setAssigneeDropdownOpen(false);
@@ -376,13 +375,9 @@ export function SubtaskModalDialog({
     if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
 
     const currentSubs: any[] = Array.isArray(task.sub_tasks) ? [...task.sub_tasks] : [];
-    const selectedAssignees = effectiveStaffOptions
-      .filter((s) => selectedStaffIds.includes(String(s.id)))
-      .slice(0, MAX_TASK_ASSIGNEES);
-    if (selectedStaffIds.length > MAX_TASK_ASSIGNEES) {
-      toast.error(`Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task`);
-      return;
-    }
+    const selectedAssignees = effectiveStaffOptions.filter((s) =>
+      selectedStaffIds.includes(String(s.id))
+    );
     const primaryAssignee = selectedAssignees[0] || null;
     const primaryNumericId = primaryAssignee
       ? (primaryAssignee.user_id || (Number.isFinite(Number(primaryAssignee.id)) ? Number(primaryAssignee.id) : null))
@@ -749,9 +744,9 @@ export function SubtaskModalDialog({
 
                   <div className="sm:col-span-3 space-y-1 relative">
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold truncate">Assign Persons (Max {MAX_TASK_ASSIGNEES})</Label>
+                      <Label className="text-xs font-semibold truncate">Assign Persons</Label>
                       <span className="text-[9px] text-primary font-bold bg-primary/10 px-1 py-0.5 rounded">
-                        {selectedStaffIds.length}/{MAX_TASK_ASSIGNEES}
+                        {selectedStaffIds.length} selected
                       </span>
                     </div>
                     <button
@@ -763,7 +758,7 @@ export function SubtaskModalDialog({
                         <Users className="w-3.5 h-3.5 text-primary shrink-0" />
                         <span className="truncate">
                           {selectedStaffIds.length === 0
-                            ? "-- Select up to 2 --"
+                            ? "-- Select assignees --"
                             : effectiveStaffOptions
                                 .filter((s) => selectedStaffIds.includes(String(s.id)))
                                 .map((s) => s.name)
@@ -782,25 +777,20 @@ export function SubtaskModalDialog({
                           effectiveStaffOptions.map((s) => {
                             const idStr = String(s.id);
                             const isChecked = selectedStaffIds.includes(idStr);
-                            const disabled = !isChecked && selectedStaffIds.length >= MAX_TASK_ASSIGNEES;
                             return (
                               <div
                                 key={idStr}
                                 onClick={() => {
                                   if (isChecked) {
                                     setSelectedStaffIds((prev) => prev.filter((id) => id !== idStr));
-                                  } else if (selectedStaffIds.length >= MAX_TASK_ASSIGNEES) {
-                                    toast.error(`Maximum ${MAX_TASK_ASSIGNEES} persons can be assigned to one task`);
                                   } else {
                                     setSelectedStaffIds((prev) => [...prev, idStr]);
                                   }
                                 }}
-                                className={`flex items-center justify-between p-1.5 rounded-md text-xs ${
-                                  disabled ? "opacity-50 cursor-not-allowed" : "hover:bg-muted/80 cursor-pointer"
-                                }`}
+                                className="flex items-center justify-between p-1.5 rounded-md text-xs hover:bg-muted/80 cursor-pointer"
                               >
                                 <div className="flex items-center gap-2 min-w-0">
-                                  <Checkbox checked={isChecked} disabled={disabled} />
+                                  <Checkbox checked={isChecked} />
                                   <span className="truncate font-medium">{s.name}</span>
                                   {s.role && (
                                     <span className="text-[10px] text-muted-foreground truncate">({s.role})</span>

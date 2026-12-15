@@ -548,7 +548,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const { updatedSubTask, subTasks, previousStatus } = await addWorkSubTaskUpdate({
+    const { updatedSubTask, subTasks, previousStatus, actionPerformed } = await addWorkSubTaskUpdate({
       taskId,
       subTaskId,
       notes,
@@ -562,12 +562,22 @@ export async function PATCH(req: NextRequest) {
     const participants = Array.from(new Set([...extractWorkParticipantIds(task), user.id]));
 
     let chatMessage = null;
-    if (status && status !== "keep" && previousStatus !== updatedSubTask.status) {
+    if (
+      actionPerformed === "started" ||
+      actionPerformed === "stopped" ||
+      (status && status !== "keep" && previousStatus !== updatedSubTask.status)
+    ) {
+      const activityText =
+        actionPerformed === "started"
+          ? `${authorName} started task "${updatedSubTask.title}"`
+          : actionPerformed === "stopped" && updatedSubTask.status === "in_progress"
+            ? `${authorName} stopped their timer on task "${updatedSubTask.title}"`
+            : `Task "${updatedSubTask.title}" status changed: ${formatHumanWorkStatus(previousStatus)} -> ${formatHumanWorkStatus(updatedSubTask.status)}`;
       chatMessage = await postActivityToWorkChat({
         task,
         subTaskId: updatedSubTask.id,
         subTaskTitle: updatedSubTask.title,
-        message: `Task "${updatedSubTask.title}" status changed: ${formatHumanWorkStatus(previousStatus)} -> ${formatHumanWorkStatus(updatedSubTask.status)}`,
+        message: activityText,
         senderId: user.id,
         senderName: authorName,
         senderRole: authorRole,
@@ -611,11 +621,16 @@ export async function PATCH(req: NextRequest) {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to update sub-task";
-    const status = message.toLowerCase().includes("unauthorized")
+    const lowerMsg = message.toLowerCase();
+    const status = lowerMsg.includes("unauthorized")
       ? 401
-      : message.toLowerCase().includes("only admins") || message.toLowerCase().includes("only the assigned person")
+      : lowerMsg.includes("only admins") ||
+          lowerMsg.includes("only an assigned person") ||
+          lowerMsg.includes("not started this task")
         ? 403
-        : 500;
+        : lowerMsg.includes("already started this task")
+          ? 400
+          : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }

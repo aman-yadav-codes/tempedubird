@@ -194,9 +194,11 @@ export default function AdminLibrariesPage() {
 
     setSaving(true);
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
       const res = await fetch("/api/admin/institution/libraries", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(editingLibrary),
       });
 
@@ -216,7 +218,12 @@ export default function AdminLibrariesPage() {
   const handleDelete = async (id: number) => {
     if (!confirm("Are you sure you want to remove this library resource?")) return;
     try {
-      const res = await fetch(`/api/admin/institution/libraries?id=${id}`, { method: "DELETE" });
+      const headers: Record<string, string> = {};
+      if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+      const res = await fetch(`/api/admin/institution/libraries?id=${id}`, {
+        method: "DELETE",
+        headers,
+      });
       if (!res.ok) throw new Error("Failed to delete");
       toast.success("Library deleted successfully!");
       fetchLibraries();

@@ -21,7 +21,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SeoBreadcrumbs } from "@/components/ui/seo-breadcrumbs";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { BlogInteractiveShare } from "./blog-interactive-share";
+import { toAbsoluteUrl, DEFAULT_PRODUCTION_SITE_URL } from "@/lib/seo/schema/site-config";
 
 interface BlogPostProps {
   params: Promise<{ slug: string }>;
@@ -121,7 +123,10 @@ export async function generateMetadata({ params }: BlogPostProps): Promise<Metad
       images: article.cover_image ? [{ url: article.cover_image }] : undefined,
     },
     alternates: {
-      canonical: article.canonical_url || `https://edubird.org/blogs/${article.slug || article.id}`,
+      canonical: toAbsoluteUrl(
+        article.canonical_url || `/blogs/${article.slug || article.id}`,
+        DEFAULT_PRODUCTION_SITE_URL
+      ),
     },
   };
 }
@@ -140,44 +145,27 @@ export default async function BlogDetailPage({ params }: BlogPostProps) {
     ? article.tags.split(",").map((t: string) => t.trim()).filter(Boolean)
     : [];
 
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BlogPosting",
-    headline: article.title,
-    description: article.summary,
-    image: article.cover_image,
-    datePublished: article.published_at,
-    dateModified: article.updated_at || article.published_at,
-    author: {
-      "@type": "Person",
-      name: article.author_name || "EduBird Specialist",
-      jobTitle: article.author_role,
-    },
-    publisher: {
-      "@type": "Organization",
-      name: article.institution_name || "EduBird Platform",
-      logo: {
-        "@type": "ImageObject",
-        url: article.institution_logo || "https://edubird.org/logo.png",
-      },
-    },
-    mainEntityOfPage: {
-      "@type": "WebPage",
-      "@id": `https://edubird.org/blogs/${article.slug || article.id}`,
-    },
-  };
+  const canonicalPath = `/blogs/${article.slug || article.id}`;
 
   return (
     <div className="min-h-screen bg-background pb-20 pt-6">
-      {/* Schema.org JSON-LD */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      <PageStructuredData
+        payload={{
+          pageType: "article",
+          url: canonicalPath,
+          article,
+          breadcrumbs: [
+            { label: "Blogs & Articles", href: "/blogs" },
+            { label: article.category, href: `/blogs?category=${encodeURIComponent(article.category)}` },
+            { label: article.title, href: canonicalPath },
+          ].map((b) => ({ name: b.label, url: b.href })),
+        }}
       />
 
       <div className="container mx-auto px-4 max-w-4xl space-y-8">
         <div className="flex items-center justify-between">
           <SeoBreadcrumbs
+            omitJsonLd
             items={[
               { label: "Blogs & Articles", href: "/blogs" },
               { label: article.category, href: `/blogs?category=${encodeURIComponent(article.category)}` },

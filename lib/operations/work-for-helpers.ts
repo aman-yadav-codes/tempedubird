@@ -1,4 +1,4 @@
-export const MAX_TASK_ASSIGNEES = 2;
+export const MAX_TASK_ASSIGNEES = 1000;
 
 export type WorkForEntityType = "client" | "vendor" | "patient" | "student";
 
@@ -166,18 +166,19 @@ export function getSubtaskAssignees(subtask: any): SubtaskAssignee[] {
   return result;
 }
 
-export function findSubtaskWithTooManyAssignees(subtasks: any[]): { title: string; count: number } | null {
-  if (!Array.isArray(subtasks)) return null;
-  for (const s of subtasks) {
-    const assignees = getSubtaskAssignees(s);
-    if (assignees.length > MAX_TASK_ASSIGNEES) {
-      return {
-        title: String(s?.title || "Untitled task"),
-        count: assignees.length,
-      };
-    }
-  }
+export function findSubtaskWithTooManyAssignees(_subtasks: any[]): { title: string; count: number } | null {
   return null;
+}
+
+export function formatSessionTimeLabel(iso?: string | null): string {
+  if (!iso) return "";
+  const ms = Date.parse(String(iso));
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms).toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
 }
 
 export function doesUserMatchSubtask(
@@ -242,14 +243,15 @@ export function seedLegacySessionsIfNeeded(subtask: any): Record<string, Subtask
 export function isSubtaskRunningForUser(subtask: any, userId?: number | string | null): boolean {
   if (!subtask || !userId) return false;
   const uidStr = String(userId);
-  const sessions = subtask.user_sessions;
-  if (sessions && typeof sessions === "object") {
-    const s = sessions[uidStr];
-    if (s) return Boolean(s.is_running);
+  const sessions = seedLegacySessionsIfNeeded(subtask);
+  if (Object.keys(sessions).length > 0) {
+    return Boolean(sessions[uidStr]?.is_running);
   }
   if (subtask.status !== "in_progress") return false;
   if (subtask.started_by_id) return String(subtask.started_by_id) === uidStr;
-  if (subtask.assigned_employee_id) return String(subtask.assigned_employee_id) === uidStr;
+  if (subtask.assigned_employee_id && getSubtaskAssignees(subtask).length <= 1) {
+    return String(subtask.assigned_employee_id) === uidStr;
+  }
   return false;
 }
 
@@ -303,12 +305,17 @@ export function stopUserSessionOnSubtask(
   userId: number | string,
   userName: string,
   nowIso: string = new Date().toISOString(),
-  requestedStatus: string = "pending"
+  requestedStatus: string = "pending",
+  forceCloseAll: boolean = false
 ): any {
   const sessions = seedLegacySessionsIfNeeded(subtask);
   const key = String(userId);
   const nowMs = Date.parse(nowIso);
-  const closeAllSessions = requestedStatus === "completed" || requestedStatus === "under_review" || requestedStatus === "cancelled";
+  const closeAllSessions =
+    Boolean(forceCloseAll) ||
+    requestedStatus === "completed" ||
+    requestedStatus === "under_review" ||
+    requestedStatus === "cancelled";
 
   const closeSingleSession = (sKey: string) => {
     const sess = sessions[sKey];
@@ -402,6 +409,8 @@ export function getSubtaskIndividualHoursList(
   total_seconds: number;
   formatted: string;
   is_running: boolean;
+  started_at: string | null;
+  stopped_at: string | null;
 }> {
   const sessions = seedLegacySessionsIfNeeded(subtask);
   const assignees = getSubtaskAssignees(subtask);
@@ -413,6 +422,8 @@ export function getSubtaskIndividualHoursList(
     total_seconds: number;
     formatted: string;
     is_running: boolean;
+    started_at: string | null;
+    stopped_at: string | null;
   }> = [];
   const usedSessionKeys = new Set<string>();
 
@@ -430,6 +441,8 @@ export function getSubtaskIndividualHoursList(
       total_seconds: secs,
       formatted: formatSecondsCompact(secs),
       is_running: Boolean(sess?.is_running),
+      started_at: sess?.started_at || null,
+      stopped_at: sess?.stopped_at || null,
     });
   }
 
@@ -444,6 +457,8 @@ export function getSubtaskIndividualHoursList(
       total_seconds: secs,
       formatted: formatSecondsCompact(secs),
       is_running: Boolean(sess.is_running),
+      started_at: sess.started_at || null,
+      stopped_at: sess.stopped_at || null,
     });
   }
 

@@ -63,6 +63,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DocumentFileUpload, type UploadedDocumentFile } from "@/components/shared/document-file-upload";
 import { useAuthStore } from "@/store";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { isPersonalTransactionUser, isPlatformAdminUser } from "@/lib/auth/permissions";
 import { parseRawBillText } from "@/lib/finance/parse-bill-text";
 
 type Transaction = {
@@ -142,8 +143,10 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
   const searchParams = useSearchParams();
   const urlType = searchParams?.get("type") as "all" | "income" | "expense" | null;
   const urlAction = searchParams?.get("action");
-  const { accessToken } = useAuthStore();
+  const { accessToken, user } = useAuthStore();
   const { activeInstitutionId } = useActiveInstitution();
+  const isPersonalTxnScope = isPersonalTransactionUser(user);
+  const isPlatformAdmin = isPlatformAdminUser(user);
   const authHeader = useMemo<Record<string, string>>(
     () => (accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     [accessToken]
@@ -936,7 +939,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
         <div>
           <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
             <WalletCards className="size-4 text-primary" />
-            Institution Finance
+            {isPersonalTxnScope ? "Personal Finance" : isPlatformAdmin && !activeInstitutionId ? "Platform Finance" : "Institution Finance"}
           </div>
           <h1 className="text-2xl font-bold tracking-tight">Transactions</h1>
           <p className="text-sm text-muted-foreground">
@@ -1512,24 +1515,26 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
               <div ref={customerInputContainerRef} className="relative">
                 <div className="flex items-center justify-between gap-1">
                   <Label className="text-xs font-semibold">Customer / Payer Name *</Label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickCustomerForm({
-                        name: incomeForm.customerName.trim(),
-                        companyName: "",
-                        phone: incomeForm.customerPhone.trim(),
-                        email: incomeForm.customerEmail.trim(),
-                        address: incomeForm.customerAddress.trim(),
-                      });
-                      setQuickAddCustomerOpen(true);
-                    }}
-                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer"
-                    title="Add new customer to clients list"
-                  >
-                    <Plus className="size-3" />
-                    Add Customer
-                  </button>
+                  {!isPersonalTxnScope && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickCustomerForm({
+                          name: incomeForm.customerName.trim(),
+                          companyName: "",
+                          phone: incomeForm.customerPhone.trim(),
+                          email: incomeForm.customerEmail.trim(),
+                          address: incomeForm.customerAddress.trim(),
+                        });
+                        setQuickAddCustomerOpen(true);
+                      }}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer"
+                      title="Add new customer to clients list"
+                    >
+                      <Plus className="size-3" />
+                      Add Customer
+                    </button>
+                  )}
                 </div>
                 <div className="relative mt-1 flex items-center">
                   <Input

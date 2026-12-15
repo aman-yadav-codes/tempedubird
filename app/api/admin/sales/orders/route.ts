@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isPlatformFullAccess } from "@/lib/auth/permissions";
+import { isPlatformAdminUser, isPlatformFullAccess, isPortalUserWithoutBusiness } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
+import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
 import {
   createSalesOrder,
   deleteSalesOrder,
@@ -16,23 +17,39 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
 
     const isPlatform = isPlatformAdminUser(user) || isPlatformFullAccess(user);
+    const portalNoBiz = isPortalUserWithoutBusiness(user);
     const requestedInstId = searchParams.get("institutionId");
+    const direction = (searchParams.get("direction") || "").trim().toLowerCase(); // "received" | "sent" | "all" | ""
+    const businessScope = await resolveBusinessScopeContext(db);
 
     let institutionId: number | null = null;
     let sellerBusinessIds: number[] = [];
     let sellerProfessionalIds: number[] = [];
     let institutionIds: number[] = [];
 
-    if (!isPlatform) {
+    if (!isPlatform && !portalNoBiz) {
       const [bpRes, ppRes, instRes] = await Promise.all([
-        db.query(`SELECT id FROM business_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
+        db.query(`SELECT id, institution_profile_id FROM business_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
         db.query(`SELECT id FROM professional_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
-        db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 UNION SELECT id FROM institution_profiles WHERE user_id = $1`, [user.id]).catch(() => ({ rows: [] })),
+        db.query(`SELECT institution_id FROM institution_memberships WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE AND COALESCE(is_deleted, FALSE) = FALSE UNION SELECT id AS institution_id FROM institution_profiles WHERE created_by = $1`, [user.id]).catch(() => ({ rows: [] })),
       ]);
       sellerBusinessIds = bpRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
+      const bpInstIds = bpRes.rows.map((r: any) => Number(r.institution_profile_id)).filter(Boolean);
       sellerProfessionalIds = ppRes.rows.map((r: any) => Number(r.id)).filter(Boolean);
       const instIdsFromUser = (user.memberships || []).map((m: any) => Number(m.institution_id)).filter(Boolean);
-      institutionIds = Array.from(new Set([...instRes.rows.map((r: any) => Number(r.institution_id || r.id)).filter(Boolean), ...instIdsFromUser]));
+      institutionIds = Array.from(new Set([
+        ...(businessScope.isBusinessMode ? businessScope.scopeIds : []),
+        ...instRes.rows.map((r: any) => Number(r.institution_id || r.id)).filter(Boolean),
+        ...bpInstIds,
+        ...instIdsFromUser,
+      ]));
+      if (institutionIds.length > 0) {
+        const linkedBp = await db.query<{ id: number }>(
+          `SELECT id FROM business_profiles WHERE institution_profile_id = ANY($1::int[])`,
+          [institutionIds]
+        ).catch(() => ({ rows: [] as Array<{ id: number }> }));
+        sellerBusinessIds = Array.from(new Set([...sellerBusinessIds, ...linkedBp.rows.map((r) => Number(r.id)).filter(Boolean)]));
+      }
     } else if (requestedInstId && requestedInstId !== "all") {
       institutionId = Number(requestedInstId);
     }
@@ -43,20 +60,77 @@ export async function GET(req: Request) {
     const page = Number(searchParams.get("page") || "1");
     const limit = Number(searchParams.get("limit") || "20");
 
-    const result = await getSalesOrdersList({
-      search,
-      paymentStatus,
-      fulfillmentStatus,
-      institutionId,
-      institutionIds: !isPlatform && institutionIds.length > 0 ? institutionIds : undefined,
-      sellerOrCustomerUserId: !isPlatform ? user.id : undefined,
-      sellerBusinessIds: !isPlatform && sellerBusinessIds.length > 0 ? sellerBusinessIds : undefined,
-      sellerProfessionalIds: !isPlatform && sellerProfessionalIds.length > 0 ? sellerProfessionalIds : undefined,
-      page,
-      limit,
+    const effectiveDirection = portalNoBiz ? "sent" : direction;
+    let result;
+    if (effectiveDirection === "sent") {
+      result = await getSalesOrdersList({
+        search,
+        paymentStatus,
+        fulfillmentStatus,
+        customerUserId: user.id,
+        customerEmail: user.email,
+        customerPhone: user.phone,
+        page,
+        limit,
+      });
+    } else if (effectiveDirection === "received" && !isPlatform) {
+      result = await getSalesOrdersList({
+        search,
+        paymentStatus,
+        fulfillmentStatus,
+        institutionId,
+        institutionIds: institutionIds.length > 0 ? institutionIds : undefined,
+        sellerUserId: user.id,
+        sellerBusinessIds: sellerBusinessIds.length > 0 ? sellerBusinessIds : undefined,
+        sellerProfessionalIds: sellerProfessionalIds.length > 0 ? sellerProfessionalIds : undefined,
+        page,
+        limit,
+      });
+    } else {
+      result = await getSalesOrdersList({
+        search,
+        paymentStatus,
+        fulfillmentStatus,
+        institutionId,
+        institutionIds: !isPlatform && institutionIds.length > 0 ? institutionIds : undefined,
+        sellerOrCustomerUserId: !isPlatform ? user.id : undefined,
+        sellerBusinessIds: !isPlatform && sellerBusinessIds.length > 0 ? sellerBusinessIds : undefined,
+        sellerProfessionalIds: !isPlatform && sellerProfessionalIds.length > 0 ? sellerProfessionalIds : undefined,
+        page,
+        limit,
+      });
+    }
+
+    const bizSet = new Set(sellerBusinessIds);
+    const profSet = new Set(sellerProfessionalIds);
+    const instSet = new Set(institutionIds);
+    const userEmailLower = String(user.email || "").trim().toLowerCase();
+    const enrichedData = (result.data || []).map((ord: any) => {
+      const isSeller =
+        isPlatform ||
+        Number(ord.seller_user_id) === Number(user.id) ||
+        (ord.business_id && bizSet.has(Number(ord.business_id))) ||
+        (ord.professional_id && profSet.has(Number(ord.professional_id))) ||
+        (ord.institution_id && instSet.has(Number(ord.institution_id)));
+      const isBuyer =
+        Number(ord.created_by) === Number(user.id) ||
+        (userEmailLower && String(ord.customer_email || "").trim().toLowerCase() === userEmailLower);
+      const rowDirection =
+        effectiveDirection === "sent"
+          ? "sent"
+          : effectiveDirection === "received"
+          ? "received"
+          : isBuyer && !isSeller
+          ? "sent"
+          : "received";
+      return {
+        ...ord,
+        is_seller: Boolean(isSeller),
+        direction: rowDirection,
+      };
     });
 
-    return NextResponse.json({ success: true, ...result });
+    return NextResponse.json({ success: true, ...result, data: enrichedData });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to load orders";
     const status = message === "Unauthorized" ? 401 : 500;

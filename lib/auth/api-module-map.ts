@@ -6,8 +6,10 @@ import {
   type Queryable,
 } from "@/lib/auth/role-module-access";
 import {
+  isClientUser,
   isCustomerUser,
   isPlatformAdminUser,
+  isPortalUserWithoutBusiness,
   type PermissionUser,
 } from "@/lib/auth/permissions";
 import { toCanonicalAdminPath } from "@/lib/auth/role-routes";
@@ -57,7 +59,7 @@ const API_ROUTE_RULES: Array<[string, string[]]> = [
   ["/api/admin/staff/documents", ["/admin/staff/my-data?tab=documents", "/admin/staff"]],
   ["/api/admin/staff/generate-documents", ["/admin/staff/generate-documents", "/admin/staff"]],
   ["/api/admin/staff", ["/admin/staff"]],
-  ["/api/admin/operations/tasks", ["/admin/operations/tasks", "/admin/operations"]],
+  ["/api/admin/operations/tasks", ["/admin/operations/work", "/admin/operations/tasks", "/admin/operations"]],
   ["/api/admin/operations/projects", ["/admin/operations/projects", "/admin/operations"]],
   ["/api/admin/operations/work-chat", ["/admin/operations/work-chat", "/admin/operations"]],
   ["/api/admin/operations/work-logs", ["/admin/operations/work-logs", "/admin/operations"]],
@@ -72,6 +74,7 @@ const API_ROUTE_RULES: Array<[string, string[]]> = [
   ["/api/admin/sales/proposals", ["/admin/sales/proposals"]],
   ["/api/admin/sales/clients", ["/admin/sales/clients"]],
   ["/api/admin/sales/subscribers", ["/admin/sales/subscribers"]],
+  ["/api/platformadmin/subscribers", ["/admin/sales/subscribers"]],
   ["/api/admin/sales/enquiries", ["/admin/sales/enquiries"]],
   ["/api/admin/sales/commissions", ["/admin/sales/commissions"]],
   ["/api/admin/sales/leads", ["/admin/sales/leads"]],
@@ -138,64 +141,34 @@ export function resolveApiCandidateModuleRoutes(pathname: string): string[] {
 }
 
 /**
- * Enforces configured 3-tier role/section permissions ('none' | 'view' | 'edit') at the API layer.
- * - 'none': blocks both GET and write verbs (POST/PUT/PATCH/DELETE).
- * - 'view': allows GET/HEAD, blocks POST/PUT/PATCH/DELETE with Forbidden error.
- * - 'edit': allows all operations.
+ * Resolves the effective Role Access level ('none' | 'view' | 'edit') for a user across
+ * one or more canonical module routes within a business/institution context.
+ * Returns null if no layered module-access rules apply or institution context is absent.
  */
-export async function enforceApiSectionAccess(
+export async function resolveUserRouteAccessLevel(
   db: Queryable,
   user: PermissionUser & { id: number },
-  req: Request,
-): Promise<void> {
+  options: {
+    routes: string[];
+    institutionId?: number | null;
+    clientRoute?: string | null;
+  },
+): Promise<AccessLevel | null> {
   if (isPlatformAdminUser(user) || isCustomerUser(user)) {
-    return;
+    return null;
   }
-
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(req.url);
-  } catch {
-    return;
-  }
-
-  const pathname = parsedUrl.pathname;
-  if (!pathname.startsWith("/api/admin/")) return;
-  if (INFRASTRUCTURE_API_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return;
-
-  const referer = req.headers.get("referer") || "";
-  if (referer.includes("/platformadmin")) return;
-
-  const method = (req.method || "GET").toUpperCase();
-  const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-  const isWorkspaceRequest =
-    req.headers.get("x-workspace-scope") === "1" ||
-    /\/(admin|workspace|teacher|staff)\b/.test(referer);
-
-  // Never block public storefront GET fetches made while logged in
-  if (!isMutation && !isWorkspaceRequest) return;
-
-  const candidateRoutes = resolveApiCandidateModuleRoutes(pathname);
-  const clientAdminRoute = req.headers.get("x-admin-route");
-  const normalizedClientRoute = clientAdminRoute ? toCanonicalAdminPath(clientAdminRoute) : null;
 
   const targetRoutes = Array.from(
-    new Set([
-      ...(normalizedClientRoute ? [normalizedClientRoute] : []),
-      ...candidateRoutes,
-    ]),
+    new Set(options.routes.map((route) => toCanonicalAdminPath(route)).filter(Boolean)),
   );
-  if (targetRoutes.length === 0) return;
+  if (targetRoutes.length === 0) return null;
 
-  const headerInst = req.headers.get("x-institution-id");
-  const queryInst = parsedUrl.searchParams.get("institutionId") ?? parsedUrl.searchParams.get("institution_id");
   const fallbackMemInst = user.memberships?.[0]?.institution_id ?? null;
-  const institutionId = Number(headerInst || queryInst || fallbackMemInst || 0);
-  if (!Number.isInteger(institutionId) || institutionId <= 0) return;
+  const institutionId = Number(options.institutionId || fallbackMemInst || 0);
+  if (!Number.isInteger(institutionId) || institutionId <= 0) return null;
 
   await ensureRoleModuleAccessSchema(db);
 
-  // Quick check: load institution category/subcategory + user's active roleIds
   const ctxRes = await db.query<{
     institution_type_id: number | null;
     category_id: number | null;
@@ -214,7 +187,7 @@ export async function enforceApiSectionAccess(
     [institutionId, user.id],
   );
   const ctx = ctxRes.rows[0];
-  if (!ctx) return;
+  if (!ctx) return null;
 
   const memRoles = await db.query<{ role_id: number; role_code: string }>(
     `SELECT im.role_id, r.code AS role_code
@@ -231,20 +204,18 @@ export async function enforceApiSectionAccess(
     ctx.is_owner ||
     memRoles.rows.some((r) => ["institution_admin", "business_owner"].includes((r.role_code || "").toLowerCase()));
 
-  // Business Owners without explicit user overrides always retain Edit access unless restricted by their Business Type
   if (hasOwnerRole) {
     const userOverrideCheck = await db.query<{ cnt: string }>(
       `SELECT COUNT(*)::text AS cnt FROM institution_user_module_access WHERE institution_id = $1 AND user_id = $2`,
       [institutionId, user.id],
     );
     if (Number(userOverrideCheck.rows[0]?.cnt || 0) === 0) {
-      return;
+      return null;
     }
   }
 
-  if (roleIds.length === 0) return;
+  if (roleIds.length === 0) return null;
 
-  // Fast exit if no role/category/user module-access rules exist at all for this user/role
   let catId = ctx.category_id ? Number(ctx.category_id) : 0;
   const subcatId = ctx.subcategory_id ? Number(ctx.subcategory_id) : 0;
   if (!catId && ctx.institution_type_id) {
@@ -269,6 +240,7 @@ export async function enforceApiSectionAccess(
     );
     if (matchedCat) catId = matchedCat.id;
   }
+
   const anyRuleRes = await db.query<{ has_any: boolean }>(
     `SELECT (
        EXISTS (SELECT 1 FROM institution_user_module_access WHERE institution_id = $1 AND user_id = $2)
@@ -282,9 +254,8 @@ export async function enforceApiSectionAccess(
      ) AS has_any`,
     [institutionId, user.id, roleIds, catId, subcatId],
   );
-  if (!anyRuleRes.rows[0]?.has_any) return;
+  if (!anyRuleRes.rows[0]?.has_any) return null;
 
-  // Load matching system modules (plus their parents for hierarchical resolution)
   const modRes = await db.query<{
     id: number;
     parent_module_id: number | null;
@@ -324,7 +295,6 @@ export async function enforceApiSectionAccess(
     preserveOwnerAccessControl: hasOwnerRole,
   });
 
-  // Match client route first if it appears in system_modules, otherwise evaluate candidate API routes
   const routeLevelMap = new Map<string, AccessLevel>();
   for (const r of modRes.rows) {
     if (r.route) {
@@ -332,17 +302,124 @@ export async function enforceApiSectionAccess(
     }
   }
 
-  let matchedLevel: AccessLevel | null = null;
+  const normalizedClientRoute = options.clientRoute ? toCanonicalAdminPath(options.clientRoute) : null;
   if (normalizedClientRoute && routeLevelMap.has(normalizedClientRoute)) {
-    matchedLevel = routeLevelMap.get(normalizedClientRoute)!;
-  } else {
-    for (const candidate of candidateRoutes) {
-      const lvl = routeLevelMap.get(candidate);
-      if (lvl) {
-        matchedLevel = matchedLevel ? maxAccessLevel(matchedLevel, lvl) : lvl;
-      }
+    return routeLevelMap.get(normalizedClientRoute)!;
+  }
+
+  let matchedLevel: AccessLevel | null = null;
+  for (const candidate of targetRoutes) {
+    const lvl = routeLevelMap.get(candidate);
+    if (lvl) {
+      matchedLevel = matchedLevel ? maxAccessLevel(matchedLevel, lvl) : lvl;
     }
   }
+
+  return matchedLevel;
+}
+
+const PORTAL_NO_BUSINESS_ALLOWED_API_PREFIXES = [
+  "/api/admin/finance/transactions",
+  "/api/admin/finance/invoices",
+  "/api/admin/finance/recurring-expenses",
+  "/api/admin/finance/performance",
+  "/api/admin/finance/categories",
+  "/api/admin/finance/income",
+  "/api/admin/finance/expense",
+  "/api/admin/finance/scan-bill",
+  "/api/admin/sales/enquiries",
+  "/api/admin/sales/bookings",
+  "/api/admin/sales/orders",
+  "/api/platformadmin/subscribers",
+  "/api/admin/favorites",
+  "/api/admin/operations/work-chat",
+  "/api/admin/operations/tasks",
+  "/api/admin/company",
+  "/api/admin/institutions/create-business",
+  "/api/admin/customers",
+];
+
+/**
+ * Enforces configured 3-tier role/section permissions ('none' | 'view' | 'edit') at the API layer.
+ * - 'none': blocks both GET and write verbs (POST/PUT/PATCH/DELETE).
+ * - 'view': allows GET/HEAD, blocks POST/PUT/PATCH/DELETE with Forbidden error.
+ * - 'edit': allows all operations.
+ */
+export async function enforceApiSectionAccess(
+  db: Queryable,
+  user: PermissionUser & { id: number },
+  req: Request,
+): Promise<void> {
+  if (isPlatformAdminUser(user)) {
+    return;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(req.url);
+  } catch {
+    return;
+  }
+
+  const pathname = parsedUrl.pathname;
+  if (!pathname.startsWith("/api/admin/") && !pathname.startsWith("/api/platformadmin/subscribers")) return;
+  if (INFRASTRUCTURE_API_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return;
+
+  if (isPortalUserWithoutBusiness(user)) {
+    const allowedPortalApi = PORTAL_NO_BUSINESS_ALLOWED_API_PREFIXES.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+    );
+    if (!allowedPortalApi) {
+      throw new Error("Forbidden: Register a business or professional profile to unlock this feature.");
+    }
+    if (pathname.startsWith("/api/admin/operations/tasks") && !isClientUser(user)) {
+      throw new Error("Forbidden: Register a business or professional profile to unlock this feature.");
+    }
+    // Non-business personal Finance/Sales APIs remain accessible; only client operations work checks Role Access
+    if (!pathname.startsWith("/api/admin/operations/tasks")) {
+      return;
+    }
+  }
+
+  if (isCustomerUser(user)) {
+    return;
+  }
+
+  const referer = req.headers.get("referer") || "";
+  if (referer.includes("/platformadmin")) return;
+
+  const method = (req.method || "GET").toUpperCase();
+  const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+  const isWorkspaceRequest =
+    req.headers.get("x-workspace-scope") === "1" ||
+    /\/(admin|workspace|teacher|staff|client)\b/.test(referer);
+
+  // Never block public storefront GET fetches made while logged in
+  if (!isMutation && !isWorkspaceRequest) return;
+
+  const candidateRoutes = resolveApiCandidateModuleRoutes(pathname);
+  const clientAdminRoute = req.headers.get("x-admin-route");
+  const normalizedClientRoute = clientAdminRoute ? toCanonicalAdminPath(clientAdminRoute) : null;
+
+  const targetRoutes = Array.from(
+    new Set([
+      ...(normalizedClientRoute ? [normalizedClientRoute] : []),
+      ...candidateRoutes,
+    ]),
+  );
+  if (targetRoutes.length === 0) return;
+
+  const headerInst = req.headers.get("x-institution-id");
+  const queryInst = parsedUrl.searchParams.get("institutionId") ?? parsedUrl.searchParams.get("institution_id");
+  const fallbackMemInst = user.memberships?.[0]?.institution_id ?? null;
+  const institutionId = Number(headerInst || queryInst || fallbackMemInst || 0);
+  if (!Number.isInteger(institutionId) || institutionId <= 0) return;
+
+  const matchedLevel = await resolveUserRouteAccessLevel(db, user, {
+    routes: targetRoutes,
+    institutionId,
+    clientRoute: normalizedClientRoute,
+  });
 
   if (!matchedLevel) return;
 

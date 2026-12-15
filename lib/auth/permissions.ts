@@ -527,6 +527,8 @@ export function isClientUser(
   user: {
     role_codes?: string[];
     roles?: string[];
+    primary_role?: string | null;
+    memberships?: InstitutionMembership[];
     is_super_admin?: boolean;
     has_business_profile?: boolean;
     has_professional_profile?: boolean;
@@ -534,7 +536,11 @@ export function isClientUser(
 ) {
   if (!user) return false;
   if (user.is_super_admin || isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return false;
-  return Boolean(user?.role_codes?.includes("client"));
+  if (user.role_codes?.some((r) => String(r).toLowerCase() === "client")) return true;
+  if (user.roles?.some((r) => String(r).toLowerCase() === "client")) return true;
+  if (String(user.primary_role ?? "").trim().toLowerCase() === "client") return true;
+  if (user.memberships?.some((m) => String(m.role_code ?? "").toLowerCase() === "client")) return true;
+  return false;
 }
 
 export function isPersonalFinanceUser(
@@ -552,15 +558,181 @@ export function isPersonalFinanceUser(
   if (!user) return false;
   if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return false;
   const hasTeamOrEduRole = (user.role_codes ?? []).some((code) =>
-    !["customer", "client", "guest"].includes(String(code).toLowerCase())
+    !["customer", "consumer", "client", "guest"].includes(String(code).toLowerCase())
   );
   if (hasTeamOrEduRole) return false;
   const hasTeamMembership = (user.memberships ?? []).some((m) => {
     const mc = String(m.role_code ?? "").trim().toLowerCase();
-    return Boolean(mc && !["customer", "client", "guest"].includes(mc));
+    return Boolean(mc && !["customer", "consumer", "client", "guest"].includes(mc));
   });
   if (hasTeamMembership) return false;
   return isCustomerUser(user) || isClientUser(user);
+}
+
+export function hasRegisteredBusinessOrProfessional(
+  user: {
+    has_business_profile?: boolean;
+    has_professional_profile?: boolean;
+    role_codes?: string[];
+    memberships?: InstitutionMembership[];
+    is_super_admin?: boolean;
+  } | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.is_super_admin || isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return true;
+  if (user.has_business_profile || user.has_professional_profile) return true;
+  return Boolean(
+    user.role_codes?.some((r) =>
+      ["business_owner", "institution_admin", "professional_provider", "professional_organization"].includes(
+        String(r).toLowerCase().trim()
+      )
+    )
+  );
+}
+
+export function isPortalUserWithoutBusiness(
+  user: Parameters<typeof isStaffUser>[0] & {
+    has_business_profile?: boolean;
+    has_professional_profile?: boolean;
+    is_customer?: boolean;
+    is_super_admin?: boolean;
+  } | null | undefined
+): boolean {
+  if (!user) return false;
+  if (isPlatformAdminUser(user) || hasRegisteredBusinessOrProfessional(user)) return false;
+  if (isStaffUser(user) || isStudentUser(user) || isParentUser(user)) return false;
+  const codes = new Set([
+    ...(user.role_codes ?? []).map((r) => String(r).toLowerCase().trim()),
+    ...(user.roles ?? []).map((r) => String(r).toLowerCase().trim()),
+    ...(user.memberships ?? []).map((m) => String(m.role_code ?? "").toLowerCase().trim()),
+    String(user.primary_role ?? "").toLowerCase().trim(),
+  ]);
+  return (
+    Boolean(user.is_customer) ||
+    codes.has("client") ||
+    codes.has("customer") ||
+    codes.has("consumer")
+  );
+}
+
+export const PORTAL_NO_BUSINESS_ALLOWED_ROUTES = new Set([
+  "/admin",
+  "/admin/account",
+  "/admin/favorites",
+  "/admin/enquiries",
+  "/admin/sales/enquiries",
+  "/admin/bookings",
+  "/admin/sales/bookings",
+  "/admin/orders",
+  "/admin/sales/orders",
+  "/admin/sales/subscribers",
+  "/admin/finance",
+  "/admin/finance/transactions",
+  "/admin/finance/invoice",
+  "/admin/finance/invoices",
+  "/admin/finance/recurring-expenses",
+  "/admin/finance/performance",
+  "/admin/operations/work-chat",
+  "/admin/work-chat",
+]);
+
+export function isAllowedPortalRouteWithoutBusiness(
+  pathname: string,
+  searchParams?: URLSearchParams | { get: (name: string) => string | null } | null,
+  options?: { allowClientOperationsWork?: boolean }
+): boolean {
+  const normalized = normalizeAdminPath(pathname);
+  if (!normalized.startsWith("/admin")) return true;
+
+  if (
+    normalized === "/admin/company" &&
+    (searchParams?.get("mode") === "create" || searchParams?.get("new") === "1")
+  ) {
+    return true;
+  }
+
+  if (options?.allowClientOperationsWork && (normalized === "/admin/operations/work" || normalized === "/admin/operations/tasks")) {
+    return true;
+  }
+
+  for (const allowed of PORTAL_NO_BUSINESS_ALLOWED_ROUTES) {
+    if (allowed === "/admin" || allowed === "/admin/finance") {
+      if (normalized === allowed) return true;
+      continue;
+    }
+    if (normalized === allowed || normalized.startsWith(`${allowed}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const BUSINESS_FINANCE_ROLE_CODES = new Set([
+  "finance_head",
+  "finance_manager",
+  "accountant",
+  "institution_accountant",
+  "head_of_operations",
+  "business_operations_manager",
+]);
+
+export function hasBusinessFinanceTransactionAccess(
+  user: {
+    role_codes?: string[];
+    roles?: string[];
+    permissions?: string[];
+    memberships?: InstitutionMembership[];
+    is_super_admin?: boolean;
+    has_business_profile?: boolean;
+    has_professional_profile?: boolean;
+  } | null | undefined
+) {
+  if (!user) return false;
+  if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return true;
+  if (isPersonalFinanceUser(user) || isStudentUser(user) || isParentUser(user)) return false;
+  if (
+    user.role_codes?.some((code) =>
+      BUSINESS_FINANCE_ROLE_CODES.has(String(code).toLowerCase().trim())
+    )
+  ) {
+    return true;
+  }
+  if (
+    user.memberships?.some((m) =>
+      BUSINESS_FINANCE_ROLE_CODES.has(String(m.role_code ?? "").toLowerCase().trim())
+    )
+  ) {
+    return true;
+  }
+  return (
+    hasPermission(user, "finance.transactions.view") ||
+    hasPermission(user, "finance.transactions.create") ||
+    hasPermission(user, "finance.transactions.edit") ||
+    hasPermission(user, "finance.transactions") ||
+    hasPermission(user, "finance.income.view") ||
+    hasPermission(user, "finance.income.create") ||
+    hasPermission(user, "finance.expense.view") ||
+    hasPermission(user, "finance.expense.create") ||
+    hasPermission(user, "finance.platform.transactions.view") ||
+    hasPermission(user, "finance.platform.income.view") ||
+    hasPermission(user, "finance.platform.expense.view")
+  );
+}
+
+export function isPersonalTransactionUser(
+  user: {
+    role_codes?: string[];
+    roles?: string[];
+    permissions?: string[];
+    memberships?: InstitutionMembership[];
+    is_super_admin?: boolean;
+    has_business_profile?: boolean;
+    has_professional_profile?: boolean;
+    is_customer?: boolean;
+  } | null | undefined
+) {
+  if (!user) return false;
+  return !hasBusinessFinanceTransactionAccess(user);
 }
 
 export const STAFF_ROLE_CODES = new Set([
@@ -633,7 +805,7 @@ export function isStaffUser(
       const mc = (m.role_code ?? "").toLowerCase().trim();
       return (
         STAFF_ROLE_CODES.has(mc) ||
-        (mc && mc !== "student" && mc !== "parent" && mc !== "customer" && mc !== "client")
+        (mc && !["student", "parent", "customer", "consumer", "client", "patient", "guest"].includes(mc))
       );
     })
   ) {
@@ -666,6 +838,8 @@ export function isStaffUser(
         !user.role_codes?.includes("student") &&
         !user.role_codes?.includes("parent") &&
         !user.role_codes?.includes("customer") &&
+        !user.role_codes?.includes("consumer") &&
+        !user.role_codes?.includes("patient") &&
         !user.role_codes?.includes("client"))
   );
 }
@@ -689,8 +863,8 @@ export function isCustomerUser(
   // If consumer listed business or professional profile or is institution admin, treat as admin, NOT customer
   if (user.has_business_profile || user.has_professional_profile) return false;
   if (isInstitutionAdminUser(user)) return false;
-  // Staff members are employees of the business/institution, NOT customers
-  if (isStaffUser(user)) return false;
+  // Staff & Client members belong to a business/institution, NOT general customers
+  if (isStaffUser(user) || isClientUser(user)) return false;
   if (
     user.role_codes?.some((r) =>
       [
@@ -699,6 +873,7 @@ export function isCustomerUser(
         "student",
         "parent",
         "driver",
+        "client",
         "staff",
         "hod",
         "head_of_operations",
@@ -805,70 +980,41 @@ export function isAdminPathVisibleForRole(
     if (normalized === "/admin/students" || normalized.startsWith("/admin/students/")) return false;
     return true;
   }
+  if (isPortalUserWithoutBusiness(user)) {
+    return isAllowedPortalRouteWithoutBusiness(normalized, null, {
+      allowClientOperationsWork: isClientUser(user),
+    });
+  }
   if (isCustomerUser(user)) {
-    return (
-      normalized === "/admin" ||
-      normalized === "/admin/enquiries" ||
-      normalized.startsWith("/admin/enquiries/") ||
-      normalized === "/admin/bookings" ||
-      normalized.startsWith("/admin/bookings/") ||
-      normalized === "/admin/orders" ||
-      normalized.startsWith("/admin/orders/") ||
-      normalized === "/admin/favorites" ||
-      normalized.startsWith("/admin/favorites/") ||
-      normalized === "/admin/finance" ||
-      normalized.startsWith("/admin/finance/") ||
-      normalized === "/admin/my-profile" ||
-      normalized.startsWith("/admin/my-profile/") ||
-      normalized === "/admin/account" ||
-      normalized.startsWith("/admin/account/") ||
-      normalized === "/admin/work-chat" ||
-      normalized.startsWith("/admin/work-chat/") ||
-      normalized === "/admin/operations/work-chat" ||
-      normalized.startsWith("/admin/operations/work-chat/") ||
-      normalized === "/admin/company" ||
-      normalized.startsWith("/admin/company/")
-    );
+    return isAllowedPortalRouteWithoutBusiness(normalized, null, { allowClientOperationsWork: false });
   }
   if (isClientUser(user)) {
-    if (
-      isBusinessDeployment() &&
-      !isStudentUser(user) &&
-      !isParentUser(user) &&
-      !isCustomerUser(user) &&
-      (
-        normalized === "/admin/analytics" ||
-        normalized.startsWith("/admin/analytics/") ||
-        normalized === "/admin/marketing" ||
-        normalized.startsWith("/admin/marketing/") ||
-        normalized === "/admin/content/blog" ||
-        normalized.startsWith("/admin/content/blog/") ||
-        normalized === "/admin/seo-links" ||
-        normalized.startsWith("/admin/seo-links/") ||
-        normalized === "/admin/seo-locations" ||
-        normalized.startsWith("/admin/seo-locations/") ||
-        normalized === "/admin/text-content" ||
-        normalized.startsWith("/admin/text-content/")
-      )
-    ) {
+    if (hasRegisteredBusinessOrProfessional(user)) {
+      if (
+        normalized === "/admin/users" ||
+        normalized.startsWith("/admin/users/") ||
+        normalized === "/admin/categories" ||
+        normalized.startsWith("/admin/categories/") ||
+        normalized === "/admin/catalog" ||
+        normalized.startsWith("/admin/catalog/") ||
+        normalized === "/admin/locations" ||
+        normalized.startsWith("/admin/locations/") ||
+        normalized === "/admin/business-type-access" ||
+        normalized.startsWith("/admin/business-type-access/") ||
+        normalized === "/admin/master-data" ||
+        normalized.startsWith("/admin/master-data/") ||
+        normalized === "/admin/education-master" ||
+        normalized.startsWith("/admin/education-master/") ||
+        (normalized === "/admin/institutions" && !normalized.startsWith("/admin/institutions/academic-years")) ||
+        (normalized.startsWith("/admin/institutions/") &&
+          !normalized.startsWith("/admin/institutions/academic-years") &&
+          !normalized.startsWith("/admin/institutions/libraries"))
+      ) {
+        return false;
+      }
       return true;
     }
-    return (
-      normalized === "/admin/operations/tasks" ||
-      normalized.startsWith("/admin/operations/tasks/") ||
-      normalized === "/admin/finance" ||
-      normalized.startsWith("/admin/finance/") ||
-      normalized === "/admin/my-profile" ||
-      normalized.startsWith("/admin/my-profile/") ||
-      normalized === "/admin/account" ||
-      normalized.startsWith("/admin/account/") ||
-      normalized === "/admin/work-chat" ||
-      normalized.startsWith("/admin/work-chat/") ||
-      normalized === "/admin/operations/work-chat" ||
-      normalized.startsWith("/admin/operations/work-chat/") ||
-      normalized === "/admin/company" ||
-      normalized.startsWith("/admin/company/")
-    );
+    return isAllowedPortalRouteWithoutBusiness(normalized, null, { allowClientOperationsWork: true });
   }
   if (normalized === "/admin/my-profile" || normalized.startsWith("/admin/my-profile/")) {
     return !isStudentUser(user) && !isParentUser(user);
@@ -877,6 +1023,7 @@ export function isAdminPathVisibleForRole(
     return !isStudentUser(user) && !isParentUser(user);
   }
   if (normalized === "/admin/affiliate" || normalized.startsWith("/admin/affiliate")) return true;
+  if (normalized === "/admin/company" || normalized.startsWith("/admin/company/")) return true;
   if (
     normalized === "/admin/work-chat" ||
     normalized.startsWith("/admin/work-chat/") ||
@@ -943,6 +1090,7 @@ export function isAdminPathVisibleForRole(
     if (
       normalized === "/admin/operations" ||
       normalized === "/admin/operations/tasks" ||
+      normalized === "/admin/operations/work" ||
       normalized === "/admin/operations/work-logs"
     ) {
       return true;
@@ -1553,6 +1701,7 @@ export function getRequestPermission(method: string, url: string) {
   if (pathname.includes("/api/admin/staff/jobs")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/staff/applicants")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/finance/transactions")) return AUTHENTICATED_LOOKUP_PERMISSION;
+  if (pathname.includes("/api/admin/finance/scan-bill")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/finance/income")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/finance/expense")) return AUTHENTICATED_LOOKUP_PERMISSION;
   if (pathname.includes("/api/admin/finance/allowance")) return AUTHENTICATED_LOOKUP_PERMISSION;
@@ -1727,10 +1876,16 @@ export function hasAdminPagePermission(
   if (!user) return false;
   if (!isAdminPathVisibleForRole(user, normalized)) return false;
   if (isPlatformAdminUser(user) || isInstitutionAdminUser(user)) return true;
+  if (isPortalUserWithoutBusiness(user)) {
+    return isAllowedPortalRouteWithoutBusiness(normalized, null, {
+      allowClientOperationsWork: isClientUser(user),
+    });
+  }
   if (isCustomerUser(user)) return true;
   if (isClientUser(user)) return true;
 
   if (normalized === "/admin/affiliate" || normalized.startsWith("/admin/affiliate")) return true;
+  if (normalized === "/admin/company" || normalized.startsWith("/admin/company/")) return true;
   if (
     normalized === "/admin/work-chat" ||
     normalized.startsWith("/admin/work-chat/") ||
@@ -1832,6 +1987,7 @@ export function hasAdminPagePermission(
     if (
       normalized === "/admin/operations" ||
       normalized === "/admin/operations/tasks" ||
+      normalized === "/admin/operations/work" ||
       normalized === "/admin/operations/work-logs"
     ) {
       return true;
@@ -1857,6 +2013,9 @@ export function hasAdminPagePermission(
       isPlatformAdminUser(user) ||
       isInstitutionAdminUser(user) ||
       isCustomerUser(user) ||
+      isClientUser(user) ||
+      isStudentUser(user) ||
+      isParentUser(user) ||
       hasPermission(user, getPageViewPermission(normalized))
     );
   }
@@ -1970,12 +2129,10 @@ export function hasAdminPagePermission(
       (isCustomerUser(user) || isClientUser(user)) &&
       (normalized === "/admin/finance" ||
         normalized === "/admin/finance/transactions" ||
-        normalized === "/admin/finance/allowance" ||
+        normalized === "/admin/finance/invoice" ||
+        normalized === "/admin/finance/invoices" ||
         normalized === "/admin/finance/recurring-expenses" ||
-        normalized === "/admin/finance/performance" ||
-        normalized === "/admin/finance/categories" ||
-        normalized === "/admin/finance/income" ||
-        normalized === "/admin/finance/expense")
+        normalized === "/admin/finance/performance")
     ) {
       return true;
     }
@@ -2151,6 +2308,15 @@ export function hasAdminPagePermission(
     return hasPermission(user, "notifications.controls.view");
   }
 
+  if (
+    normalized === "/admin/orders" ||
+    normalized.startsWith("/admin/orders/") ||
+    normalized === "/admin/bookings" ||
+    normalized.startsWith("/admin/bookings/")
+  ) {
+    return true;
+  }
+
   return hasPermission(user, getPageViewPermission(normalized));
 }
 
@@ -2171,7 +2337,7 @@ export function getFirstAllowedAdminPath(
   if (isInstitutionAdminUser(user)) return "/admin";
   if (isCustomerUser(user)) return "/admin";
   if (isStaffUser(user)) return "/admin";
-  if (isClientUser(user)) return "/admin/operations/tasks";
+  if (isClientUser(user)) return "/admin";
   const match = ADMIN_PERMISSION_MODULES.find(
     (module) =>
       isAdminPathVisibleForRole(user, module.page) &&
@@ -2179,6 +2345,21 @@ export function getFirstAllowedAdminPath(
   );
   return match?.page ?? "/admin";
 }
+
+export const NON_STAFF_PORTAL_ROLE_CODES = [
+  "student",
+  "parent",
+  "guardian",
+  "customer",
+  "consumer",
+  "client",
+  "patient",
+  "guest",
+] as const;
+
+export const NON_STAFF_ROLE_CODES_SQL = NON_STAFF_PORTAL_ROLE_CODES
+  .map((code) => `'${code}'`)
+  .join(", ");
 
 export function getInstitutionIdFromUrl(url: string) {
   const searchParams = new URL(url).searchParams;

@@ -1,7 +1,7 @@
 import { recordPerformancePoints } from "@/lib/performance/performance-engine";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser, requireAdmin } from "@/lib/auth/auth";
-import { isPlatformAdminUser, isInstitutionAdminUser } from "@/lib/auth/permissions";
+import { isPlatformAdminUser, isInstitutionAdminUser, NON_STAFF_ROLE_CODES_SQL } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getPageCount, getPagination } from "@/lib/queries/pagination";
 import { resolveBusinessScopeContext } from "@/lib/tenancy/business-scope";
@@ -688,6 +688,27 @@ export async function handleDocumentGet(req: Request, defaultDocType: string) {
          ) default_ip ON TRUE
          WHERE u.is_active = TRUE
            AND COALESCE(u.is_deleted, FALSE) = FALSE
+           AND (
+             im.id IS NOT NULL AND LOWER(COALESCE(r.code, '')) NOT IN (${NON_STAFF_ROLE_CODES_SQL})
+             OR (
+               im.id IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM institution_memberships im_ex
+                 INNER JOIN roles r_ex ON r_ex.id = im_ex.role_id
+                 WHERE im_ex.user_id = u.id
+                   AND im_ex.is_active = TRUE
+                   AND COALESCE(im_ex.is_deleted, FALSE) = FALSE
+                   ${targetInstitutionId ? `AND im_ex.institution_id = ${targetInstitutionId}` : ""}
+                   AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM user_roles ur_ex
+                 INNER JOIN roles r_ex ON r_ex.id = ur_ex.role_id
+                 WHERE ur_ex.user_id = u.id
+                   AND LOWER(COALESCE(r_ex.code, '')) IN (${NON_STAFF_ROLE_CODES_SQL})
+               )
+             )
+           )
            ${instFilter}
          ORDER BY u.id, u.full_name ASC
          LIMIT 250`

@@ -9,10 +9,12 @@ import {
   type InstitutionMembership,
 } from "@/lib/auth/permissions";
 import {
-  MAX_TASK_ASSIGNEES,
   doesUserMatchSubtask,
+  getActiveRunningSessions,
+  isSubtaskRunningForUser,
   startUserSessionOnSubtask,
   stopUserSessionOnSubtask,
+  type SubtaskUserSession,
 } from "@/lib/operations/work-for-helpers";
 import { resolveUserWorkForIdentity } from "@/lib/operations/work-for-server";
 
@@ -87,6 +89,14 @@ export interface WorkSubTaskItem {
   created_by_id?: number | null;
   deliverable?: string | null;
   notes?: string | null;
+  started_at?: string | null;
+  started_by_id?: number | string | null;
+  started_by_name?: string | null;
+  stopped_at?: string | null;
+  stopped_by_id?: number | string | null;
+  stopped_by_name?: string | null;
+  logged_minutes?: number;
+  user_sessions?: Record<string, SubtaskUserSession>;
   work_updates: WorkSubTaskUpdateItem[];
   deliverables: WorkSubTaskDeliverableItem[];
   uploads_count: number;
@@ -118,6 +128,9 @@ export interface WorkThreadSummary {
   approval_status?: "assigned" | "approved" | "pending" | "rejected" | "none";
   share_token?: string | null;
   pending_requests_count?: number;
+  source_type?: string | null;
+  source_id?: string | null;
+  source_details?: Record<string, unknown> | null;
 }
 
 export interface WorkChatMessageRow {
@@ -166,6 +179,9 @@ export interface WorkTaskDetail {
   can_participate?: boolean;
   approval_status?: "assigned" | "approved" | "pending" | "rejected" | "none";
   pending_requests_count?: number;
+  source_type?: string | null;
+  source_id?: string | null;
+  source_details?: Record<string, unknown> | null;
 }
 
 export type WorkChatAccessMode = "assigned_only" | "approval_required" | "anyone_with_link";
@@ -303,6 +319,9 @@ export async function ensureWorkChatTables(): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_work_chat_invites_task ON work_chat_invites (task_id, status);
     CREATE INDEX IF NOT EXISTS idx_work_chat_invites_token ON work_chat_invites (invite_token);
+    ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS source_type VARCHAR(30);
+    ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS source_id VARCHAR(100);
+    ALTER TABLE operations_tasks ADD COLUMN IF NOT EXISTS source_details JSONB DEFAULT '{}'::jsonb;
   `);
   // Purge any orphaned chat records whose parent work no longer exists in operations_tasks.
   await db
@@ -645,6 +664,11 @@ export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown)
         return 0;
       });
 
+    const rawUserSessions =
+      rec.user_sessions && typeof rec.user_sessions === "object" && !Array.isArray(rec.user_sessions)
+        ? (rec.user_sessions as Record<string, SubtaskUserSession>)
+        : undefined;
+
       items.push({
       id: rawId || `subtask-${idx + 1}`,
       title: rawTitle,
@@ -674,6 +698,32 @@ export function normalizeWorkSubTasks(raw: unknown, fallbackCreatedAt?: unknown)
           : null,
       notes:
         typeof rec.notes === "string" && rec.notes.trim() ? rec.notes.trim() : null,
+      started_at:
+        typeof rec.started_at === "string" && rec.started_at.trim() ? rec.started_at.trim() : null,
+      started_by_id:
+        rec.started_by_id !== undefined && rec.started_by_id !== null
+          ? Number.isInteger(Number(rec.started_by_id))
+            ? Number(rec.started_by_id)
+            : String(rec.started_by_id)
+          : null,
+      started_by_name:
+        typeof rec.started_by_name === "string" && rec.started_by_name.trim()
+          ? rec.started_by_name.trim()
+          : null,
+      stopped_at:
+        typeof rec.stopped_at === "string" && rec.stopped_at.trim() ? rec.stopped_at.trim() : null,
+      stopped_by_id:
+        rec.stopped_by_id !== undefined && rec.stopped_by_id !== null
+          ? Number.isInteger(Number(rec.stopped_by_id))
+            ? Number(rec.stopped_by_id)
+            : String(rec.stopped_by_id)
+          : null,
+      stopped_by_name:
+        typeof rec.stopped_by_name === "string" && rec.stopped_by_name.trim()
+          ? rec.stopped_by_name.trim()
+          : null,
+      logged_minutes: Number(rec.logged_minutes || 0) || 0,
+      user_sessions: rawUserSessions,
       work_updates: workUpdates,
       deliverables,
       uploads_count: deliverables.length,
@@ -862,14 +912,14 @@ async function resolveVisibilityClause(user: AuthUserLike): Promise<{
       : `t.institution_id = ANY($3::int[])`;
     return {
       whereSql: `((${instScope} AND (${participateSql} OR ${discoverablePredicate})) OR ${participateSql})`,
-      participateSql: `(${instScope} AND ${participateSql})`,
+      participateSql,
       params,
     };
   }
 
   return {
-    whereSql: `(${participateSql} OR ${discoverablePredicate})`,
-    participateSql,
+    whereSql: `(COALESCE(CARDINALITY($3::int[]), 0) >= 0 AND (${participateSql} OR ${discoverablePredicate}))`,
+    participateSql: `(COALESCE(CARDINALITY($3::int[]), 0) >= 0 AND ${participateSql})`,
     params,
   };
 }
@@ -889,6 +939,7 @@ export async function getAccessibleWorkById(
             t.assigned_employee_id, t.assigned_employee_name,
             t.project_leader_id, t.project_leader_name,
             t.assigned_employees, t.sub_tasks, t.assigned_clients,
+            t.source_type, t.source_id, t.source_details,
             COALESCE(wcas.access_mode, 'assigned_only') AS access_mode,
             wcas.share_token,
             (${vis.participateSql}) AS can_participate,
@@ -964,6 +1015,9 @@ export async function listWorkThreadsForUser(
       t.assigned_employees,
       t.sub_tasks,
       t.assigned_clients,
+      t.source_type,
+      t.source_id,
+      t.source_details,
       COALESCE(wcas.access_mode, 'assigned_only') AS access_mode,
       wcas.share_token,
       (${vis.participateSql}) AS can_participate,
@@ -1057,6 +1111,12 @@ export async function listWorkThreadsForUser(
       approval_status: (r.approval_status as WorkThreadSummary["approval_status"]) || "none",
       share_token: r.share_token ? String(r.share_token) : null,
       pending_requests_count: Number(r.pending_requests_count || 0),
+      source_type: r.source_type ? String(r.source_type) : null,
+      source_id: r.source_id ? String(r.source_id) : null,
+      source_details:
+        r.source_details && typeof r.source_details === "object"
+          ? (r.source_details as Record<string, unknown>)
+          : null,
     };
   });
 
@@ -1506,7 +1566,6 @@ export async function appendWorkSubTask(input: {
     if (!m || !Number.isInteger(m.id) || m.id <= 0 || seenIds.has(m.id)) continue;
     seenIds.add(m.id);
     dedupedAssignees.push(m);
-    if (dedupedAssignees.length >= MAX_TASK_ASSIGNEES) break;
   }
   const primaryAssignee = dedupedAssignees[0] || null;
   const combinedAssigneeNames = dedupedAssignees.map((a) => a.name).join(", ") || null;
@@ -1587,6 +1646,7 @@ export async function addWorkSubTaskUpdate(input: {
   updatedSubTask: WorkSubTaskItem;
   subTasks: WorkSubTaskItem[];
   previousStatus: string;
+  actionPerformed: "started" | "stopped" | "updated";
 }> {
   const ALLOWED_ALL_STATUSES = [
     "pending",
@@ -1650,6 +1710,9 @@ export async function addWorkSubTaskUpdate(input: {
     if (hasAssignees && !doesUserMatchSubtask(targetSub, input.authorId, authorIdentity?.email, authorIdentity)) {
       throw new Error("Only an assigned person logged in can start this task (In Progress).");
     }
+    if (isSubtaskRunningForUser(targetSub, input.authorId)) {
+      throw new Error("You have already started this task.");
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -1679,14 +1742,28 @@ export async function addWorkSubTaskUpdate(input: {
     Boolean(requestedStatus) &&
     requestedStatus !== "in_progress";
 
+  const wasRunningForAuthor = isSubtaskRunningForUser(targetSub, input.authorId);
+  const activeSessionsBefore = getActiveRunningSessions(targetSub);
+  if (
+    isStoppingSub &&
+    requestedStatus === "pending" &&
+    !wasRunningForAuthor &&
+    activeSessionsBefore.length > 0
+  ) {
+    throw new Error("You have not started this task, so you cannot stop another person's session.");
+  }
+
   let updatedTargetSub: Record<string, unknown> = {
     ...targetSub,
     work_updates: nextUpdates,
   };
+  let actionPerformed: "started" | "stopped" | "updated" = "updated";
   if (isStartingSub) {
     updatedTargetSub = startUserSessionOnSubtask(updatedTargetSub, input.authorId, input.authorName, nowIso);
+    actionPerformed = "started";
   } else if (isStoppingSub && requestedStatus) {
     updatedTargetSub = stopUserSessionOnSubtask(updatedTargetSub, input.authorId, input.authorName, nowIso, requestedStatus);
+    actionPerformed = "stopped";
   } else if (requestedStatus) {
     updatedTargetSub.status = requestedStatus;
   }
@@ -1724,7 +1801,7 @@ export async function addWorkSubTaskUpdate(input: {
 
   const subTasks = normalizeWorkSubTasks(updRes.rows[0]?.sub_tasks, updRes.rows[0]?.created_at);
   const updatedSubTask = subTasks.find((s) => s.id === input.subTaskId) || subTasks[subIdx];
-  return { updatedSubTask, subTasks, previousStatus: prevStatus };
+  return { updatedSubTask, subTasks, previousStatus: prevStatus, actionPerformed };
 }
 
 export async function deleteWorkSubTask(input: {

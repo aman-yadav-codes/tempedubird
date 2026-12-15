@@ -16,6 +16,7 @@ import { loginUser } from "@/services/authService";
 import { comparePassword, hashPassword } from "@/lib/auth/hash";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { hasAdminPagePermission, getFirstAllowedAdminPath } from "@/lib/auth/permissions";
+import { ensureClientRoleAndMembership, syncActiveClientForUser } from "@/lib/auth/client-sync";
 
 export async function POST(req: Request) {
   try {
@@ -35,6 +36,9 @@ export async function POST(req: Request) {
     try {
       const loginRes = await loginUser(email, password);
       user = loginRes.user;
+      if (user?.id) {
+        await syncActiveClientForUser(user.id, user.email, user.phone).catch(() => {});
+      }
     } catch (standardLoginErr: any) {
       const standardErrMsg = String(standardLoginErr?.message || "");
       const isDbDown =
@@ -112,31 +116,8 @@ export async function POST(req: Request) {
             }
           }
 
-          // Ensure client role
-          let roleRes = await db.query(`SELECT id FROM roles WHERE code = 'client' LIMIT 1`);
-          if (roleRes.rows.length === 0) {
-            await db.query(`INSERT INTO roles (name, code, scope_id, is_system) VALUES ('Client', 'client', 1, TRUE) ON CONFLICT (code) DO NOTHING`);
-            roleRes = await db.query(`SELECT id FROM roles WHERE code = 'client' LIMIT 1`);
-          }
-          const clientRoleId = roleRes.rows[0]?.id;
-          if (clientRoleId && user?.id) {
-            await db.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [user.id, clientRoleId]);
-            if (client.institution_id) {
-              await db.query(
-                `INSERT INTO institution_memberships (institution_id, user_id, role_id, is_active, is_deleted, status, is_current)
-                 VALUES ($1, $2, $3, TRUE, FALSE, 'ACTIVE', TRUE)
-                 ON CONFLICT (institution_id, user_id) 
-                 DO UPDATE SET 
-                   role_id = EXCLUDED.role_id,
-                   is_active = TRUE, 
-                   is_deleted = FALSE, 
-                   status = 'ACTIVE',
-                   is_current = TRUE,
-                   deleted_at = NULL, 
-                   updated_at = NOW()`,
-                [client.institution_id, user.id, clientRoleId]
-              ).catch(() => {});
-            }
+          if (user?.id) {
+            await ensureClientRoleAndMembership(user.id, client.institution_id);
           }
 
           if (user?.id && client.user_id !== user.id) {

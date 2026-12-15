@@ -3,12 +3,13 @@
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import {
   Shield,
   LogIn,
   User,
   ShoppingCart,
+  MessageSquare,
   Search,
   X,
   ArrowRight,
@@ -85,6 +86,8 @@ import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { parseSearchIntent } from "@/lib/utils/search-intent";
 import { ProductStoresDialog } from "@/components/public/product-stores-dialog";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
+import { WorkChatCenter } from "@/components/operations/work-chat-center";
+import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 
 interface SearchResultItem {
   id: number | string;
@@ -278,6 +281,7 @@ const TOP_NAV_ITEMS = [
 
 export function PlatformAdminHeader() {
   const router = useRouter();
+  const pathname = usePathname();
   const { user, clearAuth } = useAuthStore();
   const { getTotalCount, toggleCart } = useCartStore();
   const [mounted, setMounted] = useState(false);
@@ -602,7 +606,9 @@ export function PlatformAdminHeader() {
   );
 
   return (
-    <header className="w-full border-b border-sky-100 bg-gradient-to-r from-sky-50/95 via-white/95 to-sky-50/95 backdrop-blur-md sticky top-0 z-50 transition-colors shadow-2xs">
+    <>
+      <div className="h-[65px] sm:h-[81px] w-full shrink-0" aria-hidden="true" />
+      <header className="fixed top-0 left-0 right-0 z-50 w-full border-b border-sky-100 bg-gradient-to-r from-sky-50/95 via-white/95 to-sky-50/95 backdrop-blur-md transition-colors shadow-2xs">
       <div className="w-full px-3 sm:px-5 lg:px-6 h-16 sm:h-20 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
         {/* Left: 143Panda Platform Brand */}
         <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
@@ -637,7 +643,7 @@ export function PlatformAdminHeader() {
 
             if ((item as any).isSpecialCategory) {
               return (
-                <DropdownMenu key={item.label}>
+                <DropdownMenu key={item.label} modal={false}>
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
@@ -711,7 +717,7 @@ export function PlatformAdminHeader() {
             }
 
             const navItemElement = (
-              <DropdownMenu key={item.label}>
+              <DropdownMenu key={item.label} modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
@@ -767,7 +773,7 @@ export function PlatformAdminHeader() {
           })}
 
           {/* Responsive "More" Dropdown: holds Dishes & Rooms on all desktop screens, and Events & Financial on < 2xl screens */}
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
@@ -873,8 +879,34 @@ export function PlatformAdminHeader() {
           </DropdownMenu>
         </nav>
 
-        {/* Right: Cart, Country Flag, Location Selector, User Profile */}
+        {/* Right: Chat/Messages, Cart, Country Flag, Location Selector, User Profile */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Chat / Message Icon Button */}
+          {mounted && user && isWorkChatAllowed(user, pathname) ? (
+            <WorkChatCenter
+              className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
+              iconClassName="size-4.5"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (user) {
+                  router.push(toRoleRoutePath("/admin/operations/work-chat", user));
+                  return;
+                }
+                toast.info("Please sign in to open Work Chat");
+                setAuthDialogTab("signin");
+                setAuthDialogOpen(true);
+              }}
+              className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
+              title={user ? "Messages" : "Sign in to open Chat"}
+              aria-label="Messages"
+            >
+              <MessageSquare className="size-4.5" />
+            </button>
+          )}
+
           {/* Cart Button with vibrant Red Count Badge */}
           <button
             type="button"
@@ -893,7 +925,7 @@ export function PlatformAdminHeader() {
 
           {/* Country Flag Selector (Dynamic Country & Currency: ZA 🇿🇦, IN 🇮🇳, US 🇺🇸 etc.) - Desktop Only */}
           <div className="hidden md:flex items-center">
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -956,7 +988,7 @@ export function PlatformAdminHeader() {
           {/* User Profile / Login Button - Desktop Only */}
           <div className="hidden md:flex items-center">
             {user ? (
-              <DropdownMenu>
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
@@ -1165,7 +1197,7 @@ export function PlatformAdminHeader() {
               </button>
 
               {/* Country & Currency Dropdown */}
-              <DropdownMenu>
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
@@ -1815,5 +1847,6 @@ export function PlatformAdminHeader() {
       {/* Shopping Cart Drawer */}
       <CartDrawer />
     </header>
+    </>
   );
 }

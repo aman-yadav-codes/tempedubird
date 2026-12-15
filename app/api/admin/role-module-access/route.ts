@@ -4,6 +4,11 @@ import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { matchCategoryToBusinessTypeId } from "@/lib/auth/business-type-matcher";
 import {
+  buildEffectiveRoleFilterSql,
+  ensureCategoryBusinessTypeRolesSchema,
+  resolveInstitutionBusinessCategoryScope,
+} from "@/lib/auth/category-business-type-roles";
+import {
   canUserManageInstitutionModuleAccess,
   ensureRoleModuleAccessSchema,
   getRoleModuleAccessTree,
@@ -143,6 +148,26 @@ export async function GET(req: Request) {
     }[] = [];
 
     if (auth.institutionId || hasCategoryParam) {
+      await ensureCategoryBusinessTypeRolesSchema(db);
+      const businessScope = auth.institutionId
+        ? await resolveInstitutionBusinessCategoryScope(db, auth.institutionId)
+        : null;
+      const roleFilter = auth.institutionId
+        ? buildEffectiveRoleFilterSql({
+            categoryId: businessScope?.categoryId,
+            subcategoryId: businessScope?.subcategoryId,
+            businessTypeId: businessScope?.businessTypeId,
+            roleAlias: "r",
+            startParamIndex: 2,
+          })
+        : buildEffectiveRoleFilterSql({
+            categoryId,
+            subcategoryId,
+            businessTypeId: platformSelectedBusinessTypeId,
+            roleAlias: "r",
+            startParamIndex: 3,
+          });
+
       const rolesRes = await db.query<{
         id: number;
         name: string;
@@ -173,15 +198,8 @@ export async function GET(req: Request) {
                AND LOWER(r.code) <> 'platform_admin'
                AND (r.institution_id IS NULL OR r.institution_id = $1)
                AND (
-                 NOT EXISTS (
-                   SELECT 1 FROM business_type_roles btr
-                   JOIN institution_profiles ip ON ip.id = $1 AND ip.institution_type_id = btr.business_type_id
-                 )
-                 OR r.id IN (
-                   SELECT btr.role_id FROM business_type_roles btr
-                   JOIN institution_profiles ip ON ip.id = $1 AND ip.institution_type_id = btr.business_type_id
-                   WHERE btr.is_enabled = true
-                 )
+                 r.institution_id = $1
+                 OR ${roleFilter.clause}
                  OR EXISTS (
                    SELECT 1 FROM institution_memberships im
                    WHERE im.institution_id = $1 AND im.role_id = r.id
@@ -205,23 +223,11 @@ export async function GET(req: Request) {
              WHERE COALESCE(r.is_deleted, false) = false
                AND LOWER(r.code) <> 'platform_admin'
                AND r.institution_id IS NULL
-               ${
-                 platformSelectedBusinessTypeId
-                   ? `AND (
-                        NOT EXISTS (SELECT 1 FROM business_type_roles btr WHERE btr.business_type_id = $3)
-                        OR r.id IN (
-                          SELECT btr.role_id FROM business_type_roles btr
-                          WHERE btr.business_type_id = $3 AND btr.is_enabled = true
-                        )
-                      )`
-                   : ""
-               }
+               AND ${roleFilter.clause}
              ORDER BY r.name ASC`,
         auth.institutionId
-          ? [auth.institutionId]
-          : platformSelectedBusinessTypeId
-            ? [categoryId, subcategoryId, platformSelectedBusinessTypeId]
-            : [categoryId, subcategoryId],
+          ? [auth.institutionId, ...roleFilter.params]
+          : [categoryId, subcategoryId, ...roleFilter.params],
       );
       rolesRows = rolesRes.rows;
     }

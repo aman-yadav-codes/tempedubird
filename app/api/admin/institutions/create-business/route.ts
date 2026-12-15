@@ -3,6 +3,29 @@ import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser, isStaffUser } from "@/lib/auth/permissions";
 import { syncInstitutionAcademicYearsFromTemplates } from "@/lib/queries/academic-sessions";
+import { MAX_BUSINESS_SUBCATEGORIES, normalizeSubcategoryIds, validateSubcategoryLimit } from "@/lib/utils/subcategory-limit";
+
+async function countOwnedBusinessProfiles(userId: number): Promise<number> {
+  const [bizCountRes, profCountRes, ownerMemRes, instCreatedRes] = await Promise.all([
+    db.query(`SELECT 1 FROM business_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [userId]).catch(() => ({ rowCount: 0 })),
+    db.query(`SELECT 1 FROM professional_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [userId]).catch(() => ({ rowCount: 0 })),
+    db.query(
+      `SELECT 1 FROM institution_memberships im
+       INNER JOIN roles r ON r.id = im.role_id AND COALESCE(r.is_deleted, false) = false
+       WHERE im.user_id = $1 AND im.is_active = true AND COALESCE(im.is_deleted, false) = false
+         AND lower(r.code) IN ('institution_admin', 'business_owner', 'professional_provider')
+       LIMIT 1`,
+      [userId]
+    ).catch(() => ({ rowCount: 0 })),
+    db.query(`SELECT 1 FROM institution_profiles WHERE created_by = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [userId]).catch(() => ({ rowCount: 0 })),
+  ]);
+  return (
+    (bizCountRes?.rowCount ?? 0) +
+    (profCountRes?.rowCount ?? 0) +
+    (ownerMemRes?.rowCount ?? 0) +
+    (instCreatedRes?.rowCount ?? 0)
+  );
+}
 
 export async function GET(req: Request) {
   try {
@@ -14,20 +37,7 @@ export async function GET(req: Request) {
     // Lightweight check for button visibility without scanning categories
     if (summaryOnly) {
       const currentUser = await getAuthenticatedUser(req).catch(() => null);
-      let userProfileCount = 0;
-      if (currentUser?.id) {
-        const [bizCountRes, profCountRes, instMemRes, instCreatedRes] = await Promise.all([
-          db.query(`SELECT 1 FROM business_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-          db.query(`SELECT 1 FROM professional_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-          db.query(`SELECT 1 FROM institution_memberships WHERE user_id = $1 AND is_active = true AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-          db.query(`SELECT 1 FROM institution_profiles WHERE created_by = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-        ]);
-        userProfileCount =
-          (bizCountRes?.rowCount ?? 0) +
-          (profCountRes?.rowCount ?? 0) +
-          (instMemRes?.rowCount ?? 0) +
-          (instCreatedRes?.rowCount ?? 0);
-      }
+      const userProfileCount = currentUser?.id ? await countOwnedBusinessProfiles(currentUser.id) : 0;
       return NextResponse.json({ success: true, userProfileCount });
     }
 
@@ -186,13 +196,7 @@ export async function POST(req: Request) {
     }
 
     if (!isPlatformAdminUser(currentUser)) {
-      const [bizCountRes, profCountRes, instMemRes, instCreatedRes] = await Promise.all([
-        db.query(`SELECT 1 FROM business_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-        db.query(`SELECT 1 FROM professional_profiles WHERE user_id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-        db.query(`SELECT 1 FROM institution_memberships WHERE user_id = $1 AND is_active = true AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-        db.query(`SELECT 1 FROM institution_profiles WHERE created_by = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`, [currentUser.id]).catch(() => ({ rowCount: 0 })),
-      ]);
-      const totalProfiles = (bizCountRes?.rowCount ?? 0) + (profCountRes?.rowCount ?? 0) + (instMemRes?.rowCount ?? 0) + (instCreatedRes?.rowCount ?? 0);
+      const totalProfiles = await countOwnedBusinessProfiles(currentUser.id);
       if (totalProfiles >= 1) {
         return NextResponse.json(
           { error: "Only 1 account can add 1 business profile or professional profile. You have already registered a profile." },
@@ -217,7 +221,11 @@ export async function POST(req: Request) {
     const categoryId = body.categoryId ? Number(body.categoryId) : null;
     const subcategoryId = body.subcategoryId ? Number(body.subcategoryId) : null;
     const categoryIds = Array.isArray(body.categoryIds) ? body.categoryIds.map(Number).filter(Boolean) : (categoryId ? [categoryId] : []);
-    const subcategoryIds = Array.isArray(body.subcategoryIds) ? body.subcategoryIds.map(Number).filter(Boolean) : (subcategoryId ? [subcategoryId] : []);
+    const subcategoryIds = normalizeSubcategoryIds(body.subcategoryIds, subcategoryId);
+    const subcatLimitCheck = validateSubcategoryLimit(subcategoryIds, MAX_BUSINESS_SUBCATEGORIES);
+    if (!subcatLimitCheck.valid) {
+      return NextResponse.json({ error: subcatLimitCheck.error }, { status: 400 });
+    }
     const businessStartedDate = body.businessStartedDate ? body.businessStartedDate : null;
     const galleryImages = Array.isArray(body.galleryImages) ? body.galleryImages : [];
     const portfolioImages = Array.isArray(body.portfolioImages) ? body.portfolioImages : [];

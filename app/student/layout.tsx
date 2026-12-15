@@ -37,8 +37,11 @@ import {
   Gift,
   Contact,
   Heart,
+  ArrowLeftRight,
+  ShoppingCart,
+  CalendarCheck2,
 } from "lucide-react";
-import { useAuthStore } from "@/store";
+import { useAuthStore, useCartStore } from "@/store";
 import { clearBrowserSessionData } from "@/lib/auth/clear-browser-session";
 import {
   getStoredActiveStudentEnrollmentId,
@@ -59,9 +62,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AdminAcademicSessionSelector } from "@/components/admin-academic-session-selector";
+import { AddBusinessProfileButton } from "@/components/business/add-business-profile-button";
 import { AdminNotificationCenter } from "@/components/admin-notification-center";
 import { AdminThemeToggle } from "@/components/admin-theme-toggle";
 import { AccountSwitcherDialog } from "@/components/auth/account-switcher-dialog";
+import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -81,6 +86,7 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
   const pathname = usePathname();
   const router = useRouter();
   const { user, clearAuth } = useAuthStore();
+  const { getTotalCount, toggleCart } = useCartStore();
   const [mounted, setMounted] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -197,6 +203,9 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
           badge: hasEnrolledCourses ? "Enrolled" : undefined,
         },
         { label: "My Subscription", href: "/student/subscription", icon: Sparkles },
+        { label: "Transactions", href: "/student/finance/transactions", icon: ArrowLeftRight },
+        { label: "My Orders", href: "/student/orders", icon: ShoppingCart },
+        { label: "My Bookings", href: "/student/bookings", icon: CalendarCheck2 },
         { label: "My Enquiries", href: "/student/enquiries", icon: HelpCircle },
         { label: "My Favorites", href: "/student/favorites", icon: Heart },
         { label: "My Contact", href: "/student/guardians", icon: Contact },
@@ -466,6 +475,7 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
             <div className="shrink-0">
               <AdminAcademicSessionSelector />
             </div>
+            <AddBusinessProfileButton />
 
             {/* ENROLLED INSTITUTION / PROGRAM SWITCHER DROPDOWN */}
             {enrollments.length > 0 && (
@@ -567,6 +577,22 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
             >
               <RefreshCw className="h-4 w-4 text-muted-foreground hover:text-foreground" />
             </Button>
+
+            {/* SHOPPING CART BUTTON */}
+            <button
+              type="button"
+              onClick={toggleCart}
+              title="Shopping Cart"
+              aria-label="Shopping Cart"
+              className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+            >
+              <ShoppingCart className="h-4 w-4" />
+              {mounted && getTotalCount() > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 bg-[#800000] text-white text-[10px] font-bold h-4 min-w-[16px] px-1 rounded-full flex items-center justify-center">
+                  {getTotalCount()}
+                </span>
+              )}
+            </button>
 
             {/* NOTIFICATION BELL CENTER (IMAGE 2) */}
             <AdminNotificationCenter />
@@ -684,6 +710,8 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
           open={switchAccountOpen}
           onOpenChange={setSwitchAccountOpen}
         />
+
+        <CartDrawer />
 
         {/* FOOTER */}
         <footer className="border-t border-border/80 bg-card py-4 text-center text-xs text-muted-foreground mt-auto">

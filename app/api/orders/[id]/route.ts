@@ -3,7 +3,7 @@ import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformFullAccess } from "@/lib/auth/permissions";
 import { db } from "@/lib/db/db";
 import { getSalesOrderById, ensureSalesOrdersTable } from "@/lib/queries/orders";
-import { BUYER_CANCEL_WINDOW_MS, getOrderCancelRemainingSeconds } from "@/lib/auth/store-ownership";
+import { BUYER_CANCEL_WINDOW_MS, getOrderCancelRemainingSeconds, isUserStoreOwner } from "@/lib/auth/store-ownership";
 
 /**
  * Server-side helper to verify if a user is authorized as the SELLER of this order.
@@ -29,14 +29,16 @@ async function verifyIsOrderSeller(user: any, order: any): Promise<boolean> {
     return true;
   }
 
-  // 3. Institution match
-  if (order.institution_id) {
-    const oInstId = Number(order.institution_id);
-    if (userInstId && userInstId === oInstId) return true;
-    if (userUnderInstId && userUnderInstId === oInstId) return true;
-    if (Array.isArray(user.memberships) && user.memberships.some((m: any) => Number(m.institution_id) === oInstId)) {
-      return true;
-    }
+  // 3. Institution match (only genuine store owners/admins)
+  if (
+    order.institution_id &&
+    isUserStoreOwner(user, {
+      institution_id: order.institution_id,
+      institution_profile_id: order.institution_id,
+      user_id: order.seller_user_id,
+    })
+  ) {
+    return true;
   }
 
   // 4. Business ownership in database

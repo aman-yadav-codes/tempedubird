@@ -4,6 +4,7 @@ import { getCompanyPageBySlug } from "@/lib/queries/company";
 import { db } from "@/lib/db/db";
 import { ContactPageView } from "@/components/public/contact-page-view";
 import { resolvePageMetadata } from "@/lib/seo/metadata";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export async function generateMetadata() {
 
 export default async function ContactPage() {
   const host = await getHost();
-  const { profile, businessId, isBusinessMode } = await getCurrentPublicCompanyScope(host);
+  const { profile, businessId, isBusinessMode, brandName } = await getCurrentPublicCompanyScope(host);
   const configuredBusinessId = businessId;
 
   const companyPage = await getCompanyPageBySlug(db, "contact-us", businessId);
@@ -57,12 +58,23 @@ export default async function ContactPage() {
   }
 
   return (
-    <ContactPageView
-      initialInstitutionInfo={profile}
-      initialCompanyPage={companyPage}
-      initialPrograms={programs}
-      isBusinessMode={isBusinessMode}
-      configuredBusinessId={configuredBusinessId}
-    />
+    <>
+      <PageStructuredData
+        payload={{
+          pageType: "contact",
+          url: "/contact",
+          title: `Contact ${brandName}`,
+          description: `Contact ${brandName} for enquiries, support, and office locations.`,
+          breadcrumbs: [{ name: "Contact Us", url: "/contact" }],
+        }}
+      />
+      <ContactPageView
+        initialInstitutionInfo={profile}
+        initialCompanyPage={companyPage}
+        initialPrograms={programs}
+        isBusinessMode={isBusinessMode}
+        configuredBusinessId={configuredBusinessId}
+      />
+    </>
   );
 }

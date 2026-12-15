@@ -315,7 +315,7 @@ export const dbMetrics = new DatabaseMetrics();
 // ============================================================================
 const connectTimeoutMs = getNumberEnv("DATABASE_CONNECT_TIMEOUT_MS", 10_000);
 const queryTimeoutMs = getNumberEnv("DATABASE_QUERY_TIMEOUT_MS", 20_000);
-const poolMax = getNumberEnv("DATABASE_POOL_MAX", 10);
+const poolMax = getNumberEnv("DATABASE_POOL_MAX", 18);
 const idleTimeoutMs = getNumberEnv("DATABASE_IDLE_TIMEOUT_MS", 10_000);
 const useDatabaseSsl = process.env.DATABASE_SSL !== "false";
 

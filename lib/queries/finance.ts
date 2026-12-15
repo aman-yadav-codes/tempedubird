@@ -4294,6 +4294,7 @@ export type FinanceInvoiceRow = {
 export type FinanceInvoiceListOptions = {
   scope_type: FinanceScope;
   institution_id: number | null;
+  personal_user_id?: number | null;
   search?: string;
   payment_method?: string;
   status?: string;
@@ -4437,7 +4438,10 @@ export async function listFinanceInvoices(
   const params: unknown[] = [];
   let paramIdx = 1;
 
-  if (options.scope_type === "platform") {
+  if (options.personal_user_id) {
+    conditions.push(`(fi.institution_id IS NULL AND (fi.created_by = $${paramIdx++} OR fi.staff_id = $${paramIdx++}))`);
+    params.push(options.personal_user_id, options.personal_user_id);
+  } else if (options.scope_type === "platform") {
     if (options.institution_id) {
       conditions.push(`(fi.scope_type = 'platform' OR fi.institution_id = $${paramIdx++})`);
       params.push(options.institution_id);
@@ -4536,7 +4540,8 @@ export async function deleteFinanceInvoice(
   dbRunner: Queryable,
   id: string,
   scope: FinanceScope,
-  institutionId: number | null
+  institutionId: number | null,
+  personalUserId?: number | null
 ) {
   await ensureFinanceIncomeSchema(dbRunner);
 
@@ -4566,7 +4571,11 @@ export async function deleteFinanceInvoice(
   const conditions = ["id = $1"];
   const params: unknown[] = [id];
 
-  if (scope === "platform") {
+  if (personalUserId) {
+    conditions.push("institution_id IS NULL");
+    conditions.push("(created_by = $2 OR staff_id = $2)");
+    params.push(personalUserId);
+  } else if (scope === "platform") {
     // Platform admin can delete any invoice
   } else {
     conditions.push("institution_id = $2");

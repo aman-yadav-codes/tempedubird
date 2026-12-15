@@ -14,6 +14,7 @@ import {
   TrendingUp,
   Receipt,
   ShoppingCart,
+  Plus,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -142,7 +143,17 @@ export function CustomerFinanceView() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild size="sm" className="h-9 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-sm">
+            <Link href="/customer/finance/transactions?action=add-income">
+              <Plus className="size-3.5 mr-1.5" /> Add Income
+            </Link>
+          </Button>
+          <Button asChild size="sm" className="h-9 text-xs bg-rose-600 hover:bg-rose-700 text-white font-medium shadow-sm">
+            <Link href="/customer/finance/transactions?action=add-expense">
+              <Plus className="size-3.5 mr-1.5" /> Add Expense
+            </Link>
+          </Button>
           <Button asChild size="sm" variant="outline" className="h-9 text-xs">
             <Link href="/admin/orders">
               <ShoppingCart className="size-3.5 mr-1.5" /> View My Orders

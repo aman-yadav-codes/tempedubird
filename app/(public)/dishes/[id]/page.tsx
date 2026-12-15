@@ -2,6 +2,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicDishDetailView } from "@/components/public/public-dish-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { slugify } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -170,7 +172,27 @@ export default async function DishAliasOrListingPage({
   // 1. Check if this is a single dish detail view
   const data = await fetchDishRecord(rawId);
   if (data?.dish) {
-    return <PublicDishDetailView dish={data.dish} restaurant={data.restaurant} />;
+    const d = data.dish;
+    const dishUrl = `/dishes/${d.slug || rawId}`;
+    const cityName = d.business_city || "Varanasi";
+    return (
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "dish",
+            url: dishUrl,
+            dish: d,
+            restaurant: data.restaurant,
+            breadcrumbs: [
+              { name: "Dishes & Menu", url: "/dishes" },
+              { name: cityName, url: `/dishes/in-${slugify(cityName)}` },
+              { name: d.name || d.title, url: dishUrl },
+            ],
+          }}
+        />
+        <PublicDishDetailView dish={d} restaurant={data.restaurant} />
+      </>
+    );
   }
 
   // 2. Otherwise treat as a category/location filter alias

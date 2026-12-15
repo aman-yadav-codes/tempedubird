@@ -2,6 +2,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicRoomDetailView } from "@/components/public/public-room-detail-view";
+import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { slugify } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -165,7 +167,27 @@ export default async function RoomAliasOrListingPage({
   // 1. Check if this is a single room detail view
   const data = await fetchRoomRecord(rawId);
   if (data?.room) {
-    return <PublicRoomDetailView room={data.room} hotel={data.hotel} />;
+    const r = data.room;
+    const roomUrl = `/rooms/${r.slug || rawId}`;
+    const cityName = r.business_city || "Varanasi";
+    return (
+      <>
+        <PageStructuredData
+          payload={{
+            pageType: "room",
+            url: roomUrl,
+            room: r,
+            hotel: data.hotel,
+            breadcrumbs: [
+              { name: "Hotel Rooms & Stays", url: "/rooms" },
+              { name: cityName, url: `/rooms/in-${slugify(cityName)}` },
+              { name: r.name || r.title, url: roomUrl },
+            ],
+          }}
+        />
+        <PublicRoomDetailView room={r} hotel={data.hotel} />
+      </>
+    );
   }
 
   // 2. Otherwise treat as a category/location filter alias

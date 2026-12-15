@@ -361,13 +361,458 @@ async function getInstitutionDashboardDetails(institutionIds: number[]) {
   };
 }
 
-function getTeacherCards(): StatCard[] {
+async function getTeacherCards(userId: number, institutionIds: number[]): Promise<StatCard[]> {
+  const [tasksRes, assignmentsRes, studentsRes, ticketsRes] = await Promise.all([
+    db
+      .query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count
+         FROM operations_tasks
+         WHERE (assigned_employee_id = $1 OR $1 = ANY(COALESCE(assigned_employees, '{}'::int[])))
+           AND LOWER(COALESCE(status, 'pending')) NOT IN ('completed', 'done', 'cancelled')`,
+        [userId]
+      )
+      .catch(() => ({ rows: [{ count: 0 }] })),
+    institutionIds.length
+      ? db
+          .query<{ count: number }>(
+            `SELECT COUNT(*)::int AS count
+             FROM assignments
+             WHERE institution_id = ANY($1::int[])
+               AND status = 'active'
+               AND COALESCE(is_deleted, FALSE) = FALSE`,
+            [institutionIds]
+          )
+          .catch(() => ({ rows: [{ count: 0 }] }))
+      : Promise.resolve({ rows: [{ count: 0 }] }),
+    institutionIds.length
+      ? db
+          .query<{ count: number }>(
+            `SELECT COUNT(DISTINCT student_id)::int AS count
+             FROM student_enrollments
+             WHERE institution_id = ANY($1::int[])
+               AND status = 'active'
+               AND COALESCE(is_deleted, FALSE) = FALSE`,
+            [institutionIds]
+          )
+          .catch(() => ({ rows: [{ count: 0 }] }))
+      : Promise.resolve({ rows: [{ count: 0 }] }),
+    db
+      .query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count
+         FROM support_tickets
+         WHERE (created_by = $1 ${institutionIds.length ? `OR institution_id = ANY($2::int[])` : ""})
+           AND LOWER(COALESCE(status, 'open')) NOT IN ('closed', 'resolved')
+           AND COALESCE(is_deleted, FALSE) = FALSE`,
+        institutionIds.length ? [userId, institutionIds] : [userId]
+      )
+      .catch(() => ({ rows: [{ count: 0 }] })),
+  ]);
+
   return [
-    { label: "Today's Classes", value: "4", hint: "Scheduled sessions" },
-    { label: "Assignments Due", value: "7", hint: "To review" },
-    { label: "Students", value: "126", hint: "Across assigned classes" },
-    { label: "Open Support Tickets", value: "2", hint: "Waiting on support" },
+    { label: "Active Tasks", value: formatNumber(tasksRes.rows[0]?.count), hint: "Assigned work items" },
+    { label: "Assignments", value: formatNumber(assignmentsRes.rows[0]?.count), hint: "Active evaluations" },
+    { label: "Students", value: formatNumber(studentsRes.rows[0]?.count), hint: "Across active enrollments" },
+    { label: "Open Tickets", value: formatNumber(ticketsRes.rows[0]?.count), hint: "Waiting on support" },
   ];
+}
+
+async function getSellerWorkspaceSummary(
+  currentUser: Awaited<ReturnType<typeof getAuthenticatedUser>>,
+  requestedBusinessId: number | null,
+  requestedInstitutionId: number | null,
+  allowedInstitutionIds: number[]
+) {
+  const userId = currentUser.id;
+  const userInstSet = new Set<number>(allowedInstitutionIds);
+  if (Number.isInteger((currentUser as any)?.institution_id) && Number((currentUser as any).institution_id) > 0) {
+    userInstSet.add(Number((currentUser as any).institution_id));
+  }
+  const instIds = Array.from(userInstSet);
+
+  // 1. Discover all businesses belonging to user or active memberships/institutions
+  const bizListRes = await db
+    .query<any>(
+      `SELECT DISTINCT ON (bp.id)
+         bp.*,
+         c.name AS category_name,
+         c.slug AS category_slug,
+         sc.name AS subcategory_name,
+         sc.slug AS subcategory_slug
+       FROM business_profiles bp
+       LEFT JOIN categories c ON c.id = bp.category_id
+       LEFT JOIN categories sc ON sc.id = bp.subcategory_id
+       WHERE COALESCE(bp.is_active, TRUE) = TRUE
+         AND (
+           bp.user_id = $1
+           ${instIds.length ? `OR bp.id = ANY($2::int[]) OR bp.institution_profile_id = ANY($2::int[])` : ""}
+         )
+       ORDER BY bp.id ASC`,
+      instIds.length ? [userId, instIds] : [userId]
+    )
+    .catch(() => ({ rows: [] as any[] }));
+
+  const businesses = bizListRes.rows || [];
+  let activeBusiness = businesses[0] || null;
+  if (requestedBusinessId) {
+    activeBusiness =
+      businesses.find((b) => Number(b.id) === requestedBusinessId) || activeBusiness;
+  } else if (requestedInstitutionId) {
+    activeBusiness =
+      businesses.find(
+        (b) =>
+          Number(b.institution_profile_id) === requestedInstitutionId ||
+          Number(b.id) === requestedInstitutionId
+      ) || activeBusiness;
+  }
+
+  const activeBizId: number | null = activeBusiness ? Number(activeBusiness.id) : null;
+  const activeInstId: number | null = activeBusiness?.institution_profile_id
+    ? Number(activeBusiness.institution_profile_id)
+    : requestedInstitutionId || instIds[0] || null;
+
+  const catText = `${activeBusiness?.category_name || ""} ${activeBusiness?.category_slug || ""} ${activeBusiness?.business_type || ""}`.toLowerCase();
+  const isAcademic =
+    catText.includes("education") ||
+    catText.includes("coaching") ||
+    catText.includes("school") ||
+    catText.includes("college") ||
+    catText.includes("university") ||
+    catText.includes("academy");
+
+  // 2. Scope filters for queries
+  const bizScopeIds = Array.from(new Set([activeBizId, activeInstId].filter((x): x is number => Boolean(x && x > 0))));
+  const branchesRes = activeBizId
+    ? await db
+        .query(
+          `SELECT id, branch_name, city, state, address, is_headquarters AS is_primary
+           FROM business_branches
+           WHERE business_id = $1
+           ORDER BY is_headquarters DESC, id ASC`,
+          [activeBizId]
+        )
+        .catch(() => ({ rows: [] }))
+    : { rows: [] };
+
+  const [
+    productsRes,
+    servicesRes,
+    recordsVertRes,
+    coursesRes,
+    jobsRes,
+    staffRes,
+    bookingStatsRes,
+    recentBookingsRes,
+    orderStatsRes,
+    recentOrdersRes,
+    enquiryStatsRes,
+    recentEnquiriesRes,
+    tasksStatsRes,
+    recentTasksRes,
+    incomeRes,
+    expenseRes,
+    reviewsRes,
+    favsRes,
+    monthlyTrendRes,
+  ] = await Promise.all([
+    activeBizId
+      ? db
+          .query<{ count: number }>(
+            `SELECT COUNT(*)::int AS count FROM products WHERE business_profile_id = $1 AND COALESCE(status, 'active') = 'active'`,
+            [activeBizId]
+          )
+          .catch(() => ({ rows: [{ count: 0 }] }))
+      : Promise.resolve({ rows: [{ count: 0 }] }),
+    activeBizId
+      ? db
+          .query<{ count: number }>(
+            `SELECT COUNT(*)::int AS count FROM services WHERE business_profile_id = $1 AND COALESCE(status, 'active') = 'active'`,
+            [activeBizId]
+          )
+          .catch(() => ({ rows: [{ count: 0 }] }))
+      : Promise.resolve({ rows: [{ count: 0 }] }),
+    activeBizId
+      ? db
+          .query<{ vertical_code: string; count: number }>(
+            `SELECT LOWER(COALESCE(vertical_code, 'other')) AS vertical_code, COUNT(*)::int AS count
+             FROM business_records
+             WHERE business_id = $1 AND COALESCE(is_deleted, FALSE) = FALSE
+             GROUP BY 1`,
+            [activeBizId]
+          )
+          .catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+    bizScopeIds.length
+      ? db
+          .query<{ count: number }>(
+            `SELECT COUNT(*)::int AS count
+             FROM institution_courses
+             WHERE (business_profile_id = ANY($1::int[]) OR institution_id = ANY($1::int[]))
+               AND COALESCE(is_active, TRUE) = TRUE`,
+            [bizScopeIds]
+          )
+          .catch(() => ({ rows: [{ count: 0 }] }))
+      : Promise.resolve({ rows: [{ count: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query<{ count: number }>(
+            `SELECT COUNT(*)::int AS count
+             FROM staff_job_postings
+             WHERE (business_profile_id = ANY($1::int[]) OR institution_id = ANY($1::int[]))
+               AND LOWER(COALESCE(status, 'active')) = 'active'`,
+            [bizScopeIds]
+          )
+          .catch(() => ({ rows: [{ count: 0 }] }))
+      : Promise.resolve({ rows: [{ count: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query<{ count: number }>(
+            `SELECT COUNT(*)::int AS count
+             FROM employees
+             WHERE institution_id = ANY($1::int[]) AND COALESCE(is_deleted, FALSE) = FALSE`,
+            [bizScopeIds]
+          )
+          .catch(() => ({ rows: [{ count: 0 }] }))
+      : Promise.resolve({ rows: [{ count: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query<{ total: number; pending: number; confirmed: number; value: number }>(
+            `SELECT
+               COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE LOWER(COALESCE(status,'pending')) = 'pending')::int AS pending,
+               COUNT(*) FILTER (WHERE LOWER(COALESCE(status,'')) = 'confirmed')::int AS confirmed,
+               COALESCE(SUM(amount), 0)::numeric AS value
+             FROM platform_activities
+             WHERE record_type = 'booking'
+               AND (business_id = ANY($1::int[]) OR institution_id = ANY($1::int[]) OR seller_user_id = $2)`,
+            [bizScopeIds, userId]
+          )
+          .catch(() => ({ rows: [{ total: 0, pending: 0, confirmed: 0, value: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0, pending: 0, confirmed: 0, value: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query(
+            `SELECT id, reference_code AS booking_number, customer_name, customer_phone, title AS service_name, target_type AS vertical_type, scheduled_date::text AS booking_date, scheduled_time AS booking_time, status, amount AS total_price, created_at
+             FROM platform_activities
+             WHERE record_type = 'booking'
+               AND (business_id = ANY($1::int[]) OR institution_id = ANY($1::int[]) OR seller_user_id = $2)
+             ORDER BY scheduled_date DESC NULLS LAST, id DESC LIMIT 6`,
+            [bizScopeIds, userId]
+          )
+          .catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+    bizScopeIds.length
+      ? db
+          .query<{ total: number; pending: number; revenue: number }>(
+            `SELECT
+               COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE LOWER(COALESCE(fulfillment_status, status, 'received')) IN ('received','pending','processing'))::int AS pending,
+               COALESCE(SUM(amount), 0)::numeric AS revenue
+             FROM platform_activities
+             WHERE record_type = 'order'
+               AND (business_id = ANY($1::int[]) OR institution_id = ANY($1::int[]) OR seller_user_id = $2)`,
+            [bizScopeIds, userId]
+          )
+          .catch(() => ({ rows: [{ total: 0, pending: 0, revenue: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0, pending: 0, revenue: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query(
+            `SELECT id, reference_code AS order_number, customer_name, title AS order_title, amount, COALESCE(fulfillment_status, status, 'Received') AS fulfillment_status, payment_status, created_at
+             FROM platform_activities
+             WHERE record_type = 'order'
+               AND (business_id = ANY($1::int[]) OR institution_id = ANY($1::int[]) OR seller_user_id = $2)
+             ORDER BY id DESC LIMIT 6`,
+            [bizScopeIds, userId]
+          )
+          .catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+    bizScopeIds.length
+      ? db
+          .query<{ total: number; fresh: number }>(
+            `SELECT
+               COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE LOWER(COALESCE(status,'new')) IN ('new','pending','open'))::int AS fresh
+             FROM platform_activities
+             WHERE record_type = 'enquiry'
+               AND (business_id = ANY($1::int[]) OR institution_id = ANY($1::int[]) OR seller_user_id = $2)`,
+            [bizScopeIds, userId]
+          )
+          .catch(() => ({ rows: [{ total: 0, fresh: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0, fresh: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query(
+            `SELECT id, customer_name, customer_phone, customer_email, title, message, status, created_at
+             FROM platform_activities
+             WHERE record_type = 'enquiry'
+               AND (business_id = ANY($1::int[]) OR institution_id = ANY($1::int[]) OR seller_user_id = $2)
+             ORDER BY id DESC LIMIT 6`,
+            [bizScopeIds, userId]
+          )
+          .catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+    bizScopeIds.length
+      ? db
+          .query<{ total: number; pending: number; in_progress: number; completed: number }>(
+            `SELECT
+               COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE LOWER(COALESCE(status,'pending')) IN ('pending','todo'))::int AS pending,
+               COUNT(*) FILTER (WHERE LOWER(COALESCE(status,'')) = 'in_progress')::int AS in_progress,
+               COUNT(*) FILTER (WHERE LOWER(COALESCE(status,'')) IN ('completed','done'))::int AS completed
+             FROM operations_tasks
+             WHERE institution_id = ANY($1::int[])`,
+            [bizScopeIds]
+          )
+          .catch(() => ({ rows: [{ total: 0, pending: 0, in_progress: 0, completed: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0, pending: 0, in_progress: 0, completed: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query(
+            `SELECT id, title, status, urgency, deadline, logged_hours, assigned_employee_name, created_at
+             FROM operations_tasks
+             WHERE institution_id = ANY($1::int[])
+             ORDER BY id DESC LIMIT 6`,
+            [bizScopeIds]
+          )
+          .catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+    bizScopeIds.length
+      ? db
+          .query<{ total: number }>(
+            `SELECT COALESCE(SUM(amount), 0)::numeric AS total FROM finance_income_entries WHERE institution_id = ANY($1::int[]) AND COALESCE(transaction_status, '') <> 'cancelled'`,
+            [bizScopeIds]
+          )
+          .catch(() => ({ rows: [{ total: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query<{ total: number }>(
+            `SELECT COALESCE(SUM(amount), 0)::numeric AS total FROM finance_expense_entries WHERE institution_id = ANY($1::int[]) AND COALESCE(transaction_status, '') <> 'cancelled'`,
+            [bizScopeIds]
+          )
+          .catch(() => ({ rows: [{ total: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0 }] }),
+    activeBizId
+      ? db
+          .query<{ total: number; avg: number }>(
+            `SELECT COUNT(*)::int AS total, COALESCE(ROUND(AVG(rating)::numeric, 1), 0)::numeric AS avg FROM platform_reviews WHERE business_id = $1`,
+            [activeBizId]
+          )
+          .catch(() => ({ rows: [{ total: 0, avg: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0, avg: 0 }] }),
+    activeBizId
+      ? db
+          .query<{ total: number }>(
+            `SELECT COUNT(*)::int AS total FROM user_favorites WHERE entity_type = 'business' AND entity_id = $1`,
+            [activeBizId]
+          )
+          .catch(() => ({ rows: [{ total: 0 }] }))
+      : Promise.resolve({ rows: [{ total: 0 }] }),
+    bizScopeIds.length
+      ? db
+          .query<{ month_label: string; bookings: number; orders: number; enquiries: number }>(
+            `WITH buckets AS (
+               SELECT
+                 TO_CHAR(m, 'YYYY-MM') AS mkey,
+                 TO_CHAR(m, 'Mon') AS month_label,
+                 m
+               FROM generate_series(
+                 DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '5 months',
+                 DATE_TRUNC('month', CURRENT_DATE),
+                 INTERVAL '1 month'
+               ) AS m
+             )
+             SELECT
+               b.month_label,
+               COALESCE((
+                 SELECT COUNT(*)::int FROM platform_activities pa
+                 WHERE pa.record_type = 'booking'
+                   AND (pa.business_id = ANY($1::int[]) OR pa.institution_id = ANY($1::int[]) OR pa.seller_user_id = $2)
+                   AND TO_CHAR(DATE_TRUNC('month', pa.created_at), 'YYYY-MM') = b.mkey
+               ), 0) AS bookings,
+               COALESCE((
+                 SELECT COUNT(*)::int FROM platform_activities pa
+                 WHERE pa.record_type = 'order'
+                   AND (pa.business_id = ANY($1::int[]) OR pa.institution_id = ANY($1::int[]) OR pa.seller_user_id = $2)
+                   AND TO_CHAR(DATE_TRUNC('month', pa.created_at), 'YYYY-MM') = b.mkey
+               ), 0) AS orders,
+               COALESCE((
+                 SELECT COUNT(*)::int FROM platform_activities pa
+                 WHERE pa.record_type = 'enquiry'
+                   AND (pa.business_id = ANY($1::int[]) OR pa.institution_id = ANY($1::int[]) OR pa.seller_user_id = $2)
+                   AND TO_CHAR(DATE_TRUNC('month', pa.created_at), 'YYYY-MM') = b.mkey
+               ), 0) AS enquiries
+             FROM buckets b
+             ORDER BY b.m ASC`,
+            [bizScopeIds, userId]
+          )
+          .catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+  ]);
+
+  const verticalCounts: Record<string, number> = {
+    products: Number(productsRes.rows[0]?.count || 0),
+    services: Number(servicesRes.rows[0]?.count || 0),
+    courses: Number(coursesRes.rows[0]?.count || 0),
+    jobs: Number(jobsRes.rows[0]?.count || 0),
+    rooms: 0,
+    properties: 0,
+    vehicles: 0,
+    events: 0,
+    dishes: 0,
+    places: 0,
+  };
+  for (const row of recordsVertRes.rows) {
+    const code = String(row.vertical_code || "").toLowerCase();
+    if (code === "hotels" || code === "room" || code === "rooms") verticalCounts.rooms += Number(row.count || 0);
+    else if (code === "property" || code === "properties") verticalCounts.properties += Number(row.count || 0);
+    else if (code === "vehicle" || code === "vehicles") verticalCounts.vehicles += Number(row.count || 0);
+    else if (code === "event" || code === "events") verticalCounts.events += Number(row.count || 0);
+    else if (code === "restaurants" || code === "dish" || code === "dishes") verticalCounts.dishes += Number(row.count || 0);
+    else if (code === "places-to-visit" || code === "place" || code === "places") verticalCounts.places += Number(row.count || 0);
+  }
+
+  const totalIncome = Number(incomeRes.rows[0]?.total || 0);
+  const totalExpense = Number(expenseRes.rows[0]?.total || 0);
+
+  return {
+    businesses,
+    activeBusiness,
+    isAcademic,
+    branches: branchesRes.rows,
+    metrics: {
+      products: verticalCounts.products,
+      services: verticalCounts.services,
+      courses: verticalCounts.courses,
+      jobs: verticalCounts.jobs,
+      verticalCounts,
+      staff: Number(staffRes.rows[0]?.count || 0),
+      bookingsTotal: Number(bookingStatsRes.rows[0]?.total || 0),
+      bookingsPending: Number(bookingStatsRes.rows[0]?.pending || 0),
+      bookingsConfirmed: Number(bookingStatsRes.rows[0]?.confirmed || 0),
+      bookingsValue: Number(bookingStatsRes.rows[0]?.value || 0),
+      ordersTotal: Number(orderStatsRes.rows[0]?.total || 0),
+      ordersPending: Number(orderStatsRes.rows[0]?.pending || 0),
+      ordersRevenue: Number(orderStatsRes.rows[0]?.revenue || 0),
+      enquiriesTotal: Number(enquiryStatsRes.rows[0]?.total || 0),
+      enquiriesNew: Number(enquiryStatsRes.rows[0]?.fresh || 0),
+      tasksTotal: Number(tasksStatsRes.rows[0]?.total || 0),
+      tasksPending: Number(tasksStatsRes.rows[0]?.pending || 0),
+      tasksInProgress: Number(tasksStatsRes.rows[0]?.in_progress || 0),
+      tasksCompleted: Number(tasksStatsRes.rows[0]?.completed || 0),
+      totalIncome,
+      totalExpense,
+      netCashflow: totalIncome - totalExpense,
+      reviewsCount: Number(reviewsRes.rows[0]?.total || 0),
+      avgRating: Number(reviewsRes.rows[0]?.avg || 0),
+      favoritesCount: Number(favsRes.rows[0]?.total || 0),
+    },
+    recentBookings: recentBookingsRes.rows,
+    recentOrders: recentOrdersRes.rows,
+    recentEnquiries: recentEnquiriesRes.rows,
+    recentTasks: recentTasksRes.rows,
+    monthlyChart: monthlyTrendRes.rows,
+  };
 }
 
 async function getStudentCards(userId: number, enrollment: StudentEnrollmentContext | null): Promise<StatCard[]> {
@@ -601,6 +1046,10 @@ export async function GET(req: Request) {
     const childStudentId = Number.isInteger(requestedChildId) && requestedChildId > 0
       ? requestedChildId
       : null;
+    const reqBizRaw = Number(url.searchParams.get("businessId"));
+    const requestedBusinessId = Number.isInteger(reqBizRaw) && reqBizRaw > 0 ? reqBizRaw : null;
+    const reqInstRaw = Number(url.searchParams.get("institutionId"));
+    const requestedInstitutionId = Number.isInteger(reqInstRaw) && reqInstRaw > 0 ? reqInstRaw : null;
     const allowedInstitutionIds = getAllowedInstitutionIds(currentUser) ?? [];
     const notificationService = new NotificationService(db);
     const studentEnrollment = isStudent(currentUser)
@@ -608,22 +1057,38 @@ export async function GET(req: Request) {
       : null;
 
     let institutionDetails: Awaited<ReturnType<typeof getInstitutionDashboardDetails>> | null = null;
-    if (!isCust && (isInstitutionAdmin(currentUser) || (!isStudent(currentUser) && !isParent(currentUser) && !isTeacher(currentUser) && !isStaff && !isPlatformAdminUser(currentUser)))) {
-      institutionDetails = await getInstitutionDashboardDetails(allowedInstitutionIds);
+    let sellerSummary: Awaited<ReturnType<typeof getSellerWorkspaceSummary>> | null = null;
+    if (!isCust && !isPlatformAdminUser(currentUser) && !isStudent(currentUser) && !isParent(currentUser)) {
+      sellerSummary = await getSellerWorkspaceSummary(
+        currentUser,
+        requestedBusinessId,
+        requestedInstitutionId,
+        allowedInstitutionIds
+      );
+      if (isInstitutionAdmin(currentUser) || sellerSummary.isAcademic) {
+        institutionDetails = await getInstitutionDashboardDetails(allowedInstitutionIds);
+      }
     }
 
     const cardsPromise = isPlatformAdminUser(currentUser)
       ? getPlatformCards()
       : isCust
         ? Promise.resolve([])
-        : institutionDetails
-          ? Promise.resolve(institutionDetails.cards)
+        : sellerSummary
+          ? Promise.resolve(
+              institutionDetails?.cards || [
+                { label: "Team & Staff", value: formatNumber(sellerSummary.metrics.staff), hint: "Active staff members" },
+                { label: "Active Work Tasks", value: formatNumber(sellerSummary.metrics.tasksTotal), hint: "Operations tasks" },
+                { label: "Bookings & Orders", value: formatNumber(sellerSummary.metrics.bookingsTotal + sellerSummary.metrics.ordersTotal), hint: "Total customer commerce" },
+                { label: "Open Enquiries", value: formatNumber(sellerSummary.metrics.enquiriesTotal), hint: "Incoming leads" },
+              ]
+            )
           : isStudent(currentUser)
             ? getStudentCards(currentUser.id, studentEnrollment)
             : isParent(currentUser)
               ? getParentCards(currentUser.id, childStudentId)
               : (isTeacher(currentUser) || isStaff)
-                ? Promise.resolve(getTeacherCards())
+                ? getTeacherCards(currentUser.id, allowedInstitutionIds)
                 : Promise.resolve([]);
 
     const [cards, notifications] = await Promise.all([
@@ -647,6 +1112,7 @@ export async function GET(req: Request) {
                   : "admin",
       cards,
       notifications: notifications.items,
+      sellerSummary,
       institutions: institutionDetails?.institutions || [],
       branches: institutionDetails?.branches || [],
       programs: institutionDetails?.programs || [],

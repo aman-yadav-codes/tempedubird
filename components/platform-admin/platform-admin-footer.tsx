@@ -155,6 +155,13 @@ export function PlatformAdminFooter({
       else if (pathname.startsWith("/professionals")) derivedName = "Professionals Directory";
       else if (pathname.startsWith("/courses")) derivedName = "Courses Directory";
       else if (pathname.startsWith("/jobs")) derivedName = "Jobs Directory";
+      else if (pathname.startsWith("/properties")) derivedName = "Properties Directory";
+      else if (pathname.startsWith("/vehicles")) derivedName = "Vehicles Directory";
+      else if (pathname.startsWith("/events")) derivedName = "Events Directory";
+      else if (pathname.startsWith("/dishes")) derivedName = "Dishes Directory";
+      else if (pathname.startsWith("/rooms")) derivedName = "Rooms Directory";
+      else if (pathname.startsWith("/places")) derivedName = "Places to Visit";
+      else if (pathname.startsWith("/financial")) derivedName = "Financial Services";
       else if (pathname.startsWith("/packages")) derivedName = "Packages & Pricing";
       else derivedName = pathname.replace(/^\//, "").replace(/-/g, " ");
     }
@@ -177,6 +184,7 @@ export function PlatformAdminFooter({
           email: email.trim(),
           page_name: pageName,
           page_url: typeof window !== "undefined" ? window.location.pathname + window.location.search : pathname || "/",
+          business_id: companyContact?.businessId ?? null,
         }),
       });
 
