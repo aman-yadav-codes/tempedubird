@@ -357,8 +357,50 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       // Continue to next entity lookup
     }
 
-    // 2. Try finding matching Business Profile (exact slug first across bp & ip, then strict numeric ID)
+    // 2. Try finding matching Business Profile (exact slug first across bp & ip, then subcategory-prefixed & location-stripped slugs, then strict numeric ID)
     try {
+      const strippedBizCandidatesSet = new Set<string>([targetSlug, withoutLocation].filter(Boolean));
+      try {
+        const prefixCatsRes = await db.query<{ name_slug: string; raw_slug: string | null }>(
+          `SELECT DISTINCT
+             TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(name), '[^a-z0-9]+', '-', 'g')) AS name_slug,
+             LOWER(slug) AS raw_slug
+           FROM categories
+           WHERE COALESCE(is_deleted, FALSE) = FALSE
+             AND (
+               LOWER($1) LIKE TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(name), '[^a-z0-9]+', '-', 'g')) || '-%'
+               OR LOWER($2) LIKE TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(name), '[^a-z0-9]+', '-', 'g')) || '-%'
+               OR (slug IS NOT NULL AND (LOWER($1) LIKE LOWER(slug) || '-%' OR LOWER($2) LIKE LOWER(slug) || '-%'))
+             )
+           UNION
+           SELECT DISTINCT
+             TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(name), '[^a-z0-9]+', '-', 'g')) AS name_slug,
+             LOWER(slug) AS raw_slug
+           FROM institution_subtypes
+           WHERE COALESCE(is_deleted, FALSE) = FALSE
+             AND (
+               LOWER($1) LIKE TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(name), '[^a-z0-9]+', '-', 'g')) || '-%'
+               OR LOWER($2) LIKE TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(name), '[^a-z0-9]+', '-', 'g')) || '-%'
+               OR (slug IS NOT NULL AND (LOWER($1) LIKE LOWER(slug) || '-%' OR LOWER($2) LIKE LOWER(slug) || '-%'))
+             )`,
+          [targetSlug, withoutLocation]
+        );
+        for (const row of prefixCatsRes.rows) {
+          for (const base of [targetSlug, withoutLocation]) {
+            if (!base) continue;
+            for (const pfx of [row.name_slug, row.raw_slug]) {
+              if (pfx && base.startsWith(`${pfx}-`) && base.length > pfx.length + 1) {
+                const stripped = base.slice(pfx.length + 1);
+                if (stripped.length >= 3) strippedBizCandidatesSet.add(stripped);
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore prefix lookup failure and continue with base candidates
+      }
+      const strippedBizCandidates = Array.from(strippedBizCandidatesSet);
+
       const bizRes = await db.query(
         `SELECT
           bp.*,
@@ -380,8 +422,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN users u ON u.id = bp.user_id
         WHERE COALESCE(bp.is_active, TRUE) = TRUE
           AND (
-            LOWER(bp.slug) = LOWER($1)
-            OR LOWER(bp.slug) = LOWER($2)
+            LOWER(bp.slug) = ANY($4::text[])
             OR (sc.slug IS NOT NULL AND (LOWER($1) = LOWER(sc.slug || '-' || bp.slug) OR LOWER($2) = LOWER(sc.slug || '-' || bp.slug)))
             OR EXISTS (
               SELECT 1 FROM categories sx
@@ -389,31 +430,35 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
                 AND sx.slug IS NOT NULL
                 AND (LOWER($1) = LOWER(sx.slug || '-' || bp.slug) OR LOWER($2) = LOWER(sx.slug || '-' || bp.slug))
             )
-            OR (ip.id IS NOT NULL AND (LOWER(ip.slug) = LOWER($1) OR LOWER(ip.slug) = LOWER($2)))
-            OR (
-              LENGTH($2) >= 5 AND (
-                LOWER(bp.slug) LIKE LOWER($2 || '-%')
-                OR (sc.slug IS NOT NULL AND LOWER(sc.slug || '-' || bp.slug) LIKE LOWER($2 || '-%'))
-                OR EXISTS (
-                  SELECT 1 FROM categories sx
-                  WHERE sx.id = ANY(COALESCE(bp.subcategory_ids, '{}'::int[]))
-                    AND sx.slug IS NOT NULL
-                    AND LOWER(sx.slug || '-' || bp.slug) LIKE LOWER($2 || '-%')
+            OR (ip.id IS NOT NULL AND LOWER(ip.slug) = ANY($4::text[]))
+            OR EXISTS (
+              SELECT 1 FROM unnest($4::text[]) AS cand
+              WHERE LENGTH(cand) >= 4
+                AND (
+                  LOWER(bp.slug) LIKE cand || '-%'
+                  OR (sc.slug IS NOT NULL AND LOWER(sc.slug || '-' || bp.slug) LIKE cand || '-%')
+                  OR EXISTS (
+                    SELECT 1 FROM categories sx
+                    WHERE sx.id = ANY(COALESCE(bp.subcategory_ids, '{}'::int[]))
+                      AND sx.slug IS NOT NULL
+                      AND LOWER(sx.slug || '-' || bp.slug) LIKE cand || '-%'
+                  )
                 )
-              )
             )
           )
         ORDER BY (
           CASE
             WHEN LOWER(bp.slug) = LOWER($1) THEN 0
             WHEN LOWER(bp.slug) = LOWER($2) THEN 1
-            WHEN LOWER(c.slug) = LOWER($3) AND LOWER(bp.slug) LIKE LOWER($2 || '-%') THEN 2
-            WHEN LOWER(c.slug) = LOWER($3) THEN 3
-            ELSE 4
+            WHEN LOWER(bp.slug) = ANY($4::text[]) THEN 2
+            WHEN (LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3))
+              AND EXISTS (SELECT 1 FROM unnest($4::text[]) AS cand WHERE LENGTH(cand) >= 4 AND LOWER(bp.slug) LIKE cand || '-%') THEN 3
+            WHEN LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3) THEN 4
+            ELSE 5
           END
         ), LENGTH(bp.slug) ASC, bp.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, rawCategory]
+        [targetSlug, withoutLocation, rawCategory, strippedBizCandidates]
       );
 
       let matchedBizId: number | null = bizRes.rows[0]?.id ? Number(bizRes.rows[0].id) : null;
@@ -427,14 +472,20 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
            WHERE COALESCE(ip.is_deleted, FALSE) = FALSE
              AND COALESCE(ip.is_active, TRUE) = TRUE
              AND (
-               LOWER(ip.slug) = LOWER($1)
-               OR LOWER(ip.slug) = LOWER($2)
+               LOWER(ip.slug) = ANY($3::text[])
                OR (ist.slug IS NOT NULL AND (LOWER($1) = LOWER(ist.slug || '-' || ip.slug) OR LOWER($2) = LOWER(ist.slug || '-' || ip.slug)))
-               OR (LENGTH($2) >= 5 AND (LOWER(ip.slug) LIKE LOWER($2 || '-%') OR (ist.slug IS NOT NULL AND LOWER(ist.slug || '-' || ip.slug) LIKE LOWER($2 || '-%'))))
+               OR EXISTS (
+                 SELECT 1 FROM unnest($3::text[]) AS cand
+                 WHERE LENGTH(cand) >= 4
+                   AND (
+                     LOWER(ip.slug) LIKE cand || '-%'
+                     OR (ist.slug IS NOT NULL AND LOWER(ist.slug || '-' || ip.slug) LIKE cand || '-%')
+                   )
+               )
              )
-           ORDER BY (LOWER(ip.slug) = LOWER($1)) DESC, (LOWER(ip.slug) = LOWER($2)) DESC, LENGTH(ip.slug) ASC, ip.id DESC
+           ORDER BY (LOWER(ip.slug) = LOWER($1)) DESC, (LOWER(ip.slug) = LOWER($2)) DESC, (LOWER(ip.slug) = ANY($3::text[])) DESC, LENGTH(ip.slug) ASC, ip.id DESC
            LIMIT 1`,
-          [targetSlug, withoutLocation]
+          [targetSlug, withoutLocation, strippedBizCandidates]
         );
         if (instExactRes.rows[0]) {
           matchedBizId = Number(instExactRes.rows[0].bp_id || instExactRes.rows[0].id);
