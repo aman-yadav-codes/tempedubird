@@ -30,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useActiveInstitution } from "@/hooks/use-active-institution";
 import { formatIndianRelativeTime } from "@/lib/format-time";
 import { readJsonResponse } from "@/lib/api/read-json-response";
 import { cn } from "@/lib/utils";
@@ -326,6 +327,7 @@ function NotificationList({
 
 export function AdminNotificationCenter() {
   const isMobile = useIsMobile();
+  const { activeInstitutionId } = useActiveInstitution();
   const { accessToken, user } = useAuthStore();
   const isStudent = user?.role_codes?.includes("student") ?? false;
   const isParentOrCustomer = Boolean(
@@ -354,6 +356,10 @@ export function AdminNotificationCenter() {
     [accessToken]
   );
 
+  const activityCountsUrl = useMemo(() => {
+    return activeInstitutionId ? `/api/admin/activity-counts?institutionId=${activeInstitutionId}` : "/api/admin/activity-counts";
+  }, [activeInstitutionId]);
+
   const fetchNotifications = useCallback(async () => {
     if (!authHeaders || (!canViewNotifications && !canTrackSections)) return;
     setLoading(true);
@@ -366,8 +372,11 @@ export function AdminNotificationCenter() {
             }).catch(() => null)
           : Promise.resolve(null),
         canTrackSections
-          ? fetch("/api/admin/activity-counts", {
-              headers: authHeaders,
+          ? fetch(activityCountsUrl, {
+              headers: {
+                ...authHeaders,
+                ...(activeInstitutionId ? { "x-institution-id": String(activeInstitutionId) } : {}),
+              },
               credentials: "include",
               cache: "no-store",
             }).catch(() => null)
@@ -392,7 +401,7 @@ export function AdminNotificationCenter() {
     } finally {
       setLoading(false);
     }
-  }, [authHeaders, canViewNotifications, canTrackSections]);
+  }, [authHeaders, canViewNotifications, canTrackSections, activityCountsUrl, activeInstitutionId]);
 
   useEffect(() => {
     const pointerQuery = window.matchMedia("(pointer: coarse)");
@@ -532,11 +541,12 @@ export function AdminNotificationCenter() {
       }
       if (canTrackSections) {
         requests.push(
-          fetch("/api/admin/activity-counts", {
+          fetch(activityCountsUrl, {
             method: "POST",
             headers: {
               ...authHeaders,
               "Content-Type": "application/json",
+              ...(activeInstitutionId ? { "x-institution-id": String(activeInstitutionId) } : {}),
             },
             credentials: "include",
             body: JSON.stringify({ markAll: true }),
@@ -637,11 +647,12 @@ export function AdminNotificationCenter() {
     setOpen(false);
     setSectionUpdates((prev) => prev.filter((entry) => entry.key !== item.key));
     if (authHeaders) {
-      void fetch("/api/admin/activity-counts", {
+      void fetch(activityCountsUrl, {
         method: "POST",
         headers: {
           ...authHeaders,
           "Content-Type": "application/json",
+          ...(activeInstitutionId ? { "x-institution-id": String(activeInstitutionId) } : {}),
         },
         credentials: "include",
         body: JSON.stringify({ sectionKeys: [item.key] }),

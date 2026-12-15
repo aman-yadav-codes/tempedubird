@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     const instParam = url.searchParams.get("institutionId") || req.headers.get("x-institution-id");
     const requestedInstitutionId = instParam && /^\d+$/.test(instParam) ? Number(instParam) : null;
 
-    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user), requestedInstitutionId);
+    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user), requestedInstitutionId, req);
     const counts = await getUserActivityCounts(db, scope);
 
     return NextResponse.json({
@@ -84,7 +84,7 @@ export async function POST(req: Request) {
     const instParam = url.searchParams.get("institutionId") || req.headers.get("x-institution-id");
     const requestedInstitutionId = instParam && /^\d+$/.test(instParam) ? Number(instParam) : null;
 
-    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user), requestedInstitutionId);
+    const scope = await resolveUserActivityScope(db, user, isPlatformAdminUser(user), requestedInstitutionId, req);
     const counts = await getUserActivityCounts(db, scope);
 
     return NextResponse.json({
