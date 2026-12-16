@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { db } from "@/lib/db/db";
+import { syncUserProfessionalSlug } from "@/lib/utils/slug-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -119,6 +120,8 @@ export async function PATCH(req: Request) {
         emergency_contact_phone !== undefined ? emergency_contact_phone : null,
       ]
     );
+
+    await syncUserProfessionalSlug(db, user.id);
 
     // 3. Fetch latest combined user profile
     const updated = await db.query(

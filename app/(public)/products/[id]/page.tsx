@@ -1,5 +1,6 @@
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
-import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
+import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicProductDetailView } from "@/components/public/public-product-detail-view";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
@@ -251,6 +252,10 @@ export default async function ProductDetailPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const canonicalUrl = buildDiscoverySeoUrl({ type: "product", category: categorySlug, location: city });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

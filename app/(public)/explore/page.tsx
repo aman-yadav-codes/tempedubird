@@ -69,6 +69,7 @@ import {
 import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
 import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
 import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
+import { VerifiedBadge } from "@/components/shared/verified-badge";
 import { toast } from "sonner";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -123,6 +124,7 @@ interface DiscoveryItem {
   latitude?: number | null;
   longitude?: number | null;
   is_verified?: boolean;
+  verified_at?: string | null;
   is_featured?: boolean;
   category_name?: string | null;
   avg_rating?: number;
@@ -517,11 +519,18 @@ function CustomerExplorePageContent({
       const targetCat = overrides?.category !== undefined ? overrides.category : (selectedCategorySlug || selectedCategoryName);
       const targetSubcat = overrides?.subcategory !== undefined ? overrides.subcategory : (selectedSubcategorySlug || selectedSubcategoryName);
       const activeBcObj = selectedBusinessCategoryId ? businessCategories.find((b) => b.id === selectedBusinessCategoryId) : null;
-      const resolvedBizCatSlug = isBusinessMode
+      const rawBizCatSlug = isBusinessMode
         ? null
         : overrides?.businessCategory !== undefined
           ? overrides.businessCategory
           : (activeBcObj?.slug || (activeBcObj?.name ? slugify(activeBcObj.name) : null));
+      const defBcSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[targetType] || "";
+      const hasExplicitBizCat = Boolean(
+        rawBizCatSlug &&
+        (rawBizCatSlug !== defBcSlug || (targetCat && slugify(targetCat) === slugify(rawBizCatSlug))) &&
+        (!targetSubcat || (targetCat && slugify(targetCat) === slugify(rawBizCatSlug)) || overrides?.businessCategory !== undefined)
+      );
+      const resolvedBizCatSlug = hasExplicitBizCat ? rawBizCatSlug : null;
       const targetQ = overrides?.q !== undefined ? overrides.q : query;
 
       const newBasePath = buildDiscoverySeoUrl({
@@ -554,13 +563,23 @@ function CustomerExplorePageContent({
         ? userOverrideCityRef.current
         : (city || extractCleanCity(urlCity) || "");
 
+    const currentCat = isBusinessMode && !selectedSubcategorySlug ? "" : (selectedCategorySlug || urlCategoryParam || selectedCategoryName);
+    const currentSubcat = selectedSubcategorySlug || urlSubcategoryParam || selectedSubcategoryName;
+    const rawBcSlug = isBusinessMode
+      ? null
+      : (businessCategories.find((b) => b.id === selectedBusinessCategoryId)?.slug || null);
+    const defBcSlug = VERTICAL_DEFAULT_BUSINESS_CATEGORY[activeType] || "";
+    const keepBcSlug = Boolean(
+      rawBcSlug &&
+      (rawBcSlug !== defBcSlug || (currentCat && slugify(currentCat) === slugify(rawBcSlug))) &&
+      (!currentSubcat || (currentCat && slugify(currentCat) === slugify(rawBcSlug)))
+    );
+
     const canonicalBase = buildDiscoverySeoUrl({
       type: activeType,
-      businessCategory: isBusinessMode
-        ? null
-        : (businessCategories.find((b) => b.id === selectedBusinessCategoryId)?.slug || null),
-      category: isBusinessMode && !selectedSubcategorySlug ? null : (selectedCategorySlug || urlCategoryParam || selectedCategoryName),
-      subcategory: selectedSubcategorySlug || urlSubcategoryParam || selectedSubcategoryName,
+      businessCategory: keepBcSlug ? rawBcSlug : null,
+      category: currentCat || null,
+      subcategory: currentSubcat || null,
       city: effectiveCity,
     });
     const qParam = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
@@ -2797,9 +2816,12 @@ function CustomerExplorePageContent({
                                     </h3>
                                   </Link>
                                   {biz.is_verified && (
-                                    <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] px-1.5 py-0 shrink-0">
-                                      <ShieldCheck className="size-3 mr-0.5 text-emerald-600" /> Verified
-                                    </Badge>
+                                    <VerifiedBadge
+                                      verifiedAt={biz.verified_at}
+                                      label="Verified"
+                                      variant="outline"
+                                      className="bg-emerald-50 text-emerald-700 border-emerald-200 px-1.5 py-0 shrink-0"
+                                    />
                                   )}
                                 </div>
 
@@ -2956,9 +2978,13 @@ function CustomerExplorePageContent({
 
                                     {/* Verified Badge */}
                                     {pro.is_verified && (
-                                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[10px] font-semibold mt-1">
-                                        <CheckCircle2 className="size-3 text-emerald-600 fill-emerald-100" />
-                                        <span>Verified</span>
+                                      <div className="mt-1">
+                                        <VerifiedBadge
+                                          verifiedAt={pro.verified_at}
+                                          label="Verified"
+                                          variant="pill"
+                                          icon="check"
+                                        />
                                       </div>
                                     )}
 

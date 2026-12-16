@@ -1,5 +1,6 @@
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
-import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
+import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicRoomDetailView } from "@/components/public/public-room-detail-view";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
@@ -199,6 +200,14 @@ export default async function RoomAliasOrListingPage({
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
   const isRootRoomAlias = categorySlug === "room" || categorySlug === "rooms";
+  const canonicalUrl = buildDiscoverySeoUrl({
+    type: "room",
+    category: isRootRoomAlias ? "" : categorySlug,
+    location: city,
+  });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

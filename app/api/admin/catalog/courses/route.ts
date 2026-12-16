@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 export async function GET(req: Request) {
   try {
@@ -129,12 +130,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Course category is required" }, { status: 400 });
     }
 
-    const cleanSlug =
-      (slug?.trim() || name.trim())
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)+/g, "") +
-      `-${Date.now().toString().slice(-4)}`;
+    const cleanSlug = await generateUniqueSlug(db, {
+      table: "master_courses",
+      name: slug?.trim() || name.trim(),
+      fallbackPrefix: "course",
+    });
 
     const res = await db.query(
       `
@@ -215,6 +215,16 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Course ID is required" }, { status: 400 });
     }
 
+    const nextSlug =
+      slug?.trim() || name?.trim()
+        ? await generateUniqueSlug(db, {
+            table: "master_courses",
+            name: slug?.trim() || name.trim(),
+            excludeId: Number(id),
+            fallbackPrefix: "course",
+          })
+        : null;
+
     const res = await db.query(
       `
       UPDATE master_courses
@@ -239,7 +249,7 @@ export async function PUT(req: Request) {
       `,
       [
         name?.trim() || null,
-        slug?.trim() || null,
+        nextSlug,
         code?.trim() || null,
         category_id ? Number(category_id) : null,
         authority_type || null,

@@ -153,7 +153,6 @@ const TOP_NAV_ITEMS = [
     type: "product",
     icon: ShoppingBag,
     subcategories: [
-      { label: "All Products", categorySlug: "all-products" },
       ...BUSINESS_MEGA_CATEGORIES,
     ],
   },
@@ -162,7 +161,6 @@ const TOP_NAV_ITEMS = [
     type: "professional",
     icon: UserCheck,
     subcategories: [
-      { label: "All Professionals", categorySlug: "all-professionals" },
       ...BUSINESS_MEGA_CATEGORIES,
     ],
   },
@@ -171,7 +169,6 @@ const TOP_NAV_ITEMS = [
     type: "job",
     icon: Briefcase,
     subcategories: [
-      { label: "All Jobs", categorySlug: "all-jobs" },
       ...BUSINESS_MEGA_CATEGORIES,
     ],
   },
@@ -180,7 +177,6 @@ const TOP_NAV_ITEMS = [
     type: "course",
     icon: GraduationCap,
     subcategories: [
-      { label: "All Courses", categorySlug: "all-courses" },
       ...BUSINESS_MEGA_CATEGORIES,
     ],
   },
@@ -189,7 +185,6 @@ const TOP_NAV_ITEMS = [
     type: "property",
     icon: Building,
     subcategories: [
-      { label: "All Properties", categorySlug: "all-properties" },
       { label: "Commercial Properties", categorySlug: "property-commercial-properties" },
       { label: "Industrial & Warehousing Estates", categorySlug: "property-industrial-warehousing-estates" },
       { label: "Plots & Development Lands", categorySlug: "property-plots-development-lands" },
@@ -201,7 +196,6 @@ const TOP_NAV_ITEMS = [
     type: "vehicle",
     icon: Car,
     subcategories: [
-      { label: "All Vehicles", categorySlug: "all-vehicles" },
       { label: "Commercial & Transport Vehicles", categorySlug: "vehicle-commercial-transport-vehicles" },
       { label: "Luxury & Exotic Automobiles", categorySlug: "vehicle-luxury-exotic-automobiles" },
       { label: "Passenger Cars & SUVs", categorySlug: "vehicle-passenger-cars-suvs" },
@@ -214,7 +208,6 @@ const TOP_NAV_ITEMS = [
     type: "event",
     icon: Calendar,
     subcategories: [
-      { label: "All Events", categorySlug: "all-events" },
       { label: "Corporate & Industry Events", categorySlug: "event-corporate-industry-events" },
       { label: "Live Entertainment & Cultural Shows", categorySlug: "event-live-entertainment-cultural-shows" },
       { label: "Sports & Fitness Tournaments", categorySlug: "event-sports-fitness-tournaments" },
@@ -226,7 +219,6 @@ const TOP_NAV_ITEMS = [
     type: "financial",
     icon: Landmark,
     subcategories: [
-      { label: "All Financial Services", categorySlug: "all-financial-services" },
       { label: "Auditing & Chartered Accountancy", categorySlug: "finance-auditing-chartered-accountancy" },
       { label: "Commercial & Business Loans", categorySlug: "finance-commercial-business-loans" },
       { label: "Insurance & Risk Management", categorySlug: "finance-insurance-risk-management" },
@@ -239,7 +231,6 @@ const TOP_NAV_ITEMS = [
     type: "dish",
     icon: UtensilsCrossed,
     subcategories: [
-      { label: "All Dishes", categorySlug: "all-dishes" },
       { label: "Bakery, Desserts & Confectionery", categorySlug: "dish-bakery-desserts-confectionery" },
       { label: "Beverages, Brews & Mocktails", categorySlug: "dish-beverages-brews-mocktails" },
       { label: "Main Course Curries & Breads", categorySlug: "dish-main-course-curries-breads" },
@@ -251,7 +242,6 @@ const TOP_NAV_ITEMS = [
     type: "room",
     icon: BedDouble,
     subcategories: [
-      { label: "All Rooms", categorySlug: "all-rooms" },
       { label: "Budget & Dormitory Stays", categorySlug: "budget-and-dormitory-stays" },
       { label: "Hotel Guest Rooms", categorySlug: "hotel-guest-rooms" },
       { label: "Luxury Suites & Penthouses", categorySlug: "luxury-suites-and-penthouses" },
@@ -264,7 +254,6 @@ const TOP_NAV_ITEMS = [
     type: "places",
     icon: MapPin,
     subcategories: [
-      { label: "All Places to Visit", categorySlug: "all-places-to-visit" },
       { label: "Tourist Attractions", categorySlug: "tourist-attractions" },
       { label: "Historical Places", categorySlug: "historical-places" },
       { label: "Religious Places", categorySlug: "religious-places" },
@@ -453,10 +442,7 @@ export function PlatformAdminHeader() {
     ) {
       return item.subcategories;
     }
-    const allLabel = `All ${item.label === "Shopping" ? "Products" : item.label === "Financial" ? "Financial Services" : item.label}`;
-    const allSlug = `all-${item.type === "product" ? "products" : item.type === "professional" ? "professionals" : item.type === "service" ? "services" : item.type === "event" ? "events" : item.type === "course" ? "courses" : item.type === "job" ? "jobs" : item.type}`;
-    const allItem = { label: allLabel, categorySlug: allSlug };
-    return [allItem, ...BUSINESS_MEGA_CATEGORIES];
+    return BUSINESS_MEGA_CATEGORIES;
   };
 
   const withLocation = (url: string) => {
@@ -700,16 +686,8 @@ export function PlatformAdminHeader() {
                     <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between bg-sky-50/70 -mx-4 -mb-4 px-4 py-2.5 rounded-b-2xl">
                       <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
                         <TrendingUp className="size-4 text-sky-600" />
-                        <span>Explore 12 Business Categories to Grow Your Business</span>
+                        <span>Explore Business Categories to Grow Your Business</span>
                       </div>
-                      <DropdownMenuItem asChild className="p-0 focus:bg-transparent">
-                        <Link
-                          href={getNavHref(item)}
-                          className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
-                        >
-                          View All Categories →
-                        </Link>
-                      </DropdownMenuItem>
                     </div>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -732,14 +710,6 @@ export function PlatformAdminHeader() {
                     <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
                       Explore {item.label}
                     </span>
-                    <DropdownMenuItem asChild className="p-0 focus:bg-transparent">
-                      <Link
-                        href={getNavHref(item)}
-                        className="text-[10px] text-sky-600 hover:underline font-bold cursor-pointer"
-                      >
-                        View All →
-                      </Link>
-                    </DropdownMenuItem>
                   </div>
                   {getItemSubcategories(item).map((sub) => {
                     const navHref = getNavHref(item, sub);
@@ -805,14 +775,6 @@ export function PlatformAdminHeader() {
                           <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
                             Explore {item.label}
                           </span>
-                          <DropdownMenuItem asChild className="p-0 focus:bg-transparent">
-                            <Link
-                              href={getNavHref(item)}
-                              className="text-[10px] text-sky-600 hover:underline font-bold cursor-pointer"
-                            >
-                              View All →
-                            </Link>
-                          </DropdownMenuItem>
                         </div>
                         {getItemSubcategories(item).map((sub) => {
                           const navHref = getNavHref(item, sub);
@@ -849,14 +811,6 @@ export function PlatformAdminHeader() {
                         <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
                           Explore {item.label}
                         </span>
-                        <DropdownMenuItem asChild className="p-0 focus:bg-transparent">
-                          <Link
-                            href={getNavHref(item)}
-                            className="text-[10px] text-sky-600 hover:underline font-bold cursor-pointer"
-                          >
-                            View All →
-                          </Link>
-                        </DropdownMenuItem>
                       </div>
                       {getItemSubcategories(item).map((sub) => {
                         const navHref = getNavHref(item, sub);
@@ -1290,15 +1244,6 @@ export function PlatformAdminHeader() {
                       {/* Subcategories Accordion Content */}
                       {isExpanded && (
                         <div className="pl-9 pr-2 py-2 space-y-1 bg-slate-50/80 rounded-b-xl border-t border-sky-100/60 animate-in fade-in slide-in-from-top-1 duration-150">
-                          {/* View All link */}
-                          <Link
-                            href={getNavHref(item)}
-                            onClick={() => setMobileNavOpen(false)}
-                            className="block text-xs font-bold text-sky-600 hover:text-sky-700 py-1.5 px-2 rounded-lg hover:bg-sky-100/50 transition-colors"
-                          >
-                            View All {item.label} →
-                          </Link>
-
                           {/* Subcategory items */}
                           {subcategories.map((sub: any) => {
                             const navHref = getNavHref(item, sub);

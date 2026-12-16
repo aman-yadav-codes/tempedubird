@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { resolveTenantContext } from "@/lib/records/tenant-context";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
   try {
@@ -37,7 +38,12 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
     const orig = origRes.rows[0];
 
     const newTitle = `${orig.title} (Copy)`;
-    let newSlug = `${orig.slug}-copy-${Date.now().toString().slice(-4)}`;
+    const newSlug = await generateUniqueSlug(db, {
+      table: "business_records",
+      name: newTitle,
+      fallbackPrefix: "listing",
+      activeFilterSql: "is_deleted = FALSE",
+    });
 
     // 2. Clone core record
     const cloneRec = await db.query(`

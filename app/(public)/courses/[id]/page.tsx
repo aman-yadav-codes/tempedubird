@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { getPublicCourseById } from "@/lib/api/public-courses";
-import { buildInstituteUrl, buildCourseSeoUrl, parseDiscoverySeoSlug } from "@/lib/utils/seo-slug";
+import { buildInstituteUrl, buildCourseSeoUrl, buildDiscoverySeoUrl, parseDiscoverySeoSlug } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { SeoBreadcrumbs } from "@/components/ui/seo-breadcrumbs";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
@@ -375,6 +375,8 @@ export default async function CourseDetailPage({ params }: Props) {
 
   if (id && (id.includes("-in-") || id.startsWith("all-") || id.startsWith("in-"))) {
     const { categorySlug, city } = parseDiscoverySeoSlug(id);
+    const canonicalUrl = buildDiscoverySeoUrl({ type: "course", category: categorySlug, location: city });
+    if (canonicalUrl) redirect(canonicalUrl);
     return <CustomerExplorePage initialType="course" initialCategory={categorySlug} initialCity={city} />;
   }
 
@@ -384,6 +386,8 @@ export default async function CourseDetailPage({ params }: Props) {
 
   if (!course) {
     const { categorySlug, city } = parseDiscoverySeoSlug(id);
+    const canonicalUrl = buildDiscoverySeoUrl({ type: "course", category: categorySlug, location: city });
+    if (canonicalUrl) redirect(canonicalUrl);
     return <CustomerExplorePage initialType="course" initialCategory={categorySlug} initialCity={city} />;
   }
 

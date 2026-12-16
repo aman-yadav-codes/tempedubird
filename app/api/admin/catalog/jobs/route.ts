@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 export async function GET(req: Request) {
   try {
@@ -169,12 +170,11 @@ export async function POST(req: Request) {
       }
     }
 
-    const cleanSlug =
-      (slug?.trim() || title.trim())
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)+/g, "") +
-      `-${Date.now().toString().slice(-4)}`;
+    const cleanSlug = await generateUniqueSlug(db, {
+      table: "master_jobs",
+      name: slug?.trim() || title.trim(),
+      fallbackPrefix: "job",
+    });
 
     const skillArray = Array.isArray(skills)
       ? skills
@@ -282,6 +282,16 @@ export async function PUT(req: Request) {
             : [])
       : null;
 
+    const nextSlug =
+      slug?.trim() || title?.trim()
+        ? await generateUniqueSlug(db, {
+            table: "master_jobs",
+            name: slug?.trim() || title.trim(),
+            excludeId: Number(id),
+            fallbackPrefix: "job",
+          })
+        : null;
+
     const res = await db.query(
       `
       UPDATE master_jobs
@@ -311,7 +321,7 @@ export async function PUT(req: Request) {
       `,
       [
         title?.trim() || null,
-        slug?.trim() || null,
+        nextSlug,
         business_category_id ? Number(business_category_id) : null,
         professional_category_id ? Number(professional_category_id) : null,
         role_id ? Number(role_id) : null,

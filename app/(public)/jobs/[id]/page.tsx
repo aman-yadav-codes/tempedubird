@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db/db";
 import { getJobById } from "@/lib/queries/jobs";
 import {
+  buildDiscoverySeoUrl,
   buildJobSeoUrl,
   KNOWN_CATEGORY_SLUG_LABELS,
   parseDiscoverySeoSlug,
@@ -69,7 +72,29 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function JobDetailPage({ params }: Props) {
   const { id } = await params;
   const isAlias = isJobDiscoveryAlias(id);
+  if (isAlias) {
+    const { categorySlug, city } = parseDiscoverySeoSlug(id);
+    const canonicalUrl = buildDiscoverySeoUrl({ type: "job", category: categorySlug, location: city });
+    if (canonicalUrl) {
+      redirect(canonicalUrl);
+    }
+  }
   const job = isAlias ? null : await getJobById(id).catch(() => null);
+  if (!job) {
+    const { categorySlug, city } = parseDiscoverySeoSlug(id);
+    const catCheck = await db
+      .query(
+        `SELECT 1 FROM categories WHERE LOWER(slug) = LOWER($1) AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
+        [categorySlug || id]
+      )
+      .catch(() => ({ rows: [] }));
+    if (catCheck.rows.length > 0 || id.includes("-in-")) {
+      const canonicalUrl = buildDiscoverySeoUrl({ type: "job", category: categorySlug, location: city });
+      if (canonicalUrl) {
+        redirect(canonicalUrl);
+      }
+    }
+  }
 
   return (
     <>

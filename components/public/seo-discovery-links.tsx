@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { useUserCountry } from "@/hooks/use-user-country";
-import { formatCategorySlug, slugify } from "@/lib/utils/seo-slug";
+import { buildDiscoverySeoUrl, formatCategorySlug, slugify } from "@/lib/utils/seo-slug";
 
 interface SeoCategoryLink {
   id: number;
@@ -79,22 +79,13 @@ function buildSeoDiscoveryHref({
   categorySlug?: string;
   locationSlug?: string;
 }): string {
-  const meta = getVerticalMeta(type);
   const cat = (categorySlug || "").trim().toLowerCase();
   const loc = (locationSlug || "").trim().toLowerCase();
-
-  if (cat && loc) {
-    return `${meta.prefix}/${cat}-in-${loc}`;
-  }
-  if (cat) {
-    return `${meta.prefix}/${cat}`;
-  }
-  if (loc) {
-    return `${meta.prefix}-in-${loc}`;
-  }
-  if (meta.prefix === "/financial") return "/financial/all-financial-services";
-  if (meta.prefix === "/places") return "/places/all-places-to-visit";
-  return meta.prefix;
+  return buildDiscoverySeoUrl({
+    type,
+    category: cat || null,
+    location: loc || null,
+  });
 }
 
 export function SeoDiscoveryLinks({

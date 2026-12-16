@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { resolveTenantContext } from "@/lib/records/tenant-context";
 import { resolveValidListingType } from "@/lib/catalog/listing-types";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 function slugify(text: string) {
   return text
@@ -249,21 +250,13 @@ export async function POST(req: Request) {
     const verticalId = vRes.rows[0].id;
     vertical_code = vRes.rows[0].code;
 
-    // 2. Generate unique slug
-    let baseSlug = slugify(title);
-    if (!baseSlug) baseSlug = `record-${Date.now()}`;
-    let finalSlug = baseSlug;
-    let slugIndex = 1;
-
-    while (true) {
-      const slugCheck = await db.query(
-        `SELECT id FROM business_records WHERE business_id = $1 AND slug = $2 AND is_deleted = FALSE LIMIT 1`,
-        [tenant.businessId, finalSlug]
-      );
-      if (slugCheck.rows.length === 0) break;
-      finalSlug = `${baseSlug}-${slugIndex}`;
-      slugIndex += 1;
-    }
+    // 2. Generate unique slug matching title
+    const finalSlug = await generateUniqueSlug(db, {
+      table: "business_records",
+      name: title.trim(),
+      fallbackPrefix: "listing",
+      activeFilterSql: "is_deleted = FALSE",
+    });
 
     // 3. Insert into business_records
     const insertRec = await db.query(`

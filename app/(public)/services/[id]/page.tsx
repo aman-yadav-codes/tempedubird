@@ -1,5 +1,6 @@
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
-import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
+import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS, inferListingTypeFromCategorySlug, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicServiceDetailView } from "@/components/public/public-service-detail-view";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
@@ -295,6 +296,14 @@ export default async function ServiceDetailPage({
     categorySlug === "finance" ||
     categorySlug === "service" ||
     categorySlug === "services";
+  const canonicalUrl = buildDiscoverySeoUrl({
+    type: resolvedType,
+    category: isRootAlias ? "" : categorySlug,
+    location: city,
+  });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

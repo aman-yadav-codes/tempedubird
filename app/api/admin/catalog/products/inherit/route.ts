@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { getUserCatalogScope } from "@/lib/auth/institution-scope";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 function slugify(text: string) {
   return text
@@ -205,14 +206,11 @@ export async function POST(req: Request) {
       const stockQuantity = Number(mp.stock_quantity) || 100;
       const sku = mp.sku || `SKU-${mp.id}-${Date.now().toString().slice(-4)}`;
 
-      let baseSlug = slugify(mp.name || `product-${mp.id}`);
-      let productSlug = `${baseSlug}-${businessProfileId || user.id || Date.now()}`;
-
-      // Check slug uniqueness
-      const slugCheck = await db.query(`SELECT id FROM products WHERE slug = $1`, [productSlug]);
-      if (slugCheck.rows.length > 0) {
-        productSlug = `${baseSlug}-${Date.now().toString().slice(-6)}`;
-      }
+      const productSlug = await generateUniqueSlug(db, {
+        table: "products",
+        name: mp.name || `product-${mp.id}`,
+        fallbackPrefix: "product",
+      });
 
       if (existingCheck.rows.length === 0) {
         // Insert into products

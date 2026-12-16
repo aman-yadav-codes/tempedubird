@@ -47,6 +47,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AddBusinessProfileButton } from "@/components/business/add-business-profile-button";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 
 export type ContextOption = {
   id: number | string;
@@ -269,11 +270,10 @@ export function UnifiedDashboardView({
     activeInstitution?.storefrontUrl ||
     (currentInstId ? `/institutes/${currentInstId}` : "/explore");
 
-  const businessStorefrontUrl = businessProfile?.slug
-    ? `/business/${businessProfile.slug}`
-    : businessProfile?.id
-    ? `/business/${businessProfile.id}`
-    : fallbackStorefrontUrl;
+  const businessStorefrontUrl =
+    businessProfile?.slug || businessProfile?.id
+      ? buildBusinessSeoUrl(businessProfile)
+      : fallbackStorefrontUrl;
 
   const professionalStorefrontUrl = professionalProfile?.slug
     ? `/professional/${professionalProfile.slug}`

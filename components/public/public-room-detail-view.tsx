@@ -46,7 +46,12 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
   const hotelPhone = hotel?.phone || room.business_phone || "+91 9415887766";
   const hotelWhatsapp = hotel?.whatsapp || room.business_whatsapp || hotelPhone.replace(/[^0-9]/g, "");
   const businessSlug = hotel?.slug || room.business_slug || room.business_id;
-  const businessUrl = businessSlug ? `/business/${businessSlug}` : (hotel ? buildBusinessSeoUrl(hotel) : "#");
+  const businessUrl =
+    hotel && (hotel.category_slug || hotel.category_name)
+      ? buildBusinessSeoUrl(hotel)
+      : businessSlug
+      ? `/business/${businessSlug}`
+      : "#";
 
   const imageUrl = room.image_url || room.default_image_url || room.featured_image || "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80";
 

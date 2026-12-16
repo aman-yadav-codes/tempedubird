@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { ensureVerificationSchema } from "@/lib/db/ensure-verification-schema";
 
 export async function GET(req: Request) {
   try {
+    await ensureVerificationSchema();
     const user = await getAuthenticatedUser(req);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -110,6 +112,7 @@ export async function GET(req: Request) {
         pp.is_active,
         pp.is_verified,
         pp.verification_status,
+        pp.verified_at,
         pp.remote_available,
         pp.onsite_available,
         pp.created_at,
@@ -155,22 +158,24 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "professionalId is required" }, { status: 400 });
     }
 
+    await ensureVerificationSchema();
     const pId = Number(professionalId);
 
     if (action === "approve") {
       await db.query(
-        `UPDATE professional_profiles SET verification_status = 'approved', is_verified = TRUE, updated_at = NOW() WHERE id = $1`,
-        [pId]
+        `UPDATE professional_profiles SET verification_status = 'approved', is_verified = TRUE, verified_at = NOW(), verified_by = $1, updated_at = NOW() WHERE id = $2`,
+        [user.id, pId]
       );
     } else if (action === "reject") {
       await db.query(
-        `UPDATE professional_profiles SET verification_status = 'rejected', is_verified = FALSE, updated_at = NOW() WHERE id = $1`,
+        `UPDATE professional_profiles SET verification_status = 'rejected', is_verified = FALSE, verified_at = NULL, verified_by = NULL, updated_at = NOW() WHERE id = $1`,
         [pId]
       );
     } else if (action === "verify") {
+      const nextVerified = Boolean(isVerified);
       await db.query(
-        `UPDATE professional_profiles SET is_verified = $1, updated_at = NOW() WHERE id = $2`,
-        [Boolean(isVerified), pId]
+        `UPDATE professional_profiles SET is_verified = $1, verification_status = $2, verified_at = CASE WHEN $1 THEN NOW() ELSE NULL END, verified_by = CASE WHEN $1 THEN $3 ELSE NULL END, updated_at = NOW() WHERE id = $4`,
+        [nextVerified, nextVerified ? "approved" : "rejected", user.id, pId]
       );
     } else if (action === "toggle_status") {
       await db.query(

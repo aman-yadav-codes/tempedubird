@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { slugify } from "@/lib/utils/seo-slug";
+import { VerifiedBadge } from "@/components/shared/verified-badge";
 import type { NearbyBusinessItem } from "@/lib/queries/nearby-businesses";
 
 interface NearbyBusinessesSectionProps {
@@ -110,10 +111,13 @@ export function NearbyBusinessesSection({
                   <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
                   <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
                     {biz.is_verified && (
-                      <Badge className="bg-emerald-600/95 text-white border-0 text-[10px] font-semibold gap-1 px-2 py-0.5">
-                        <CheckCircle2 className="size-2.5" />
-                        Verified
-                      </Badge>
+                      <VerifiedBadge
+                        verifiedAt={biz.verified_at}
+                        label="Verified"
+                        variant="solid"
+                        icon="check"
+                        className="bg-emerald-600/95 text-white border-0 text-[10px] font-semibold px-2 py-0.5"
+                      />
                     )}
                     {biz.same_subcategory && (
                       <Badge className="bg-blue-600/95 text-white border-0 text-[10px] font-semibold px-2 py-0.5">

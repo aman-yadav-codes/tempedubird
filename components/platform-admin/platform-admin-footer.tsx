@@ -815,6 +815,11 @@ export function PlatformAdminFooter({
                           Business Growth Solutions
                         </Link>
                       </li>
+                      <li>
+                        <Link href="/verification-services" className="hover:text-white transition-colors">
+                          Verification Services
+                        </Link>
+                      </li>
                     </ul>
                   </div>
                 </>

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getActiveSeoDefaults } from "@/lib/db/seo-defaults";
 import { getInactiveSeoUrls, normalizeSeoPageUrl } from "@/lib/db/ensure-seo-text-content";
-import { buildBusinessSeoUrl, slugify } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, buildProfessionalSeoUrl, slugify } from "@/lib/utils/seo-slug";
 import { resolveCanonicalOrigin } from "@/lib/seo/schema/site-config";
 
 export const dynamic = "force-dynamic";
@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (!settings.business_id) {
-      const [bizRes, blogsRes, locRes] = await Promise.all([
+      const [bizRes, profRes, blogsRes, locRes] = await Promise.all([
         db
           .query(
             `SELECT bp.id, bp.name, bp.slug, bp.locality, bp.city, bp.state, bp.country_code,
@@ -100,6 +100,15 @@ export async function GET(req: NextRequest) {
              WHERE COALESCE(bp.is_active, TRUE) = TRUE
              ORDER BY bp.is_featured DESC, bp.id DESC
              LIMIT 1000`,
+          )
+          .catch(() => ({ rows: [] as any[] })),
+        db
+          .query(
+            `SELECT pp.id, pp.name, pp.slug, pp.profession_type, pp.designation
+             FROM professional_profiles pp
+             WHERE COALESCE(pp.is_active, TRUE) = TRUE
+             ORDER BY pp.is_featured DESC, pp.id DESC
+             LIMIT 500`,
           )
           .catch(() => ({ rows: [] as any[] })),
         db
@@ -131,6 +140,14 @@ export async function GET(req: NextRequest) {
             !(catSlug && (inactiveSet.has(`/businesses/${catSlug}`) || inactiveSet.has(`/${catSlug}`)))
           ) {
             paths.add(u);
+          }
+        }
+      }
+      if (!inactiveSet.has("/professionals") && !inactiveSet.has("/professional")) {
+        for (const p of profRes.rows) {
+          const pUrl = buildProfessionalSeoUrl(p);
+          if (pUrl && pUrl.startsWith("/professional/") && !inactiveSet.has(normalizeSeoPageUrl(pUrl))) {
+            paths.add(pUrl);
           }
         }
       }

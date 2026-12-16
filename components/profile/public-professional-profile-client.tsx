@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 import {
   UserCheck,
   Building2,
@@ -34,6 +35,7 @@ import {
 import { toast } from "sonner";
 import { formatCombinedAddress } from "@/lib/utils/format-address";
 import { Badge } from "@/components/ui/badge";
+import { VerifiedBadge } from "@/components/shared/verified-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -539,10 +541,11 @@ export function PublicProfessionalProfileClient({
                     {professional.name}
                   </h1>
                   {professional.is_verified && (
-                    <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-xs py-0.5">
-                      <ShieldCheck className="size-3.5" />
-                      <span>Verified Expert</span>
-                    </Badge>
+                    <VerifiedBadge
+                      verifiedAt={professional.verified_at}
+                      label="Verified Expert"
+                      variant="solid"
+                    />
                   )}
                   {professional.is_featured && (
                     <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-xs py-0.5">
@@ -582,7 +585,7 @@ export function PublicProfessionalProfileClient({
                   <div className="flex items-center gap-1.5 text-xs pt-0.5">
                     <span className="text-muted-foreground">Associated with:</span>
                     <Link
-                      href={`/business/${associatedBusiness.slug || associatedBusiness.id}`}
+                      href={buildBusinessSeoUrl(associatedBusiness)}
                       className="font-bold text-foreground hover:text-primary transition-colors flex items-center gap-1"
                     >
                       <Building2 className="size-3 text-primary" />
@@ -917,9 +920,18 @@ export function PublicProfessionalProfileClient({
                         <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
                           Credentials
                         </span>
-                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 block flex items-center gap-1">
-                          <CheckCircle2 className="size-3.5" /> Identity &amp; Skills Verified
-                        </span>
+                        {professional.is_verified ? (
+                          <VerifiedBadge
+                            verifiedAt={professional.verified_at}
+                            label="Identity & Skills Verified"
+                            variant="inline"
+                            icon="check"
+                          />
+                        ) : (
+                          <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 block">
+                            Pending Verification
+                          </span>
+                        )}
                       </div>
                     </CardContent>
                   </Card>

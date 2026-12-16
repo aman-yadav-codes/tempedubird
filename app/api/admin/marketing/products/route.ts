@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { ensureFeatureSchema } from "@/lib/db/ensure-feature-schema";
 import { getUserCatalogScope } from "@/lib/auth/institution-scope";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 function slugify(text: string) {
   return text
@@ -259,13 +260,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Product title is required" }, { status: 400 });
     }
 
-    let slug = slugify(title);
-    if (!slug) slug = `product-${Date.now()}`;
-
-    const slugCheck = await db.query(`SELECT id FROM products WHERE slug = $1`, [slug]);
-    if (slugCheck.rows.length > 0) {
-      slug = `${slug}-${Date.now().toString().slice(-4)}`;
-    }
+    const slug = await generateUniqueSlug(db, {
+      table: "products",
+      name: title.trim(),
+      fallbackPrefix: "product",
+    });
 
     const headerInstId = req.headers.get("x-institution-id");
     const headerBizId = req.headers.get("x-business-id");
@@ -440,9 +439,19 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Product ID is required" }, { status: 400 });
     }
 
+    const updatedSlug = title?.trim()
+      ? await generateUniqueSlug(db, {
+          table: "products",
+          name: title.trim(),
+          excludeId: Number(id),
+          fallbackPrefix: "product",
+        })
+      : null;
+
     const res = await db.query(
       `UPDATE products SET
         title = $1,
+        slug = COALESCE($30, slug),
         description = $2,
         price = $3,
         sale_price = $4,
@@ -503,6 +512,7 @@ export async function PUT(req: Request) {
         branch_id ? String(branch_id).trim() : null,
         branch_name ? String(branch_name).trim() : null,
         id,
+        updatedSlug,
       ]
     );
 

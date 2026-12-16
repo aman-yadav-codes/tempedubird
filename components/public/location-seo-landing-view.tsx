@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { LocationSeoResolution } from "@/lib/queries/location-seo";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
+import { buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
 
 interface Props {
   data: LocationSeoResolution;
@@ -32,7 +33,7 @@ export function LocationSeoLandingView({ data }: Props) {
 
   const itemListEntries = businesses.map((b: any) => ({
     name: b.name,
-    url: `/business/${b.slug || b.id}`,
+    url: buildBusinessSeoUrl(b),
   }));
 
   return (
@@ -197,7 +198,7 @@ export function LocationSeoLandingView({ data }: Props) {
                   <CardContent className="p-4 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <Link
-                        href={`/business/${biz.slug || biz.id}`}
+                        href={buildBusinessSeoUrl(biz)}
                         className="font-bold text-sm text-foreground hover:text-primary line-clamp-1"
                       >
                         {biz.name}

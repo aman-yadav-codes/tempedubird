@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { buildBusinessSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +23,10 @@ export async function GET(req: Request) {
         ? `(bp.id = $1) DESC, (bp.institution_profile_id = $1) DESC`
         : `(bp.institution_profile_id = $1) DESC, (bp.id = $1) DESC`;
       const bizCheck = await db.query(
-        `SELECT bp.slug, bp.id
+        `SELECT bp.slug, bp.id, bp.name, bp.city, bp.locality, bp.state, bp.country_code,
+                c.name AS category_name, c.slug AS category_slug
          FROM business_profiles bp
+         LEFT JOIN categories c ON c.id = bp.category_id
          LEFT JOIN institution_profiles ip ON ip.id = $1
          WHERE COALESCE(bp.is_active, TRUE) = TRUE
            AND (
@@ -37,7 +40,7 @@ export async function GET(req: Request) {
         [targetId, Boolean(paramBizId)]
       );
       if (bizCheck.rows.length > 0) {
-        targetUrl = `/business/${bizCheck.rows[0].slug || bizCheck.rows[0].id}`;
+        targetUrl = buildBusinessSeoUrl(bizCheck.rows[0]);
       }
 
       // 2. Check professional_profiles
@@ -46,7 +49,7 @@ export async function GET(req: Request) {
           ? `(pp.id = $1) DESC, (pp.institution_profile_id = $1) DESC`
           : `(pp.institution_profile_id = $1) DESC, (pp.id = $1) DESC`;
         const profCheck = await db.query(
-          `SELECT pp.slug, pp.id
+          `SELECT pp.slug, pp.id, pp.name, pp.profession_type, pp.designation
            FROM professional_profiles pp
            LEFT JOIN institution_profiles ip ON ip.id = $1
            WHERE COALESCE(pp.is_active, TRUE) = TRUE
@@ -61,7 +64,7 @@ export async function GET(req: Request) {
           [targetId, Boolean(paramBizId)]
         );
         if (profCheck.rows.length > 0) {
-          targetUrl = `/professional/${profCheck.rows[0].slug || profCheck.rows[0].id}`;
+          targetUrl = buildProfessionalSeoUrl(profCheck.rows[0]);
         }
       }
 
@@ -86,18 +89,35 @@ export async function GET(req: Request) {
       }
       if (user?.id) {
         const bizRes = await db.query(
-          `SELECT slug, id FROM business_profiles WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE ORDER BY id DESC LIMIT 1`,
+          `SELECT bp.slug, bp.id, bp.name, bp.city, bp.locality, bp.state, bp.country_code,
+                  c.name AS category_name, c.slug AS category_slug
+           FROM business_profiles bp
+           LEFT JOIN categories c ON c.id = bp.category_id
+           WHERE bp.user_id = $1 AND COALESCE(bp.is_active, TRUE) = TRUE
+           ORDER BY bp.id DESC LIMIT 1`,
           [user.id]
         );
         if (bizRes.rows.length > 0) {
-          targetUrl = `/business/${bizRes.rows[0].slug || bizRes.rows[0].id}`;
+          targetUrl = buildBusinessSeoUrl(bizRes.rows[0]);
         } else {
           const profRes = await db.query(
-            `SELECT slug, id FROM professional_profiles WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE ORDER BY id DESC LIMIT 1`,
+            `SELECT slug, id, name, profession_type, designation FROM professional_profiles WHERE user_id = $1 AND COALESCE(is_active, TRUE) = TRUE ORDER BY id DESC LIMIT 1`,
             [user.id]
           );
           if (profRes.rows.length > 0) {
-            targetUrl = `/professional/${profRes.rows[0].slug || profRes.rows[0].id}`;
+            targetUrl = buildProfessionalSeoUrl(profRes.rows[0]);
+          } else {
+            const staffSlugRes = await db.query(
+              `SELECT up.professional_slug
+                 FROM user_profiles up
+                WHERE up.user_id = $1
+                  AND NULLIF(TRIM(up.professional_slug), '') IS NOT NULL
+                LIMIT 1`,
+              [user.id]
+            );
+            if (staffSlugRes.rows[0]?.professional_slug) {
+              targetUrl = `/professional/${staffSlugRes.rows[0].professional_slug}`;
+            }
           }
         }
       }

@@ -12,6 +12,7 @@ import {
 import {
   buildBusinessSeoUrl,
   buildCourseSeoUrl,
+  buildDiscoverySeoUrl,
   buildJobSeoUrl,
   buildProductSeoUrl,
   buildProfessionalSeoUrl,
@@ -70,17 +71,18 @@ const CORE_VERTICAL_PAGES: Array<{ url: string; label: string; vertical: string;
   { url: "/events", label: "All Events", vertical: "event", verticalLabel: "Events" },
   { url: "/dishes", label: "All Dishes", vertical: "dish", verticalLabel: "Dishes" },
   { url: "/rooms", label: "All Rooms", vertical: "room", verticalLabel: "Rooms" },
-  { url: "/financial/all-financial-services", label: "All Financial Services", vertical: "financial", verticalLabel: "Finance" },
-  { url: "/places/all-places-to-visit", label: "All Places to Visit", vertical: "places", verticalLabel: "Places to Visit" },
+  { url: "/financial", label: "All Financial Services", vertical: "financial", verticalLabel: "Finance" },
+  { url: "/places", label: "All Places to Visit", vertical: "places", verticalLabel: "Places to Visit" },
 ];
 
 function buildCanonicalSeoPath(meta: VerticalMeta, catSlug?: string, locSlug?: string): string {
   const c = (catSlug || "").trim().toLowerCase();
   const l = (locSlug || "").trim().toLowerCase();
-  if (c && l) return `${meta.prefix}/${c}-in-${l}`;
-  if (c) return `${meta.prefix}/${c}`;
-  if (l) return `${meta.prefix}-in-${l}`;
-  return meta.prefix;
+  return buildDiscoverySeoUrl({
+    type: meta.key,
+    category: c || null,
+    location: l || null,
+  });
 }
 
 export async function GET(req: NextRequest) {
@@ -337,7 +339,7 @@ export async function GET(req: NextRequest) {
       db
         .query(
           isScopedBusiness
-            ? `SELECT pp.id, pp.name, pp.slug, pp.profession_type, pp.city, pp.state, pp.locality,
+            ? `SELECT pp.id, pp.name, pp.slug, pp.profession_type, pp.designation, pp.city, pp.state, pp.locality,
                       c.name AS category_name, c.slug AS category_slug,
                       sc.name AS subcategory_name, sc.slug AS subcategory_slug
                FROM professional_profiles pp
@@ -346,7 +348,7 @@ export async function GET(req: NextRequest) {
                WHERE COALESCE(pp.is_active, TRUE) = TRUE
                  AND (pp.business_profile_id = $1 OR ($2::int[] <> '{}' AND pp.institution_profile_id = ANY($2::int[])))
                ORDER BY pp.id DESC LIMIT 500`
-            : `SELECT pp.id, pp.name, pp.slug, pp.profession_type, pp.city, pp.state, pp.locality,
+            : `SELECT pp.id, pp.name, pp.slug, pp.profession_type, pp.designation, pp.city, pp.state, pp.locality,
                       c.name AS category_name, c.slug AS category_slug,
                       sc.name AS subcategory_name, sc.slug AS subcategory_slug
                FROM professional_profiles pp

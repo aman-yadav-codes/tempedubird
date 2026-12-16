@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { isPlatformAdminUser } from "@/lib/auth/permissions";
+import { ensureVerificationSchema } from "@/lib/db/ensure-verification-schema";
 
 export async function GET(req: Request) {
   try {
+    await ensureVerificationSchema();
     const currentUser = await getAuthenticatedUser(req);
     if (!currentUser?.id) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -273,6 +275,7 @@ export async function GET(req: Request) {
           bp.is_active,
           bp.is_verified,
           bp.verification_status,
+          bp.verified_at,
           bp.is_featured,
           bp.logo_url,
           bp.banner_url,
@@ -376,6 +379,7 @@ export async function GET(req: Request) {
           pp.is_active,
           pp.is_verified,
           pp.verification_status,
+          pp.verified_at,
           pp.is_featured,
           pp.avatar_url,
           pp.banner_url,
@@ -949,11 +953,19 @@ export async function PATCH(req: Request) {
     if (type === "business" || type === "professional") {
       const table = type === "business" ? "business_profiles" : "professional_profiles";
 
+      await ensureVerificationSchema();
       if (action === "verify") {
-        await db.query(`UPDATE ${table} SET is_verified = $1, updated_at = NOW() WHERE id = $2`, [
-          Boolean(isVerified),
-          targetId,
-        ]);
+        const nextVerified = Boolean(isVerified);
+        await db.query(
+          `UPDATE ${table}
+           SET is_verified = $1,
+               verification_status = $2,
+               verified_at = CASE WHEN $1 THEN NOW() ELSE NULL END,
+               verified_by = CASE WHEN $1 THEN $3 ELSE NULL END,
+               updated_at = NOW()
+           WHERE id = $4`,
+          [nextVerified, nextVerified ? "approved" : "rejected", user.id, targetId]
+        );
       } else if (action === "feature") {
         await db.query(`UPDATE ${table} SET is_featured = $1, updated_at = NOW() WHERE id = $2`, [
           Boolean(isFeatured),
@@ -966,12 +978,12 @@ export async function PATCH(req: Request) {
         ]);
       } else if (action === "approve") {
         await db.query(
-          `UPDATE ${table} SET verification_status = 'approved', is_verified = TRUE, updated_at = NOW() WHERE id = $1`,
-          [targetId]
+          `UPDATE ${table} SET verification_status = 'approved', is_verified = TRUE, verified_at = NOW(), verified_by = $1, updated_at = NOW() WHERE id = $2`,
+          [user.id, targetId]
         );
       } else if (action === "reject") {
         await db.query(
-          `UPDATE ${table} SET verification_status = 'rejected', is_verified = FALSE, updated_at = NOW() WHERE id = $1`,
+          `UPDATE ${table} SET verification_status = 'rejected', is_verified = FALSE, verified_at = NULL, verified_by = NULL, updated_at = NOW() WHERE id = $1`,
           [targetId]
         );
       } else if (action === "toggle_finance_export" && type === "business") {

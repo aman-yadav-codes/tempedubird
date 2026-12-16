@@ -124,7 +124,7 @@ export async function fetchProfessionalOrStaffDetail(
     };
   }
 
-  const staffUserId =
+  let staffUserId =
     extractStaffUserIdFromSlug(idOrSlug) ??
     (opts?.targetSlug ? extractStaffUserIdFromSlug(opts.targetSlug) : null) ??
     (opts?.withoutLocation ? extractStaffUserIdFromSlug(opts.withoutLocation) : null);
@@ -221,11 +221,34 @@ export async function fetchProfessionalOrStaffDetail(
         LEFT JOIN locations ul_area ON ul_area.id = ul.area_id
         LEFT JOIN categories c ON c.id = pp.category_id
         LEFT JOIN categories sc ON sc.id = pp.subcategory_id
-        WHERE (pp.slug = $1 OR ($2 > 0 AND pp.id = $2))
+        WHERE (LOWER(pp.slug) = LOWER($1) OR ($2 > 0 AND pp.id = $2))
           AND COALESCE(pp.is_active, TRUE) = TRUE
         LIMIT 1`,
         [idOrSlug, numId || -1]
       );
+    }
+
+    if (profRes.rows.length === 0 && !staffUserId) {
+      const slugA = String(opts?.targetSlug || idOrSlug || "").trim();
+      const slugB = String(opts?.withoutLocation || "").trim();
+      if (slugA) {
+        const userSlugRes = await db.query(
+          `SELECT u.id
+             FROM user_profiles up
+             JOIN users u ON u.id = up.user_id
+            WHERE COALESCE(u.is_active, TRUE) = TRUE
+              AND COALESCE(u.is_deleted, FALSE) = FALSE
+              AND (
+                LOWER(up.professional_slug) = LOWER($1)
+                OR ($2 <> '' AND LOWER(up.professional_slug) = LOWER($2))
+              )
+            LIMIT 1`,
+          [slugA, slugB]
+        );
+        if (userSlugRes.rows[0]?.id) {
+          staffUserId = Number(userSlugRes.rows[0].id);
+        }
+      }
     }
 
     if (profRes.rows.length > 0) {
@@ -237,7 +260,12 @@ export async function fetchProfessionalOrStaffDetail(
       const [bizSettled, catalogData, reviewsSettled] = await Promise.all([
         bizId
           ? db.query(
-              `SELECT id, name, slug, logo_url, city, state FROM business_profiles WHERE id = $1 LIMIT 1`,
+              `SELECT bp.id, bp.name, bp.slug,
+                      c.name AS category_name, c.slug AS category_slug,
+                      bp.logo_url, bp.city, bp.state
+                 FROM business_profiles bp
+                 LEFT JOIN categories c ON c.id = bp.category_id
+                WHERE bp.id = $1 LIMIT 1`,
               [bizId]
             )
           : Promise.resolve({ rows: [] } as any),
@@ -284,12 +312,14 @@ export async function fetchProfessionalOrStaffDetail(
           u.phone,
           COALESCE(up.avatar_url, u.avatar_url) AS avatar_url,
           u.is_verified,
+          u.verified_at,
           COALESCE(up.about, up.bio, '') AS about,
           COALESCE(d.name, up.designation, mem.role_name, up.department, 'Staff Specialist') AS designation,
           COALESCE(mem.role_name, up.department, 'Professional') AS profession_type,
           COALESCE(up.experience_years, 0) AS experience_years,
           up.specialization,
           up.qualification AS profile_qualification,
+          up.professional_slug,
           COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, ''), up.address, bp_assoc.address, '') AS address,
           COALESCE(NULLIF(ul_area.name, ''), bp_assoc.locality, '') AS locality,
           COALESCE(NULLIF(ul_city.name, ''), bp_assoc.city, '') AS city,
@@ -426,6 +456,8 @@ export async function fetchProfessionalOrStaffDetail(
               id: bizId,
               name: u.assoc_biz_name,
               slug: u.assoc_biz_slug,
+              category_name: u.category_name || null,
+              category_slug: u.category_slug || null,
               logo_url: u.assoc_biz_logo,
               city: u.assoc_biz_city,
               state: u.assoc_biz_state,
@@ -438,7 +470,8 @@ export async function fetchProfessionalOrStaffDetail(
           business_profile_id: bizId,
           institution_profile_id: instId > 0 ? instId : null,
           name: u.name,
-          slug: buildStaffProfessionalSlug(u.name, staffUserId),
+          slug: u.professional_slug || buildStaffProfessionalSlug(u.name, staffUserId),
+          professional_slug: u.professional_slug || null,
           profession_type: u.profession_type,
           designation: u.designation,
           about:
@@ -460,6 +493,7 @@ export async function fetchProfessionalOrStaffDetail(
           latitude: u.latitude,
           longitude: u.longitude,
           is_verified: Boolean(u.is_verified),
+          verified_at: u.verified_at || null,
           skills,
           qualifications,
           certifications: certRes.rows.map((c: any) =>

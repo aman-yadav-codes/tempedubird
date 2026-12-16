@@ -532,6 +532,7 @@ export async function GET(req: NextRequest) {
               AND COALESCE(pb.status, 'active') = 'active'
           ), '[]'::jsonb) AS platform_branches_list,
           bp.is_verified,
+          bp.verified_at,
           bp.is_featured,
           c.name AS category_name,
           c.slug AS category_slug,
@@ -670,6 +671,7 @@ export async function GET(req: NextRequest) {
           pp.latitude,
           pp.longitude,
           pp.is_verified,
+          pp.verified_at,
           pp.is_featured,
           c.name AS category_name,
           COALESCE(rev.avg_rating, 0)::numeric(2,1) AS avg_rating,
@@ -773,6 +775,7 @@ export async function GET(req: NextRequest) {
           SELECT DISTINCT ON (u.id)
             u.id,
             u.id AS user_id,
+            up.professional_slug,
             COALESCE(NULLIF(TRIM(u.full_name), ''), u.email) AS name,
             COALESCE(d.name, up.designation, r.name, 'Business Owner') AS profession_type,
             COALESCE(d.name, up.designation, r.name, 'Business Owner') AS designation,
@@ -794,6 +797,7 @@ export async function GET(req: NextRequest) {
             ul.latitude,
             ul.longitude,
             u.is_verified,
+            u.verified_at,
             false AS is_featured,
             COALESCE(bc.name, r.name, 'Professionals') AS category_name,
             bsc.name AS subcategory_name,
@@ -837,7 +841,7 @@ export async function GET(req: NextRequest) {
           const sRes = await db.query(staffQuery, [...staffParams, limit, offset]);
           institutionStaffRows = sRes.rows.map((row: any) => ({
             ...row,
-            slug: buildStaffProfessionalSlug(row.name, row.user_id || row.id),
+            slug: row.professional_slug || buildStaffProfessionalSlug(row.name, row.user_id || row.id),
           }));
         } catch (sErr) {
           console.error("Error querying institution staff in discovery:", sErr);

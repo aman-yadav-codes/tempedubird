@@ -1,5 +1,6 @@
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
-import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
+import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PublicDishDetailView } from "@/components/public/public-dish-detail-view";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
@@ -95,6 +96,11 @@ async function fetchDishRecord(idOrSlug: string) {
         d.allergens,
         d.is_available,
         bp.id AS business_id,
+        bp.institution_profile_id AS business_institution_id,
+        bp.user_id AS business_user_id,
+        bp.category_id AS business_category_id,
+        c.name AS business_category_name,
+        c.slug AS business_category_slug,
         bp.name AS business_name,
         bp.slug AS business_slug,
         bp.city AS business_city,
@@ -104,11 +110,14 @@ async function fetchDishRecord(idOrSlug: string) {
         bp.whatsapp AS business_whatsapp,
         bp.email AS business_email,
         bp.logo_url AS business_logo,
+        COALESCE(bp.is_verified, FALSE) AS business_is_verified,
+        bp.verified_at AS business_verified_at,
         mc.name AS menu_category_name
       FROM business_records br
       LEFT JOIN dishes d ON d.record_id = br.id
       LEFT JOIN menu_categories mc ON mc.id = d.menu_category_id
       LEFT JOIN business_profiles bp ON bp.id = br.business_id
+      LEFT JOIN categories c ON c.id = bp.category_id
       WHERE (br.vertical_code = 'restaurants' OR br.vertical_code = 'dishes' OR br.vertical_code = 'dish')
         AND (
           LOWER(br.slug) = ANY($1)
@@ -126,6 +135,11 @@ async function fetchDishRecord(idOrSlug: string) {
     const row = res.rows[0];
     const restaurant = {
       id: row.business_id,
+      institution_id: row.business_institution_id || null,
+      user_id: row.business_user_id || null,
+      category_id: row.business_category_id || null,
+      category_name: row.business_category_name || null,
+      category_slug: row.business_category_slug || null,
       name: row.business_name || "Verified Local Restaurant",
       slug: row.business_slug,
       phone: row.business_phone,
@@ -135,9 +149,31 @@ async function fetchDishRecord(idOrSlug: string) {
       locality: row.business_locality,
       state: row.business_state,
       logo_url: row.business_logo,
+      is_verified: Boolean(row.business_is_verified),
+      verified_at: row.business_verified_at ? new Date(row.business_verified_at).toISOString() : null,
     };
 
-    return { dish: row, restaurant };
+    const relatedRes = await db
+      .query(
+        `SELECT br.id, br.title AS name, br.slug, br.featured_image AS image_url,
+                COALESCE(d.discounted_price, br.price) AS price,
+                br.price AS regular_price,
+                d.spice_level, d.prep_time_minutes,
+                bp.name AS business_name
+         FROM business_records br
+         LEFT JOIN dishes d ON d.record_id = br.id
+         LEFT JOIN business_profiles bp ON bp.id = br.business_id
+         WHERE (br.vertical_code = 'restaurants' OR br.vertical_code = 'dishes' OR br.vertical_code = 'dish')
+           AND br.id <> $1
+           AND (br.is_deleted IS NULL OR br.is_deleted = FALSE)
+           AND COALESCE(br.is_active, TRUE) = TRUE
+         ORDER BY (CASE WHEN br.business_id = $2 THEN 0 ELSE 1 END), br.is_featured DESC, br.id DESC
+         LIMIT 4`,
+        [row.id, row.business_id || -1]
+      )
+      .catch(() => ({ rows: [] }));
+
+    return { dish: row, restaurant, relatedDishes: relatedRes.rows || [] };
   } catch (err) {
     console.error("Error fetching dish record:", err);
     return null;
@@ -194,7 +230,11 @@ export default async function DishAliasOrListingPage({
             ],
           }}
         />
-        <PublicDishDetailView dish={d} restaurant={data.restaurant} />
+        <PublicDishDetailView
+          dish={d}
+          restaurant={data.restaurant}
+          relatedDishes={data.relatedDishes || []}
+        />
       </>
     );
   }
@@ -204,6 +244,14 @@ export default async function DishAliasOrListingPage({
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
   const isRootDishAlias = categorySlug === "dish" || categorySlug === "dishes";
+  const canonicalUrl = buildDiscoverySeoUrl({
+    type: "dish",
+    category: isRootDishAlias ? "" : categorySlug,
+    location: city,
+  });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

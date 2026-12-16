@@ -581,14 +581,16 @@ export async function GET(req: NextRequest) {
     }
 
     const isAcademicType = type === "course" || type === "courses" || type === "academic";
+    const safeExactSlug = exactSlugParam.replace(/'/g, "''");
     const orderClause = exactSlugParam
       ? `ORDER BY 
           CASE 
-            WHEN slug = '${exactSlugParam.replace(/'/g, "''")}' THEN 0
-            WHEN parent_id IS NULL AND slug LIKE '${exactSlugParam.replace(/'/g, "''")}%' THEN 1
-            WHEN parent_id IS NULL AND LOWER(name) LIKE '${exactSlugParam.replace(/'/g, "''").replace(/-/g, " ")}%' THEN 2
+            WHEN slug = '${safeExactSlug}' THEN 0
+            WHEN slug IN ('dish-${safeExactSlug}', 'property-${safeExactSlug}', 'vehicle-${safeExactSlug}', 'event-${safeExactSlug}', 'finance-${safeExactSlug}', 'room-${safeExactSlug}', 'job-${safeExactSlug}', 'service-${safeExactSlug}', 'product-${safeExactSlug}', 'business-${safeExactSlug}', 'professional-${safeExactSlug}', 'places-${safeExactSlug}') THEN 0
+            WHEN parent_id IS NULL AND slug LIKE '${safeExactSlug}%' THEN 1
+            WHEN parent_id IS NULL AND LOWER(name) LIKE '${safeExactSlug.replace(/-/g, " ")}%' THEN 2
             WHEN parent_id IS NULL THEN 3
-            WHEN slug LIKE '${exactSlugParam.replace(/'/g, "''")}%' THEN 4
+            WHEN slug LIKE '${safeExactSlug}%' THEN 4
             ELSE 5
           END,
           CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END,

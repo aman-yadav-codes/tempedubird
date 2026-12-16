@@ -46,12 +46,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 
   const p = data.professional;
+  const canonicalSeoUrl = buildProfessionalSeoUrl(p);
   const title = `${p.name} - ${p.designation || p.profession_type || "Professional Consultant"}`;
   const description = p.about || p.introduction || `Consult with ${p.name} on EduBird.`;
 
   return {
     title,
     description: description.slice(0, 160),
+    alternates: canonicalSeoUrl ? { canonical: canonicalSeoUrl } : undefined,
     openGraph: {
       title,
       description: description.slice(0, 160),
@@ -72,9 +74,10 @@ export default async function ProfessionalProfilePage({ params }: Props) {
     notFound();
   }
 
-  // Canonical SEO redirect to category + listing name + location URL
+  // Canonical SEO redirect to /professional/{role}-{name}(-N)?
   const canonicalSeoUrl = buildProfessionalSeoUrl(data.professional);
-  if (canonicalSeoUrl && !canonicalSeoUrl.startsWith("/professional/")) {
+  const currentPath = `/professional/${resolvedParams.id}`;
+  if (canonicalSeoUrl && canonicalSeoUrl.toLowerCase() !== currentPath.toLowerCase()) {
     redirect(canonicalSeoUrl);
   }
 
