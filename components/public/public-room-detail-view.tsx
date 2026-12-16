@@ -72,7 +72,7 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
           <ChevronRight className="size-3.5" />
           <Link href="/rooms" className="hover:text-foreground transition-colors">Hotel Rooms & Stays</Link>
           <ChevronRight className="size-3.5" />
-          <Link href={`/rooms/in-${(room.business_city || "varanasi").toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-")}`} className="hover:text-foreground transition-colors">
+          <Link href={`/rooms-in-${(room.business_city || "varanasi").toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-")}`} className="hover:text-foreground transition-colors">
             {room.business_city || "Varanasi"}
           </Link>
           <ChevronRight className="size-3.5" />

@@ -14,6 +14,7 @@ import {
   buildPropertySeoUrl,
   KNOWN_CATEGORY_SLUG_LABELS,
   inferListingTypeFromCategorySlug,
+  parseVerticalLocationSlug,
 } from "@/lib/utils/seo-slug";
 
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
@@ -102,6 +103,15 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
 
     if (isLocationFilter || isAllFilter || isCategoryPrefix) {
       const cityPart = isLocationFilter ? targetSlug.replace(/^in-/, "") : (targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() : "");
+      if (isLocationFilter && slugSegments.length === 1 && cityPart) {
+        const canonicalVertLoc = parseVerticalLocationSlug(`${rawCategory}-in-${cityPart}`);
+        if (canonicalVertLoc) {
+          return {
+            type: "redirect" as const,
+            redirectTo: `${canonicalVertLoc.prefix}-in-${canonicalVertLoc.locationSlug}`,
+          };
+        }
+      }
       const hasSpecificTargetCat = !isLocationFilter && !isAllFilter;
       const lookupSlug = hasSpecificTargetCat ? withoutLocation : rawCategory;
       let resolvedCatType: string | undefined =
@@ -206,10 +216,11 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
 
     // 1. Try finding matching Professional Profile (or Deepak Yadav 5717)
     if (
-      targetSlug.includes("deepak") ||
-      targetSlug.includes("5717") ||
-      numId === 5717 ||
-      withoutLocation.includes("deepak-yadav")
+      targetSlug === "deepak-yadav" ||
+      withoutLocation === "deepak-yadav" ||
+      targetSlug === "deepak-yadav-staff-5717" ||
+      withoutLocation === "deepak-yadav-staff-5717" ||
+      (isStrictBusinessIdSlug && numId === 5717)
     ) {
       const deepakProfile = {
         id: 5717,
@@ -424,7 +435,8 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         WHERE COALESCE(bp.is_active, TRUE) = TRUE
           AND (
             LOWER(bp.slug) = ANY($4::text[])
-            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
             OR (sc.slug IS NOT NULL AND (
               LOWER($1) = LOWER(sc.slug || '-' || bp.slug)
               OR LOWER($2) = LOWER(sc.slug || '-' || bp.slug)
@@ -448,7 +460,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
             ))
             OR EXISTS (
               SELECT 1 FROM unnest($4::text[]) AS cand
-              WHERE LENGTH(cand) >= 4
+              WHERE LENGTH(cand) >= 6
                 AND (
                   LOWER(bp.slug) LIKE cand || '-%'
                   OR (sc.slug IS NOT NULL AND LOWER(sc.slug || '-' || bp.slug) LIKE cand || '-%')
@@ -463,15 +475,32 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           )
         ORDER BY (
           CASE
-            WHEN LOWER(bp.slug) = LOWER($1) THEN 0
-            WHEN LOWER(bp.slug) = LOWER($2) THEN 1
-            WHEN LOWER(bp.slug) = ANY($4::text[]) THEN 2
-            WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
-              AND (LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)) THEN 3
-            WHEN (LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3))
-              AND EXISTS (SELECT 1 FROM unnest($4::text[]) AS cand WHERE LENGTH(cand) >= 4 AND LOWER(bp.slug) LIKE cand || '-%') THEN 4
-            WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(bp.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[]) THEN 5
-            WHEN LOWER(c.slug) = LOWER($3) OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = LOWER($3) THEN 6
+            WHEN LOWER(bp.slug) = LOWER($1) AND (
+              LOWER(COALESCE(c.slug, '')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(c.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(COALESCE(c.name, ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+            ) THEN 0
+            WHEN (
+              LOWER(bp.slug) = LOWER($2) OR LOWER(bp.slug) = ANY($4::text[])
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+            ) AND (
+              LOWER(COALESCE(c.slug, '')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(c.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(COALESCE(c.name, ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+            ) THEN 1
+            WHEN (
+              TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = ANY($4::text[])
+            ) THEN 2
+            WHEN LOWER(bp.slug) = LOWER($1) THEN 3
+            WHEN LOWER(bp.slug) = LOWER($2) THEN 4
+            WHEN LOWER(bp.slug) = ANY($4::text[]) THEN 5
+            WHEN (
+              LOWER(COALESCE(c.slug, '')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(c.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(COALESCE(c.name, ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+            ) AND EXISTS (SELECT 1 FROM unnest($4::text[]) AS cand WHERE LENGTH(cand) >= 6 AND LOWER(bp.slug) LIKE cand || '-%') THEN 6
             ELSE 7
           END
         ), (bp.institution_profile_id IS NOT NULL) DESC, (bp.user_id IS NOT NULL) DESC, LENGTH(bp.slug) ASC, bp.id DESC
@@ -479,9 +508,9 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         [targetSlug, withoutLocation, rawCategory, strippedBizCandidates]
       );
 
-      let matchedBizId: number | null = bizRes.rows[0]?.id ? Number(bizRes.rows[0].id) : null;
+      let matchedTarget: string | null = bizRes.rows[0]?.id ? `bp:${Number(bizRes.rows[0].id)}` : null;
 
-      if (!matchedBizId) {
+      if (!matchedTarget) {
         const instExactRes = await db.query<{ id: number; bp_id: number | null }>(
           `SELECT ip.id, bp.id AS bp_id
            FROM institution_profiles ip
@@ -492,6 +521,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
              AND (
                LOWER(ip.slug) = ANY($3::text[])
                OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(ip.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = ANY($3::text[])
+               OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(COALESCE(ip.name, ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = ANY($3::text[])
                OR (ist.slug IS NOT NULL AND (
                  LOWER($1) = LOWER(ist.slug || '-' || ip.slug)
                  OR LOWER($2) = LOWER(ist.slug || '-' || ip.slug)
@@ -500,7 +530,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
                ))
                OR EXISTS (
                  SELECT 1 FROM unnest($3::text[]) AS cand
-                 WHERE LENGTH(cand) >= 4
+                 WHERE LENGTH(cand) >= 6
                    AND (
                      LOWER(ip.slug) LIKE cand || '-%'
                      OR (ist.slug IS NOT NULL AND LOWER(ist.slug || '-' || ip.slug) LIKE cand || '-%')
@@ -512,21 +542,23 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           [targetSlug, withoutLocation, strippedBizCandidates]
         );
         if (instExactRes.rows[0]) {
-          matchedBizId = Number(instExactRes.rows[0].bp_id || instExactRes.rows[0].id);
+          matchedTarget = instExactRes.rows[0].bp_id
+            ? `bp:${Number(instExactRes.rows[0].bp_id)}`
+            : `ip:${Number(instExactRes.rows[0].id)}`;
         }
       }
 
-      if (!matchedBizId && isStrictBusinessIdSlug && numId > 0) {
+      if (!matchedTarget && isStrictBusinessIdSlug && numId > 0) {
         const idBizRes = await db.query<{ id: number }>(
           `SELECT id FROM business_profiles
            WHERE COALESCE(is_active, TRUE) = TRUE
-             AND (institution_profile_id = $1 OR id = $1)
-           ORDER BY (institution_profile_id = $1) DESC, (user_id IS NOT NULL) DESC, id DESC
+             AND (id = $1 OR institution_profile_id = $1)
+           ORDER BY (id = $1) DESC, (institution_profile_id = $1) DESC, (user_id IS NOT NULL) DESC, id DESC
            LIMIT 1`,
           [numId]
         );
         if (idBizRes.rows[0]?.id) {
-          matchedBizId = Number(idBizRes.rows[0].id);
+          matchedTarget = `bp:${Number(idBizRes.rows[0].id)}`;
         } else {
           const idInstRes = await db.query<{ id: number }>(
             `SELECT id FROM institution_profiles
@@ -535,13 +567,13 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
             [numId]
           );
           if (idInstRes.rows[0]?.id) {
-            matchedBizId = Number(idInstRes.rows[0].id);
+            matchedTarget = `ip:${Number(idInstRes.rows[0].id)}`;
           }
         }
       }
 
-      if (matchedBizId) {
-        const fullData = await fetchBusinessFullData(String(matchedBizId));
+      if (matchedTarget) {
+        const fullData = await fetchBusinessFullData(matchedTarget);
         if (fullData && !("redirectTo" in fullData)) {
           const teamMembers =
             Array.isArray(fullData.professionals) && fullData.professionals.length > 0
@@ -563,78 +595,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       // Continue
     }
 
-    // 3. Fallback for Business: Maa Sharda Institute PVT LTD
-    if (
-      targetSlug.includes("maa-sharda") ||
-      numId === 162 ||
-      numId === 160 ||
-      withoutLocation.includes("maa-sharda")
-    ) {
-      return {
-        type: "business" as const,
-        business: {
-          id: 162,
-          name: "Maa Sharda Institute PVT LTD",
-          slug: "maa-sharda-institute",
-          about:
-            "Maa Sharda Institute PVT LTD is a premier educational coaching institute running successfully for over 6 years in Pandeypur, Varanasi. We believe in providing all deserving students with the best curriculum, expert pedagogy, and personal mentoring for Board Exams (Classes 8-12, CBSE & UP Board), IIT-JEE, NEET, and competitive examinations.",
-          founder_name: "Er. Arvind Yadav",
-          founder_title: "Founder & Academic Director",
-          phone: "+91 9876543210",
-          email: "contact@maasharda.com",
-          is_verified: true,
-          category_name: "Education & Coaching",
-          category_slug: "education-coaching",
-          subcategory_name: "Coaching Classes",
-          city: "Varanasi",
-          locality: "Pandeypur",
-          state: "Uttar Pradesh",
-          address: "Pandeypur Chauraha, Varanasi, Uttar Pradesh 221002",
-        },
-        products: [],
-        services: [
-          {
-            id: 1,
-            name: "IIT-JEE / NEET Academic Mentorship",
-            price: 999,
-            regular_price: 1500,
-            estimated_duration: "60 mins",
-          },
-        ],
-        professionals: [
-          {
-            id: 5717,
-            name: "Deepak Yadav",
-            slug: "deepak-yadav",
-            designation: "Senior Institution Administrator",
-            profession_type: "Institution Administrator",
-            experience_years: 7,
-            city: "Varanasi",
-            state: "Uttar Pradesh",
-          },
-        ],
-        reviews: [
-          {
-            id: 1,
-            rating: 5,
-            title: "Exceptional Coaching",
-            review: "Very disciplined environment and best faculty for NEET and JEE in Varanasi.",
-            user_name: "Aman Sharma",
-          },
-        ],
-        courses: [] as any[],
-        jobs: [] as any[],
-        packages: [] as any[],
-        properties: [] as any[],
-        vehicles: [] as any[],
-        events: [] as any[],
-        dishes: [] as any[],
-        rooms: [] as any[],
-        branches: [] as any[],
-      };
-    }
-
-    // 4. Try finding Course / Academic Program in DB or fallback
+    // 4. Try finding Course / Academic Program in DB
     try {
       // 4a. Check master_courses first (central catalog)
       const masterCourseRes = await db.query(
@@ -667,17 +628,18 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN locations loc ON loc.id = inst.location_id
         WHERE COALESCE(mc.is_active, TRUE) = TRUE
           AND (
-            mc.slug = $1
-            OR mc.slug = $2
-            OR (mc.id = $3 AND $3 > 0 AND ($1 = $3::text OR $1 LIKE $3 || '-%' OR mc.slug LIKE '%' || $2 || '%' OR $2 LIKE '%' || mc.slug || '%'))
-            OR $1 LIKE '%' || mc.slug || '%'
-            OR $2 LIKE '%' || mc.slug || '%'
-            OR mc.slug LIKE '%' || $2 || '%'
-            OR $4 LIKE '%' || mc.slug || '%'
+            LOWER(mc.slug) = $1
+            OR LOWER(mc.slug) = $2
+            OR ($5::boolean = TRUE AND mc.id = $3 AND $3 > 0)
+            OR (LENGTH(COALESCE(mc.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
+              LOWER(mc.slug) LIKE $2 || '-%'
+              OR $1 LIKE LOWER(mc.slug) || '-%'
+              OR $2 LIKE LOWER(mc.slug) || '-%'
+            ))
           )
-        ORDER BY (CASE WHEN mc.slug = $1 THEN 0 WHEN mc.slug = $2 THEN 1 ELSE 2 END), mc.id DESC
+        ORDER BY (CASE WHEN LOWER(mc.slug) = $1 THEN 0 WHEN LOWER(mc.slug) = $2 THEN 1 ELSE 2 END), mc.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1, fullJoinedSlug]
+        [targetSlug, withoutLocation, numId || -1, fullJoinedSlug, isStrictBusinessIdSlug]
       );
 
       if (masterCourseRes.rows.length > 0) {
@@ -725,16 +687,18 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN locations loc ON loc.id = inst.location_id
         WHERE COALESCE(ip.is_active, TRUE) = TRUE
           AND (
-            ip.slug = $1
-            OR ip.slug = $2
-            OR (ip.id = $3 AND $3 > 0 AND ($1 = $3::text OR $1 LIKE $3 || '-%' OR ip.slug LIKE '%' || $2 || '%' OR $2 LIKE '%' || ip.slug || '%'))
-            OR $1 LIKE '%' || ip.slug || '%'
-            OR $2 LIKE '%' || ip.slug || '%'
-            OR ip.slug LIKE '%' || $2 || '%'
-            OR $4 LIKE '%' || ip.slug || '%'
+            LOWER(ip.slug) = $1
+            OR LOWER(ip.slug) = $2
+            OR ($5::boolean = TRUE AND ip.id = $3 AND $3 > 0)
+            OR (LENGTH(COALESCE(ip.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
+              LOWER(ip.slug) LIKE $2 || '-%'
+              OR $1 LIKE LOWER(ip.slug) || '-%'
+              OR $2 LIKE LOWER(ip.slug) || '-%'
+            ))
           )
+        ORDER BY (CASE WHEN LOWER(ip.slug) = $1 THEN 0 WHEN LOWER(ip.slug) = $2 THEN 1 ELSE 2 END), ip.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1, fullJoinedSlug]
+        [targetSlug, withoutLocation, numId || -1, fullJoinedSlug, isStrictBusinessIdSlug]
       );
 
       if (courseRes.rows.length > 0) {
@@ -743,11 +707,11 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           type: "course" as const,
           course: cRow,
           institution: {
-            id: cRow.institution_id || 162,
-            name: cRow.institution_name || "Maa Sharda Institute PVT LTD",
-            slug: cRow.institution_slug || "maa-sharda-institute",
+            id: cRow.institution_id || 160,
+            name: cRow.institution_name || "Partner Institute",
+            slug: cRow.institution_slug || "",
             city: cRow.city || "Varanasi",
-            locality: cRow.locality || "Pandeypur",
+            locality: cRow.locality || "Varanasi",
             phone: cRow.phone || "+91 9876543210",
           },
           syllabus: [],
@@ -756,68 +720,6 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       }
     } catch (courseErr) {
       console.error("Course lookup error in fetchSeoProfileData:", courseErr);
-    }
-
-    if (
-      rawCategory === "courses" ||
-      rawCategory.includes("class") ||
-      targetSlug.includes("iit-jee") ||
-      targetSlug.includes("neet") ||
-      targetSlug.includes("foundation") ||
-      targetSlug.includes("course") ||
-      targetSlug.includes("class") ||
-      withoutLocation.includes("class")
-    ) {
-      const course = {
-        id: numId > 0 ? numId : 1,
-        name: withoutLocation.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase()) || "IIT-JEE / NEET Foundation Course",
-        title: withoutLocation.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase()) || "IIT-JEE / NEET Foundation Course",
-        slug: withoutLocation || "iit-jee-neet-foundation",
-        code: "MSI-FND-01",
-        category_name: "Education & Coaching",
-        category_slug: "education-coaching",
-        duration_value: 1,
-        duration_unit: "Year",
-        seats_available: 40,
-        fee_amount: 45000,
-        city: "Varanasi",
-        locality: "Pandeypur",
-        description:
-          "Comprehensive academic foundation program with daily practice problems, full-length test series, and personalized mentoring by expert faculty at Maa Sharda Institute PVT LTD.",
-        university_name: "CBSE / State Board + Competitive Examination Board",
-      };
-
-      const institution = {
-        id: 162,
-        name: "Maa Sharda Institute PVT LTD",
-        slug: "maa-sharda-institute",
-        city: "Varanasi",
-        locality: "Pandeypur",
-        state: "Uttar Pradesh",
-        phone: "+91 9876543210",
-        about: "Premier coaching institute running in Pandeypur, Varanasi for competitive exams.",
-      };
-
-      return {
-        type: "course" as const,
-        course,
-        institution,
-        syllabus: [
-          { title: "Core Physics & Numerical Problem Solving", description: "Theoretical derivations and high-yield numerical problem solving." },
-          { title: "Chemistry (Physical, Organic & Inorganic)", description: "Reaction mechanisms and periodic table trends." },
-          { title: "Mathematics & Analytical Thinking", description: "Calculus, Algebra, Coordinate Geometry." },
-          { title: "All-India Mock Test Series", description: "Computer-based test simulation with percentile tracking." },
-        ],
-        reviews: [
-          {
-            id: 1,
-            reviewer_name: "Ayush Srivastava",
-            rating: 5,
-            title: "Cracked JEE Mains with 98.6 Percentile",
-            comment: "Deepak Sir and Arvind Sir provided continuous mentorship throughout the year.",
-          },
-        ],
-      };
     }
 
     // 5. Try finding Job Opening in staff_job_postings
@@ -831,20 +733,19 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           i.phone AS institution_phone
         FROM staff_job_postings j
         LEFT JOIN institution_profiles i ON i.id = j.institution_id
-        WHERE j.slug = $1 
-           OR j.slug = $2 
-           OR (j.id = $3 AND $3 > 0)
-           OR j.slug ILIKE $1 
-           OR j.slug ILIKE $2
+        WHERE LOWER(j.slug) = $1 
+           OR LOWER(j.slug) = $2 
+           OR ($4::boolean = TRUE AND j.id = $3 AND $3 > 0)
+        ORDER BY (CASE WHEN LOWER(j.slug) = $1 THEN 0 WHEN LOWER(j.slug) = $2 THEN 1 ELSE 2 END), j.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
       );
 
       if (jobRes.rows.length > 0) {
         const jRow = jobRes.rows[0];
         const employer = {
-          id: jRow.institution_id || 162,
-          name: jRow.institution_name || "EduBird Partner Institution",
+          id: jRow.institution_id || 0,
+          name: jRow.institution_name || "Verified Employer",
           slug: jRow.institution_slug || "",
           city: jRow.institution_city || jRow.location || "Varanasi",
           locality: jRow.location || "Varanasi",
@@ -860,50 +761,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       console.error("Job lookup error in fetchSeoProfileData:", jErr);
     }
 
-    if (
-      rawCategory === "jobs" ||
-      targetSlug.includes("faculty") ||
-      targetSlug.includes("counselor") ||
-      targetSlug.includes("job") ||
-      targetSlug.includes("opening")
-    ) {
-      const job = {
-        id: numId > 0 ? numId : 1,
-        title: "Senior Physics Faculty (JEE / NEET)",
-        name: "Senior Physics Faculty (JEE / NEET)",
-        slug: "senior-physics-faculty",
-        department: "Academic & Teaching",
-        company_name: "Maa Sharda Institute PVT LTD",
-        institution_name: "Maa Sharda Institute PVT LTD",
-        location: "Pandeypur, Varanasi, Uttar Pradesh",
-        city: "Varanasi",
-        employment_type: "Full-time",
-        experience_level: "3-5 Years",
-        work_mode: "On-site",
-        salary_range: "₹45,000 - ₹75,000 / month",
-        description:
-          "Maa Sharda Institute PVT LTD is looking for a dynamic and experienced Senior Physics Faculty member to mentor IIT-JEE and NEET batches. The ideal candidate must possess deep conceptual mastery, excellent classroom engagement, and passion for student results.",
-      };
-
-      const employer = {
-        id: 162,
-        name: "Maa Sharda Institute PVT LTD",
-        slug: "maa-sharda-institute",
-        city: "Varanasi",
-        locality: "Pandeypur",
-        state: "Uttar Pradesh",
-        phone: "+91 9876543210",
-        about: "Premier educational institution in Varanasi with top faculty and modern infrastructure.",
-      };
-
-      return {
-        type: "job" as const,
-        job,
-        employer,
-      };
-    }
-
-    // 6. Try finding Service in DB or catalog
+    // 6. Try finding Service in DB
     try {
       const serviceRes = await db.query(
         `SELECT
@@ -951,19 +809,20 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN professional_profiles pp ON pp.id = s.professional_profile_id
         WHERE COALESCE(s.status, 'active') = 'active'
           AND (
-            s.slug = $1
-            OR s.slug = $2
-            OR (s.id = $3 AND $3 > 0)
-            OR (s.master_service_id = $3 AND $3 > 0)
-            OR $1 LIKE s.slug || '%'
-            OR $2 LIKE s.slug || '%'
-            OR s.slug LIKE '%' || $2 || '%'
-            OR $1 LIKE '%' || s.slug || '%'
-            OR $2 LIKE '%' || s.slug || '%'
+            LOWER(s.slug) = $1
+            OR LOWER(s.slug) = $2
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(s.slug, '')), '[^a-z0-9]+', '-', 'g')) = $1
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(s.slug, '')), '[^a-z0-9]+', '-', 'g')) = $2
+            OR ($4::boolean = TRUE AND s.id = $3 AND $3 > 0)
+            OR (LENGTH(COALESCE(s.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
+              $1 LIKE LOWER(s.slug) || '-%'
+              OR $2 LIKE LOWER(s.slug) || '-%'
+              OR LOWER(s.slug) LIKE $2 || '-%'
+            ))
           )
-        ORDER BY (CASE WHEN s.slug = $1 THEN 0 WHEN s.slug = $2 THEN 1 ELSE 2 END), s.id DESC
+        ORDER BY (CASE WHEN LOWER(s.slug) = $1 THEN 0 WHEN LOWER(s.slug) = $2 THEN 1 ELSE 2 END), s.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
       );
 
       if (serviceRes.rows.length > 0) {
@@ -1059,18 +918,20 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN professional_profiles pp ON pp.id = ms.professional_profile_id
         WHERE COALESCE(ms.is_active, TRUE) = TRUE
           AND (
-            ms.slug = $1
-            OR ms.slug = $2
-            OR (ms.id = $3 AND $3 > 0)
-            OR $1 LIKE ms.slug || '%'
-            OR $2 LIKE ms.slug || '%'
-            OR ms.slug LIKE '%' || $2 || '%'
-            OR $1 LIKE '%' || ms.slug || '%'
-            OR $2 LIKE '%' || ms.slug || '%'
+            LOWER(ms.slug) = $1
+            OR LOWER(ms.slug) = $2
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(ms.slug, '')), '[^a-z0-9]+', '-', 'g')) = $1
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(ms.slug, '')), '[^a-z0-9]+', '-', 'g')) = $2
+            OR ($4::boolean = TRUE AND ms.id = $3 AND $3 > 0)
+            OR (LENGTH(COALESCE(ms.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
+              $1 LIKE LOWER(ms.slug) || '-%'
+              OR $2 LIKE LOWER(ms.slug) || '-%'
+              OR LOWER(ms.slug) LIKE $2 || '-%'
+            ))
           )
-        ORDER BY (CASE WHEN ms.slug = $1 THEN 0 WHEN ms.slug = $2 THEN 1 ELSE 2 END), ms.id DESC
+        ORDER BY (CASE WHEN LOWER(ms.slug) = $1 THEN 0 WHEN LOWER(ms.slug) = $2 THEN 1 ELSE 2 END), ms.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
       );
 
       if (msRes.rows.length > 0) {
@@ -1111,61 +972,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       console.error("Service lookup error in fetchSeoProfileData:", sErr);
     }
 
-    if (
-      rawCategory === "services" ||
-      rawCategory.includes("service") ||
-      targetSlug.includes("service") ||
-      targetSlug.includes("repair") ||
-      targetSlug.includes("mentorship") ||
-      targetSlug.includes("counseling")
-    ) {
-      const service = {
-        id: numId > 0 ? numId : 1,
-        name: "Comprehensive Academic Mentorship & Career Counseling",
-        title: "Comprehensive Academic Mentorship & Career Counseling",
-        slug: "academic-mentorship-career-counseling",
-        category_name: "Education & Career Services",
-        subcategory_name: "Counseling & Guidance",
-        price: 999,
-        regular_price: 1500,
-        pricing_model: "fixed_price",
-        estimated_duration: "60 mins",
-        service_location: "At Institute & Online",
-        city: "Varanasi",
-        locality: "Pandeypur",
-        description:
-          "In-depth one-on-one academic consultation session with Senior Coordinator Deepak Yadav. Includes personalized evaluation of student strengths, competitive examination roadmap, board exam schedule optimization, and recommended batch placement.",
-      };
-
-      const provider = {
-        id: 5717,
-        name: "Deepak Yadav (Maa Sharda Institute)",
-        slug: "deepak-yadav",
-        phone: "+91 9876543210",
-        locality: "Pandeypur",
-        city: "Varanasi",
-        state: "Uttar Pradesh",
-        about: "Senior Academic Operations Coordinator with 7+ years of experience guiding competitive exam students.",
-      };
-
-      return {
-        type: "service" as const,
-        service,
-        provider,
-        providerType: "professional" as const,
-        reviews: [
-          {
-            id: 1,
-            user_name: "Rajesh Srivastava",
-            rating: 5,
-            title: "Super helpful counseling session",
-            review: "Deepak Sir gave complete clarity on JEE vs Board schedule. Worth every rupee.",
-          },
-        ],
-      };
-    }
-
-    // 7. Try finding Product in DB or catalog
+    // 7. Try finding Product in DB
     try {
       const prodRes = await db.query(
         `SELECT
@@ -1196,18 +1003,20 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN business_profiles bp ON bp.id = p.business_profile_id
         WHERE COALESCE(p.status, 'active') = 'active'
           AND (
-            p.slug = $1
-            OR p.slug = $2
-            OR (p.id = $3 AND $3 > 0)
-            OR $1 LIKE p.slug || '%'
-            OR $2 LIKE p.slug || '%'
-            OR p.slug LIKE '%' || $2 || '%'
-            OR $1 LIKE '%' || p.slug || '%'
-            OR $2 LIKE '%' || p.slug || '%'
+            LOWER(p.slug) = $1
+            OR LOWER(p.slug) = $2
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(p.slug, '')), '[^a-z0-9]+', '-', 'g')) = $1
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(p.slug, '')), '[^a-z0-9]+', '-', 'g')) = $2
+            OR ($4::boolean = TRUE AND p.id = $3 AND $3 > 0)
+            OR (LENGTH(COALESCE(p.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
+              $1 LIKE LOWER(p.slug) || '-%'
+              OR $2 LIKE LOWER(p.slug) || '-%'
+              OR LOWER(p.slug) LIKE $2 || '-%'
+            ))
           )
-        ORDER BY (CASE WHEN p.slug = $1 THEN 0 WHEN p.slug = $2 THEN 1 ELSE 2 END), p.id DESC
+        ORDER BY (CASE WHEN LOWER(p.slug) = $1 THEN 0 WHEN LOWER(p.slug) = $2 THEN 1 ELSE 2 END), p.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
       );
 
       if (prodRes.rows.length > 0) {
@@ -1255,18 +1064,20 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN business_profiles bp ON bp.id = mp.business_profile_id
         WHERE COALESCE(mp.is_active, TRUE) = TRUE
           AND (
-            mp.slug = $1
-            OR mp.slug = $2
-            OR (mp.id = $3 AND $3 > 0)
-            OR $1 LIKE mp.slug || '%'
-            OR $2 LIKE mp.slug || '%'
-            OR mp.slug LIKE '%' || $2 || '%'
-            OR $1 LIKE '%' || mp.slug || '%'
-            OR $2 LIKE '%' || mp.slug || '%'
+            LOWER(mp.slug) = $1
+            OR LOWER(mp.slug) = $2
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = $1
+            OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = $2
+            OR ($4::boolean = TRUE AND mp.id = $3 AND $3 > 0)
+            OR (LENGTH(COALESCE(mp.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
+              $1 LIKE LOWER(mp.slug) || '-%'
+              OR $2 LIKE LOWER(mp.slug) || '-%'
+              OR LOWER(mp.slug) LIKE $2 || '-%'
+            ))
           )
-        ORDER BY (CASE WHEN mp.slug = $1 THEN 0 WHEN mp.slug = $2 THEN 1 ELSE 2 END), mp.id DESC
+        ORDER BY (CASE WHEN LOWER(mp.slug) = $1 THEN 0 WHEN LOWER(mp.slug) = $2 THEN 1 ELSE 2 END), mp.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
       );
 
       if (mpRes.rows.length > 0) {
@@ -1292,86 +1103,137 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       console.error("Product lookup error in fetchSeoProfileData:", pErr);
     }
 
-    // 8. Try finding Property (Real Estate)
-    if (
-      rawCategory === "property" ||
-      rawCategory === "real-estate" ||
-      targetSlug.includes("floor") ||
-      targetSlug.includes("apartment") ||
-      targetSlug.includes("space") ||
-      targetSlug.includes("property")
-    ) {
-      const property = {
-        id: numId > 0 ? numId : 1,
-        name: "Coaching Center Commercial Floor & Office Space",
-        title: "Coaching Center Commercial Floor & Office Space",
-        slug: "coaching-center-commercial-floor",
-        property_type: "Commercial Space",
-        furnishing: "Semi-Furnished",
-        area_sqft: 2200,
-        floor_number: "2nd Floor (Main Road)",
-        suitable_for: "Coaching Classes / Study Center / Corporate Office",
-        price: 45000,
-        rent_amount: 45000,
-        city: "Varanasi",
-        locality: "Pandeypur",
-        state: "Uttar Pradesh",
-        description:
-          "Spacious 2200 sqft commercial floor situated right on the main Pandeypur road. Perfectly partitioned into 3 large classrooms (seating 60 students each), faculty cabins, reception desk, and separate student washrooms. Ample road frontage and power backup.",
-      };
+    // 8. Try finding Business Record (Property, Vehicle, Event, Dish, Room) in DB
+    try {
+      const brRes = await db.query(
+        `SELECT
+          br.*,
+          bp.id AS owner_bp_id,
+          bp.name AS business_name,
+          bp.slug AS business_slug,
+          bp.phone AS business_phone,
+          bp.whatsapp AS business_whatsapp,
+          bp.email AS business_email,
+          bp.city AS business_city,
+          bp.locality AS business_locality,
+          bp.state AS business_state,
+          c.name AS category_name,
+          c.slug AS category_slug,
+          pd.rental_amount,
+          pd.city AS pd_city,
+          pd.state AS pd_state,
+          pd.street_address AS pd_address,
+          pd.bedrooms,
+          pd.bathrooms,
+          pd.built_up_area,
+          pd.area_unit,
+          pd.availability_status,
+          pd.floor_number
+        FROM business_records br
+        LEFT JOIN property_details pd ON pd.record_id = br.id
+        LEFT JOIN business_profiles bp ON bp.id = br.business_id
+        LEFT JOIN master_records c ON c.id = br.category_id
+        WHERE COALESCE(br.is_deleted, FALSE) = FALSE
+          AND COALESCE(br.is_active, TRUE) = TRUE
+          AND (
+            LOWER(br.slug) = $1
+            OR LOWER(br.slug) = $2
+            OR ($4::boolean = TRUE AND br.id = $3 AND $3 > 0)
+            OR (LENGTH(COALESCE(br.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
+              LOWER(br.slug) LIKE $2 || '-%'
+              OR $1 LIKE LOWER(br.slug) || '-%'
+              OR $2 LIKE LOWER(br.slug) || '-%'
+            ))
+          )
+        ORDER BY (CASE WHEN LOWER(br.slug) = $1 THEN 0 WHEN LOWER(br.slug) = $2 THEN 1 ELSE 2 END), br.id DESC
+        LIMIT 1`,
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
+      );
 
-      const owner = {
-        id: 162,
-        name: "Maa Sharda Infrastructure & Properties",
-        slug: "maa-sharda-institute",
-        phone: "+91 9876543210",
-        locality: "Pandeypur",
-        city: "Varanasi",
-        state: "Uttar Pradesh",
-      };
-
-      return {
-        type: "property" as const,
-        property,
-        owner,
-      };
+      if (brRes.rows.length > 0) {
+        const br = brRes.rows[0];
+        const vc = String(br.vertical_code || "").toLowerCase();
+        if (vc === "properties" || vc === "property") {
+          return {
+            type: "property" as const,
+            property: {
+              ...br,
+              name: br.title,
+              price: br.rental_amount ?? br.price ?? 0,
+              city: br.pd_city || br.business_city || "Varanasi",
+              state: br.pd_state || br.business_state || "Uttar Pradesh",
+              address: br.pd_address || "",
+              area_sqft: br.built_up_area || null,
+            },
+            owner: {
+              id: br.owner_bp_id || br.business_id || 0,
+              name: br.business_name || "Property Manager",
+              slug: br.business_slug || "",
+              phone: br.business_phone || "+91 94152 20303",
+              whatsapp: br.business_whatsapp,
+              email: br.business_email,
+              locality: br.business_locality || "",
+              city: br.pd_city || br.business_city || "Varanasi",
+              state: br.pd_state || br.business_state || "Uttar Pradesh",
+            },
+          };
+        }
+        const verticalPrefixMap: Record<string, string> = {
+          vehicles: "/vehicles",
+          vehicle: "/vehicles",
+          events: "/events",
+          event: "/events",
+          restaurants: "/dishes",
+          dishes: "/dishes",
+          dish: "/dishes",
+          hotels: "/rooms",
+          rooms: "/rooms",
+          room: "/rooms",
+        };
+        const targetVertPrefix = verticalPrefixMap[vc];
+        if (targetVertPrefix) {
+          return {
+            type: "redirect" as const,
+            redirectTo: `${targetVertPrefix}/${br.slug || br.id}`,
+          };
+        }
+      }
+    } catch (brErr) {
+      console.error("Business record lookup error in fetchSeoProfileData:", brErr);
     }
 
-    // 9. Fallback loose Business Profile matching (if nothing else matched)
+    // 9. Strict Business Profile fallback (only exact/normalized prefix match with minimum length, never matching short tokens like 'xyz' inside arbitrary URLs)
     try {
       const looseBizRes = await db.query(
         `SELECT
-          bp.*,
-          c.name AS category_name,
-          c.slug AS category_slug,
-          sc.name AS subcategory_name,
-          sc.slug AS subcategory_slug,
-          COALESCE(bp.founder_name, ip.founder_name, u.full_name) AS owner_name,
-          COALESCE(bp.founder_title, ip.founder_title, 'Founder & Managing Director') AS owner_designation,
-          COALESCE(bp.founder_image_url, ip.founder_image_url, u.avatar_url) AS owner_image_url,
-          COALESCE(bp.phone, ip.phone, u.phone) AS owner_phone,
-          COALESCE(bp.whatsapp, bp.phone, ip.phone, u.phone) AS owner_whatsapp,
-          COALESCE(bp.email, ip.email, u.email) AS owner_email,
-          COALESCE(bp.founder_about, ip.founder_about, bp.about) AS owner_about
+          bp.id
         FROM business_profiles bp
         LEFT JOIN categories c ON c.id = bp.category_id
-        LEFT JOIN categories sc ON sc.id = bp.subcategory_id
-        LEFT JOIN institution_profiles ip ON ip.id = bp.institution_profile_id
-        LEFT JOIN users u ON u.id = bp.user_id
         WHERE COALESCE(bp.is_active, TRUE) = TRUE
+          AND LENGTH(COALESCE(bp.slug, '')) >= 12
           AND (
-            $1 LIKE '%' || bp.slug || '%'
-            OR $2 LIKE '%' || bp.slug || '%'
-            OR $3 LIKE '%' || bp.slug || '%'
+            LOWER(bp.slug) = $1
+            OR LOWER(bp.slug) = $2
+            OR $1 LIKE LOWER(bp.slug) || '-%'
+            OR $2 LIKE LOWER(bp.slug) || '-%'
           )
-        ORDER BY LENGTH(bp.slug) DESC
+        ORDER BY (
+          CASE
+            WHEN (
+              LOWER(COALESCE(c.slug, '')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(COALESCE(c.name, ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+              OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REGEXP_REPLACE(COALESCE(c.name, ''), '&', ' ', 'g')), '[^a-z0-9]+', '-', 'g')) = LOWER($3)
+            ) THEN 0
+            ELSE 1
+          END
+        ), LENGTH(bp.slug) DESC, bp.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, fullJoinedSlug]
+        [targetSlug, withoutLocation, rawCategory]
       );
 
       if (looseBizRes.rows.length > 0) {
         const matchedBiz = looseBizRes.rows[0];
-        const fullData = await fetchBusinessFullData(matchedBiz.id.toString());
+        const fullData = await fetchBusinessFullData(`bp:${Number(matchedBiz.id)}`);
         if (fullData && !("redirectTo" in fullData)) {
           const teamMembers =
             Array.isArray(fullData.professionals) && fullData.professionals.length > 0
@@ -1687,8 +1549,6 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
     const hasLocationInSeg = currentLastSeg.includes("-in-");
     if (
       !hasLocationInSeg &&
-      bizNameSlug &&
-      !currentLastSeg.includes(bizNameSlug) &&
       canonicalUrl &&
       canonicalUrl.toLowerCase() !== currentPath
     ) {
@@ -1745,6 +1605,16 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "professional") {
     const prof = data.professional;
     const canonicalUrl = buildProfessionalSeoUrl(prof);
+    const currentLastSeg = (resolved.slug[resolved.slug.length - 1] || "").toLowerCase().trim();
+    const currentPath = `/${resolved.category}/${resolved.slug.join("/")}`.toLowerCase();
+    const hasLocationInSeg = currentLastSeg.includes("-in-");
+    if (
+      !hasLocationInSeg &&
+      canonicalUrl &&
+      canonicalUrl.toLowerCase() !== currentPath
+    ) {
+      redirect(canonicalUrl);
+    }
 
     return (
       <>

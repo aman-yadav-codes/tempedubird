@@ -3,6 +3,8 @@ import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 
+export const dynamic = "force-dynamic";
+
 export default async function BusinessesAliasOrListingPage({
   params,
   searchParams,
@@ -12,6 +14,9 @@ export default async function BusinessesAliasOrListingPage({
 }) {
   const resolvedParams = await params;
   const rawId = resolvedParams.id;
+  if (rawId.toLowerCase().startsWith("in-") && rawId.length > 3) {
+    redirect(`/businesses-in-${rawId.slice(3).toLowerCase()}`);
+  }
   const numId = /^\d+$/.test(rawId) ? parseInt(rawId, 10) : 0;
 
   if (numId > 0) {

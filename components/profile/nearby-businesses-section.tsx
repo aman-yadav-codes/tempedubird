@@ -6,15 +6,19 @@ import { ArrowRight, Building2, CheckCircle2, MapPin, Navigation, Star } from "l
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
+import { slugify } from "@/lib/utils/seo-slug";
 import type { NearbyBusinessItem } from "@/lib/queries/nearby-businesses";
 
 interface NearbyBusinessesSectionProps {
   currentBusiness: {
     name?: string | null;
     category_name?: string | null;
+    category_slug?: string | null;
     subcategory_name?: string | null;
+    subcategory_slug?: string | null;
     business_type?: string | null;
     city?: string | null;
+    locality?: string | null;
   };
   nearbyBusinesses: NearbyBusinessItem[];
 }
@@ -33,28 +37,43 @@ export function NearbyBusinessesSection({
     currentBusiness.business_type ||
     "Similar";
 
+  const exploreSlug = slugify(
+    currentBusiness.subcategory_slug ||
+      currentBusiness.subcategory_name ||
+      currentBusiness.category_slug ||
+      currentBusiness.category_name ||
+      ""
+  );
+  const citySlug = slugify(currentBusiness.city || "");
+  const exploreMoreHref = exploreSlug
+    ? `/businesses/${exploreSlug}${citySlug ? `-in-${citySlug}` : ""}`
+    : citySlug
+    ? `/businesses-in-${citySlug}`
+    : "/explore?type=business";
+  const areaLabel = [currentBusiness.locality, currentBusiness.city].filter(Boolean).join(", ");
+
   return (
     <section className="mt-10 pt-8 border-t border-slate-200/80 dark:border-slate-800/80 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-foreground">
-              Nearby {label} Businesses
+              Other {label} Businesses{currentBusiness.city ? ` in ${currentBusiness.city}` : " Nearby"}
             </h2>
-            {currentBusiness.city && (
+            {areaLabel && (
               <Badge variant="secondary" className="text-[11px] font-semibold gap-1">
                 <MapPin className="size-3 text-primary" />
-                {currentBusiness.city}
+                {areaLabel}
               </Badge>
             )}
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Explore other verified {label.toLowerCase()} businesses in the same category and nearby area.
+            Suggestions in {areaLabel || "your area"} listed in the same or matching categories and subcategories.
           </p>
         </div>
 
         <Button variant="outline" size="sm" asChild className="self-start sm:self-auto rounded-xl text-xs font-semibold gap-1.5">
-          <Link href="/explore?type=business">
+          <Link href={exploreMoreHref}>
             <span>Explore More</span>
             <ArrowRight className="size-3.5" />
           </Link>

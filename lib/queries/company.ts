@@ -209,6 +209,65 @@ const DEFAULT_PAGES: Array<{
     subtitle: "Find answers to commonly asked questions about EduBird, account access, and courses.",
     content: `<p>Explore our frequently asked questions below. If you cannot find the answer you are looking for, please contact our support team.</p>`,
     metadata: {}
+  },
+  {
+    slug: "content-creation",
+    title: "Content Creation & Article Publishing",
+    subtitle:
+      "Share your expertise, publish valuable articles and reach a wider audience through 143GB. Submit original content for editorial review or choose paid promotional opportunities to increase your brand visibility.",
+    content: `<p>143GB welcomes authentic, insightful articles from industry professionals, business owners, partners, team members, and contributors across all platform roles. Whether you want to share domain knowledge for free or promote company announcements and solutions through sponsored placement, every submission undergoes editorial review to keep quality high for our readers.</p>`,
+    metadata: {
+      free_title: "Submit an Article – Free",
+      free_cta_label: "Submit Your Article",
+      free_benefits: [
+        "Submit original articles.",
+        "Share knowledge and industry expertise.",
+        "Build your author profile.",
+        "Get considered for publication on the 143GB blog.",
+        "Editorial approval required."
+      ],
+      paid_title: "Paid Article Promotion",
+      paid_cta_label: "Explore Paid Promotion",
+      paid_benefits: [
+        "Promote your business, brand or services.",
+        "Publish sponsored articles.",
+        "Feature products and services.",
+        "Promote company announcements.",
+        "Increase brand visibility.",
+        "Get promotional placement according to the selected package."
+      ],
+      guidelines: [
+        "Articles must be original and written by you or with authorized publishing rights.",
+        "No plagiarism or copied content from external websites.",
+        "No spam, deceptive claims, or excessive keyword stuffing.",
+        "No misleading, fabricated, or unverified factual claims.",
+        "No prohibited, harmful, defamatory, or illegal content.",
+        "No unauthorised copyrighted images; use owned or properly licensed visuals.",
+        "Promotional articles highlighting brands, products, or commercial announcements must use the Paid Article Promotion option.",
+        "All articles — whether free or paid — are subject to Platform Admin editorial review, approval, and activation.",
+        "143GB reserves the right to edit, reject, deactivate, or remove content that violates these guidelines."
+      ],
+      faqs: [
+        {
+          question: "Who can submit articles on 143GB?",
+          answer: "Any authenticated user across all 143GB platform roles — including Business Owners, Clients, Employees, Partners, Admins, and contributors — can submit original articles using their existing account."
+        },
+        {
+          question: "Does paying for article promotion bypass editorial review?",
+          answer: "No. Every paid promotional article still goes through editorial review, approval, and manual activation by Platform Admin before becoming publicly visible."
+        },
+        {
+          question: "How are paid promotion packages priced and verified?",
+          answer: "Package pricing, duration, and placement details are configured directly by Platform Admin. Payment status updates only after verified gateway confirmation or Platform Admin payment verification."
+        },
+        {
+          question: "When does an approved article appear on the public blog?",
+          answer: "Approval and public activation are separate steps. After an administrator approves and activates your submission, it is published cleanly on the public 143GB Blog."
+        }
+      ],
+      hero_image_url: "",
+      promo_image_url: ""
+    }
   }
 ];
 

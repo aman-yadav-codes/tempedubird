@@ -6,6 +6,8 @@ import { resolveValidListingType } from "@/lib/catalog/listing-types";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
@@ -2280,32 +2282,35 @@ export async function GET(req: NextRequest) {
 
     const total = businesses.length + professionals.length + products.length + services.length + courses.length + jobs.length + properties.length + vehicles.length + events.length + dishes.length + rooms.length;
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        businesses,
-        professionals,
-        products,
-        services,
-        courses,
-        jobs,
-        properties,
-        vehicles,
-        events,
-        dishes,
-        rooms,
-        meta: {
-          total,
-          page,
-          limit,
-          query: q,
-          type,
-          businessId: scopedBusinessId,
-          institutionId: scopedInstitutionId,
-          filters: { country, state, city, locality, postalCode, categoryId },
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          businesses,
+          professionals,
+          products,
+          services,
+          courses,
+          jobs,
+          properties,
+          vehicles,
+          events,
+          dishes,
+          rooms,
+          meta: {
+            total,
+            page,
+            limit,
+            query: q,
+            type,
+            businessId: scopedBusinessId,
+            institutionId: scopedInstitutionId,
+            filters: { country, state, city, locality, postalCode, categoryId },
+          },
         },
       },
-    });
+      { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+    );
   } catch (err: unknown) {
     console.error("[discovery GET] error:", err);
     return NextResponse.json(

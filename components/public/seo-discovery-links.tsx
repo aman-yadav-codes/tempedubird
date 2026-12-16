@@ -33,12 +33,16 @@ interface SeoTextContentData {
 
 interface SeoDiscoveryLinksProps {
   activeType?: string;
+  categoryId?: number;
   categorySlug?: string;
   categoryName?: string;
+  subcategoryId?: number;
   subcategorySlug?: string;
   subcategoryName?: string;
   city?: string;
+  locality?: string;
   countryCode?: string;
+  businessDetailMode?: boolean;
 }
 
 const VERTICAL_LABELS: Record<string, { title: string; plural: string; prefix: string; query?: string }> = {
@@ -86,7 +90,7 @@ function buildSeoDiscoveryHref({
     return `${meta.prefix}/${cat}`;
   }
   if (loc) {
-    return `${meta.prefix}/in-${loc}`;
+    return `${meta.prefix}-in-${loc}`;
   }
   if (meta.prefix === "/financial") return "/financial/all-financial-services";
   if (meta.prefix === "/places") return "/places/all-places-to-visit";
@@ -95,12 +99,16 @@ function buildSeoDiscoveryHref({
 
 export function SeoDiscoveryLinks({
   activeType = "all",
+  categoryId,
   categorySlug = "",
   categoryName = "",
+  subcategoryId,
   subcategorySlug = "",
   subcategoryName = "",
   city = "",
+  locality = "",
   countryCode,
+  businessDetailMode = false,
 }: SeoDiscoveryLinksProps) {
   const pathname = usePathname();
   const { country } = useUserCountry();
@@ -109,6 +117,7 @@ export function SeoDiscoveryLinks({
     effectiveCountryCode === country.code ? country.name : effectiveCountryCode === "US" ? "United States" : effectiveCountryCode === "ZA" ? "South Africa" : "India";
 
   const [categories, setCategories] = useState<SeoCategoryLink[]>([]);
+  const [subcategories, setSubcategories] = useState<SeoCategoryLink[]>([]);
   const [locations, setLocations] = useState<SeoLocationLink[]>([]);
   const [areas, setAreas] = useState<SeoLocationLink[]>([]);
   const [resolvedCategoryName, setResolvedCategoryName] = useState<string>("");
@@ -116,17 +125,22 @@ export function SeoDiscoveryLinks({
   const [inactiveUrls, setInactiveUrls] = useState<Set<string>>(new Set());
   const [showAllAreas, setShowAllAreas] = useState(false);
 
-  const effectiveCatSlug = (subcategorySlug || categorySlug || "").trim().toLowerCase();
+  const effectiveCatSlug = businessDetailMode
+    ? (categorySlug || subcategorySlug || "").trim().toLowerCase()
+    : (subcategorySlug || categorySlug || "").trim().toLowerCase();
 
   useEffect(() => {
     let mounted = true;
     const runFetch = () => {
       const params = new URLSearchParams();
       params.set("type", activeType || "all");
+      if (categoryId && categoryId > 0) params.set("categoryId", String(categoryId));
       if (categorySlug) params.set("category", categorySlug);
+      if (subcategoryId && subcategoryId > 0) params.set("subcategoryId", String(subcategoryId));
       if (subcategorySlug) params.set("subcategory", subcategorySlug);
       params.set("country", effectiveCountryCode);
       if (city) params.set("city", city);
+      if (locality) params.set("locality", locality);
       const currentUrl =
         typeof window !== "undefined"
           ? `${window.location.pathname}${window.location.search}`
@@ -138,6 +152,7 @@ export function SeoDiscoveryLinks({
         .then((data) => {
           if (!mounted || !data?.success) return;
           setCategories(Array.isArray(data.categories) ? data.categories : []);
+          setSubcategories(Array.isArray(data.subcategories) ? data.subcategories : []);
           setLocations(Array.isArray(data.locations) ? data.locations : []);
           setAreas(Array.isArray(data.areas) ? data.areas : []);
           setResolvedCategoryName(data.activeCategory?.name || "");
@@ -161,18 +176,26 @@ export function SeoDiscoveryLinks({
       mounted = false;
       clearTimeout(timer);
     };
-  }, [activeType, categorySlug, subcategorySlug, effectiveCountryCode, city, pathname]);
+  }, [activeType, categoryId, categorySlug, subcategoryId, subcategorySlug, effectiveCountryCode, city, locality, pathname]);
 
   const verticalMeta = useMemo(() => getVerticalMeta(activeType), [activeType]);
   const activeCitySlug = useMemo(() => (city ? slugify(city) : ""), [city]);
+  const activeLocalitySlug = useMemo(() => (locality ? slugify(locality) : ""), [locality]);
 
   const displayCategoryTitle = useMemo(() => {
+    if (businessDetailMode) {
+      if (categoryName) return categoryName;
+      if (subcategoryName) return subcategoryName;
+      if (resolvedCategoryName) return resolvedCategoryName;
+      if (effectiveCatSlug) return formatCategorySlug(effectiveCatSlug);
+      return "";
+    }
     if (subcategoryName) return subcategoryName;
     if (categoryName) return categoryName;
     if (resolvedCategoryName) return resolvedCategoryName;
     if (effectiveCatSlug) return formatCategorySlug(effectiveCatSlug);
     return "";
-  }, [subcategoryName, categoryName, resolvedCategoryName, effectiveCatSlug]);
+  }, [businessDetailMode, subcategoryName, categoryName, resolvedCategoryName, effectiveCatSlug]);
 
   const visibleLocations = useMemo(
     () => (showAllAreas ? [...locations, ...areas] : locations),
@@ -194,20 +217,94 @@ export function SeoDiscoveryLinks({
     [visibleLocations, activeType, effectiveCatSlug, inactiveUrls]
   );
 
-  const categoryItems = useMemo(
-    () =>
-      categories
-        .map((cat) => ({
-          cat,
-          href: buildSeoDiscoveryHref({
-            type: activeType === "all" ? cat.category_type : activeType,
-            categorySlug: cat.slug,
-            locationSlug: activeCitySlug,
-          }),
-        }))
-        .filter((x) => !inactiveUrls.has(x.href.toLowerCase())),
-    [categories, activeType, activeCitySlug, inactiveUrls]
-  );
+  const nearbyLocationDisplay = useMemo(() => {
+    if (locality && city && locality.toLowerCase() !== city.toLowerCase()) {
+      return `${locality}, ${city}`;
+    }
+    return city || locality || areas[0]?.name || locations[0]?.name || "";
+  }, [locality, city, areas, locations]);
+
+  const nearbyLocationSlug = useMemo(() => {
+    return activeCitySlug || activeLocalitySlug || areas[0]?.slug || locations[0]?.slug || "";
+  }, [activeCitySlug, activeLocalitySlug, areas, locations]);
+
+  const categoryItems = useMemo(() => {
+    if (businessDetailMode) {
+      const sourceCats = subcategories.length > 0 ? subcategories : categories;
+      const items: Array<{ key: string; label: string; href: string }> = [];
+      const seenHrefs = new Set<string>();
+
+      const pushUnique = (key: string, label: string, href: string) => {
+        const lower = href.toLowerCase();
+        if (inactiveUrls.has(lower) || seenHrefs.has(lower)) return;
+        seenHrefs.add(lower);
+        items.push({ key, label, href });
+      };
+
+      for (const cat of sourceCats) {
+        const targetLocSlug = activeCitySlug || activeLocalitySlug || locations[0]?.slug || "";
+        const targetLocName = city || locality || locations[0]?.name || "";
+        const href = buildSeoDiscoveryHref({
+          type: activeType === "all" ? cat.category_type : activeType,
+          categorySlug: cat.slug,
+          locationSlug: targetLocSlug,
+        });
+        pushUnique(
+          `subcat-city-${cat.id}-${cat.slug}`,
+          targetLocName ? `${cat.name} in ${targetLocName}` : `Explore ${cat.name}`,
+          href
+        );
+      }
+
+      if (areas.length > 0 && (subcategorySlug || categorySlug)) {
+        const activeTargetSlug = (subcategorySlug || categorySlug).trim().toLowerCase();
+        const activeTargetName = subcategoryName || categoryName || displayCategoryTitle;
+        for (const area of areas.slice(0, 12)) {
+          const href = buildSeoDiscoveryHref({
+            type: activeType,
+            categorySlug: activeTargetSlug,
+            locationSlug: area.slug,
+          });
+          pushUnique(
+            `subcat-area-${area.id}-${area.slug}`,
+            activeTargetName ? `${activeTargetName} in ${area.name}` : `Explore ${area.name}`,
+            href
+          );
+        }
+      }
+
+      return items;
+    }
+
+    return categories
+      .map((cat) => ({
+        key: `cat-${cat.id}-${cat.slug}`,
+        label: `Explore ${cat.name}`,
+        href: buildSeoDiscoveryHref({
+          type: activeType === "all" ? cat.category_type : activeType,
+          categorySlug: cat.slug,
+          locationSlug: activeCitySlug,
+        }),
+      }))
+      .filter((x) => !inactiveUrls.has(x.href.toLowerCase()));
+  }, [
+    businessDetailMode,
+    subcategories,
+    categories,
+    areas,
+    locations,
+    activeType,
+    activeCitySlug,
+    activeLocalitySlug,
+    city,
+    locality,
+    subcategorySlug,
+    categorySlug,
+    subcategoryName,
+    categoryName,
+    displayCategoryTitle,
+    inactiveUrls,
+  ]);
 
   const verticalLocItems = useMemo(
     () =>
@@ -284,19 +381,21 @@ export function SeoDiscoveryLinks({
                 {displayCategoryTitle ? "Explore top related categories" : `Explore active ${verticalMeta.plural} categories`}
               </h2>
               <p className="text-xs text-slate-500">
-                Discover more {verticalMeta.plural} across {effectiveCountryName}.
+                {businessDetailMode && (nearbyLocationDisplay || nearbyLocationSlug)
+                  ? `Discover related subcategories in ${nearbyLocationDisplay || city} and nearby areas.`
+                  : `Discover more ${verticalMeta.plural} across ${effectiveCountryName}.`}
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {categoryItems.map(({ cat, href }) => (
+              {categoryItems.map(({ key, label, href }) => (
                 <Link
-                  key={`cat-${cat.id}-${cat.slug}`}
+                  key={key}
                   href={href}
                   className="flex items-center justify-between gap-3 px-5 py-3 rounded-full border border-slate-200 bg-white hover:bg-blue-50/40 hover:border-blue-400/70 shadow-2xs text-xs sm:text-[13px] font-medium text-slate-700 hover:text-slate-900 transition-all group"
                 >
                   <span className="line-clamp-2 leading-snug">
-                    Explore {cat.name}
+                    {label}
                   </span>
                   <ArrowRight className="size-3.5 text-amber-500 shrink-0 group-hover:translate-x-0.5 transition-transform" />
                 </Link>
@@ -305,8 +404,8 @@ export function SeoDiscoveryLinks({
           </div>
         )}
 
-        {/* Section 3: Broad Vertical across all active locations (shown when filtering inside a category) */}
-        {displayCategoryTitle && verticalLocItems.length > 0 && (
+        {/* Section 3: Broad Vertical across all active locations (shown when filtering inside a category on explore) */}
+        {!businessDetailMode && displayCategoryTitle && verticalLocItems.length > 0 && (
           <div className="space-y-4 pt-8 border-t border-slate-200/80">
             <div className="space-y-1">
               <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">

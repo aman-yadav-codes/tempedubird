@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
-import { ensureBlogPostsTable } from "@/lib/db/ensure-blog-schema";
+import { ensureBlogPostsTable, syncExpiredPromotions } from "@/lib/db/ensure-blog-schema";
 
 export async function GET(
   req: Request,
@@ -8,6 +8,7 @@ export async function GET(
 ) {
   try {
     await ensureBlogPostsTable();
+    await syncExpiredPromotions();
     const { slug } = await params;
     if (!slug) {
       return NextResponse.json({ error: "Slug parameter is required" }, { status: 400 });
@@ -35,6 +36,8 @@ export async function GET(
       LEFT JOIN institution_profiles ip ON ip.id = bp.institution_id
       WHERE (bp.slug = $1 ${isNumericId ? "OR bp.id = $2" : ""})
         AND bp.status = 'published'
+        AND COALESCE(bp.article_status, 'active') = 'active'
+        AND COALESCE(bp.is_published, TRUE) = TRUE
       LIMIT 1
     `;
 
@@ -68,6 +71,8 @@ export async function GET(
         LEFT JOIN institution_profiles ip ON ip.id = bp.institution_id
         WHERE bp.id <> $1
           AND bp.status = 'published'
+          AND COALESCE(bp.article_status, 'active') = 'active'
+          AND COALESCE(bp.is_published, TRUE) = TRUE
           AND (bp.category = $2 OR bp.institution_id = $3)
         ORDER BY bp.published_at DESC
         LIMIT 3

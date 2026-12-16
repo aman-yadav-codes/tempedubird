@@ -195,20 +195,13 @@ export function buildBusinessSeoUrl(biz: {
   if (!catSlug || catSlug === "services" || catSlug === "general" || catSlug === "businesses") {
     return `/business/${baseBizSlug}`;
   }
-  const subcatSlug = slugify(biz.subcategory_name || biz.subcategory_slug || "");
 
-  let itemPart = baseBizSlug;
-  // Prepend subcategory if present and not already part of business slug
-  if (subcatSlug && !baseBizSlug.includes(subcatSlug)) {
-    itemPart = `${subcatSlug}-${baseBizSlug}`;
-  }
-
-  return `/${catSlug}/${itemPart}`;
+  return `/${catSlug}/${baseBizSlug}`;
 }
 
 /**
  * Build rich SEO-friendly URL for a Professional Profile
- * Format: /{profession-type-or-category}/{designation-or-subcategory}-{name}
+ * Format: /{profession-type-or-category}/{name}
  */
 export function buildProfessionalSeoUrl(prof: {
   id?: number | string;
@@ -225,18 +218,12 @@ export function buildProfessionalSeoUrl(prof: {
   state?: string | null;
 }): string {
   const catSlug = slugify(prof.category_name || prof.category_slug || prof.profession_type || "consultants") || "consultants";
-  const subcatSlug = slugify(prof.subcategory_name || prof.subcategory_slug || prof.designation || "");
   const baseProfSlug = stripLocationSuffixFromSlug(
     prof.slug || prof.name || `professional-${prof.id}`,
     { locality: prof.locality, city: prof.city, state: prof.state }
   );
 
-  let itemPart = baseProfSlug;
-  if (subcatSlug && !baseProfSlug.includes(subcatSlug)) {
-    itemPart = `${subcatSlug}-${baseProfSlug}`;
-  }
-
-  return `/${catSlug}/${itemPart}`;
+  return `/${catSlug}/${baseProfSlug}`;
 }
 
 /**
@@ -524,10 +511,73 @@ export function buildDiscoverySeoUrl({
   } else if (effectiveCatSlug) {
     basePath = `${prefix}/${effectiveCatSlug}`;
   } else if (locSlug) {
-    basePath = `${prefix}/in-${locSlug}`;
+    basePath = `${prefix}-in-${locSlug}`;
   }
 
   return basePath;
+}
+
+const VERTICAL_LOCATION_URL_MAP: Record<string, { vertical: string; prefix: string; label: string }> = {
+  businesses: { vertical: "business", prefix: "/businesses", label: "Businesses" },
+  business: { vertical: "business", prefix: "/businesses", label: "Businesses" },
+  products: { vertical: "product", prefix: "/products", label: "Products" },
+  product: { vertical: "product", prefix: "/products", label: "Products" },
+  services: { vertical: "service", prefix: "/services", label: "Services" },
+  service: { vertical: "service", prefix: "/services", label: "Services" },
+  professionals: { vertical: "professional", prefix: "/professionals", label: "Professionals" },
+  professional: { vertical: "professional", prefix: "/professionals", label: "Professionals" },
+  courses: { vertical: "course", prefix: "/courses", label: "Courses" },
+  course: { vertical: "course", prefix: "/courses", label: "Courses" },
+  jobs: { vertical: "job", prefix: "/jobs", label: "Jobs" },
+  job: { vertical: "job", prefix: "/jobs", label: "Jobs" },
+  properties: { vertical: "property", prefix: "/properties", label: "Properties" },
+  property: { vertical: "property", prefix: "/properties", label: "Properties" },
+  vehicles: { vertical: "vehicle", prefix: "/vehicles", label: "Vehicles" },
+  vehicle: { vertical: "vehicle", prefix: "/vehicles", label: "Vehicles" },
+  events: { vertical: "event", prefix: "/events", label: "Events" },
+  event: { vertical: "event", prefix: "/events", label: "Events" },
+  dishes: { vertical: "dish", prefix: "/dishes", label: "Dishes" },
+  dish: { vertical: "dish", prefix: "/dishes", label: "Dishes" },
+  rooms: { vertical: "room", prefix: "/rooms", label: "Rooms" },
+  room: { vertical: "room", prefix: "/rooms", label: "Rooms" },
+  financial: { vertical: "financial", prefix: "/financial", label: "Finance" },
+  financials: { vertical: "financial", prefix: "/financial", label: "Finance" },
+  finance: { vertical: "financial", prefix: "/financial", label: "Finance" },
+  places: { vertical: "places", prefix: "/places", label: "Places to Visit" },
+  place: { vertical: "places", prefix: "/places", label: "Places to Visit" },
+};
+
+/**
+ * Parse a vertical-by-location single-segment slug like "professionals-in-varanasi".
+ */
+export function parseVerticalLocationSlug(rawSlug: string | undefined | null): {
+  vertical: string;
+  prefix: string;
+  label: string;
+  locationSlug: string;
+  city: string;
+} | null {
+  if (!rawSlug) return null;
+  const clean = String(rawSlug).trim().toLowerCase().replace(/^\/+/, "");
+  const inIdx = clean.indexOf("-in-");
+  if (inIdx <= 0) return null;
+  const vertPart = clean.slice(0, inIdx);
+  const meta = VERTICAL_LOCATION_URL_MAP[vertPart];
+  if (!meta) return null;
+  const locationSlug = clean.slice(inIdx + 4).replace(/^\/+|\/+$/g, "");
+  if (!locationSlug || KNOWN_COUNTRIES.has(locationSlug)) return null;
+  const rawCity = locationSlug
+    .split("-")
+    .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : ""))
+    .join(" ");
+  const city = extractCleanCity(rawCity) || rawCity;
+  return {
+    vertical: meta.vertical,
+    prefix: meta.prefix,
+    label: meta.label,
+    locationSlug,
+    city,
+  };
 }
 
 export const KNOWN_CATEGORY_SLUG_LABELS: Record<string, string> = {

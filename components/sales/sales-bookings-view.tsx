@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState, useMemo } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   CalendarCheck2,
   Search,
@@ -96,6 +98,9 @@ interface Booking {
 
 const BOOKING_VERTICAL_LABELS: Record<string, string> = {
   service: "Service",
+  consultation: "Consultation",
+  meeting: "Meeting Request",
+  product: "Product Order",
   vehicle: "Test Drive",
   property: "Site Visit",
   event: "Event",
@@ -109,8 +114,14 @@ interface SalesBookingsViewProps {
 }
 
 export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
+  const pathname = usePathname();
   const { user, accessToken } = useAuthStore();
   const isPlatformAdmin = isPlatformAdminUser(user);
+  const calendarHref = useMemo(() => {
+    if (pathname?.startsWith("/platformadmin")) return "/platformadmin/sales/bookings/calendar";
+    if (pathname?.startsWith("/workspace") || scope === "workspace") return "/workspace/sales/bookings/calendar";
+    return "/admin/sales/bookings/calendar";
+  }, [pathname, scope]);
   const isCustomerOnly = Boolean(
     user && !isPlatformAdmin && (isPortalUserWithoutBusiness(user) || isCustomerUser(user))
   );
@@ -361,6 +372,19 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          {!isCustomerOnly && (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="h-9 text-xs gap-1.5 border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800 font-semibold"
+            >
+              <Link href={calendarHref}>
+                <Calendar className="size-3.5" />
+                <span>Calendar</span>
+              </Link>
+            </Button>
+          )}
           {!isCustomerOnly && !isPlatformAdmin && (
             <Button
               size="sm"

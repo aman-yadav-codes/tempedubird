@@ -642,7 +642,7 @@ export function PlatformAdminFooter({
                 </>
               ) : (
                 <>
-                  {/* 1. DISCOVER (All Listing Types) */}
+                  {/* 1. DISCOVER */}
                   <div className="space-y-3">
                     <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
                       Discover
@@ -661,6 +661,8 @@ export function PlatformAdminFooter({
                       <li><Link href="/jobs" className="hover:text-white transition-colors">Jobs</Link></li>
                       <li><Link href="/financial" className="hover:text-white transition-colors">Finance</Link></li>
                       <li><Link href="/places" className="hover:text-white transition-colors">Places to Visit</Link></li>
+                      <li><Link href="/locations" className="hover:text-white transition-colors">Explore Locations</Link></li>
+                      <li><Link href="/categories" className="hover:text-white transition-colors">Browse Categories</Link></li>
                     </ul>
                   </div>
 
@@ -671,9 +673,12 @@ export function PlatformAdminFooter({
                     </h4>
                     <ul className="space-y-1.5 text-xs text-slate-300">
                       <li><Link href="/about" className="hover:text-white transition-colors">About Us</Link></li>
+                      <li><Link href="/about/overview" className="hover:text-white transition-colors">Our Story</Link></li>
                       <li><Link href="/blogs" className="hover:text-white transition-colors">Blog</Link></li>
-                      <li><Link href="/contact" className="hover:text-white transition-colors">Contact</Link></li>
+                      <li><Link href="/blog" className="hover:text-white transition-colors">News &amp; Updates</Link></li>
+                      <li><Link href="/contact" className="hover:text-white transition-colors">Contact Us</Link></li>
                       <li><Link href="/faqs" className="hover:text-white transition-colors">FAQ</Link></li>
+                      <li><Link href="/about/mission-vision" className="hover:text-white transition-colors">How 143Panda Works</Link></li>
                       <li><Link href="/terms" className="hover:text-white transition-colors">Terms &amp; Conditions</Link></li>
                       <li><Link href="/privacy" className="hover:text-white transition-colors">Privacy Policy</Link></li>
                       <li>
@@ -687,24 +692,18 @@ export function PlatformAdminFooter({
                       </li>
                       <li><Link href="/refund-policy" className="hover:text-white transition-colors">Refund Policy</Link></li>
                       <li><Link href="/copyright" className="hover:text-white transition-colors">Copyright Policy</Link></li>
-                      <li><Link href="/explore" className="hover:text-white transition-colors">Explore Locations</Link></li>
                     </ul>
                   </div>
 
-                  {/* 3. PARTNER PAGES */}
+                  {/* 3. WORK WITH US */}
                   <div className="space-y-3">
                     <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
-                      Partner Pages
+                      Work With Us
                     </h4>
                     <ul className="space-y-1.5 text-xs text-slate-300">
                       <li>
                         <Link href="/advertise-with-us" className="hover:text-white transition-colors">
-                          Advertise With Us
-                        </Link>
-                      </li>
-                      <li>
-                        <Link href="/partnership" className="hover:text-white transition-colors">
-                          Partnership
+                          Promote Your Business
                         </Link>
                       </li>
                       <li>
@@ -718,8 +717,33 @@ export function PlatformAdminFooter({
                         </Link>
                       </li>
                       <li>
-                        <Link href="/institutes" className="hover:text-white transition-colors">
-                          Partner Institutes
+                        <Link href="/partnership" className="hover:text-white transition-colors">
+                          Become a Partner
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/become-agent?program=affiliate" className="hover:text-white transition-colors">
+                          Affiliate Programme
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/partnership?program=refer-earn" className="hover:text-white transition-colors">
+                          Refer &amp; Earn
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/jobs" className="hover:text-white transition-colors">
+                          Careers
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/content-creation" className="hover:text-white transition-colors">
+                          Write for Us
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/contact?enquiry=media_press" className="hover:text-white transition-colors">
+                          Media &amp; Press
                         </Link>
                       </li>
                     </ul>
@@ -732,18 +756,18 @@ export function PlatformAdminFooter({
                     </h4>
                     <ul className="space-y-1.5 text-xs text-slate-300">
                       <li>
-                        <Link href="/packages" className="hover:text-white transition-colors">
-                          Packages
-                        </Link>
-                      </li>
-                      <li>
                         <Link href="/contact?enquiry=list_business" className="hover:text-white transition-colors">
                           List Your Business
                         </Link>
                       </li>
                       <li>
+                        <Link href="/packages" className="hover:text-white transition-colors">
+                          Business Packages
+                        </Link>
+                      </li>
+                      <li>
                         <Link href="/contact?enquiry=website_app" className="hover:text-white transition-colors">
-                          Website / App
+                          Website &amp; App
                         </Link>
                       </li>
                       <li>
@@ -752,8 +776,43 @@ export function PlatformAdminFooter({
                         </Link>
                       </li>
                       <li>
-                        <Link href="/platformadmin" className="hover:text-white transition-colors">
-                          Platform Admin
+                        <Link href="/contact?enquiry=crm_business" className="hover:text-white transition-colors">
+                          CRM for Your Business
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/contact?enquiry=recruitment_services" className="hover:text-white transition-colors">
+                          Recruitment Services
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/contact?enquiry=business_automation" className="hover:text-white transition-colors">
+                          Business Automation
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/contact?enquiry=business_consultation" className="hover:text-white transition-colors">
+                          Business Consultation
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/contact?enquiry=startup_agreement" className="hover:text-white transition-colors">
+                          Startup Agreement Services
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/contact?enquiry=management_strategy" className="hover:text-white transition-colors">
+                          Management Strategy
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/content-creation" className="hover:text-white transition-colors">
+                          Content Creation
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/contact?enquiry=business_growth" className="hover:text-white transition-colors">
+                          Business Growth Solutions
                         </Link>
                       </li>
                     </ul>

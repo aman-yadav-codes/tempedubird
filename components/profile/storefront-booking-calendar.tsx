@@ -41,6 +41,7 @@ export interface PublicBookingSlotRecord {
 
 interface StorefrontBookingCalendarProps {
   business: any;
+  products?: any[];
   services?: any[];
   rooms?: any[];
   events?: any[];
@@ -56,14 +57,36 @@ interface StorefrontBookingCalendarProps {
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+type BookingPurpose = "service" | "product" | "consultation" | "meeting" | "other";
+
+const PURPOSE_LABELS: Array<{ value: BookingPurpose; label: string }> = [
+  { value: "service", label: "Select Service" },
+  { value: "product", label: "Buy Product" },
+  { value: "consultation", label: "Consultation" },
+  { value: "meeting", label: "Meeting" },
+];
+
 const DEFAULT_TIME_SLOTS = [
   "09:00 AM - 10:00 AM",
   "10:00 AM - 11:00 AM",
-  "11:00 AM - 01:00 PM",
-  "02:00 PM - 03:30 PM",
-  "04:00 PM - 05:30 PM",
+  "11:00 AM - 12:00 PM",
+  "12:00 PM - 01:00 PM",
+  "01:00 PM - 02:00 PM",
+  "02:00 PM - 03:00 PM",
+  "03:00 PM - 04:00 PM",
+  "04:00 PM - 05:00 PM",
+  "05:00 PM - 06:00 PM",
   "06:00 PM - 07:00 PM",
 ];
+
+function formatDurationBadge(minutes: number): string {
+  if (minutes === 1440) return "1 day slot";
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hrs = minutes / 60;
+    return `${hrs} ${hrs === 1 ? "hour" : "hours"} slot`;
+  }
+  return `${minutes} mins slot`;
+}
 
 function toLocalIsoDate(d: Date): string {
   const y = d.getFullYear();
@@ -74,6 +97,7 @@ function toLocalIsoDate(d: Date): string {
 
 export function StorefrontBookingCalendar({
   business,
+  products = [],
   services = [],
   rooms = [],
   events = [],
@@ -91,28 +115,45 @@ export function StorefrontBookingCalendar({
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1)
   );
   const [selectedDate, setSelectedDate] = useState<string>(todayIso);
-  const [selectedSlot, setSelectedSlot] = useState<string>(DEFAULT_TIME_SLOTS[1]);
+  const [timeSlots, setTimeSlots] = useState<string[]>(DEFAULT_TIME_SLOTS);
+  const [maxBookingsPerSlot, setMaxBookingsPerSlot] = useState<number>(1);
+  const [slotDurationMinutes, setSlotDurationMinutes] = useState<number>(60);
+  const [selectedSlot, setSelectedSlot] = useState<string>(DEFAULT_TIME_SLOTS[0]);
   const [slots, setSlots] = useState<PublicBookingSlotRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const bookableOptions = useMemo(() => {
+  const serviceOptions = useMemo(
+    () =>
+      services.map((s) => ({
+        key: `service-${s.id}`,
+        id: s.id,
+        name: s.name || s.title || "Service",
+        price: Number(s.discounted_price || s.regular_price || s.price || 0),
+        verticalType: "service" as const,
+      })),
+    [services]
+  );
+
+  const productOptions = useMemo(
+    () =>
+      products.map((p) => ({
+        key: `product-${p.id}`,
+        id: p.id,
+        name: p.name || p.title || "Product",
+        price: Number(p.discounted_price || p.regular_price || p.price || 0),
+        verticalType: "product" as const,
+      })),
+    [products]
+  );
+
+  const otherVerticalOptions = useMemo(() => {
     const opts: Array<{
       key: string;
       id: number | string;
       name: string;
       price: number;
-      verticalType: "service" | "room" | "event" | "property" | "vehicle";
+      verticalType: "room" | "event" | "property" | "vehicle";
     }> = [];
-
-    for (const s of services) {
-      opts.push({
-        key: `service-${s.id}`,
-        id: s.id,
-        name: s.name || s.title || "Service",
-        price: Number(s.discounted_price || s.regular_price || s.price || 0),
-        verticalType: "service",
-      });
-    }
     for (const r of rooms) {
       opts.push({
         key: `room-${r.id}`,
@@ -149,25 +190,33 @@ export function StorefrontBookingCalendar({
         verticalType: "vehicle",
       });
     }
-
-    if (opts.length === 0) {
-      opts.push({
-        key: "general-consultation",
-        id: business?.id || 0,
-        name: `Appointment & Consultation with ${business?.name || "Business"}`,
-        price: 0,
-        verticalType: "service",
-      });
-    }
     return opts;
-  }, [services, rooms, events, properties, vehicles, business?.id, business?.name]);
+  }, [rooms, events, properties, vehicles]);
 
+  const [bookingPurpose, setBookingPurpose] = useState<BookingPurpose>(() =>
+    services.length > 0 ? "service" : "consultation"
+  );
   const [selectedServiceKey, setSelectedServiceKey] = useState<string>("");
+  const [selectedProductKey, setSelectedProductKey] = useState<string>("");
+  const [selectedOtherKey, setSelectedOtherKey] = useState<string>("");
+
   useEffect(() => {
-    if (!selectedServiceKey && bookableOptions[0]) {
-      setSelectedServiceKey(bookableOptions[0].key);
+    if (serviceOptions.length > 0 && !serviceOptions.some((o) => o.key === selectedServiceKey)) {
+      setSelectedServiceKey(serviceOptions[0].key);
     }
-  }, [bookableOptions, selectedServiceKey]);
+  }, [serviceOptions, selectedServiceKey]);
+
+  useEffect(() => {
+    if (productOptions.length > 0 && !productOptions.some((o) => o.key === selectedProductKey)) {
+      setSelectedProductKey(productOptions[0].key);
+    }
+  }, [productOptions, selectedProductKey]);
+
+  useEffect(() => {
+    if (otherVerticalOptions.length > 0 && !otherVerticalOptions.some((o) => o.key === selectedOtherKey)) {
+      setSelectedOtherKey(otherVerticalOptions[0].key);
+    }
+  }, [otherVerticalOptions, selectedOtherKey]);
 
   const fetchSlots = useCallback(async () => {
     if (!business?.id) return;
@@ -181,8 +230,18 @@ export function StorefrontBookingCalendar({
         cache: "no-store",
       });
       const json = await res.json();
-      if (res.ok && Array.isArray(json.slots)) {
-        setSlots(json.slots);
+      if (res.ok) {
+        if (Array.isArray(json.slots)) {
+          setSlots(json.slots);
+        }
+        if (Array.isArray(json.generatedSlots) && json.generatedSlots.length > 0) {
+          setTimeSlots(json.generatedSlots);
+          setSelectedSlot((prev) => (json.generatedSlots.includes(prev) ? prev : json.generatedSlots[0]));
+        }
+        if (json.slotSettings) {
+          setMaxBookingsPerSlot(Math.max(1, Number(json.slotSettings.max_bookings_per_slot) || 1));
+          setSlotDurationMinutes(Number(json.slotSettings.slot_duration_minutes) || 60);
+        }
       }
     } catch {
       // Keep graceful empty calendar state
@@ -259,26 +318,96 @@ export function StorefrontBookingCalendar({
 
   const isPastSelected = selectedDate < todayIso;
 
+  const selectedBookingItem = useMemo((): {
+    id: number | string;
+    name: string;
+    price: number;
+    verticalType: BookingServiceItem["verticalType"];
+  } | null => {
+    if (bookingPurpose === "product") {
+      const p = productOptions.find((o) => o.key === selectedProductKey) || productOptions[0];
+      return p || null;
+    }
+    if (bookingPurpose === "consultation") {
+      return {
+        id: business?.id || 0,
+        name: `Consultation with ${business?.name || "Business"}`,
+        price: 0,
+        verticalType: "consultation",
+      };
+    }
+    if (bookingPurpose === "meeting") {
+      return {
+        id: business?.id || 0,
+        name: `Meeting Request with ${business?.name || "Business"}`,
+        price: 0,
+        verticalType: "meeting",
+      };
+    }
+    if (bookingPurpose === "other") {
+      const o = otherVerticalOptions.find((opt) => opt.key === selectedOtherKey) || otherVerticalOptions[0];
+      return o || null;
+    }
+    // "service"
+    const s = serviceOptions.find((o) => o.key === selectedServiceKey) || serviceOptions[0];
+    if (s) return s;
+    return {
+      id: business?.id || 0,
+      name: `Service Request with ${business?.name || "Business"}`,
+      price: 0,
+      verticalType: "service",
+    };
+  }, [
+    bookingPurpose,
+    productOptions,
+    selectedProductKey,
+    serviceOptions,
+    selectedServiceKey,
+    otherVerticalOptions,
+    selectedOtherKey,
+    business?.id,
+    business?.name,
+  ]);
+
+  const slotCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of selectedDateBookings) {
+      const key = (b.booking_time || "").trim().toLowerCase();
+      if (!key) continue;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+  }, [selectedDateBookings]);
+
+  const isSelectedSlotFull = useMemo(() => {
+    const c = slotCountMap.get(selectedSlot.trim().toLowerCase()) || 0;
+    return c >= maxBookingsPerSlot;
+  }, [slotCountMap, selectedSlot, maxBookingsPerSlot]);
+
   const handleConfirmBookSlot = (slotTime: string) => {
     if (isOwner) {
       toast.info("Manage incoming appointments from your Bookings workspace.");
       return;
     }
+    if (bookingPurpose === "product" && productOptions.length === 0) {
+      toast.error("No products are listed by this business yet.");
+      return;
+    }
     if (!checkBuyerActionAllowed("Please sign in to book an appointment slot", "make bookings")) return;
-    const chosenOption =
-      bookableOptions.find((o) => o.key === selectedServiceKey) || bookableOptions[0];
+    if (!selectedBookingItem) return;
 
     onBookSlot({
-      id: chosenOption.id,
-      name: chosenOption.name,
-      verticalType: chosenOption.verticalType,
-      price: chosenOption.price,
+      id: selectedBookingItem.id,
+      name: selectedBookingItem.name,
+      verticalType: selectedBookingItem.verticalType,
+      price: selectedBookingItem.price,
       provider_name: business?.name,
       provider_address: fullAddress,
       business_id: business?.id,
       institution_id: business?.institution_profile_id || null,
       default_date: selectedDate,
       default_time: slotTime,
+      availableTimeSlots: timeSlots,
     });
   };
 
@@ -571,23 +700,105 @@ export function StorefrontBookingCalendar({
           </CardHeader>
 
           <CardContent className="p-4 space-y-4 flex-1">
+            {/* 1. Purpose Selector: Select Service / Buy Product / Consultation / Meeting */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-foreground block">
-                Service / Appointment Type
+                Booking Type (Service / Product / Consultation / Meeting)
               </label>
-              <Select value={selectedServiceKey} onValueChange={setSelectedServiceKey}>
+              <Select
+                value={bookingPurpose}
+                onValueChange={(v) => setBookingPurpose(v as BookingPurpose)}
+              >
                 <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="Choose a service or consultation" />
+                  <SelectValue placeholder="Choose booking option" />
                 </SelectTrigger>
                 <SelectContent>
-                  {bookableOptions.map((opt) => (
-                    <SelectItem key={opt.key} value={opt.key} className="text-xs">
-                      {opt.name} {opt.price > 0 ? `(₹${opt.price.toLocaleString("en-IN")})` : "(Consultation)"}
+                  {PURPOSE_LABELS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
                     </SelectItem>
                   ))}
+                  {otherVerticalOptions.length > 0 && (
+                    <SelectItem value="other" className="text-xs">
+                      Rooms / Events / Visits ({otherVerticalOptions.length})
+                    </SelectItem>
+                  )}
                 </SelectContent>
               </Select>
             </div>
+
+            {/* 2. Conditional Sub-Selector when Select Service, Buy Product, or Other is chosen */}
+            {bookingPurpose === "service" && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-foreground block">
+                  Select Service Listed by {business?.name || "Business"}
+                </label>
+                {serviceOptions.length > 0 ? (
+                  <Select value={selectedServiceKey} onValueChange={setSelectedServiceKey}>
+                    <SelectTrigger className="h-9 text-xs">
+                      <SelectValue placeholder="Choose a service" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {serviceOptions.map((opt) => (
+                        <SelectItem key={opt.key} value={opt.key} className="text-xs">
+                          {opt.name} {opt.price > 0 ? `(₹${opt.price.toLocaleString("en-IN")})` : "(On Request)"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground rounded-lg border bg-muted/30 px-3 py-2">
+                    No individual services listed yet — you can still reserve a general service request slot below.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {bookingPurpose === "product" && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-foreground block">
+                  Select Product Listed by {business?.name || "Business"}
+                </label>
+                {productOptions.length > 0 ? (
+                  <Select value={selectedProductKey} onValueChange={setSelectedProductKey}>
+                    <SelectTrigger className="h-9 text-xs">
+                      <SelectValue placeholder="Choose a product to buy" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {productOptions.map((opt) => (
+                        <SelectItem key={opt.key} value={opt.key} className="text-xs">
+                          {opt.name} {opt.price > 0 ? `(₹${opt.price.toLocaleString("en-IN")})` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground rounded-lg border bg-muted/30 px-3 py-2">
+                    No products listed by this business yet. Try selecting Service, Consultation, or Meeting.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {bookingPurpose === "other" && otherVerticalOptions.length > 0 && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-foreground block">
+                  Select Listing / Visit
+                </label>
+                <Select value={selectedOtherKey} onValueChange={setSelectedOtherKey}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Choose item" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {otherVerticalOptions.map((opt) => (
+                      <SelectItem key={opt.key} value={opt.key} className="text-xs">
+                        {opt.name} {opt.price > 0 ? `(₹${opt.price.toLocaleString("en-IN")})` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             {selectedDateBookings.length > 0 && (
               <div className="space-y-2">
@@ -625,15 +836,23 @@ export function StorefrontBookingCalendar({
             )}
 
             <div className="space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
-                {isPastSelected ? "Time Slots (Past Date)" : "Available Time Slots"}
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {DEFAULT_TIME_SLOTS.map((slot) => {
-                  const bookedMatch = selectedDateBookings.find(
-                    (b) => (b.booking_time || "").trim().toLowerCase() === slot.toLowerCase()
-                  );
-                  const isBooked = Boolean(bookedMatch);
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                  {isPastSelected ? "Time Slots (Past Date)" : "Available Time Slots"}
+                </span>
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold text-muted-foreground">
+                  <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                    {formatDurationBadge(slotDurationMinutes)}
+                  </Badge>
+                  <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                    Max {maxBookingsPerSlot}/slot
+                  </Badge>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-0.5">
+                {timeSlots.map((slot) => {
+                  const bookedCount = slotCountMap.get(slot.trim().toLowerCase()) || 0;
+                  const isBooked = bookedCount >= maxBookingsPerSlot;
                   const isChosen = selectedSlot === slot;
                   return (
                     <button
@@ -655,6 +874,10 @@ export function StorefrontBookingCalendar({
                       <span className="truncate">{slot}</span>
                       {isBooked ? (
                         <Lock className="size-3 shrink-0 text-amber-600" />
+                      ) : maxBookingsPerSlot > 1 && bookedCount > 0 ? (
+                        <span className="text-[10px] font-bold text-amber-600 shrink-0">
+                          {maxBookingsPerSlot - bookedCount} left
+                        </span>
                       ) : isChosen ? (
                         <CheckCircle2 className="size-3.5 shrink-0 text-primary" />
                       ) : null}
@@ -669,19 +892,19 @@ export function StorefrontBookingCalendar({
                 <div className="text-xs">
                   <p className="font-bold text-blue-950">You own this storefront</p>
                   <p className="text-[11px] text-blue-800">
-                    Manage customer appointments &amp; schedules in Workspace Bookings.
+                    Manage customer appointments &amp; slot settings in Bookings Calendar.
                   </p>
                 </div>
                 <Button asChild size="sm" className="h-8 text-xs font-bold shrink-0">
-                  <Link href="/workspace/sales/bookings">
-                    Manage <ExternalLink className="size-3 ml-1" />
+                  <Link href="/workspace/sales/bookings/calendar">
+                    Calendar <ExternalLink className="size-3 ml-1" />
                   </Link>
                 </Button>
               </div>
             ) : (
               <Button
                 type="button"
-                disabled={isPastSelected}
+                disabled={isPastSelected || isSelectedSlotFull || (bookingPurpose === "product" && productOptions.length === 0)}
                 onClick={() => handleConfirmBookSlot(selectedSlot)}
                 className="w-full h-10 text-xs font-bold gap-2 cursor-pointer"
               >
@@ -689,6 +912,12 @@ export function StorefrontBookingCalendar({
                 <span>
                   {isPastSelected
                     ? "Select Today or an Upcoming Date to Book"
+                    : isSelectedSlotFull
+                    ? "Selected Slot is Full"
+                    : bookingPurpose === "product"
+                    ? `Buy / Schedule ${selectedSlot} on ${selectedDatePretty}`
+                    : bookingPurpose === "meeting"
+                    ? `Request Meeting (${selectedSlot}) on ${selectedDatePretty}`
                     : `Book ${selectedSlot} on ${selectedDatePretty}`}
                 </span>
               </Button>

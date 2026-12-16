@@ -43,6 +43,10 @@ type BlogItem = {
   cover_image?: string;
   tags?: string;
   is_featured?: boolean;
+  is_sponsored?: boolean;
+  promotion_status?: string | null;
+  promotion_placement?: string | null;
+  company_name?: string | null;
   read_time_mins?: number;
   views_count?: number;
   author_name?: string;
@@ -61,6 +65,8 @@ export default function BlogsPublicPage() {
 
   const [blogs, setBlogs] = useState<BlogItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState("");
   const [selectedListingType, setSelectedListingType] = useState("all");
   const [selectedBusinessCategory, setSelectedBusinessCategory] = useState("all");
@@ -69,16 +75,18 @@ export default function BlogsPublicPage() {
 
   useEffect(() => {
     let active = true;
-    const params = new URLSearchParams({ limit: "50" });
+    const params = new URLSearchParams({ limit: "12", page: String(page) });
     if (isTenantSiteMode && isInstitutionalAdmin && activeInstitutionId) {
       params.set("institutionId", String(activeInstitutionId));
     }
 
+    setLoading(true);
     fetch(`/api/public/blogs?${params.toString()}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (active && json) {
           setBlogs(json.blogs || []);
+          setTotalPages(Math.max(1, Number(json.totalPages || 1)));
         }
       })
       .catch((err) => {
@@ -91,7 +99,7 @@ export default function BlogsPublicPage() {
     return () => {
       active = false;
     };
-  }, [activeInstitutionId, isInstitutionalAdmin, isTenantSiteMode]);
+  }, [activeInstitutionId, isInstitutionalAdmin, isTenantSiteMode, page]);
 
   const availableBusinessCategories = useMemo(() => {
     const names = new Set<string>();
@@ -219,14 +227,21 @@ export default function BlogsPublicPage() {
             </p>
           </div>
 
-          <div className="relative w-full md:w-80">
-            <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search articles, topics or tags..."
-              className="pl-10 text-xs h-10 rounded-xl bg-card"
-            />
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto">
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search articles, topics or tags..."
+                className="pl-10 text-xs h-10 rounded-xl bg-card"
+              />
+            </div>
+            <Button asChild size="sm" className="h-10 rounded-xl text-xs font-bold shrink-0">
+              <Link href="/content-creation">
+                Write for Us <ArrowRight className="h-3.5 w-3.5 ml-1" />
+              </Link>
+            </Button>
           </div>
         </div>
 
@@ -368,6 +383,11 @@ export default function BlogsPublicPage() {
                       className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
                     <div className="absolute top-4 left-4 flex flex-wrap gap-2">
+                      {featuredPost.is_sponsored && featuredPost.promotion_status === "active" && (
+                        <Badge className="bg-amber-500 text-slate-950 font-black text-xs px-2.5 py-1 shadow-xs">
+                          Sponsored
+                        </Badge>
+                      )}
                       <Badge className="bg-primary text-primary-foreground font-black text-xs px-2.5 py-1">
                         Featured Article
                       </Badge>
@@ -460,6 +480,11 @@ export default function BlogsPublicPage() {
                         className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
                       />
                       <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
+                        {post.is_sponsored && post.promotion_status === "active" && (
+                          <Badge className="bg-amber-500 text-slate-950 font-black text-[10px] shadow-2xs">
+                            Sponsored
+                          </Badge>
+                        )}
                         {post.listing_type && post.listing_type !== "general" && (
                           <Badge className="bg-primary/90 text-primary-foreground font-bold text-[10px]">
                             {getListingTypeOption(post.listing_type)?.label || post.listing_type}
@@ -532,6 +557,31 @@ export default function BlogsPublicPage() {
               ))}
             </div>
             <PortalBannerAd section="blog" placement="middle" pageKind="listing" spotIndex={1} hideFallback />
+            {totalPages > 1 && (
+              <div className="flex items-center justify-center gap-2 pt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="text-xs rounded-xl"
+                >
+                  Previous
+                </Button>
+                <span className="text-xs font-semibold text-muted-foreground px-2">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="text-xs rounded-xl"
+                >
+                  Next
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>

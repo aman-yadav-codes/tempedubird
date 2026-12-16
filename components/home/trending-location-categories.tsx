@@ -287,7 +287,7 @@ export function TrendingLocationCategories({ location }: TrendingLocationCategor
               asChild
               className="text-xs font-bold gap-1.5 rounded-xl border-border/70 hover:border-primary/50 shadow-2xs"
             >
-              <Link href={`/businesses/in-${effectiveLoc.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-")}`}>
+              <Link href={`/businesses-in-${effectiveLoc.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-")}`}>
                 <span>Explore All in {effectiveLoc}</span>
                 <ArrowRight className="size-3.5 text-primary" />
               </Link>

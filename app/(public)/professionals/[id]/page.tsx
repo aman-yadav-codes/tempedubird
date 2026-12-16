@@ -5,6 +5,8 @@ import CustomerExplorePage from "@/app/(public)/explore/page";
 import { extractStaffUserIdFromSlug } from "@/lib/queries/professional-detail";
 import type { Metadata } from "next";
 
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata({
   params,
 }: {
@@ -30,6 +32,9 @@ export default async function ProfessionalsAliasOrListingPage({
 }) {
   const resolvedParams = await params;
   const rawId = resolvedParams.id;
+  if (rawId.toLowerCase().startsWith("in-") && rawId.length > 3) {
+    redirect(`/professionals-in-${rawId.slice(3).toLowerCase()}`);
+  }
   const numId = /^\d+$/.test(rawId) ? parseInt(rawId, 10) : 0;
 
   // 1. If it's a numeric ID or single-person slug (doesn't contain "-in-" and not a listing category)

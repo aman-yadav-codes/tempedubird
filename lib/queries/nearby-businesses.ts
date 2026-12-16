@@ -32,9 +32,12 @@ export type NearbyBusinessItem = {
 
 type SourceBusinessRef = {
   id?: number | string | null;
+  name?: string | null;
   institution_profile_id?: number | string | null;
   category_id?: number | string | null;
+  category_ids?: Array<number | string> | null;
   subcategory_id?: number | string | null;
+  subcategory_ids?: Array<number | string> | null;
   institution_type_id?: number | string | null;
   business_type?: string | null;
   city?: string | null;
@@ -99,10 +102,27 @@ export async function fetchNearbySimilarBusinesses(
       if (matched) catId = matched.id;
     }
 
-    if (!catId && !subcatId && !instTypeId && !bizTypeText) {
+    const toPositiveIntList = (single: unknown, arr?: Array<number | string> | null): number[] => {
+      const set = new Set<number>();
+      const nSingle = Number(single);
+      if (Number.isInteger(nSingle) && nSingle > 0) set.add(nSingle);
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          const n = Number(item);
+          if (Number.isInteger(n) && n > 0) set.add(n);
+        }
+      }
+      return Array.from(set);
+    };
+
+    const srcCatIds = toPositiveIntList(catId, source.category_ids);
+    const srcSubcatIds = toPositiveIntList(subcatId, source.subcategory_ids);
+
+    if (!catId && !subcatId && srcCatIds.length === 0 && srcSubcatIds.length === 0 && !instTypeId && !bizTypeText) {
       return [];
     }
 
+    const srcName = (source.name || "").trim();
     const srcCity = (source.city || "").trim();
     const srcLocality = (source.locality || "").trim();
     const srcState = (source.state || "").trim();
@@ -122,10 +142,12 @@ export async function fetchNearbySimilarBusinesses(
            sc.slug AS subcategory_slug,
            bp.business_type,
            bp.category_id,
+           bp.category_ids,
            bp.subcategory_id,
-           bp.city,
-           bp.locality,
-           bp.state,
+           bp.subcategory_ids,
+           COALESCE(NULLIF(TRIM(pb_match.city), ''), bp.city) AS city,
+           COALESCE(NULLIF(TRIM(pb_match.locality), ''), bp.locality) AS locality,
+           COALESCE(NULLIF(TRIM(pb_match.state), ''), bp.state) AS state,
            COALESCE(bp.country_code, 'IN') AS country_code,
            bp.address,
            bp.latitude,
@@ -140,6 +162,22 @@ export async function fetchNearbySimilarBusinesses(
          FROM business_profiles bp
          LEFT JOIN categories c ON c.id = bp.category_id
          LEFT JOIN categories sc ON sc.id = bp.subcategory_id
+         LEFT JOIN LATERAL (
+           SELECT pb.city, pb.locality, pb.state
+           FROM platform_branches pb
+           WHERE (pb.business_id = bp.id OR (bp.institution_profile_id IS NOT NULL AND pb.institution_id = bp.institution_profile_id))
+             AND COALESCE(pb.status, 'active') = 'active'
+           ORDER BY
+             CASE
+               WHEN $4 <> '' AND LOWER(COALESCE(pb.locality, '')) = LOWER($4) THEN 0
+               WHEN $5 <> '' AND LOWER(COALESCE(pb.city, '')) = LOWER($5) THEN 1
+               WHEN $6 <> '' AND LOWER(COALESCE(pb.state, '')) = LOWER($6) THEN 2
+               ELSE 3
+             END ASC,
+             pb.is_headquarters DESC,
+             pb.id ASC
+           LIMIT 1
+         ) pb_match ON TRUE
          LEFT JOIN (
            SELECT business_id, AVG(rating)::numeric(3,1) AS avg_rating, COUNT(*)::int AS review_count
            FROM platform_reviews
@@ -149,24 +187,38 @@ export async function fetchNearbySimilarBusinesses(
          WHERE COALESCE(bp.is_active, TRUE) = TRUE
            AND bp.id <> $1
            AND ($2 <= 0 OR COALESCE(bp.institution_profile_id, -1) <> $2)
+           AND ($9 = '' OR LOWER(TRIM(bp.name)) <> LOWER($9))
            AND (
-             ($3 > 0 AND (bp.subcategory_id = $3 OR $3 = ANY(COALESCE(bp.subcategory_ids, '{}'))))
-             OR ($4 > 0 AND (bp.category_id = $4 OR $4 = ANY(COALESCE(bp.category_ids, '{}'))))
-             OR ($5 <> '' AND LOWER(COALESCE(bp.business_type, '')) = LOWER($5))
+             ($7::int[] <> '{}' AND (
+               bp.subcategory_id = ANY($7::int[])
+               OR (bp.subcategory_ids IS NOT NULL AND bp.subcategory_ids && $7::int[])
+             ))
+             OR ($8::int[] <> '{}' AND (
+               bp.category_id = ANY($8::int[])
+               OR (bp.category_ids IS NOT NULL AND bp.category_ids && $8::int[])
+               OR c.business_category_id = ANY($8::int[])
+             ))
+             OR ($3 <> '' AND LOWER(COALESCE(bp.business_type, '')) = LOWER($3))
            )
          ORDER BY
            CASE
-             WHEN $6 <> '' AND LOWER(COALESCE(bp.locality, '')) = LOWER($6) THEN 0
-             WHEN $7 <> '' AND LOWER(COALESCE(bp.city, '')) = LOWER($7) THEN 1
-             WHEN $8 <> '' AND LOWER(COALESCE(bp.state, '')) = LOWER($8) THEN 2
+             WHEN ($4 <> '' AND (LOWER(COALESCE(bp.locality, '')) = LOWER($4) OR LOWER(COALESCE(pb_match.locality, '')) = LOWER($4))) THEN 0
+             WHEN ($5 <> '' AND (LOWER(COALESCE(bp.city, '')) = LOWER($5) OR LOWER(COALESCE(pb_match.city, '')) = LOWER($5))) THEN 1
+             WHEN ($6 <> '' AND (LOWER(COALESCE(bp.state, '')) = LOWER($6) OR LOWER(COALESCE(pb_match.state, '')) = LOWER($6))) THEN 2
              ELSE 3
            END ASC,
-           CASE WHEN $3 > 0 AND (bp.subcategory_id = $3 OR $3 = ANY(COALESCE(bp.subcategory_ids, '{}'))) THEN 0 ELSE 1 END ASC,
+           CASE
+             WHEN ($7::int[] <> '{}' AND (
+               bp.subcategory_id = ANY($7::int[])
+               OR (bp.subcategory_ids IS NOT NULL AND bp.subcategory_ids && $7::int[])
+             )) THEN 0
+             ELSE 1
+           END ASC,
            COALESCE(bp.is_verified, FALSE) DESC,
            COALESCE(bp.is_featured, FALSE) DESC,
            bp.id DESC
          LIMIT 24`,
-        [bizId, instId, subcatId, catId, bizTypeText, srcLocality, srcCity, srcState],
+        [bizId, instId, bizTypeText, srcLocality, srcCity, srcState, srcSubcatIds, srcCatIds, srcName],
       ),
       instTypeId > 0 || bizTypeText
         ? db.query(
@@ -241,6 +293,7 @@ export async function fetchNearbySimilarBusinesses(
     ]);
 
     const seenNames = new Set<string>();
+    if (srcName) seenNames.add(srcName.toLowerCase());
     const combined: NearbyBusinessItem[] = [];
 
     for (const r of [...bizRes.rows, ...instRes.rows]) {
@@ -255,7 +308,10 @@ export async function fetchNearbySimilarBusinesses(
           ? Number(haversineKm(srcLat, srcLng, rowLat, rowLng).toFixed(1))
           : null;
 
-      const sameSubcategory = Boolean(subcatId > 0 && Number(r.subcategory_id || 0) === subcatId);
+      const rowSubIds = toPositiveIntList(r.subcategory_id, r.subcategory_ids);
+      const sameSubcategory = Boolean(
+        srcSubcatIds.length > 0 && rowSubIds.some((id) => srcSubcatIds.includes(id))
+      );
       const sameCity = Boolean(srcCity && String(r.city || "").trim().toLowerCase() === srcCity.toLowerCase());
 
       const seoUrl = buildBusinessSeoUrl({

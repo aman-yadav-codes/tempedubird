@@ -16,7 +16,8 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { db } from "@/lib/db/db";
-import { ensureBlogPostsTable } from "@/lib/db/ensure-blog-schema";
+import { ensureBlogPostsTable, syncExpiredPromotions } from "@/lib/db/ensure-blog-schema";
+import { sanitizeArticleHtml } from "@/lib/security/sanitize-article";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -31,6 +32,7 @@ interface BlogPostProps {
 
 async function getBlogPost(slug: string) {
   await ensureBlogPostsTable();
+  await syncExpiredPromotions();
   const isNumeric = /^\d+$/.test(slug);
 
   const query = `
@@ -52,6 +54,8 @@ async function getBlogPost(slug: string) {
     LEFT JOIN institution_profiles ip ON ip.id = bp.institution_id
     WHERE (bp.slug = $1 ${isNumeric ? "OR bp.id = $2" : ""})
       AND bp.status = 'published'
+      AND COALESCE(bp.article_status, 'active') = 'active'
+      AND COALESCE(bp.is_published, TRUE) = TRUE
     LIMIT 1
   `;
 
@@ -83,6 +87,8 @@ async function getBlogPost(slug: string) {
       LEFT JOIN institution_profiles ip ON ip.id = bp.institution_id
       WHERE bp.id <> $1
         AND bp.status = 'published'
+        AND COALESCE(bp.article_status, 'active') = 'active'
+        AND COALESCE(bp.is_published, TRUE) = TRUE
         AND (bp.category = $2 OR bp.institution_id = $3)
       ORDER BY bp.published_at DESC
       LIMIT 3
@@ -183,6 +189,11 @@ export default async function BlogDetailPage({ params }: BlogPostProps) {
         {/* Article Header Card */}
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
+            {article.is_sponsored && article.promotion_status === "active" && (
+              <Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-xs font-black uppercase tracking-wider px-3 py-1">
+                Sponsored {article.promotion_placement ? `• ${article.promotion_placement}` : ""}
+              </Badge>
+            )}
             <Badge className="bg-primary/10 text-primary border-primary/20 text-xs font-bold uppercase tracking-wider px-3 py-1">
               {article.category}
             </Badge>
@@ -300,13 +311,39 @@ export default async function BlogDetailPage({ params }: BlogPostProps) {
         <article className="prose prose-zinc dark:prose-invert max-w-none prose-headings:font-black prose-headings:tracking-tight prose-a:text-primary prose-a:font-bold prose-img:rounded-xl leading-relaxed">
           {article.content_html ? (
             <div
-              dangerouslySetInnerHTML={{ __html: article.content_html }}
+              dangerouslySetInnerHTML={{ __html: sanitizeArticleHtml(article.content_html) }}
               className="space-y-4 text-foreground/90 leading-relaxed text-sm sm:text-base"
             />
           ) : (
             <p className="text-muted-foreground">{article.summary}</p>
           )}
         </article>
+
+        {/* Additional Gallery Images if provided */}
+        {Array.isArray(article.additional_images) && article.additional_images.length > 0 && (
+          <div className="space-y-3 pt-2">
+            <h3 className="text-sm font-bold text-foreground">Additional Article Media</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              {article.additional_images.map((imgUrl: string, idx: number) => (
+                <div key={idx} className="rounded-xl overflow-hidden border border-border bg-muted aspect-video">
+                  <img src={imgUrl} alt={`${article.title} ${idx + 1}`} className="h-full w-full object-cover" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* References / Sources if provided */}
+        {article.references_text && (
+          <div className="p-4 rounded-xl border border-border bg-muted/30 space-y-1">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              References &amp; Sources
+            </h3>
+            <p className="text-xs text-foreground/85 whitespace-pre-line leading-relaxed">
+              {article.references_text}
+            </p>
+          </div>
+        )}
 
         {/* Tags Row */}
         {tagsList.length > 0 && (
@@ -347,10 +384,24 @@ export default async function BlogDetailPage({ params }: BlogPostProps) {
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                {article.author_role || "Education Specialist & Academic Researcher"} • {article.institution_name || "EduBird Journal"}
+                {article.contributor_role || article.author_role || "143GB Contributor"}
+                {article.company_name ? ` • ${article.company_name}` : article.institution_name ? ` • ${article.institution_name}` : " • 143GB Blog"}
+                {article.website_url && (
+                  <>
+                    {" "}•{" "}
+                    <a
+                      href={article.website_url}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="text-primary font-semibold hover:underline"
+                    >
+                      Visit Website
+                    </a>
+                  </>
+                )}
               </p>
               <p className="text-xs text-muted-foreground/80 pt-1">
-                Committed to delivering transparent educational guides, syllabus blueprints, and campus updates for aspirants.
+                {article.author_bio || "Verified contributor sharing industry insights and practical expertise on 143GB."}
               </p>
             </div>
           </div>

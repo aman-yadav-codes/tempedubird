@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { ensureServiceBookingsTable } from "@/lib/queries/bookings";
+import { generateTimeSlots, getBookingSlotSettings } from "@/lib/db/booking-slot-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -35,35 +36,38 @@ export async function GET(req: NextRequest) {
       resolvedInstId = bpRes.rows[0]?.institution_profile_id ?? null;
     }
 
-    const res = await db.query<{
-      id: number;
-      title: string;
-      target_type: string | null;
-      scheduled_date: string | null;
-      scheduled_time: string | null;
-      status: string;
-      check_out_date: string | null;
-    }>(
-      `SELECT
-         b.id,
-         b.title,
-         COALESCE(b.target_type, 'service') AS target_type,
-         b.scheduled_date::text AS scheduled_date,
-         b.scheduled_time,
-         b.status,
-         (b.metadata->>'check_out_date') AS check_out_date
-       FROM platform_activities b
-       WHERE b.record_type = 'booking'
-         AND COALESCE(b.status, 'pending') <> 'cancelled'
-         AND b.scheduled_date IS NOT NULL
-         AND (
-           ($1::int IS NOT NULL AND b.business_id = $1)
-           OR ($2::int IS NOT NULL AND b.institution_id = $2)
-         )
-       ORDER BY b.scheduled_date ASC, b.id ASC
-       LIMIT 300`,
-      [businessId, resolvedInstId]
-    );
+    const [res, slotSettings] = await Promise.all([
+      db.query<{
+        id: number;
+        title: string;
+        target_type: string | null;
+        scheduled_date: string | null;
+        scheduled_time: string | null;
+        status: string;
+        check_out_date: string | null;
+      }>(
+        `SELECT
+           b.id,
+           b.title,
+           COALESCE(b.target_type, 'service') AS target_type,
+           b.scheduled_date::text AS scheduled_date,
+           b.scheduled_time,
+           b.status,
+           (b.metadata->>'check_out_date') AS check_out_date
+         FROM platform_activities b
+         WHERE b.record_type = 'booking'
+           AND COALESCE(b.status, 'pending') <> 'cancelled'
+           AND b.scheduled_date IS NOT NULL
+           AND (
+             ($1::int IS NOT NULL AND b.business_id = $1)
+             OR ($2::int IS NOT NULL AND b.institution_id = $2)
+           )
+         ORDER BY b.scheduled_date ASC, b.id ASC
+         LIMIT 300`,
+        [businessId, resolvedInstId]
+      ),
+      getBookingSlotSettings(db, businessId, resolvedInstId),
+    ]);
 
     const slots = res.rows.map((row) => ({
       id: row.id,
@@ -78,6 +82,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       slots,
+      slotSettings,
+      generatedSlots: generateTimeSlots(slotSettings),
     });
   } catch (err) {
     console.error("[GET /api/public/storefront/bookings] error:", err);

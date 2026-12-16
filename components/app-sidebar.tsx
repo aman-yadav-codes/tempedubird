@@ -987,8 +987,10 @@ async function getCachedInstitutionOptions(
                 boardId: null,
                 boardName: null,
             }));
-            cachedInstitutionOptionsKey = key;
-            cachedInstitutionOptions = rows;
+            if (rows.length > 0) {
+                cachedInstitutionOptionsKey = key;
+                cachedInstitutionOptions = rows;
+            }
             return rows;
         })
         .catch(() => [])
@@ -1295,9 +1297,19 @@ export function AppSidebar() {
     }, [accessToken, canonicalPathname, isStudent, isParent, isCustomer, activeInstitutionId, applyTotalCountsSnapshot]);
 
     useEffect(() => {
-        if ((!isInstitutionAdmin && !isPlatformAccount && userInstitutionOptions.length === 0) || !accessToken) return;
+        if (
+            (!isInstitutionAdmin &&
+                !isPlatformAccount &&
+                !isStaff &&
+                !isTeacher &&
+                !isHeadOfOperations &&
+                userInstitutionOptions.length === 0) ||
+            !accessToken
+        ) {
+            return;
+        }
         const key = `${user?.id ?? "anon"}_${isPlatformAccount ? "platform" : "inst"}`;
-        if (cachedInstitutionOptionsKey === key && cachedInstitutionOptions) {
+        if (cachedInstitutionOptionsKey === key && cachedInstitutionOptions && cachedInstitutionOptions.length > 0) {
             setFetchedInstitutions(cachedInstitutionOptions);
             return;
         }
@@ -1307,7 +1319,7 @@ export function AppSidebar() {
             setFetchedInstitutions(rows);
         });
         return () => { cancelled = true; };
-    }, [accessToken, isInstitutionAdmin, isPlatformAccount, user?.id, userInstitutionOptions.length]);
+    }, [accessToken, isInstitutionAdmin, isPlatformAccount, isStaff, isTeacher, isHeadOfOperations, user?.id, user?.has_business_profile, userInstitutionOptions.length, accessRefreshTick]);
 
     const institutionTeams = useMemo(() => {
         if (!isInstitutionAdmin && !isPlatformAccount) return [];
@@ -2327,34 +2339,45 @@ export function AppSidebar() {
     );
 
     const resolvedInstLogo =
-        staffInstitution?.logoUrl ??
-        fetchedInstitutions.find((f) => f.id === (staffInstitution?.id ?? activeInstitution?.id))?.logoUrl ??
-        fetchedInstitutions[0]?.logoUrl ??
-        activeInstitution?.logoUrl ??
-        (user?.memberships?.[0] as any)?.institution_logo_url ??
+        (staffInstitution?.logoUrl && staffInstitution.logoUrl.trim()) ||
+        fetchedInstitutions.find((f) => f.id === (staffInstitution?.id ?? activeInstitution?.id) && f.logoUrl?.trim())?.logoUrl ||
+        fetchedInstitutions.find((f) => Boolean(f.logoUrl && f.logoUrl.trim()))?.logoUrl ||
+        (activeInstitution?.logoUrl && activeInstitution.logoUrl.trim()) ||
+        ((user?.memberships?.[0] as any)?.institution_logo_url && String((user?.memberships?.[0] as any).institution_logo_url).trim()) ||
         null;
 
+    const hasOwnedBusinessOrProf = Boolean(hasBusinessOrProfessional || isInstitutionAdmin);
+    const isStaffAssociated = Boolean(isStaff || isTeacher || isHeadOfOperations);
+    const showPlatformPandaLogoForUser = Boolean(
+        !isPlatformAdmin &&
+        !hasOwnedBusinessOrProf &&
+        !isStaffAssociated &&
+        !isParent &&
+        !isStudent &&
+        (isCustomerPortal || isCustomer || isPortalNoBusiness)
+    );
+
     const activeWorkspaceLogo = isPlatformAdmin
-        ? null
+        ? "/images/143panda-logo.png"
         : isParent
             ? null
             : isStudent
                 ? (activeStudentEnrollment as any)?.institutionLogo ?? (activeStudentEnrollment as any)?.institution_logo_url ?? (studentInstitution as any)?.institution_logo ?? (studentInstitution as any)?.institution_logo_url ?? resolvedInstLogo ?? null
-                : isCustomerPortal
-                    ? resolvedInstLogo ?? "/images/143panda-logo.png"
+                : showPlatformPandaLogoForUser
+                    ? "/images/143panda-logo.png"
                     : resolvedInstLogo ?? null;
 
     const activeWorkspaceName = isPlatformAdmin
-        ? "EduBird Platform"
-        : isClient
-            ? staffInstitution?.name ?? activeInstitution?.name ?? user?.memberships?.[0]?.institution_name ?? "Client Portal"
-            : isParent
-                ? activeChild?.name ?? "EduBird"
-                : isStudent
-                    ? activeStudentEnrollment?.institutionName ?? studentInstitution?.institution_name ?? "EduBird"
-                    : isCustomerPortal
-                        ? staffInstitution?.name ?? activeInstitution?.name ?? "143Panda"
-                        : staffInstitution?.name ?? activeInstitution?.name ?? (isInstitutionAdmin ? (user?.full_name ? `${user.full_name} (Personal)` : "Personal Profile") : "EduBird");
+        ? "143Panda Platform"
+        : showPlatformPandaLogoForUser
+            ? "143Panda"
+            : isClient
+                ? staffInstitution?.name ?? activeInstitution?.name ?? fetchedInstitutions[0]?.name ?? user?.memberships?.[0]?.institution_name ?? "Client Portal"
+                : isParent
+                    ? activeChild?.name ?? "143Panda"
+                    : isStudent
+                        ? activeStudentEnrollment?.institutionName ?? studentInstitution?.institution_name ?? "143Panda"
+                        : staffInstitution?.name ?? activeInstitution?.name ?? fetchedInstitutions[0]?.name ?? (isInstitutionAdmin ? (user?.full_name ? `${user.full_name} (Personal)` : "Personal Profile") : "143Panda");
 
     const activeWorkspaceRole = isPlatformAdmin
         ? "Platform Admin"
@@ -2366,13 +2389,13 @@ export function AppSidebar() {
                     ? activeStudentEnrollment
                         ? `${activeStudentEnrollment.programName}${activeStudentEnrollment.sectionName ? ` • ${activeStudentEnrollment.sectionName}` : ""}`
                         : "Student"
-                    : isCustomerPortal
+                    : showPlatformPandaLogoForUser
                         ? "Customer"
                         : isInstitutionAdmin
                             ? (user?.has_business_profile ? "Business Owner" : user?.has_professional_profile ? "Professional Provider" : "Business & Professional Admin")
                             : staffInstitution?.roleName ?? activeInstitution?.roleName ?? user?.primary_role ?? (user?.role_codes?.[0] ? formatStaffRole(user.role_codes[0]) : "Staff");
 
-    const activeWorkspaceInitial = isPlatformAdmin ? "E" : (activeWorkspaceName[0] ?? "E").toUpperCase();
+    const activeWorkspaceInitial = isPlatformAdmin || showPlatformPandaLogoForUser ? "1" : (activeWorkspaceName[0] ?? "1").toUpperCase();
     const canSwitchInstitution = isInstitutionAdmin && !isPlatformAdmin;
     const canSwitchChild = isParent && parentChildren.length > 1;
     const canSwitchStudentEnrollment = isStudent && studentEnrollments.length > 1;

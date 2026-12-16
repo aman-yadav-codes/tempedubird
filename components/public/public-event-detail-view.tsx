@@ -438,7 +438,7 @@ export function PublicEventDetailView({ event, owner }: Props) {
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
             <Button asChild variant="outline" size="sm" className="text-xs">
-              <Link href={`/events/in-${event.city ? slugify(event.city) : 'varanasi'}`}>
+              <Link href={`/events-in-${event.city ? slugify(event.city) : 'varanasi'}`}>
                 Events in {event.city || "Varanasi"}
               </Link>
             </Button>

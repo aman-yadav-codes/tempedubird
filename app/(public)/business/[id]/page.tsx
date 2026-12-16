@@ -22,17 +22,18 @@ interface Props {
 export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
   try {
     const rawParam = String(idOrSlug || "").trim();
-    const { id: numId } = extractIdFromSlug(rawParam);
-    const isStrictIdLookup =
-      /^\d+$/.test(rawParam) ||
-      /^\d+-/.test(rawParam) ||
-      /^business-\d+$/i.test(rawParam);
-
-    if (rawParam === "162" || (isStrictIdLookup && numId === 162) || rawParam.includes("maa-sharda")) {
-      return {
-        redirectTo: "/education-coaching-institute/coaching-classes-maa-sharda-institute-in-pandeypur-varanasi",
-      };
-    }
+    const explicitBpMatch = /^bp:(\d+)$/i.exec(rawParam);
+    const explicitIpMatch = /^ip:(\d+)$/i.exec(rawParam);
+    const explicitBpId = explicitBpMatch ? Number(explicitBpMatch[1]) : 0;
+    const explicitIpId = explicitIpMatch ? Number(explicitIpMatch[1]) : 0;
+    const cleanParam = explicitBpMatch || explicitIpMatch ? "" : rawParam;
+    const { id: numId } = cleanParam ? extractIdFromSlug(cleanParam) : { id: 0 };
+    const isStrictIdLookup = Boolean(
+      cleanParam &&
+        (/^\d+$/.test(cleanParam) ||
+          /^\d+-/.test(cleanParam) ||
+          /^business-\d+$/i.test(cleanParam))
+    );
 
     const bpSelectSql = `SELECT
         bp.*,
@@ -66,17 +67,39 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       LEFT JOIN institution_profiles ip ON ip.id = bp.institution_profile_id
       LEFT JOIN users u ON u.id = bp.user_id`;
 
-    // 1. Exact slug lookup FIRST across business_profiles, then institution_profiles (never let trailing -1 collide with ID=1)
+    // 1. Explicit target resolution (bp:<id> or ip:<id>) prevents cross-table PK collisions
     let business: any = null;
 
-    if (!/^\d+$/.test(rawParam)) {
+    if (explicitBpId > 0) {
+      const explicitBpRes = await db.query(
+        `${bpSelectSql}
+         WHERE bp.id = $1
+           AND COALESCE(bp.is_active, TRUE) = TRUE
+         LIMIT 1`,
+        [explicitBpId]
+      );
+      business = explicitBpRes.rows[0] ?? null;
+    } else if (explicitIpId > 0) {
+      const linkedBpRes = await db.query(
+        `${bpSelectSql}
+         WHERE bp.institution_profile_id = $1
+           AND COALESCE(bp.is_active, TRUE) = TRUE
+         ORDER BY bp.id DESC
+         LIMIT 1`,
+        [explicitIpId]
+      );
+      business = linkedBpRes.rows[0] ?? null;
+    }
+
+    // 2. Exact slug lookup across business_profiles, then institution_profiles
+    if (!business && cleanParam && !/^\d+$/.test(cleanParam)) {
       const exactBpRes = await db.query(
         `${bpSelectSql}
          WHERE LOWER(bp.slug) = LOWER($1)
            AND COALESCE(bp.is_active, TRUE) = TRUE
          ORDER BY (bp.institution_profile_id IS NOT NULL) DESC, (bp.user_id IS NOT NULL) DESC, bp.id DESC
          LIMIT 1`,
-        [rawParam]
+        [cleanParam]
       );
       business = exactBpRes.rows[0] ?? null;
 
@@ -88,7 +111,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
              AND COALESCE(is_deleted, FALSE) = FALSE
              AND COALESCE(is_active, TRUE) = TRUE
            LIMIT 1`,
-          [rawParam]
+          [cleanParam]
         );
         if (instSlugCheck.rows[0]?.id) {
           const matchedInstId = Number(instSlugCheck.rows[0].id);
@@ -105,34 +128,24 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       }
     }
 
-    // 2. Fallback numeric ID lookup ONLY when no exact slug matched AND the param is a strict ID (or leading/prefixed ID)
-    if (!business && isStrictIdLookup && numId > 0) {
+    // 3. Numeric ID lookup ONLY when strict ID pattern is used (prefer business_profiles.id, then linked institution_profile_id)
+    if (!business && !explicitBpId && !explicitIpId && isStrictIdLookup && numId > 0) {
       const idBpRes = await db.query(
         `${bpSelectSql}
-         WHERE (
-           bp.institution_profile_id = $1
-           OR (
-             bp.id = $1
-             AND (
-               bp.institution_profile_id IS NOT NULL
-               OR bp.user_id IS NOT NULL
-               OR NOT EXISTS (
-                 SELECT 1 FROM institution_profiles ipx
-                 WHERE ipx.id = $1 AND COALESCE(ipx.is_deleted, FALSE) = FALSE
-               )
-             )
-           )
-         )
+         WHERE (bp.id = $1 OR bp.institution_profile_id = $1)
            AND COALESCE(bp.is_active, TRUE) = TRUE
-         ORDER BY (bp.institution_profile_id = $1) DESC, (bp.user_id IS NOT NULL) DESC, (bp.id = $1) DESC
+         ORDER BY (bp.id = $1) DESC, (bp.institution_profile_id = $1) DESC, (bp.user_id IS NOT NULL) DESC, bp.id DESC
          LIMIT 1`,
         [numId]
       );
       business = idBpRes.rows[0] ?? null;
     }
 
-    if (!business) {
+    if (!business && !explicitBpId) {
       // Fallback: resolve standalone institution_profiles directly into the unified storefront layout
+      const instTargetSlug = explicitIpId > 0 ? "" : cleanParam;
+      const instStrictId = explicitIpId > 0 ? true : isStrictIdLookup;
+      const instTargetId = explicitIpId > 0 ? explicitIpId : numId || -1;
       const instRes = await db.query(
         `SELECT
           ip.id,
@@ -193,14 +206,14 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          LEFT JOIN locations l ON l.id = ip.location_id
          LEFT JOIN users u ON u.id = ip.created_by
          WHERE (
-           LOWER(ip.slug) = LOWER($1)
+           ($1 <> '' AND LOWER(ip.slug) = LOWER($1))
            OR ($2::boolean = TRUE AND $3 > 0 AND ip.id = $3)
          )
            AND COALESCE(ip.is_deleted, FALSE) = FALSE
            AND COALESCE(ip.is_active, TRUE) = TRUE
-         ORDER BY (LOWER(ip.slug) = LOWER($1)) DESC, ip.id DESC
+         ORDER BY ($1 <> '' AND LOWER(ip.slug) = LOWER($1)) DESC, ip.id DESC
          LIMIT 1`,
-        [rawParam, isStrictIdLookup, numId || -1]
+        [instTargetSlug, instStrictId, instTargetId]
       );
 
       if (instRes.rows.length > 0) {
@@ -232,14 +245,14 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           category_slug: matchedCat?.slug ?? instRow.institution_type_slug ?? null,
           subcategory_id: null,
         };
-      } else {
+      } else if (cleanParam) {
         // Check if it's a professional profile by mistake (only allow numeric ID fallback for strict ID lookups)
         const profCheck = await db.query(
           `SELECT slug, id FROM professional_profiles
            WHERE (LOWER(slug) = LOWER($1) OR ($2::boolean = TRUE AND $3 > 0 AND id = $3))
              AND COALESCE(is_active, TRUE) = TRUE
            LIMIT 1`,
-          [rawParam, isStrictIdLookup, numId || -1]
+          [cleanParam, isStrictIdLookup, numId || -1]
         );
         if (profCheck.rows.length > 0) {
           return {
@@ -250,9 +263,16 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
       }
     }
 
-    const bizId = business.id;
-    const instId = business.institution_profile_id || -1;
-    const userId = business.user_id || -1;
+    if (!business) {
+      return null;
+    }
+
+    const isInstOnly = Boolean(business.is_institution_only);
+    const bizId = isInstOnly ? -1 : Number(business.id || -1);
+    const instId = isInstOnly
+      ? Number(business.id || -1)
+      : Number(business.institution_profile_id || -1);
+    const userId = business.user_id ? Number(business.user_id) : -1;
 
     // 2. Concurrently fetch products, services, professionals, reviews, courses, jobs, gallery, packages, records
     const [
@@ -302,10 +322,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN categories c ON c.id = mp.category_id
         LEFT JOIN categories sc ON sc.id = mp.subcategory_id
         WHERE (
-          p.business_profile_id = $1 
-          OR p.institution_id = $1
+          ($1 > 0 AND p.business_profile_id = $1)
           OR ($2 > 0 AND (p.institution_id = $2 OR p.business_profile_id = $2))
-          OR (p.created_by IS NOT NULL AND p.created_by = $3 AND p.business_profile_id IS NULL AND p.institution_id IS NULL)
+          OR ($3 > 0 AND p.created_by IS NOT NULL AND p.created_by = $3 AND p.business_profile_id IS NULL AND p.institution_id IS NULL)
         )
           AND LOWER(COALESCE(p.status, 'active')) IN ('active', 'published', 'available')
         ORDER BY p.id DESC`,
@@ -341,10 +360,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN categories c ON c.id = ms.category_id
         LEFT JOIN categories ssc ON ssc.id = ms.subcategory_id
         WHERE (
-          s.business_profile_id = $1 
-          OR s.institution_id = $1
+          ($1 > 0 AND s.business_profile_id = $1)
           OR ($2 > 0 AND (s.institution_id = $2 OR s.business_profile_id = $2))
-          OR (s.created_by IS NOT NULL AND s.created_by = $3 AND s.business_profile_id IS NULL AND s.institution_id IS NULL)
+          OR ($3 > 0 AND s.created_by IS NOT NULL AND s.created_by = $3 AND s.business_profile_id IS NULL AND s.institution_id IS NULL)
         )
           AND LOWER(COALESCE(s.status, 'active')) IN ('active', 'published', 'available')
         ORDER BY s.id DESC`,
@@ -365,7 +383,12 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           COALESCE(u.full_name, 'Verified Customer') AS user_name
         FROM platform_reviews pr
         LEFT JOIN users u ON u.id = pr.author_user_id
-        WHERE (pr.business_id = $1 OR pr.business_id = $2)
+        WHERE (
+          ($1 > 0 AND pr.business_id = $1)
+          OR ($2 > 0 AND pr.business_id = $2 AND NOT EXISTS (
+            SELECT 1 FROM business_profiles bpx WHERE bpx.id = $2 AND COALESCE(bpx.institution_profile_id, -1) <> $2
+          ))
+        )
           AND (pr.status = 'approved' OR pr.status = 'active' OR pr.status IS NULL)
         ORDER BY pr.id DESC
         LIMIT 20`,
@@ -397,8 +420,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN categories c ON c.id = ic.category_id
         LEFT JOIN categories mc_cat ON mc_cat.id = mc.category_id
         WHERE (
-          ic.business_profile_id = $1
-          OR ic.institution_id = $1
+          ($1 > 0 AND ic.business_profile_id = $1)
           OR ($2 > 0 AND (ic.institution_id = $2 OR ic.business_profile_id = $2))
         )
           AND COALESCE(ic.is_active, TRUE) = TRUE
@@ -430,10 +452,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           COALESCE(sjp.department, 'Store Operations') AS category_name
         FROM staff_job_postings sjp
         WHERE (
-          sjp.business_profile_id = $1
-          OR sjp.institution_id = $1
+          ($1 > 0 AND sjp.business_profile_id = $1)
           OR ($2 > 0 AND (sjp.institution_id = $2 OR sjp.business_profile_id = $2))
-          OR (sjp.created_by IS NOT NULL AND sjp.created_by = $3 AND sjp.business_profile_id IS NULL AND sjp.institution_id IS NULL)
+          OR ($3 > 0 AND sjp.created_by IS NOT NULL AND sjp.created_by = $3 AND sjp.business_profile_id IS NULL AND sjp.institution_id IS NULL)
         )
           AND LOWER(COALESCE(sjp.status, 'active')) IN ('active', 'published', 'open')
         ORDER BY sjp.id DESC
@@ -451,16 +472,13 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           COALESCE(gc.name, m.category, 'Photo Gallery') AS category
         FROM institution_media m
         LEFT JOIN institution_gallery_categories gc ON gc.id = m.category_id
-        WHERE (
-          ($1 > 0 AND m.institution_id = $1)
-          OR ($2 > 0 AND m.institution_id = $2)
-        )
+        WHERE ($1 > 0 AND m.institution_id = $1)
           AND COALESCE(m.is_deleted, FALSE) = FALSE
           AND m.url IS NOT NULL AND m.url <> ''
           AND m.media_type != 'logo'
         ORDER BY m.sort_order ASC, m.id DESC
         LIMIT 50`,
-        [instId, bizId]
+        [instId]
       ),
 
       // Packages: Platform Admin Packages from sales_packages
@@ -512,8 +530,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         LEFT JOIN hotel_rooms hr ON hr.record_id = br.id
         LEFT JOIN events ev ON ev.record_id = br.id
         WHERE (
-          br.business_id = $1
-          OR br.institution_id = $1
+          ($1 > 0 AND br.business_id = $1)
           OR ($2 > 0 AND (br.business_id = $2 OR br.institution_id = $2))
           OR ($3 > 0 AND br.created_by = $3 AND br.business_id IS NULL AND br.institution_id IS NULL)
         )
@@ -567,8 +584,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          LEFT JOIN master_products mp ON mp.id = bp_item.master_product_id
          LEFT JOIN categories c ON c.id = mp.category_id
          WHERE (
-           bp_item.business_profile_id = $1
-           OR bp_item.business_id = $1
+           ($1 > 0 AND (bp_item.business_profile_id = $1 OR bp_item.business_id = $1))
            OR ($2 > 0 AND (bp_item.business_id = $2 OR bp_item.business_profile_id = $2))
          )
            AND COALESCE(bp_item.is_available, TRUE) = TRUE
@@ -602,7 +618,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          FROM business_services bs
          LEFT JOIN master_services ms ON ms.id = bs.master_service_id
          LEFT JOIN categories c ON c.id = ms.category_id
-         WHERE (bs.business_id = $1 OR ($2 > 0 AND bs.business_id = $2))
+         WHERE (($1 > 0 AND bs.business_id = $1) OR ($2 > 0 AND bs.business_id = $2))
            AND COALESCE(bs.is_active, TRUE) = TRUE
          ORDER BY bs.id DESC
          LIMIT 100`,
@@ -630,7 +646,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           NULL AS branch_id,
           NULL AS branch_name
          FROM business_courses bc
-         WHERE (bc.institution_id = $1 OR ($2 > 0 AND bc.institution_id = $2))
+         WHERE ($2 > 0 AND bc.institution_id = $2)
            AND COALESCE(bc.is_active, TRUE) = TRUE
          ORDER BY bc.id DESC
          LIMIT 100`,
@@ -666,8 +682,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          LEFT JOIN categories c_main ON c_main.id = COALESCE(mp.main_category_id, mp.category_id)
          LEFT JOIN categories sc ON sc.id = mp.subcategory_id
          WHERE (
-           mp.business_profile_id = $1
-           OR mp.institution_id = $1
+           ($1 > 0 AND mp.business_profile_id = $1)
            OR ($2 > 0 AND (mp.institution_id = $2 OR mp.business_profile_id = $2))
          )
            AND COALESCE(mp.is_active, TRUE) = TRUE
@@ -703,8 +718,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
          LEFT JOIN categories c_main ON c_main.id = COALESCE(ms.main_category_id, ms.category_id)
          LEFT JOIN categories ssc ON ssc.id = ms.subcategory_id
          WHERE (
-           ms.business_profile_id = $1
-           OR ms.institution_id = $1
+           ($1 > 0 AND ms.business_profile_id = $1)
            OR ($2 > 0 AND (ms.institution_id = $2 OR ms.business_profile_id = $2))
          )
            AND COALESCE(ms.is_active, TRUE) = TRUE
@@ -777,17 +791,18 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
     }
 
     // Merge social links saved in company_pages ('social-links') + fetch paymentMethods & faqs
+    const faqTargetId = bizId > 0 ? bizId : instId;
     const [socialPageRes, paymentMethods, faqs] = await Promise.all([
       db
         .query(
           `SELECT metadata FROM company_pages
-           WHERE slug = 'social-links' AND (business_id = $1 OR ($2 > 0 AND business_id = $2))
-           ORDER BY (business_id = $1) DESC LIMIT 1`,
+           WHERE slug = 'social-links' AND (($1 > 0 AND business_id = $1) OR ($2 > 0 AND business_id = $2))
+           ORDER BY ($1 > 0 AND business_id = $1) DESC LIMIT 1`,
           [bizId, instId]
         )
         .catch(() => ({ rows: [] as any[] })),
       getCompanyPaymentMethods(db, { businessId: bizId, institutionId: instId, activeOnly: true }).catch(() => []),
-      getAllCompanyFaqs(db, true, bizId || instId).catch(() => []),
+      getAllCompanyFaqs(db, true, faqTargetId > 0 ? faqTargetId : undefined).catch(() => []),
     ]);
     const socialMeta = socialPageRes.rows[0]?.metadata;
     if (socialMeta && typeof socialMeta === "object") {
@@ -882,7 +897,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
     const finance = [...recordFinance, ...serviceFinance];
 
     const [resolvedTeamMembers, nearbyBusinesses] = await Promise.all([
-      fetchBusinessTeamMembers(business, bizId, instId, userId),
+      fetchBusinessTeamMembers(business, Number(business.id || -1), instId, userId),
       fetchNearbySimilarBusinesses(business, 8),
     ]);
 

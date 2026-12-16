@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
-import { ensureBlogPostsTable } from "@/lib/db/ensure-blog-schema";
+import { ensureBlogPostsTable, syncExpiredPromotions } from "@/lib/db/ensure-blog-schema";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     await ensureBlogPostsTable();
+    await syncExpiredPromotions();
     const url = new URL(req.url);
     const search = url.searchParams.get("search")?.trim();
     const category = url.searchParams.get("category")?.trim();
@@ -41,7 +42,11 @@ export async function GET(req: Request) {
     const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get("limit") || "50", 10)));
     const offset = (page - 1) * limit;
 
-    const where: string[] = ["bp.status = 'published'"];
+    const where: string[] = [
+      "bp.status = 'published'",
+      "COALESCE(bp.article_status, 'active') = 'active'",
+      "COALESCE(bp.is_published, TRUE) = TRUE",
+    ];
     const params: unknown[] = [];
 
     if (search) {
@@ -127,6 +132,12 @@ export async function GET(req: Request) {
             bp.video_url,
             bp.tags,
             bp.is_featured,
+            bp.is_sponsored,
+            bp.promotion_status,
+            bp.promotion_placement,
+            bp.submission_type,
+            bp.submission_source,
+            bp.company_name,
             bp.read_time_mins,
             bp.views_count,
             bp.author_name,
@@ -150,7 +161,11 @@ export async function GET(req: Request) {
           FROM blog_posts bp
           LEFT JOIN institution_profiles ip ON ip.id = bp.institution_id
           ${whereSql}
-          ORDER BY bp.is_featured DESC, bp.published_at DESC, bp.id DESC
+          ORDER BY
+            CASE WHEN bp.promotion_status = 'active' AND bp.is_sponsored = TRUE THEN 1 ELSE 0 END DESC,
+            bp.is_featured DESC,
+            bp.published_at DESC,
+            bp.id DESC
           LIMIT $${params.length + 1} OFFSET $${params.length + 2}
         `,
         [...params, limit, offset]

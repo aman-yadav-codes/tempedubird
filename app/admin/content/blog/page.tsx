@@ -79,6 +79,18 @@ import {
   filterBusinessCategoriesForListingType,
 } from "@/lib/catalog/listing-types";
 import { cn } from "@/lib/utils";
+import {
+  BlogSubmissionReviewDialog,
+  type PromotionPackageRow,
+} from "@/components/admin/blog/blog-submission-review-dialog";
+import {
+  BlogPromotionPackagesPanel,
+  type PromotionPackageAdminItem,
+} from "@/components/admin/blog/blog-promotion-packages-panel";
+import {
+  BlogAnalyticsPanel,
+  type BlogAnalyticsData,
+} from "@/components/admin/blog/blog-analytics-panel";
 
 export type CatalogTaxonItem = {
   id: number;
@@ -118,6 +130,19 @@ export type BlogPost = {
   canonical_url: string | null;
   institution_id: number | null;
   institution_name: string | null;
+  submission_source?: "admin_created" | "user_submitted" | string | null;
+  submission_type?: "free" | "paid" | string | null;
+  article_status?: "draft" | "pending_review" | "approved" | "rejected" | "active" | "inactive" | string | null;
+  is_approved?: boolean | null;
+  is_published?: boolean | null;
+  contributor_role?: string | null;
+  company_name?: string | null;
+  payment_status?: "not_required" | "pending" | "paid" | "failed" | "refunded" | string | null;
+  promotion_status?: "not_promoted" | "pending_activation" | "active" | "expired" | "deactivated" | string | null;
+  promotion_package_id?: number | null;
+  promotion_package_name?: string | null;
+  promotion_expires_at?: string | null;
+  is_sponsored?: boolean | null;
   published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -230,6 +255,12 @@ export default function AdminBlogStudioPage() {
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedSubCategory, setSelectedSubCategory] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
+  const [quickFilter, setQuickFilter] = useState<string>("all");
+  const [studioView, setStudioView] = useState<"articles" | "packages" | "analytics">("articles");
+  const [promotionPackages, setPromotionPackages] = useState<PromotionPackageAdminItem[]>([]);
+  const [analyticsData, setAnalyticsData] = useState<BlogAnalyticsData | null>(null);
+  const [reviewArticleId, setReviewArticleId] = useState<number | null>(null);
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
 
   // Catalog Taxonomy States for Listing Type -> Business Category -> Category -> Subcategory
   const [allBusinessCategories, setAllBusinessCategories] = useState<CatalogTaxonItem[]>([]);
@@ -316,6 +347,21 @@ export default function AdminBlogStudioPage() {
     }
   }, [accessToken]);
 
+  const fetchPromotionPackages = useCallback(async () => {
+    if (!accessToken) return;
+    try {
+      const res = await fetch("/api/admin/content/blog/promotion-packages", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setPromotionPackages(json.data || []);
+      }
+    } catch {
+      // ignore
+    }
+  }, [accessToken]);
+
   // Fetch Posts
   const fetchPosts = useCallback(async () => {
     try {
@@ -330,6 +376,7 @@ export default function AdminBlogStudioPage() {
       if (res.ok) {
         const json = await res.json();
         setPosts(json.data || []);
+        if (json.analytics) setAnalyticsData(json.analytics);
       } else {
         toast.error("Failed to load blog articles");
       }
@@ -344,7 +391,8 @@ export default function AdminBlogStudioPage() {
   useEffect(() => {
     void fetchPosts();
     void fetchCategories();
-  }, [fetchPosts, fetchCategories]);
+    void fetchPromotionPackages();
+  }, [fetchPosts, fetchCategories, fetchPromotionPackages]);
 
   useEffect(() => {
     let active = true;
@@ -885,9 +933,21 @@ export default function AdminBlogStudioPage() {
       const matchesStatus =
         selectedStatus === "all" || post.status === selectedStatus;
 
-      return matchesSearch && matchesListingType && matchesCategory && matchesSubCategory && matchesStatus;
+      const src = post.submission_source || "admin_created";
+      const artStatus = post.article_status || (post.status === "published" ? "active" : post.status === "review" ? "pending_review" : "draft");
+      const subType = post.submission_type || "free";
+      let matchesQuick = true;
+      if (quickFilter === "admin") matchesQuick = src === "admin_created";
+      else if (quickFilter === "user_submitted") matchesQuick = src === "user_submitted";
+      else if (quickFilter === "pending_review") matchesQuick = artStatus === "pending_review";
+      else if (quickFilter === "active") matchesQuick = artStatus === "active";
+      else if (quickFilter === "inactive") matchesQuick = artStatus === "inactive" || artStatus === "rejected" || artStatus === "approved" || artStatus === "draft";
+      else if (quickFilter === "paid") matchesQuick = subType === "paid";
+      else if (quickFilter === "free") matchesQuick = subType === "free";
+
+      return matchesSearch && matchesListingType && matchesCategory && matchesSubCategory && matchesStatus && matchesQuick;
     });
-  }, [posts, search, selectedListingType, selectedCategory, selectedSubCategory, selectedStatus]);
+  }, [posts, search, selectedListingType, selectedCategory, selectedSubCategory, selectedStatus, quickFilter]);
 
   // Statistics
   const totalArticles = posts.length;
@@ -952,6 +1012,40 @@ export default function AdminBlogStudioPage() {
         </div>
       </div>
 
+      {/* Top Studio Mode Switcher for Platform Admin */}
+      {isPlatform && (
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-muted/40 p-1">
+          {[
+            { key: "articles" as const, label: "Articles & Submissions" },
+            { key: "packages" as const, label: `Promotion Packages (${promotionPackages.length})` },
+            { key: "analytics" as const, label: "Analytics & Revenue" },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setStudioView(tab.key)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                studioView === tab.key
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground hover:bg-background/70"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {studioView === "packages" && isPlatform ? (
+        <BlogPromotionPackagesPanel
+          packages={promotionPackages}
+          accessToken={accessToken}
+          onRefresh={fetchPromotionPackages}
+        />
+      ) : studioView === "analytics" && isPlatform ? (
+        <BlogAnalyticsPanel analytics={analyticsData} />
+      ) : (
+      <>
       {/* KPI Stats Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
         <Card className="p-4 border-border/80 bg-card/60 shadow-2xs">
@@ -1076,6 +1170,33 @@ export default function AdminBlogStudioPage() {
             </Button>
           </div>
         </div>
+
+        {/* Write for Us Quick Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-3 mt-3 border-t border-border/60">
+          {[
+            { key: "all", label: "All Articles" },
+            { key: "admin", label: "Admin Articles" },
+            { key: "user_submitted", label: "User Submissions" },
+            { key: "pending_review", label: "Pending Review" },
+            { key: "active", label: "Active" },
+            { key: "inactive", label: "Inactive" },
+            { key: "paid", label: "Paid Promotion" },
+            { key: "free", label: "Free Articles" },
+          ].map((pill) => (
+            <button
+              key={pill.key}
+              type="button"
+              onClick={() => setQuickFilter(pill.key)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                quickFilter === pill.key
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
+        </div>
       </Card>
 
       {/* Articles Table */}
@@ -1084,19 +1205,21 @@ export default function AdminBlogStudioPage() {
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-muted-foreground font-bold">
-                <th className="p-3.5 pl-4">Article</th>
-                <th className="p-3.5">Category & Subcategory</th>
-                <th className="p-3.5">Author</th>
-                <th className="p-3.5">Scope / Institute</th>
-                <th className="p-3.5 text-center">Status</th>
-                <th className="p-3.5 text-center">Views</th>
+                <th className="p-3.5 pl-4">Article Title</th>
+                <th className="p-3.5">Category</th>
+                <th className="p-3.5">Author &amp; Role</th>
+                <th className="p-3.5">Submission Date</th>
+                <th className="p-3.5 text-center">Submission Type</th>
+                <th className="p-3.5 text-center">Payment Status</th>
+                <th className="p-3.5 text-center">Publication Status</th>
+                <th className="p-3.5 text-center">Promotion Status</th>
                 <th className="p-3.5 text-right pr-4">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="p-8 text-center text-muted-foreground">
+                  <td colSpan={9} className="p-8 text-center text-muted-foreground">
                     <div className="flex items-center justify-center gap-2">
                       <Loader2 className="size-4 animate-spin" />
                       <span>Loading articles...</span>
@@ -1105,7 +1228,7 @@ export default function AdminBlogStudioPage() {
                 </tr>
               ) : filteredPosts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-10 text-center text-muted-foreground">
+                  <td colSpan={9} className="p-10 text-center text-muted-foreground">
                     <div className="flex flex-col items-center justify-center gap-2.5">
                       <div className="size-11 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
                         <FileText className="size-5" />
@@ -1113,7 +1236,7 @@ export default function AdminBlogStudioPage() {
                       <div className="space-y-0.5">
                         <h4 className="font-bold text-sm text-foreground">No Blog Articles Found</h4>
                         <p className="text-xs text-muted-foreground max-w-sm">
-                          {search || selectedCategory !== "all" || selectedStatus !== "all"
+                          {search || selectedCategory !== "all" || selectedStatus !== "all" || quickFilter !== "all"
                             ? "No articles match the current filter selection."
                             : "Publish articles and news directly to the platform public blog."}
                         </p>
@@ -1130,9 +1253,15 @@ export default function AdminBlogStudioPage() {
                   </td>
                 </tr>
               ) : (
-                filteredPosts.map((post) => (
+                filteredPosts.map((post) => {
+                  const artStatus =
+                    post.article_status ||
+                    (post.status === "published" ? "active" : post.status === "review" ? "pending_review" : "draft");
+                  const payStatus = post.payment_status || "not_required";
+                  const promoStatus = post.promotion_status || "not_promoted";
+                  return (
                   <tr key={post.id} className="hover:bg-muted/20 transition-colors">
-                    <td className="p-3.5 pl-4 max-w-[320px]">
+                    <td className="p-3.5 pl-4 max-w-[290px]">
                       <div className="flex items-center gap-3">
                         {post.cover_image ? (
                           <img
@@ -1146,18 +1275,33 @@ export default function AdminBlogStudioPage() {
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1 mb-0.5">
+                            <Badge variant="outline" className="text-[9px] px-1 py-0 font-bold">
+                              {post.submission_source === "user_submitted" ? "User Submitted" : "Admin Created"}
+                            </Badge>
+                            {post.is_sponsored && promoStatus === "active" && (
+                              <Badge className="bg-amber-500 text-slate-950 text-[9px] px-1 py-0 font-black">
+                                Sponsored
+                              </Badge>
+                            )}
                             {post.is_featured && (
-                              <Badge className="bg-amber-500/15 text-amber-600 border-amber-500/30 text-[9px] px-1 py-0 font-extrabold">
+                              <Badge className="bg-amber-500/15 text-amber-700 border-amber-500/30 text-[9px] px-1 py-0 font-extrabold">
                                 Featured
                               </Badge>
                             )}
-                            <span className="font-bold text-foreground text-xs truncate block">
-                              {post.title}
-                            </span>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewArticleId(post.id);
+                              setReviewModalOpen(true);
+                            }}
+                            className="font-bold text-foreground hover:text-primary text-xs truncate block text-left cursor-pointer"
+                          >
+                            {post.title}
+                          </button>
                           <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                            /{post.slug}
+                            /{post.slug} • {post.views_count || 0} views
                           </p>
                         </div>
                       </div>
@@ -1165,16 +1309,6 @@ export default function AdminBlogStudioPage() {
 
                     <td className="p-3.5">
                       <div className="flex flex-col gap-1 items-start">
-                        {post.listing_type && post.listing_type !== "general" && (
-                          <Badge className="bg-primary/10 text-primary border-primary/20 text-[9px] font-bold">
-                            {getListingTypeOption(post.listing_type)?.label || post.listing_type}
-                          </Badge>
-                        )}
-                        {post.business_category_name && (
-                          <Badge variant="outline" className="text-[9px] font-semibold text-foreground/80">
-                            {post.business_category_name}
-                          </Badge>
-                        )}
                         <Badge variant="outline" className="text-[10px] font-semibold">
                           {post.category || "General"}
                         </Badge>
@@ -1183,71 +1317,104 @@ export default function AdminBlogStudioPage() {
                             ↳ {post.sub_category}
                           </Badge>
                         )}
-                        {post.tags && (
-                          <p className="text-[10px] text-muted-foreground truncate max-w-[150px] mt-0.5">
-                            #{post.tags}
-                          </p>
-                        )}
                       </div>
                     </td>
 
                     <td className="p-3.5">
-                      <div className="flex items-center gap-2">
-                        {post.author_avatar ? (
-                          <img
-                            src={post.author_avatar}
-                            alt=""
-                            className="h-7 w-7 rounded-full object-cover border shrink-0"
-                          />
-                        ) : (
-                          <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[10px] flex items-center justify-center shrink-0 border">
-                            {(post.author_name || "A").slice(0, 1).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <p className="font-semibold text-foreground text-xs truncate">
-                            {post.author_name || "EduBird Editor"}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground truncate">
-                            {post.author_role || "Contributor"}
-                          </p>
-                        </div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-foreground text-xs truncate">
+                          {post.author_name || "143GB Editor"}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground truncate">
+                          {post.contributor_role || post.author_role || "Contributor"}
+                        </p>
                       </div>
                     </td>
 
-                    <td className="p-3.5">
-                      {post.institution_name ? (
-                        <span className="flex items-center gap-1 text-[11px] font-medium text-foreground truncate max-w-[140px]">
-                          <Building2 className="h-3 w-3 text-primary shrink-0" />
-                          {post.institution_name}
-                        </span>
-                      ) : (
-                        <Badge variant="secondary" className="text-[10px]">
-                          Platform Global
-                        </Badge>
-                      )}
+                    <td className="p-3.5 text-[11px] text-muted-foreground whitespace-nowrap">
+                      {new Date(post.created_at).toLocaleDateString("en-IN", {
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </td>
+
+                    <td className="p-3.5 text-center">
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] font-bold ${
+                          post.submission_type === "paid"
+                            ? "border-purple-300 bg-purple-50 text-purple-700"
+                            : "bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        {post.submission_type === "paid" ? "Paid Promotion" : "Free"}
+                      </Badge>
+                    </td>
+
+                    <td className="p-3.5 text-center">
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] font-bold ${
+                          payStatus === "paid"
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                            : payStatus === "pending"
+                            ? "border-amber-300 bg-amber-50 text-amber-700"
+                            : payStatus === "failed"
+                            ? "border-rose-300 bg-rose-50 text-rose-700"
+                            : ""
+                        }`}
+                      >
+                        {payStatus.replace(/_/g, " ").toUpperCase()}
+                      </Badge>
                     </td>
 
                     <td className="p-3.5 text-center">
                       <Badge
                         className={`text-[10px] font-bold ${
-                          post.status === "published"
-                            ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                            : post.status === "review"
-                            ? "bg-amber-500/10 text-amber-600 border-amber-500/20"
+                          artStatus === "active"
+                            ? "bg-emerald-500/15 text-emerald-700 border-emerald-500/30"
+                            : artStatus === "approved"
+                            ? "bg-sky-500/15 text-sky-700 border-sky-500/30"
+                            : artStatus === "pending_review"
+                            ? "bg-amber-500/15 text-amber-700 border-amber-500/30"
+                            : artStatus === "rejected"
+                            ? "bg-rose-500/15 text-rose-700 border-rose-500/30"
                             : "bg-zinc-500/10 text-zinc-600 border-zinc-500/20"
                         }`}
                       >
-                        {post.status.toUpperCase()}
+                        {artStatus.replace(/_/g, " ").toUpperCase()}
                       </Badge>
                     </td>
 
-                    <td className="p-3.5 text-center font-semibold text-muted-foreground">
-                      {post.views_count || 0}
+                    <td className="p-3.5 text-center">
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] font-bold ${
+                          promoStatus === "active"
+                            ? "border-purple-400 bg-purple-50 text-purple-700"
+                            : promoStatus === "expired"
+                            ? "border-rose-300 bg-rose-50 text-rose-700"
+                            : ""
+                        }`}
+                      >
+                        {promoStatus.replace(/_/g, " ").toUpperCase()}
+                      </Badge>
                     </td>
 
                     <td className="p-3.5 text-right pr-4">
-                      <div className="flex items-center justify-end gap-1.5">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setReviewArticleId(post.id);
+                            setReviewModalOpen(true);
+                          }}
+                          className="h-7 px-2 text-[11px] font-bold cursor-pointer"
+                        >
+                          Review
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -1262,17 +1429,19 @@ export default function AdminBlogStudioPage() {
                           <Star className={`h-3.5 w-3.5 ${post.is_featured ? "fill-amber-400" : ""}`} />
                         </Button>
 
-                        <Button
-                          asChild
-                          variant="ghost"
-                          size="icon"
-                          title="View Live Article"
-                          className="h-7 w-7 text-muted-foreground hover:text-primary cursor-pointer"
-                        >
-                          <Link href={`/blogs/${post.slug || post.id}`} target="_blank">
-                            <Eye className="h-3.5 w-3.5" />
-                          </Link>
-                        </Button>
+                        {artStatus === "active" && (
+                          <Button
+                            asChild
+                            variant="ghost"
+                            size="icon"
+                            title="View Live Article"
+                            className="h-7 w-7 text-muted-foreground hover:text-primary cursor-pointer"
+                          >
+                            <Link href={`/blogs/${post.slug || post.id}`} target="_blank">
+                              <Eye className="h-3.5 w-3.5" />
+                            </Link>
+                          </Button>
+                        )}
 
                         <Button
                           variant="ghost"
@@ -1296,12 +1465,29 @@ export default function AdminBlogStudioPage() {
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </Card>
+      </>
+      )}
+
+      <BlogSubmissionReviewDialog
+        articleId={reviewArticleId}
+        open={reviewModalOpen}
+        onOpenChange={setReviewModalOpen}
+        accessToken={accessToken}
+        isPlatformAdmin={isPlatform}
+        packages={promotionPackages as PromotionPackageRow[]}
+        onRefresh={async () => {
+          await fetchPosts();
+          await fetchPromotionPackages();
+        }}
+        onOpenEdit={(post) => openEditArticleModal(post)}
+      />
 
       {/* Hidden File Inputs for Direct Media Uploads */}
       <input

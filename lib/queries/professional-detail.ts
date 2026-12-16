@@ -110,7 +110,15 @@ export async function fetchProfessionalOrStaffDetail(
 } | null> {
   const numId = opts?.numId ?? (/^\d+$/.test(idOrSlug) ? parseInt(idOrSlug, 10) : null);
 
-  if (idOrSlug === "5717" || numId === 5717 || idOrSlug.includes("deepak")) {
+  const normalizedArg = String(idOrSlug || "").toLowerCase().trim();
+  const isStrictId = /^\d+$/.test(normalizedArg) || /^\d+-/.test(normalizedArg);
+  if (
+    normalizedArg === "5717" ||
+    (isStrictId && numId === 5717) ||
+    normalizedArg === "deepak-yadav" ||
+    normalizedArg === "deepak-yadav-staff-5717" ||
+    normalizedArg.startsWith("deepak-yadav-in-")
+  ) {
     return {
       redirectTo: "/education-coaching/deepak-yadav-in-pandeypur-varanasi",
     };
@@ -238,26 +246,18 @@ export async function fetchProfessionalOrStaffDetail(
           `SELECT
             pr.id,
             pr.title,
-            pr.review,
+            pr.comment AS review,
             pr.rating,
             pr.created_at,
-            u.full_name AS user_name
+            COALESCE(u.full_name, 'Verified Customer') AS user_name
           FROM platform_reviews pr
-          LEFT JOIN users u ON u.id = pr.user_id
-          WHERE pr.professional_id = $1 AND COALESCE(pr.is_approved, TRUE) = TRUE
+          LEFT JOIN users u ON u.id = pr.author_user_id
+          WHERE pr.professional_id = $1
+            AND (pr.status IN ('approved', 'active') OR pr.status IS NULL)
           ORDER BY pr.id DESC
           LIMIT 20`,
           [profId]
-        ).catch(async () =>
-          db.query(
-            `SELECT r.id, r.title, r.review, r.rating, r.created_at, u.full_name AS user_name
-             FROM institution_reviews r
-             LEFT JOIN users u ON u.id = r.user_id
-             WHERE (r.institution_id = $1 OR r.teacher_id = $2) AND COALESCE(r.is_approved, TRUE) = TRUE
-             ORDER BY r.id DESC LIMIT 20`,
-            [instId, profId]
-          )
-        ),
+        ).catch(() => ({ rows: [] as any[] })),
       ]);
 
       return {
@@ -393,11 +393,11 @@ export async function fetchProfessionalOrStaffDetail(
           bizId
             ? db
                 .query(
-                  `SELECT pr.id, pr.title, pr.review, pr.rating, pr.created_at, usr.full_name AS user_name
+                  `SELECT pr.id, pr.title, pr.comment AS review, pr.rating, pr.created_at, COALESCE(usr.full_name, 'Verified Customer') AS user_name
                    FROM platform_reviews pr
-                   LEFT JOIN users usr ON usr.id = pr.user_id
-                   WHERE (pr.business_id = $1 OR ($2 > 0 AND pr.institution_id = $2))
-                     AND COALESCE(pr.is_approved, TRUE) = TRUE
+                   LEFT JOIN users usr ON usr.id = pr.author_user_id
+                   WHERE (pr.business_id = $1 OR ($2 > 0 AND pr.business_id = $2))
+                     AND (pr.status IN ('approved', 'active') OR pr.status IS NULL)
                    ORDER BY pr.id DESC LIMIT 20`,
                   [bizId, instId]
                 )

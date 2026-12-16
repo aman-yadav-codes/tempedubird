@@ -93,8 +93,11 @@ export async function GET(req: NextRequest) {
     const normType = normalizeListingType(searchParams.get("type"));
     const categorySlug = (searchParams.get("category") || "").trim().toLowerCase();
     const subcategorySlug = (searchParams.get("subcategory") || "").trim().toLowerCase();
+    const rawCatIdParam = Number(searchParams.get("categoryId") || searchParams.get("category_id") || 0);
+    const rawSubcatIdParam = Number(searchParams.get("subcategoryId") || searchParams.get("subcategory_id") || 0);
     const countryCode = (searchParams.get("country") || "IN").trim().toUpperCase();
     const activeCity = (searchParams.get("city") || "").trim();
+    const activeLocality = (searchParams.get("locality") || "").trim();
     const pageUrl = (searchParams.get("pageUrl") || "").trim();
     const rawBizId = searchParams.get("businessId") || searchParams.get("business_id");
     const rawInstId = searchParams.get("institutionId") || searchParams.get("institution_id");
@@ -150,9 +153,41 @@ export async function GET(req: NextRequest) {
         parent_id: number | null;
         category_type: string;
       } | null = null;
+      let mainCategory: {
+        id: number;
+        name: string;
+        slug: string;
+        parent_id: number | null;
+        category_type: string;
+      } | null = null;
+
+      if (rawCatIdParam > 0) {
+        const mainByIdRes = await db.query(
+          `SELECT id, name, slug, parent_id, category_type
+           FROM categories
+           WHERE ${catFilters.join(" AND ")} AND id = $1
+           LIMIT 1`,
+          [rawCatIdParam]
+        );
+        if (mainByIdRes.rows[0]) {
+          mainCategory = mainByIdRes.rows[0];
+        }
+      }
 
       const lookupSlug = subcategorySlug || categorySlug;
-      if (lookupSlug) {
+      if (rawSubcatIdParam > 0) {
+        const subByIdRes = await db.query(
+          `SELECT id, name, slug, parent_id, category_type
+           FROM categories
+           WHERE ${catFilters.join(" AND ")} AND id = $1
+           LIMIT 1`,
+          [rawSubcatIdParam]
+        );
+        if (subByIdRes.rows[0]) {
+          activeCategory = subByIdRes.rows[0];
+        }
+      }
+      if (!activeCategory && lookupSlug) {
         const lookupSql = `
           SELECT id, name, slug, parent_id, category_type
           FROM categories
@@ -164,6 +199,22 @@ export async function GET(req: NextRequest) {
         const lookupRes = await db.query(lookupSql, [lookupSlug]);
         if (lookupRes.rows[0]) {
           activeCategory = lookupRes.rows[0];
+        }
+      }
+      if (!activeCategory && mainCategory) {
+        activeCategory = mainCategory;
+      }
+      if (!mainCategory && categorySlug) {
+        const mainBySlugRes = await db.query(
+          `SELECT id, name, slug, parent_id, category_type
+           FROM categories
+           WHERE ${catFilters.join(" AND ")} AND LOWER(slug) = $1
+           ORDER BY CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END, id ASC
+           LIMIT 1`,
+          [categorySlug]
+        );
+        if (mainBySlugRes.rows[0]) {
+          mainCategory = mainBySlugRes.rows[0];
         }
       }
 
@@ -196,24 +247,43 @@ export async function GET(req: NextRequest) {
         is_seo_active?: boolean;
       }> = [];
 
-      if (activeCategory) {
-        const subTargetParentId =
-          activeCategory.parent_id && activeCategory.parent_id !== 9652
+      const targetSubParentId =
+        mainCategory?.id && !mainCategory.parent_id
+          ? mainCategory.id
+          : activeCategory
+          ? activeCategory.parent_id && activeCategory.parent_id !== 9652
             ? activeCategory.parent_id
-            : activeCategory.id;
+            : activeCategory.id
+          : null;
+
+      if (targetSubParentId) {
         const subConds = [...catFilters, `parent_id = $1`];
         const subRes = await db.query(
           `SELECT id, name, slug, parent_id, category_type, COALESCE(is_seo_active, TRUE) AS is_seo_active
            FROM categories
            WHERE ${subConds.join(" AND ")}
-           ORDER BY name ASC`,
-          [subTargetParentId]
+           ORDER BY
+             CASE
+               WHEN $2 > 0 AND id = $2 THEN 0
+               WHEN $3 <> '' AND LOWER(slug) = $3 THEN 1
+               ELSE 2
+             END ASC,
+             name ASC
+           LIMIT 40`,
+          [targetSubParentId, rawSubcatIdParam || 0, subcategorySlug || ""]
         );
         relatedSubcategories = subRes.rows;
       }
 
       const seenSlugs = new Set<string>();
       const mergedCategories: Array<{
+        id: number;
+        name: string;
+        slug: string;
+        parent_id: number | null;
+        category_type: string;
+      }> = [];
+      const cleanSubcategories: Array<{
         id: number;
         name: string;
         slug: string;
@@ -227,6 +297,11 @@ export async function GET(req: NextRequest) {
           ? catPrefMap.get(Number(item.id))!
           : item.is_seo_active !== false;
       };
+
+      for (const item of relatedSubcategories) {
+        if (!isAllowedByBizPref(item as { id: number; is_seo_active?: boolean })) continue;
+        cleanSubcategories.push(item);
+      }
 
       for (const item of [...relatedSubcategories, ...rootRes.rows]) {
         if (!isAllowedByBizPref(item as { id: number; is_seo_active?: boolean })) continue;
@@ -242,6 +317,7 @@ export async function GET(req: NextRequest) {
             ? activeCategory
             : null,
         categories: mergedCategories,
+        subcategories: cleanSubcategories,
       };
     });
 
@@ -252,10 +328,12 @@ export async function GET(req: NextRequest) {
       const locBaseWhere = `COALESCE(is_deleted, FALSE) = FALSE AND COALESCE(is_active, TRUE) = TRUE ${locSeoClause}`;
 
       const aliases = getCountryAliases(countryCode);
+      // Do not exclude country root when country.is_seo_active is false; child states/cities still have their own SEO flags
       const countryMatchRes = await db.query(
         `SELECT id, name, slug
          FROM locations
-         WHERE ${locBaseWhere}
+         WHERE COALESCE(is_deleted, FALSE) = FALSE
+           AND COALESCE(is_active, TRUE) = TRUE
            AND type = 'country'
            AND (LOWER(name) = ANY($1::text[]) OR LOWER(slug) = ANY($1::text[]))
          ORDER BY id ASC
@@ -272,32 +350,82 @@ export async function GET(req: NextRequest) {
         is_seo_active?: boolean;
       }> = [];
 
-      if (countryMatchRes.rows.length > 0) {
-        const countryRow = countryMatchRes.rows[0];
-        const treeRes = await db.query(
-          `WITH RECURSIVE country_tree AS (
-             SELECT id, name, slug, type, parent_id, COALESCE(is_seo_active, TRUE) AS is_seo_active
+      const activeCitySlug = activeCity ? slugify(activeCity) : "";
+      const activeLocalitySlug = activeLocality ? slugify(activeLocality) : "";
+
+      if (countryMatchRes.rows.length > 0 || countryCode) {
+        const [bizCitiesRes, cityRowsRes, stateRowsRes, areaRowsRes] = await Promise.all([
+          db.query<{ city: string | null }>(
+            `SELECT DISTINCT LOWER(TRIM(city)) AS city
+             FROM (
+               SELECT city, country_code FROM business_profiles WHERE COALESCE(is_active, TRUE) = TRUE
+               UNION ALL
+               SELECT city, country_code FROM platform_branches WHERE COALESCE(status, 'active') = 'active'
+             ) t
+             WHERE UPPER(COALESCE(country_code, 'IN')) = $1
+               AND NULLIF(TRIM(city), '') IS NOT NULL
+             LIMIT 40`,
+            [countryCode]
+          ),
+          db.query(
+            `SELECT id, name, slug, type, parent_id, COALESCE(is_seo_active, TRUE) AS is_seo_active
              FROM locations
-             WHERE id = $1 AND COALESCE(is_deleted, FALSE) = FALSE
-             UNION ALL
-             SELECT l.id, l.name, l.slug, l.type, l.parent_id, COALESCE(l.is_seo_active, TRUE) AS is_seo_active
+             WHERE ${locBaseWhere}
+               AND UPPER(COALESCE(country_code, '')) = $1
+               AND type = 'city'
+             ORDER BY
+               CASE WHEN $2 <> '' AND (LOWER(slug) = $2 OR LOWER(name) = LOWER($3)) THEN 0 ELSE 1 END ASC,
+               CASE WHEN LOWER(name) = ANY($4::text[]) THEN 0 ELSE 1 END ASC,
+               name ASC
+             LIMIT 40`,
+            [countryCode, activeCitySlug, activeCity, ["varanasi", "lucknow", "delhi", "new delhi", "mumbai", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "kolkata", "ahmedabad", "jaipur", "surat", "kanpur", "prayagraj", "noida", "gurugram"]]
+          ),
+          db.query(
+            `SELECT id, name, slug, type, parent_id, COALESCE(is_seo_active, TRUE) AS is_seo_active
+             FROM locations
+             WHERE ${locBaseWhere}
+               AND UPPER(COALESCE(country_code, '')) = $1
+               AND type = 'state'
+             ORDER BY name ASC
+             LIMIT 36`,
+            [countryCode]
+          ),
+          db.query(
+            `SELECT l.id, l.name, l.slug, l.type, l.parent_id, COALESCE(l.is_seo_active, TRUE) AS is_seo_active
              FROM locations l
-             JOIN country_tree ct ON l.parent_id = ct.id
-             WHERE COALESCE(l.is_deleted, FALSE) = FALSE
-               AND COALESCE(l.is_active, TRUE) = TRUE
-               ${withSeoFlag && !isScopedBusiness ? "AND COALESCE(l.is_seo_active, TRUE) = TRUE" : ""}
-           )
-           SELECT id, name, slug, type, parent_id, is_seo_active
-           FROM country_tree
-           WHERE type IN ('state', 'city', 'area')
-           ORDER BY
-             CASE WHEN type = 'city' THEN 1 WHEN type = 'state' THEN 2 ELSE 3 END,
-             name ASC`,
-          [countryRow.id]
-        );
-        rows = treeRes.rows;
-      } else {
-        // Fallback: if selected country is not yet added under locations table, check business_profiles/branches
+             LEFT JOIN locations p ON p.id = l.parent_id
+             WHERE ${locBaseWhere.replace(/\b(is_deleted|is_active|is_seo_active)\b/g, "l.$1")}
+               AND UPPER(COALESCE(l.country_code, '')) = $1
+               AND l.type IN ('area', 'neighborhood')
+               AND (
+                 ($2 <> '' AND (LOWER(COALESCE(p.slug, '')) = $2 OR LOWER(COALESCE(p.name, '')) = LOWER($3)))
+                 OR ($4 <> '' AND (LOWER(l.slug) = $4 OR LOWER(l.name) = LOWER($5)))
+               )
+             ORDER BY
+               CASE WHEN $4 <> '' AND LOWER(l.slug) = $4 THEN 0 ELSE 1 END ASC,
+               CASE WHEN l.type = 'area' THEN 0 ELSE 1 END ASC,
+               l.name ASC
+             LIMIT 30`,
+            [countryCode, activeCitySlug, activeCity, activeLocalitySlug, activeLocality]
+          ),
+        ]);
+
+        const activeCityNames = new Set(bizCitiesRes.rows.map((r) => String(r.city || "").toLowerCase()).filter(Boolean));
+        const prioritizedCities = [...cityRowsRes.rows].sort((a, b) => {
+          const aExact = activeCitySlug && a.slug?.toLowerCase() === activeCitySlug ? 0 : 1;
+          const bExact = activeCitySlug && b.slug?.toLowerCase() === activeCitySlug ? 0 : 1;
+          if (aExact !== bExact) return aExact - bExact;
+          const aHasBiz = activeCityNames.has(String(a.name || "").toLowerCase()) ? 0 : 1;
+          const bHasBiz = activeCityNames.has(String(b.name || "").toLowerCase()) ? 0 : 1;
+          if (aHasBiz !== bHasBiz) return aHasBiz - bHasBiz;
+          return String(a.name || "").localeCompare(String(b.name || ""));
+        });
+
+        rows = [...prioritizedCities, ...stateRowsRes.rows, ...areaRowsRes.rows];
+      }
+
+      if (rows.length === 0) {
+        // Fallback: check business_profiles/branches if locations table has no entries for countryCode
         const bizCitiesRes = await db.query(
           `SELECT DISTINCT TRIM(city) AS city, TRIM(state) AS state
            FROM (
@@ -336,7 +464,6 @@ export async function GET(req: NextRequest) {
       const areas: Array<{ id: number; name: string; slug: string; type: string; parent_id: number | null }> = [];
       const seenLocSlugs = new Set<string>();
 
-      const activeCitySlug = activeCity ? slugify(activeCity) : "";
       const activeCityRow = activeCitySlug
         ? rows.find((r) => r.type === "city" && (r.slug === activeCitySlug || slugify(r.name) === activeCitySlug))
         : null;
@@ -352,7 +479,7 @@ export async function GET(req: NextRequest) {
         if (!cleanSlug || seenLocSlugs.has(cleanSlug)) continue;
         seenLocSlugs.add(cleanSlug);
 
-        if (r.type === "area") {
+        if (r.type === "area" || r.type === "neighborhood") {
           areas.push({
             id: r.id,
             name: r.name,
@@ -381,8 +508,8 @@ export async function GET(req: NextRequest) {
       }
 
       return {
-        locations: citiesAndStates,
-        areas,
+        locations: citiesAndStates.slice(0, 36),
+        areas: areas.slice(0, 24),
       };
     });
 
@@ -400,6 +527,7 @@ export async function GET(req: NextRequest) {
         country: countryCode,
         activeCategory: categoryPayload.activeCategory,
         categories: categoryPayload.categories,
+        subcategories: categoryPayload.subcategories,
         locations: locationPayload.locations,
         areas: locationPayload.areas,
         textContent,
