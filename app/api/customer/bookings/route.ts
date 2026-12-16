@@ -7,6 +7,7 @@ import {
   createServiceBooking,
   ensureServiceBookingsTable,
 } from "@/lib/queries/bookings";
+import { checkBookingSlotCapacity } from "@/lib/db/booking-slot-settings";
 import { syncSalesWorkChatDetails } from "@/lib/db/sales-work-chat";
 
 export const dynamic = "force-dynamic";
@@ -177,6 +178,23 @@ export async function POST(req: NextRequest) {
         { error: "Store Owner Restriction: You cannot book from your own institution store." },
         { status: 403 }
       );
+    }
+
+    if ((businessId || institutionId) && bookingDate && bookingTime) {
+      const cap = await checkBookingSlotCapacity(db, {
+        businessId: businessId ? Number(businessId) : null,
+        institutionId: institutionId ? Number(institutionId) : null,
+        bookingDate,
+        bookingTime,
+      });
+      if (!cap.allowed) {
+        return NextResponse.json(
+          {
+            error: `This time slot (${bookingTime}) is full (${cap.currentCount}/${cap.maxBookingsPerSlot} bookings reached). Please pick another slot.`,
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const booking = await createServiceBooking({

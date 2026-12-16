@@ -131,6 +131,8 @@ type EnquiryRecord = {
     created_at: string;
     updated_at?: string;
     institution_id?: number | null;
+    business_id?: number | null;
+    professional_id?: number | null;
     institution_name?: string | null;
     store_name?: string | null;
     seller_name?: string | null;
@@ -205,7 +207,12 @@ export default function SalesEnquiriesPage() {
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
     const [statusFilter, setStatusFilter] = useState<string>("all");
-    const [scopeFilter, setScopeFilter] = useState<string>("all");
+    const [scopeFilter, setScopeFilter] = useState<"platform" | "businesses">("platform");
+    const [scopeCounts, setScopeCounts] = useState<{ platform: number; businesses: number; all: number }>({
+        platform: 0,
+        businesses: 0,
+        all: 0,
+    });
     const [directionFilter, setDirectionFilter] = useState<SalesDirectionFilter>(
         isPlatformSide ? "all" : isCustomerOnly ? "sent" : "received"
     );
@@ -333,7 +340,7 @@ export default function SalesEnquiriesPage() {
             }
             if (directionFilter !== "sent" && !isPlatformSide && scopedBizId) {
                 params.set("businessId", scopedBizId);
-            } else if (isPlatformSide && scopeFilter !== "all") {
+            } else if (isPlatformSide) {
                 params.set("scope", scopeFilter);
             }
 
@@ -343,10 +350,18 @@ export default function SalesEnquiriesPage() {
                     ...(directionFilter !== "sent" && scopedBizId ? { "x-business-id": scopedBizId, "x-institution-id": scopedBizId } : {}),
                 },
             });
-            const json = await readJsonResponse<{ data?: EnquiryRecord[]; total?: number; error?: string }>(res);
+            const json = await readJsonResponse<{
+                data?: EnquiryRecord[];
+                total?: number;
+                scopeCounts?: { platform: number; businesses: number; all: number };
+                error?: string;
+            }>(res);
             if (!res.ok) throw new Error(json.error || "Failed to load enquiries");
             setEnquiries(json.data || []);
             setTotalRows(json.total || (json.data || []).length);
+            if (json.scopeCounts) {
+                setScopeCounts(json.scopeCounts);
+            }
         } catch (err: unknown) {
             setEnquiries([]);
             setTotalRows(0);
@@ -568,8 +583,19 @@ export default function SalesEnquiriesPage() {
             accessorKey: "store_name",
             header: "Seller & Store",
             cell: ({ row }) => {
-                const store = row.original.store_name || row.original.metadata?.store_name || row.original.institution_name || "143Panda Store";
-                const seller = row.original.seller_name || row.original.metadata?.seller_name || "Store Merchant";
+                const isPlatformEnquiry =
+                    !row.original.business_id &&
+                    !row.original.institution_id &&
+                    !row.original.professional_id;
+                const store =
+                    row.original.store_name ||
+                    row.original.metadata?.store_name ||
+                    row.original.institution_name ||
+                    (isPlatformEnquiry ? "143Panda Platform" : "Business Listing");
+                const seller =
+                    row.original.seller_name ||
+                    row.original.metadata?.seller_name ||
+                    (isPlatformEnquiry ? "Platform Admin" : "Store Merchant");
                 return (
                     <div className="space-y-0.5">
                         <div className="flex items-center gap-1.5 text-xs text-foreground font-bold">
@@ -861,6 +887,8 @@ export default function SalesEnquiriesPage() {
                         <p className="text-muted-foreground">
                             {isCustomerOnly
                                 ? "View all enquiries you have submitted to businesses and service providers."
+                                : isPlatformSide
+                                ? "Manage enquiries sent directly to Platform Admin separately from enquiries generated for other businesses."
                                 : "Track enquiries received for your business and enquiries you have sent to other stores."}
                         </p>
                     </div>
@@ -872,7 +900,65 @@ export default function SalesEnquiriesPage() {
                     )}
                 </div>
 
-                {!isPlatformSide && !isCustomerOnly && (
+                {isPlatformSide ? (
+                    <div
+                        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-muted/40 p-1"
+                        role="tablist"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={scopeFilter === "platform"}
+                            onClick={() => {
+                                setScopeFilter("platform");
+                                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                            }}
+                            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                                scopeFilter === "platform"
+                                    ? "bg-primary text-primary-foreground shadow-xs"
+                                    : "text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                            }`}
+                        >
+                            <Building2 className="size-3.5 shrink-0" />
+                            <span>Enquiry for Platform Admin</span>
+                            <span
+                                className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                    scopeFilter === "platform"
+                                        ? "bg-primary-foreground/20 text-primary-foreground"
+                                        : "bg-background text-foreground border border-border/60"
+                                }`}
+                            >
+                                {scopeCounts.platform}
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={scopeFilter === "businesses"}
+                            onClick={() => {
+                                setScopeFilter("businesses");
+                                setPagination((prev) => ({ ...prev, pageIndex: 0 }));
+                            }}
+                            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                                scopeFilter === "businesses"
+                                    ? "bg-primary text-primary-foreground shadow-xs"
+                                    : "text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                            }`}
+                        >
+                            <Store className="size-3.5 shrink-0" />
+                            <span>Enquiry for Other Business</span>
+                            <span
+                                className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                    scopeFilter === "businesses"
+                                        ? "bg-primary-foreground/20 text-primary-foreground"
+                                        : "bg-background text-foreground border border-border/60"
+                                }`}
+                            >
+                                {scopeCounts.businesses}
+                            </span>
+                        </button>
+                    </div>
+                ) : !isCustomerOnly ? (
                     <SalesDirectionTabs
                         value={directionFilter}
                         onChange={(next) => {
@@ -882,7 +968,7 @@ export default function SalesEnquiriesPage() {
                         receivedLabel="Enquiries Received"
                         sentLabel="Enquiries Sent"
                     />
-                )}
+                ) : null}
 
                 {/* Summary Metric Cards */}
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -971,17 +1057,6 @@ export default function SalesEnquiriesPage() {
                                     <SelectItem value="yearly">Yearly (365 Days)</SelectItem>
                                 </SelectContent>
                             </Select>
-                            {isPlatformSide && (
-                                <Select value={scopeFilter} onValueChange={setScopeFilter}>
-                                    <SelectTrigger className="w-[175px]">
-                                        <SelectValue placeholder="All Enquiries" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="all">All Enquiries</SelectItem>
-                                        <SelectItem value="platform">Platform Only</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            )}
                         </div>
                     }
                 />

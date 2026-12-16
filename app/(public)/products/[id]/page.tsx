@@ -43,7 +43,12 @@ async function fetchProductRecord(idOrSlug: string) {
     } catch {}
     const { id: rawNumId } = extractIdFromSlug(rawSlug);
     const { id: withoutLocId } = extractIdFromSlug(withoutLocation);
-    const numId = rawNumId || withoutLocId || -1;
+    const isStrictIdLookup =
+      /^\d+$/.test(rawSlug) ||
+      /^\d+-/.test(rawSlug) ||
+      /^\d+$/.test(withoutLocation) ||
+      /^\d+-/.test(withoutLocation);
+    const numId = isStrictIdLookup ? (rawNumId || withoutLocId || -1) : -1;
 
     const slugVariants = Array.from(new Set([rawSlug, withoutLocation])).filter(Boolean);
 
@@ -79,14 +84,17 @@ async function fetchProductRecord(idOrSlug: string) {
       LEFT JOIN business_profiles bp ON bp.id = p.business_profile_id
       WHERE COALESCE(p.status, 'active') = 'active'
         AND (
-          p.slug = ANY($1)
-          OR p.slug ILIKE ANY($1)
-          OR (p.id = $2 AND $2 > 0)
-          OR (length($3) >= 8 AND (p.slug ILIKE '%' || $3 || '%' OR $3 ILIKE '%' || p.slug || '%'))
+          LOWER(p.slug) = ANY($1)
+          OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(p.slug, '')), '[^a-z0-9]+', '-', 'g')) = ANY($1)
+          OR ($6::boolean = TRUE AND p.id = $2 AND $2 > 0)
+          OR (length($3) >= 10 AND length(COALESCE(p.slug, '')) >= 10 AND (
+            p.slug ILIKE $3 || '-%'
+            OR $3 ILIKE p.slug || '-%'
+          ))
         )
-      ORDER BY (CASE WHEN p.slug = $4 THEN 0 WHEN p.slug = $5 THEN 1 ELSE 2 END), p.id DESC
+      ORDER BY (CASE WHEN LOWER(p.slug) = $4 THEN 0 WHEN LOWER(p.slug) = $5 THEN 1 WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(p.slug, '')), '[^a-z0-9]+', '-', 'g')) = $4 THEN 2 ELSE 3 END), p.id DESC
       LIMIT 1`,
-      [slugVariants, numId, withoutLocation, rawSlug, withoutLocation]
+      [slugVariants, numId, withoutLocation, rawSlug, withoutLocation, isStrictIdLookup]
     );
 
     if (prodRes.rows.length > 0) {
@@ -147,14 +155,17 @@ async function fetchProductRecord(idOrSlug: string) {
       LEFT JOIN business_profiles bp ON bp.id = mp.business_profile_id
       WHERE COALESCE(mp.is_active, TRUE) = TRUE
         AND (
-          mp.slug = ANY($1)
-          OR mp.slug ILIKE ANY($1)
-          OR (mp.id = $2 AND $2 > 0)
-          OR (length($3) >= 8 AND (mp.slug ILIKE '%' || $3 || '%' OR $3 ILIKE '%' || mp.slug || '%'))
+          LOWER(mp.slug) = ANY($1)
+          OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = ANY($1)
+          OR ($6::boolean = TRUE AND mp.id = $2 AND $2 > 0)
+          OR (length($3) >= 10 AND length(COALESCE(mp.slug, '')) >= 10 AND (
+            mp.slug ILIKE $3 || '-%'
+            OR $3 ILIKE mp.slug || '-%'
+          ))
         )
-      ORDER BY (CASE WHEN mp.slug = $4 THEN 0 WHEN mp.slug = $5 THEN 1 ELSE 2 END), mp.id DESC
+      ORDER BY (CASE WHEN LOWER(mp.slug) = $4 THEN 0 WHEN LOWER(mp.slug) = $5 THEN 1 WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = $4 THEN 2 ELSE 3 END), mp.id DESC
       LIMIT 1`,
-      [slugVariants, numId, withoutLocation, rawSlug, withoutLocation]
+      [slugVariants, numId, withoutLocation, rawSlug, withoutLocation, isStrictIdLookup]
     );
 
     if (mpRes.rows.length > 0) {

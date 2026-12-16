@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getActiveSeoDefaults } from "@/lib/db/seo-defaults";
+import { getInactiveSeoUrls, normalizeSeoPageUrl } from "@/lib/db/ensure-seo-text-content";
 import { buildBusinessSeoUrl, slugify } from "@/lib/utils/seo-slug";
 import { resolveCanonicalOrigin } from "@/lib/seo/schema/site-config";
 
@@ -59,6 +60,19 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    const inactiveList = await getInactiveSeoUrls(settings.business_id).catch(() => [] as string[]);
+    const inactiveSet = new Set(inactiveList.map((u) => normalizeSeoPageUrl(u)));
+    const isBusinessesDisabled = inactiveSet.has("/businesses") || inactiveSet.has("/business");
+    if (isBusinessesDisabled) {
+      paths.delete("/businesses");
+      paths.delete("/institutes");
+    }
+    if (inactiveSet.has("/")) paths.delete("/");
+    if (inactiveSet.has("/about")) paths.delete("/about");
+    if (inactiveSet.has("/contact")) paths.delete("/contact");
+    if (inactiveSet.has("/faqs")) paths.delete("/faqs");
+    if (inactiveSet.has("/blogs")) paths.delete("/blogs");
+
     const seoRows = settings.business_id
       ? await db.query<{ page_path: string }>(
           `SELECT DISTINCT page_path FROM seo_meta_tags WHERE business_id = $1 AND page_path IS NOT NULL LIMIT 500`,
@@ -105,18 +119,35 @@ export async function GET(req: NextRequest) {
           .catch(() => ({ rows: [] as any[] })),
       ]);
 
-      for (const b of bizRes.rows) {
-        const u = buildBusinessSeoUrl(b);
-        if (u && u.startsWith("/")) paths.add(u);
+      if (!isBusinessesDisabled) {
+        for (const b of bizRes.rows) {
+          const u = buildBusinessSeoUrl(b);
+          const normU = u ? normalizeSeoPageUrl(u) : "";
+          const catSlug = slugify(b.category_slug || b.category_name || "");
+          if (
+            u &&
+            u.startsWith("/") &&
+            !inactiveSet.has(normU) &&
+            !(catSlug && (inactiveSet.has(`/businesses/${catSlug}`) || inactiveSet.has(`/${catSlug}`)))
+          ) {
+            paths.add(u);
+          }
+        }
       }
       for (const post of blogsRes.rows) {
-        paths.add(`/blogs/${post.slug || slugify(post.title) || post.id}`);
+        const blogPath = `/blogs/${post.slug || slugify(post.title) || post.id}`;
+        if (!inactiveSet.has("/blogs") && !inactiveSet.has(normalizeSeoPageUrl(blogPath))) {
+          paths.add(blogPath);
+        }
       }
       for (const loc of locRes.rows) {
-        if (loc.canonical_url?.startsWith("/")) {
-          paths.add(loc.canonical_url);
-        } else if (loc.type === "country" && loc.slug) {
-          paths.add(`/${loc.slug}/`);
+        const targetLocPath = loc.canonical_url?.startsWith("/")
+          ? loc.canonical_url
+          : loc.type === "country" && loc.slug
+          ? `/${loc.slug}/`
+          : "";
+        if (targetLocPath && !inactiveSet.has(normalizeSeoPageUrl(targetLocPath))) {
+          paths.add(targetLocPath);
         }
       }
     }

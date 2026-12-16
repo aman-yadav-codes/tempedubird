@@ -50,6 +50,8 @@ export type UnifiedVerticalType =
   | "product"
   | "dish"
   | "service"
+  | "consultation"
+  | "meeting"
   | "vehicle"
   | "property"
   | "event"
@@ -86,6 +88,7 @@ export interface UnifiedActionItem {
   defaultNotes?: string;
   defaultDate?: string;
   defaultTime?: string;
+  availableTimeSlots?: string[];
 }
 
 interface ModeOption {
@@ -171,6 +174,42 @@ const VERTICAL_CONFIG: Record<UnifiedVerticalType, VerticalUiConfig> = {
     modes: [
       { value: "At Venue / Center", label: "At Venue / Center", sublabel: "Visit provider premises", iconKey: "building" },
       { value: "Home Visit", label: "Home Visit", sublabel: "Provider visits your address", requiresAddress: true, iconKey: "home" },
+    ],
+  },
+  consultation: {
+    actionKind: "booking",
+    badge: "Consultation Booking",
+    priceLabel: "Consultation Fee",
+    modeSectionLabel: "Consultation Mode",
+    dateLabel: "Consultation Date *",
+    slotLabel: "Preferred Time Slot *",
+    notesLabel: "Consultation Topic / Notes",
+    notesPlaceholder: "Describe what you would like to discuss during the consultation...",
+    confirmButtonLabel: "Confirm Consultation",
+    successTitle: "Consultation Booked!",
+    successLinkHref: "/customer/bookings",
+    successLinkLabel: "View My Bookings",
+    modes: [
+      { value: "Online / Video Consultation", label: "Online / Video Call", sublabel: "Connect remotely with the team", iconKey: "video" },
+      { value: "In-Person Consultation", label: "In-Person Consultation", sublabel: "Meet at business location", iconKey: "building" },
+    ],
+  },
+  meeting: {
+    actionKind: "booking",
+    badge: "Meeting Request",
+    priceLabel: "Meeting Fee",
+    modeSectionLabel: "Meeting Format",
+    dateLabel: "Meeting Date *",
+    slotLabel: "Preferred Time Slot *",
+    notesLabel: "Meeting Agenda / Details",
+    notesPlaceholder: "Share meeting agenda, attendees, or discussion points...",
+    confirmButtonLabel: "Send Meeting Request",
+    successTitle: "Meeting Request Sent!",
+    successLinkHref: "/customer/bookings",
+    successLinkLabel: "View My Bookings",
+    modes: [
+      { value: "Online / Video Meeting", label: "Video / Online Meeting", sublabel: "Virtual meeting session", iconKey: "video" },
+      { value: "In-Person Office Meeting", label: "In-Person Meeting", sublabel: "Meet at office / store", iconKey: "building" },
     ],
   },
   vehicle: {
@@ -386,7 +425,16 @@ function UnifiedActionDialogInner({
   const [attendeesOrGuests, setAttendeesOrGuests] = useState<number>(vType === "room" ? 2 : 1);
   const [scheduledDate, setScheduledDate] = useState<string>(() => item.defaultDate || getOffsetIsoDate(1));
   const [checkOutDate, setCheckOutDate] = useState<string>(() => getOffsetIsoDate(2));
-  const [scheduledTime, setScheduledTime] = useState<string>(() => item.defaultTime || "11:00 AM - 01:00 PM");
+  const dialogTimeSlots = useMemo(() => {
+    const base = Array.isArray(item.availableTimeSlots) && item.availableTimeSlots.length > 0
+      ? item.availableTimeSlots
+      : TIME_SLOTS;
+    if (item.defaultTime && !base.includes(item.defaultTime)) {
+      return [item.defaultTime, ...base];
+    }
+    return base;
+  }, [item.availableTimeSlots, item.defaultTime]);
+  const [scheduledTime, setScheduledTime] = useState<string>(() => item.defaultTime || dialogTimeSlots[0] || "11:00 AM - 01:00 PM");
 
   // Weight options for weight-priced products
   const [selectedWeightKey, setSelectedWeightKey] = useState<string>(() =>
@@ -887,7 +935,7 @@ function UnifiedActionDialogInner({
                         onChange={(e) => setScheduledTime(e.target.value)}
                         className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs shadow-xs outline-none"
                       >
-                        {TIME_SLOTS.map((slot) => (
+                        {dialogTimeSlots.map((slot) => (
                           <option key={slot} value={slot}>
                             {slot}
                           </option>
@@ -908,7 +956,7 @@ function UnifiedActionDialogInner({
                           onChange={(e) => setScheduledTime(e.target.value)}
                           className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs shadow-xs outline-none"
                         >
-                          {TIME_SLOTS.map((slot) => (
+                          {dialogTimeSlots.map((slot) => (
                             <option key={slot} value={slot}>
                               {slot}
                             </option>

@@ -95,6 +95,7 @@ import { isPlatformAdminUser } from "@/lib/auth/permissions";
 import { toast } from "sonner";
 import Link from "next/link";
 import { CreateBusinessProfileDialog } from "@/components/business/create-business-profile-dialog";
+import { buildBusinessSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 
 export type ListingVertical =
   | "business"
@@ -114,9 +115,11 @@ export type ListingVertical =
 export const getPublicUrl = (type: ListingVertical, item: any): string => {
   switch (type) {
     case "business":
-      return item.slug ? `/institutes/${item.slug}` : `/institutes/${item.id}`;
+      return item.entity_type === "institute"
+        ? (item.slug ? `/institutes/${item.slug}` : `/institutes/${item.id}`)
+        : buildBusinessSeoUrl(item);
     case "professional":
-      return item.slug ? `/professionals/${item.slug}` : `/professionals/${item.id}`;
+      return buildProfessionalSeoUrl(item);
     case "course":
       return `/courses/${item.id}`;
     case "job":
@@ -965,7 +968,7 @@ function PlatformListingsManagementPageContent() {
                       className="h-7 text-xs gap-1 font-semibold border-primary/30 text-primary hover:bg-primary/5 cursor-pointer"
                       onClick={() => {
                         const b = selectedProfile.data;
-                        window.open(b.slug ? `/institutes/${b.slug}` : `/institutes/${b.id}`, "_blank");
+                        window.open(getPublicUrl("business", b), "_blank");
                       }}
                     >
                       <ExternalLink className="size-3" /> View Page

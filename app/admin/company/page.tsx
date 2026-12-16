@@ -155,6 +155,7 @@ const ALL_DETAILS_TABS = [
 const PAGE_TABS = [
   { slug: "payment-methods", label: "Payment Methods", icon: CreditCard },
   { slug: "faqs", label: "FAQs", icon: HelpCircle },
+  { slug: "content-creation", label: "Content Creation", icon: FileText },
   { slug: "privacy-policy", label: "Privacy Policy", icon: ShieldCheck },
   { slug: "terms-and-conditions", label: "Terms & Conditions", icon: FileText },
   { slug: "copyright-policy", label: "Copyright Policy", icon: Copyright },
@@ -2110,6 +2111,140 @@ export default function AdminCompanyPage() {
                           />
                         </div>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Special Metadata for Content Creation Service CMS */}
+                  {tab.slug === "content-creation" && (
+                    <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 space-y-4">
+                      <h4 className="font-semibold text-sm text-primary flex items-center gap-2">
+                        <FileText className="h-4 w-4" /> /content-creation Service Options, Benefits, CTAs &amp; Guidelines
+                      </h4>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Free Submission Heading</Label>
+                          <Input
+                            className="bg-background text-sm"
+                            value={page.metadata?.free_title || "Submit an Article – Free"}
+                            onChange={(e) => handleMetaChange("content-creation", "free_title", e.target.value)}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Free CTA Button Label</Label>
+                          <Input
+                            className="bg-background text-sm"
+                            value={page.metadata?.free_cta_label || "Submit Your Article"}
+                            onChange={(e) => handleMetaChange("content-creation", "free_cta_label", e.target.value)}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Paid Promotion Heading</Label>
+                          <Input
+                            className="bg-background text-sm"
+                            value={page.metadata?.paid_title || "Paid Article Promotion"}
+                            onChange={(e) => handleMetaChange("content-creation", "paid_title", e.target.value)}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Paid CTA Button Label</Label>
+                          <Input
+                            className="bg-background text-sm"
+                            value={page.metadata?.paid_cta_label || "Explore Paid Promotion"}
+                            onChange={(e) => handleMetaChange("content-creation", "paid_cta_label", e.target.value)}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Hero Banner Image URL (Optional)</Label>
+                          <Input
+                            className="bg-background text-sm"
+                            value={page.metadata?.hero_image_url || ""}
+                            onChange={(e) => handleMetaChange("content-creation", "hero_image_url", e.target.value)}
+                            placeholder="https://..."
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Promotion Showcase Image URL (Optional)</Label>
+                          <Input
+                            className="bg-background text-sm"
+                            value={page.metadata?.promo_image_url || ""}
+                            onChange={(e) => handleMetaChange("content-creation", "promo_image_url", e.target.value)}
+                            placeholder="https://..."
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Free Submission Benefits (one per line)</Label>
+                          <Textarea
+                            rows={5}
+                            className="bg-background text-xs"
+                            value={Array.isArray(page.metadata?.free_benefits) ? page.metadata.free_benefits.join("\n") : ""}
+                            onChange={(e) =>
+                              handleMetaChange(
+                                "content-creation",
+                                "free_benefits",
+                                e.target.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-medium">Paid Promotion Benefits (one per line)</Label>
+                          <Textarea
+                            rows={5}
+                            className="bg-background text-xs"
+                            value={Array.isArray(page.metadata?.paid_benefits) ? page.metadata.paid_benefits.join("\n") : ""}
+                            onChange={(e) =>
+                              handleMetaChange(
+                                "content-creation",
+                                "paid_benefits",
+                                e.target.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <Label className="text-xs font-medium">Content Guidelines (one per line)</Label>
+                          <Textarea
+                            rows={5}
+                            className="bg-background text-xs"
+                            value={Array.isArray(page.metadata?.guidelines) ? page.metadata.guidelines.join("\n") : ""}
+                            onChange={(e) =>
+                              handleMetaChange(
+                                "content-creation",
+                                "guidelines",
+                                e.target.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <Label className="text-xs font-medium">FAQs (Format: Question | Answer — one per line)</Label>
+                          <Textarea
+                            rows={4}
+                            className="bg-background text-xs"
+                            value={
+                              Array.isArray(page.metadata?.faqs)
+                                ? page.metadata.faqs.map((f: any) => `${f.question || ""} | ${f.answer || ""}`).join("\n")
+                                : ""
+                            }
+                            onChange={(e) =>
+                              handleMetaChange(
+                                "content-creation",
+                                "faqs",
+                                e.target.value
+                                  .split(/\r?\n/)
+                                  .map((line) => {
+                                    const [q, ...rest] = line.split("|");
+                                    return { question: (q || "").trim(), answer: rest.join("|").trim() };
+                                  })
+                                  .filter((f) => f.question && f.answer)
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Promotion packages &amp; pricing are configured under <strong>Listings / Content → Blog → Promotion Packages</strong>.
+                      </p>
                     </div>
                   )}
 

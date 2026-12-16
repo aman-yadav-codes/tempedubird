@@ -163,7 +163,10 @@ export async function GET(req: Request) {
                 )`;
             }
             if (scopeMode === "platform") {
-                return `(ce.business_id IS NULL AND ce.institution_id IS NULL)`;
+                return `(ce.business_id IS NULL AND ce.institution_id IS NULL AND ce.professional_id IS NULL)`;
+            }
+            if (scopeMode === "businesses" || scopeMode === "other" || scopeMode === "other_business") {
+                return `(ce.business_id IS NOT NULL OR ce.institution_id IS NOT NULL OR ce.professional_id IS NOT NULL)`;
             }
             if (requestedScopeIds.length > 0) {
                 params.push(requestedScopeIds);
@@ -195,7 +198,9 @@ export async function GET(req: Request) {
             const sent = buildSentClause();
             whereClauses.push(rec ? `(${rec} OR ${sent})` : sent);
         } else if (scopeMode === "platform") {
-            whereClauses.push(`(ce.business_id IS NULL AND ce.institution_id IS NULL)`);
+            whereClauses.push(`(ce.business_id IS NULL AND ce.institution_id IS NULL AND ce.professional_id IS NULL)`);
+        } else if (scopeMode === "businesses" || scopeMode === "other" || scopeMode === "other_business") {
+            whereClauses.push(`(ce.business_id IS NOT NULL OR ce.institution_id IS NOT NULL OR ce.professional_id IS NOT NULL)`);
         } else if (requestedScopeIds.length > 0) {
             params.push(requestedScopeIds);
             const reqIdx = params.length;
@@ -391,7 +396,7 @@ export async function GET(req: Request) {
             )
         `;
 
-        const [countRes, dataRes] = await Promise.all([
+        const [countRes, dataRes, scopeCountsRes] = await Promise.all([
             db.query<{ count: number }>(
                 `
                 ${baseCte} 
@@ -430,12 +435,25 @@ export async function GET(req: Request) {
                     ce.created_at,
                     ce.business_id,
                     ce.institution_id,
+                    ce.professional_id,
                     ce.created_by_user_id,
                     ce.seller_user_id,
-                    COALESCE(ce.store_name, ce.metadata->>'store_name', ip.name, ip.slug, '143Panda Platform') AS store_name,
-                    COALESCE(ce.metadata->>'seller_name', 'Store Merchant') AS seller_name,
+                    CASE
+                        WHEN ce.business_id IS NULL AND ce.institution_id IS NULL AND ce.professional_id IS NULL
+                            THEN '143Panda Platform'
+                        ELSE COALESCE(ce.store_name, ce.metadata->>'store_name', ip.name, ip.slug, 'Business Listing')
+                    END AS store_name,
+                    CASE
+                        WHEN ce.business_id IS NULL AND ce.institution_id IS NULL AND ce.professional_id IS NULL
+                            THEN 'Platform Admin'
+                        ELSE COALESCE(ce.metadata->>'seller_name', 'Store Merchant')
+                    END AS seller_name,
                     COALESCE(ce.metadata->>'source_url', '/explore') AS source_url,
-                    COALESCE(ip.name, ip.slug, ce.store_name, ce.metadata->>'store_name', '143Panda Platform') AS institution_name
+                    CASE
+                        WHEN ce.business_id IS NULL AND ce.institution_id IS NULL AND ce.professional_id IS NULL
+                            THEN '143Panda Platform'
+                        ELSE COALESCE(ip.name, ip.slug, ce.store_name, ce.metadata->>'store_name', 'Business Listing')
+                    END AS institution_name
                 FROM combined_enquiries ce
                 LEFT JOIN institution_profiles ip ON ip.id = ce.institution_id
                 ${whereSql}
@@ -444,7 +462,30 @@ export async function GET(req: Request) {
                 `,
                 [...params, limit, offset]
             ),
+            isPlatformAdmin
+                ? db
+                      .query<{ platform_count: number; businesses_count: number; total_count: number }>(
+                          `
+                          ${baseCte}
+                          SELECT
+                              COUNT(*) FILTER (WHERE ce.business_id IS NULL AND ce.institution_id IS NULL AND ce.professional_id IS NULL)::int AS platform_count,
+                              COUNT(*) FILTER (WHERE ce.business_id IS NOT NULL OR ce.institution_id IS NOT NULL OR ce.professional_id IS NOT NULL)::int AS businesses_count,
+                              COUNT(*)::int AS total_count
+                          FROM combined_enquiries ce
+                          `
+                      )
+                      .catch(() => ({ rows: [] as Array<{ platform_count: number; businesses_count: number; total_count: number }> }))
+                : Promise.resolve({ rows: [] as Array<{ platform_count: number; businesses_count: number; total_count: number }> }),
         ]);
+
+        const scopeRow = scopeCountsRes.rows?.[0];
+        const scopeCounts = scopeRow
+            ? {
+                  platform: Number(scopeRow.platform_count || 0),
+                  businesses: Number(scopeRow.businesses_count || 0),
+                  all: Number(scopeRow.total_count || 0),
+              }
+            : undefined;
 
         const total = countRes.rows[0]?.count || 0;
         const ownBizSet = new Set<number>([...(businessScope.scopeIds || []), ...userBizIds, ...userInstIds]);
@@ -464,7 +505,12 @@ export async function GET(req: Request) {
                 is_seller: Boolean(isReceived),
             };
         });
-        return NextResponse.json({ data: enrichedRows, total, pageCount: getPageCount(total, limit) });
+        return NextResponse.json({
+            data: enrichedRows,
+            total,
+            pageCount: getPageCount(total, limit),
+            ...(scopeCounts ? { scopeCounts } : {}),
+        });
     } catch (err: unknown) {
         const message = err instanceof Error ? err.message : "Unauthorized";
         return NextResponse.json({ error: message }, { status: message.includes("Forbidden") ? 403 : 401 });

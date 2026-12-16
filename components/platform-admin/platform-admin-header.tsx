@@ -879,8 +879,19 @@ export function PlatformAdminHeader() {
           </DropdownMenu>
         </nav>
 
-        {/* Right: Chat/Messages, Cart, Country Flag, Location Selector, User Profile */}
+        {/* Right: Search, Chat/Messages, Cart, Country Flag, Location Selector, User Profile */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Quick Search Icon Button */}
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
+            title="Search (Ctrl+K)"
+            aria-label="Search"
+          >
+            <Search className="size-4.5" />
+          </button>
+
           {/* Chat / Message Icon Button */}
           {mounted && user && isWorkChatAllowed(user, pathname) ? (
             <WorkChatCenter
@@ -1087,17 +1098,6 @@ export function PlatformAdminHeader() {
               </Button>
             )}
           </div>
-
-          {/* Mobile Search Icon Button */}
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="md:hidden p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
-            title="Search"
-            aria-label="Search"
-          >
-            <Search className="size-4.5" />
-          </button>
 
           {/* Mobile Menu Hamburger */}
           <button

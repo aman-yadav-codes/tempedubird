@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   BarChart3,
   CheckCircle2,
@@ -82,7 +81,7 @@ interface LinkRowItem {
   label: string;
   vertical: string;
   verticalLabel: string;
-  kind: "vertical" | "category" | "location" | "category_location" | "custom";
+  kind: "vertical" | "category" | "location" | "category_location" | "listing" | "custom";
   isActive: boolean;
   analytics: {
     clicks: number;
@@ -137,6 +136,8 @@ const VERTICAL_OPTIONS = [
   { value: "custom", label: "Custom URLs" },
 ];
 
+const PAGE_SIZE = 100;
+
 export function SeoLinksManager() {
   const { accessToken } = useAuthStore();
 
@@ -158,12 +159,20 @@ export function SeoLinksManager() {
   );
   const [allowedVerticals, setAllowedVerticals] = useState<string[] | null>(null);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [vertical, setVertical] = useState("all");
   const [kind, setKind] = useState("all");
   const [configured, setConfigured] = useState("all");
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(1);
   const [togglingUrl, setTogglingUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const visibleVerticalOptions = useMemo(() => {
     if (!isBusinessMode) return VERTICAL_OPTIONS;
@@ -223,22 +232,25 @@ export function SeoLinksManager() {
   }, [accessToken]);
 
   const fetchLinks = useCallback(
-    async (targetPage = page) => {
+    async (targetPage = page, signal?: AbortSignal, searchOverride?: string) => {
       setLoading(true);
       try {
         const params = new URLSearchParams();
         params.set("page", String(targetPage));
-        params.set("limit", "50");
-        if (vertical !== "all") params.set("vertical", vertical);
+        params.set("limit", String(PAGE_SIZE));
+        if (effectiveVertical !== "all") params.set("vertical", effectiveVertical);
         if (kind !== "all") params.set("kind", kind);
         if (configured !== "all") params.set("configured", configured);
-        if (search.trim()) params.set("search", search.trim());
+        const queryText = searchOverride !== undefined ? searchOverride.trim() : debouncedSearch;
+        if (queryText) params.set("search", queryText);
 
         const res = await fetch(`/api/platformadmin/seo-links?${params.toString()}`, {
           headers: authHeaders(),
           cache: "no-store",
+          signal,
         });
         const data = await res.json();
+        if (signal?.aborted) return;
         if (data?.success) {
           if (typeof data.isBusinessMode === "boolean") {
             setIsBusinessMode(data.isBusinessMode);
@@ -255,45 +267,21 @@ export function SeoLinksManager() {
         } else {
           toast.error(data?.error || "Failed to load links");
         }
-      } catch {
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === "AbortError") return;
         toast.error("Network error while loading links");
       } finally {
-        setLoading(false);
+        if (!signal?.aborted) setLoading(false);
       }
     },
-    [authHeaders, configured, kind, page, search, vertical]
+    [authHeaders, configured, debouncedSearch, effectiveVertical, kind, page]
   );
 
   useEffect(() => {
-    let active = true;
-    const params = new URLSearchParams();
-    params.set("page", String(page));
-    params.set("limit", "50");
-    if (vertical !== "all") params.set("vertical", vertical);
-    if (kind !== "all") params.set("kind", kind);
-    if (configured !== "all") params.set("configured", configured);
-    if (search.trim()) params.set("search", search.trim());
-
-    fetch(`/api/platformadmin/seo-links?${params.toString()}`, {
-      headers: authHeaders(),
-      cache: "no-store",
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active || !data?.success) return;
-        setItems(Array.isArray(data.items) ? data.items : []);
-        if (data.summary) setSummary(data.summary);
-        setPageCount(data.pageCount || 1);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [authHeaders, configured, kind, page, search, vertical]);
+    const controller = new AbortController();
+    fetchLinks(page, controller.signal);
+    return () => controller.abort();
+  }, [fetchLinks, page]);
 
   // Open Analytics Dialog
   const openAnalyticsDialog = async (url: string) => {
@@ -532,7 +520,7 @@ export function SeoLinksManager() {
           <Button
             type="button"
             size="sm"
-            onClick={() => openContentDialog(null, "/courses/in-varanasi")}
+            onClick={() => openContentDialog(null, "/courses-in-varanasi")}
             className="gap-1.5 text-xs font-semibold cursor-pointer"
           >
             <FileText className="size-3.5" />
@@ -629,6 +617,7 @@ export function SeoLinksManager() {
             <SelectContent>
               <SelectItem value="all" className="text-xs">All Link Types</SelectItem>
               <SelectItem value="vertical" className="text-xs">Vertical Pages</SelectItem>
+              <SelectItem value="listing" className="text-xs">Listing &amp; Detail Pages</SelectItem>
               <SelectItem value="category" className="text-xs">Category Pages</SelectItem>
               <SelectItem value="location" className="text-xs">Location Pages</SelectItem>
               <SelectItem value="category_location" className="text-xs">Category + Location</SelectItem>
@@ -660,7 +649,10 @@ export function SeoLinksManager() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => fetchLinks(page)}
+            onClick={() => {
+              setDebouncedSearch(search.trim());
+              fetchLinks(page, undefined, search);
+            }}
             className="h-9 gap-1.5 text-xs shrink-0 cursor-pointer"
           >
             <RefreshCw className="size-3.5" />
@@ -690,14 +682,24 @@ export function SeoLinksManager() {
                 >
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Link
-                        href={row.url}
-                        target="_blank"
-                        className="text-xs sm:text-sm font-bold text-primary hover:underline inline-flex items-center gap-1 break-all"
-                      >
-                        <span>{row.url}</span>
-                        <ExternalLink className="size-3 shrink-0" />
-                      </Link>
+                      {/\[[^\]]+\]/.test(row.url) ? (
+                        <span
+                          title="Dynamic route template"
+                          className="text-xs sm:text-sm font-bold text-foreground inline-flex items-center gap-1 break-all"
+                        >
+                          <span>{row.url}</span>
+                        </span>
+                      ) : (
+                        <a
+                          href={row.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs sm:text-sm font-bold text-primary hover:underline inline-flex items-center gap-1 break-all"
+                        >
+                          <span>{row.url}</span>
+                          <ExternalLink className="size-3 shrink-0" />
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleCopyUrl(row.url)}
@@ -797,7 +799,7 @@ export function SeoLinksManager() {
           {pageCount > 1 && (
             <div className="p-4 border-t flex items-center justify-between text-xs text-muted-foreground">
               <span>
-                Page {page} of {pageCount} ({summary.filteredLinks.toLocaleString()} links)
+                Page {page} of {pageCount} ({summary.filteredLinks.toLocaleString()} links · {PAGE_SIZE} per page)
               </span>
               <div className="flex items-center gap-2">
                 <Button
@@ -974,7 +976,7 @@ export function SeoLinksManager() {
                 <Input
                   value={seoForm.page_path}
                   onChange={(e) => setSeoForm((p) => ({ ...p, page_path: e.target.value }))}
-                  placeholder="/courses/in-varanasi"
+                  placeholder="/courses-in-varanasi"
                   className="text-xs h-9"
                   required
                 />
@@ -1155,7 +1157,7 @@ export function SeoLinksManager() {
                 <Input
                   value={contentForm.page_url}
                   onChange={(e) => setContentForm((p) => ({ ...p, page_url: e.target.value }))}
-                  placeholder="/courses/in-varanasi"
+                  placeholder="/courses-in-varanasi"
                   className="pl-9 text-xs h-9"
                   required
                 />

@@ -108,6 +108,8 @@ import {
 } from "@/components/public/company-extras-sections";
 import { NearbyBusinessesSection } from "@/components/profile/nearby-businesses-section";
 import { StorefrontBookingCalendar } from "@/components/profile/storefront-booking-calendar";
+import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
+import { slugify } from "@/lib/utils/seo-slug";
 import type { NearbyBusinessItem } from "@/lib/queries/nearby-businesses";
 
 interface BusinessProfileClientProps {
@@ -2894,6 +2896,7 @@ export function PublicBusinessProfileClient({
                   {/* Live Storefront Booking Calendar & Slot Availability */}
                   <StorefrontBookingCalendar
                     business={business}
+                    products={products}
                     services={services}
                     rooms={rooms}
                     events={events}
@@ -5481,6 +5484,7 @@ export function PublicBusinessProfileClient({
             <TabsContent value="booking-calendar" className="mt-6 space-y-6">
               <StorefrontBookingCalendar
                 business={business}
+                products={products}
                 services={services}
                 rooms={rooms}
                 events={events}
@@ -5500,12 +5504,32 @@ export function PublicBusinessProfileClient({
 
           {!isHomePage && nearbyBusinesses.length > 0 && (
             <NearbyBusinessesSection
-              currentBusiness={business}
+              currentBusiness={{
+                ...business,
+                city: activeBranch?.city || business.city,
+                locality: activeBranch?.locality || business.locality,
+              }}
               nearbyBusinesses={nearbyBusinesses}
             />
           )}
         </div>
       </div>
+
+      {!isHomePage && (
+        <SeoDiscoveryLinks
+          activeType="business"
+          businessDetailMode
+          categoryId={Number(business.category_id) > 0 ? Number(business.category_id) : undefined}
+          categorySlug={business.category_slug || slugify(business.category_name || business.business_type || "")}
+          categoryName={business.category_name || business.business_type || ""}
+          subcategoryId={Number(business.subcategory_id) > 0 ? Number(business.subcategory_id) : undefined}
+          subcategorySlug={business.subcategory_slug || slugify(business.subcategory_name || "")}
+          subcategoryName={business.subcategory_name || ""}
+          city={activeBranch?.city || business.city || ""}
+          locality={activeBranch?.locality || business.locality || ""}
+          countryCode={activeBranch?.country_code || business.country_code || undefined}
+        />
+      )}
 
       {/* ================= ENQUIRY MODAL ================= */}
       <Dialog open={enquiryOpen} onOpenChange={setEnquiryOpen}>

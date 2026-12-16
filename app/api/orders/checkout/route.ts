@@ -3,12 +3,15 @@ import { db } from "@/lib/db/db";
 import { getAuthUser } from "@/lib/auth/auth";
 import { ensureSalesOrdersTable } from "@/lib/queries/orders";
 import { createServiceBooking } from "@/lib/queries/bookings";
+import { checkBookingSlotCapacity } from "@/lib/db/booking-slot-settings";
 import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { ensureOrCreateSalesWorkChat } from "@/lib/db/sales-work-chat";
 
 const ORDER_VERTICALS = new Set(["product", "dish"]);
 const BOOKING_VERTICALS = new Set([
   "service",
+  "consultation",
+  "meeting",
   "vehicle",
   "property",
   "event",
@@ -288,6 +291,23 @@ export async function POST(req: Request) {
     // BRANCH 1: BOOKINGS -> save cleanly to `service_bookings`
     // ---------------------------------------------------------
     if (isBooking) {
+      if ((resolvedBusinessId || resolvedInstId) && scheduledDate && scheduledTime) {
+        const cap = await checkBookingSlotCapacity(db, {
+          businessId: resolvedBusinessId,
+          institutionId: resolvedInstId,
+          bookingDate: scheduledDate,
+          bookingTime: scheduledTime,
+        });
+        if (!cap.allowed) {
+          return NextResponse.json(
+            {
+              error: `This time slot (${scheduledTime}) is full (${cap.currentCount}/${cap.maxBookingsPerSlot} bookings reached). Please pick another slot.`,
+            },
+            { status: 409 }
+          );
+        }
+      }
+
       const resolvedBookingMode = bookingMode || fulfillmentType || "In-Person";
       const bookingNotes = [
         resolvedBookingMode ? `Mode: ${resolvedBookingMode}` : null,
@@ -395,13 +415,15 @@ export async function POST(req: Request) {
          subtotal_amount, discount_amount, tax_amount, amount,
          payment_status, payment_method, fulfillment_status, status,
          shipping_address, message, user_id,
-         business_id, professional_id, seller_user_id, target_type, title, source_url, items, metadata
+         business_id, professional_id, seller_user_id, target_type, title, source_url, items, metadata,
+         scheduled_date, scheduled_time
        ) VALUES (
          'order', $1, $2, $3, $4, $5,
          $6, $7, $8, $9,
          $10, $11, $12, $12,
          $13, $14, $15,
-         $16, $17, $18, $19, $20, $21, $22::jsonb, $23::jsonb
+         $16, $17, $18, $19, $20, $21, $22::jsonb, $23::jsonb,
+         $24, $25
        )
        RETURNING *, reference_code AS order_number, amount AS total_amount`,
       [
@@ -430,7 +452,11 @@ export async function POST(req: Request) {
         JSON.stringify({
           vertical_type: resolvedVerticalType,
           record_id: numericRecordId || null,
+          scheduled_date: scheduledDate || null,
+          scheduled_time: scheduledTime || null,
         }),
+        scheduledDate || null,
+        scheduledTime || null,
       ]
     );
 

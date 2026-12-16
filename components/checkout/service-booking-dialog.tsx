@@ -25,6 +25,7 @@ export interface BookingServiceItem {
   seller_user_id?: number | null;
   default_date?: string | null;
   default_time?: string | null;
+  availableTimeSlots?: string[];
 }
 
 interface ServiceBookingDialogProps {
@@ -56,6 +57,7 @@ export function ServiceBookingDialog({
         sellerUserId: service.seller_user_id ?? null,
         defaultDate: service.default_date ?? undefined,
         defaultTime: service.default_time ?? undefined,
+        availableTimeSlots: service.availableTimeSlots,
       }
     : null;
 

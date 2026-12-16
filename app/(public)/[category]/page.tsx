@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getCountryConfig, formatCountryCurrency } from "@/lib/config/country-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { db } from "@/lib/db/db";
-import { buildDiscoverySeoUrl, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
+import { buildDiscoverySeoUrl, inferListingTypeFromCategorySlug, parseVerticalLocationSlug } from "@/lib/utils/seo-slug";
 import { Search, MapPin, Building2, Briefcase, Star, Phone, MessageSquare, ExternalLink, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +13,9 @@ import { resolveLocationSeoPath } from "@/lib/queries/location-seo";
 import { LocationSeoLandingView } from "@/components/public/location-seo-landing-view";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { PageStructuredData } from "@/components/seo/structured-data-script";
-import { buildBusinessSeoUrl, resolveBusinessBaseSlug } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, buildProfessionalSeoUrl, resolveBusinessBaseSlug } from "@/lib/utils/seo-slug";
+
+export const dynamic = "force-dynamic";
 
 type Props = {
   params: Promise<{ category: string }>;
@@ -46,6 +48,15 @@ export async function generateMetadata({ params }: Props) {
       alternates: locData.location.canonical_url
         ? { canonical: locData.location.canonical_url }
         : undefined,
+    };
+  }
+
+  const vertLocMeta = parseVerticalLocationSlug(category);
+  if (vertLocMeta) {
+    return {
+      title: `${vertLocMeta.label} in ${vertLocMeta.city} | 143Panda`,
+      description: `Discover verified ${vertLocMeta.label.toLowerCase()} in ${vertLocMeta.city}. Compare ratings, pricing, reviews, and book or enquire online.`,
+      alternates: { canonical: `${vertLocMeta.prefix}-in-${vertLocMeta.locationSlug}` },
     };
   }
 
@@ -90,6 +101,38 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
         ? sp.location
         : null;
 
+    const vertLoc = parseVerticalLocationSlug(rawCat);
+    if (vertLoc) {
+      const canonicalPath = `${vertLoc.prefix}-in-${vertLoc.locationSlug}`;
+      if (`/${rawCat}` !== canonicalPath) {
+        redirect(canonicalPath);
+      }
+      const queryStr = sp?.q && typeof sp.q === "string" ? sp.q : "";
+      return (
+        <>
+          <PageStructuredData
+            payload={{
+              pageType: "category",
+              url: canonicalPath,
+              title: `${vertLoc.label} in ${vertLoc.city} | 143Panda`,
+              description: `Browse verified ${vertLoc.label.toLowerCase()} in ${vertLoc.city} on 143Panda.`,
+              location: { name: vertLoc.city, type: "city", city: vertLoc.city },
+              breadcrumbs: [
+                { name: vertLoc.label, url: vertLoc.prefix },
+                { name: `${vertLoc.label} in ${vertLoc.city}`, url: canonicalPath },
+              ],
+            }}
+          />
+          <CustomerExplorePage
+            key={`cat-vert-loc-${vertLoc.vertical}-${vertLoc.locationSlug}`}
+            initialType={vertLoc.vertical}
+            initialCity={vertLoc.city}
+            initialQuery={queryStr}
+          />
+        </>
+      );
+    }
+
     const inferredVertical = inferListingTypeFromCategorySlug(rawCat);
     if (inferredVertical) {
       const topLevelAliases = new Set([
@@ -125,7 +168,16 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
       );
     }
 
-    const catRes = await db.query(
+    const vertLocMeta = parseVerticalLocationSlug(category);
+  if (vertLocMeta) {
+    return {
+      title: `${vertLocMeta.label} in ${vertLocMeta.city} | 143Panda`,
+      description: `Discover verified ${vertLocMeta.label.toLowerCase()} in ${vertLocMeta.city}. Compare ratings, pricing, reviews, and book or enquire online.`,
+      alternates: { canonical: `${vertLocMeta.prefix}-in-${vertLocMeta.locationSlug}` },
+    };
+  }
+
+  const catRes = await db.query(
       `SELECT id, name, slug, category_type FROM categories
        WHERE slug = $1
           OR slug = ('property-' || $1)
@@ -170,6 +222,15 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
   const config = getCountryConfig(country);
 
   // Fetch top categories
+  const vertLocMeta = parseVerticalLocationSlug(category);
+  if (vertLocMeta) {
+    return {
+      title: `${vertLocMeta.label} in ${vertLocMeta.city} | 143Panda`,
+      description: `Discover verified ${vertLocMeta.label.toLowerCase()} in ${vertLocMeta.city}. Compare ratings, pricing, reviews, and book or enquire online.`,
+      alternates: { canonical: `${vertLocMeta.prefix}-in-${vertLocMeta.locationSlug}` },
+    };
+  }
+
   const catRes = await db.query(
     `SELECT id, name, slug, icon, type FROM categories WHERE parent_id IS NULL AND is_active = true ORDER BY name ASC LIMIT 12`
   );
@@ -331,7 +392,18 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
                       className="size-12 rounded-lg object-cover border"
                     />
                     <div>
-                      <Link href={`/${country}/${citySlug}/${businessSlug}?country=${upper}`} className="font-bold text-sm text-foreground hover:text-primary transition-colors">
+                      <Link
+                        href={buildBusinessSeoUrl({
+                          id: b.id,
+                          name: b.name,
+                          slug: b.slug,
+                          category_name: b.category_name || b.business_type,
+                          locality: matchedBranch?.locality || b.locality,
+                          city: displayCity,
+                          state: displayState,
+                        })}
+                        className="font-bold text-sm text-foreground hover:text-primary transition-colors"
+                      >
                         {b.name}
                       </Link>
                       <p className="text-xs text-muted-foreground">{b.category_name || b.business_type}</p>
@@ -360,7 +432,17 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
                   ) : (
                     <span className="text-muted-foreground">Local Listing</span>
                   )}
-                  <Link href={`/${country}/${citySlug}/${businessSlug}`}>
+                  <Link
+                    href={buildBusinessSeoUrl({
+                      id: b.id,
+                      name: b.name,
+                      slug: b.slug,
+                      category_name: b.category_name || b.business_type,
+                      locality: matchedBranch?.locality || b.locality,
+                      city: displayCity,
+                      state: displayState,
+                    })}
+                  >
                     <Button size="sm" variant="ghost" className="h-7 text-xs font-semibold">
                       Details →
                     </Button>
@@ -399,7 +481,18 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
                       className="size-12 rounded-full object-cover border"
                     />
                     <div>
-                      <Link href={`/${country}/${citySlug}/${proSlug}`} className="font-bold text-sm text-foreground hover:text-primary transition-colors">
+                      <Link
+                        href={buildProfessionalSeoUrl({
+                          id: p.id,
+                          name: p.name,
+                          slug: p.slug,
+                          profession_type: p.profession_type,
+                          category_name: p.category_name,
+                          city: p.city,
+                          state: p.state,
+                        })}
+                        className="font-bold text-sm text-foreground hover:text-primary transition-colors"
+                      >
                         {p.name}
                       </Link>
                       <p className="text-xs text-muted-foreground">{p.professional_title || p.category_name}</p>
@@ -423,7 +516,17 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
                   ) : (
                     <span className="text-muted-foreground">Verified Pro</span>
                   )}
-                  <Link href={`/${country}/${citySlug}/${proSlug}`}>
+                  <Link
+                    href={buildProfessionalSeoUrl({
+                      id: p.id,
+                      name: p.name,
+                      slug: p.slug,
+                      profession_type: p.profession_type,
+                      category_name: p.category_name,
+                      city: p.city,
+                      state: p.state,
+                    })}
+                  >
                     <Button size="sm" variant="ghost" className="h-7 text-xs font-semibold">
                       Consult →
                     </Button>

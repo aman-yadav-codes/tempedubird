@@ -419,7 +419,7 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
             <Button asChild variant="outline" size="sm" className="text-xs">
-              <Link href={`/vehicles/in-${vehicle.city ? slugify(vehicle.city) : 'varanasi'}`}>
+              <Link href={`/vehicles-in-${vehicle.city ? slugify(vehicle.city) : 'varanasi'}`}>
                 Vehicles in {vehicle.city || "Varanasi"}
               </Link>
             </Button>

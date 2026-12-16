@@ -6,6 +6,8 @@ import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
@@ -778,23 +780,26 @@ export async function GET(req: NextRequest) {
       practice.length +
       notes.length;
 
-    return NextResponse.json({
-      success: true,
-      results: {
-        businesses,
-        professionals,
-        products,
-        services,
-        categories,
-        courses,
-        institutes,
-        teachers,
-        practice,
-        notes,
+    return NextResponse.json(
+      {
+        success: true,
+        results: {
+          businesses,
+          professionals,
+          products,
+          services,
+          categories,
+          courses,
+          institutes,
+          teachers,
+          practice,
+          notes,
+        },
+        intent,
+        total: totalCount,
       },
-      intent,
-      total: totalCount,
-    });
+      { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+    );
   } catch (err: any) {
     console.error("GET /api/public/search error:", err);
     return NextResponse.json(

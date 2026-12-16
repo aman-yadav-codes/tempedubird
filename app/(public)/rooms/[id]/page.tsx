@@ -50,7 +50,12 @@ async function fetchRoomRecord(idOrSlug: string) {
 
     const { id: rawNumId } = extractIdFromSlug(rawSlug);
     const { id: withoutLocId } = extractIdFromSlug(withoutLocation);
-    const numId = rawNumId || withoutLocId || -1;
+    const isStrictIdLookup =
+      /^\d+$/.test(rawSlug) ||
+      /^\d+-/.test(rawSlug) ||
+      /^\d+$/.test(withoutLocation) ||
+      /^\d+-/.test(withoutLocation);
+    const numId = isStrictIdLookup ? (rawNumId || withoutLocId || -1) : -1;
 
     const slugVariants = Array.from(new Set([
       rawSlug,
@@ -101,17 +106,16 @@ async function fetchRoomRecord(idOrSlug: string) {
       LEFT JOIN business_profiles bp ON bp.id = br.business_id
       WHERE (br.vertical_code = 'hotels' OR br.vertical_code = 'rooms' OR br.vertical_code = 'room')
         AND (
-          br.slug = ANY($1)
-          OR br.slug ILIKE ANY($1)
-          OR (br.id = $2 AND $2 > 0)
-          OR (length($3) >= 6 AND (br.slug ILIKE '%' || $3 || '%' OR $3 ILIKE '%' || br.slug || '%'))
+          LOWER(br.slug) = ANY($1)
+          OR ($6::boolean = TRUE AND br.id = $2 AND $2 > 0)
+          OR (length($3) >= 10 AND length(COALESCE(br.slug, '')) >= 10 AND (br.slug ILIKE $3 || '-%' OR $3 ILIKE br.slug || '-%'))
         )
         AND (br.is_deleted IS NULL OR br.is_deleted = FALSE)
-      ORDER BY (CASE WHEN br.slug = $4 THEN 0 WHEN br.slug = $5 THEN 1 ELSE 2 END), br.id DESC
+      ORDER BY (CASE WHEN LOWER(br.slug) = $4 THEN 0 WHEN LOWER(br.slug) = $5 THEN 1 ELSE 2 END), br.id DESC
       LIMIT 1
     `;
 
-    const res = await db.query(query, [slugVariants, numId, withoutLocation, rawSlug, withoutLocation]);
+    const res = await db.query(query, [slugVariants, numId, withoutLocation, rawSlug, withoutLocation, isStrictIdLookup]);
     if (res.rows.length === 0) return null;
 
     const row = res.rows[0];
@@ -180,7 +184,7 @@ export default async function RoomAliasOrListingPage({
             hotel: data.hotel,
             breadcrumbs: [
               { name: "Hotel Rooms & Stays", url: "/rooms" },
-              { name: cityName, url: `/rooms/in-${slugify(cityName)}` },
+              { name: cityName, url: `/rooms-in-${slugify(cityName)}` },
               { name: r.name || r.title, url: roomUrl },
             ],
           }}

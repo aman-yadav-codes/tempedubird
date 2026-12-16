@@ -8,6 +8,7 @@ import {
   AtSign,
   Briefcase,
   Check,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   Clock,
@@ -426,13 +427,13 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [visibleDeliverablesBySubTask, setVisibleDeliverablesBySubTask] = useState<Record<string, number>>({});
+  const [deliverableFilterBySubTask, setDeliverableFilterBySubTask] = useState<Record<string, "all" | "completed" | "pending">>({});
 
   const [selectedSubTaskId, setSelectedSubTaskId] = useState<string | null>(null);
   const [filterBySubTask, setFilterBySubTask] = useState(false);
   const [showMobileTasks, setShowMobileTasks] = useState(false);
   const [showWorksPane, setShowWorksPane] = useState(true);
   const [showTasksPane, setShowTasksPane] = useState(true);
-  const [salesDetailsExpanded, setSalesDetailsExpanded] = useState(true);
   const [accessDialogOpen, setAccessDialogOpen] = useState(false);
   const [requestingChatAccess, setRequestingChatAccess] = useState(false);
   const [panelAccessRequests, setPanelAccessRequests] = useState<WorkChatAccessRequestRow[]>([]);
@@ -1006,7 +1007,6 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
       setHasMoreMessages(false);
       setVisibleDeliverablesBySubTask({});
       const thread = threadsRef.current.find((item) => item.task_id === taskId);
-      setSalesDetailsExpanded(true);
       if (thread) {
         setSelectedTaskMeta({
           id: thread.task_id,
@@ -3151,159 +3151,6 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                     </div>
                   </div>
 
-                  {/* Linked Enquiry / Booking / Order Summary Card */}
-                  {selectedTaskMeta?.source_details &&
-                    selectedTaskMeta.can_participate !== false &&
-                    (() => {
-                      const sd = selectedTaskMeta.source_details;
-                      const badgeMeta =
-                        SALES_SOURCE_BADGE_MAP[sd.source_type] || SALES_SOURCE_BADGE_MAP.enquiry;
-                      const sym = (sd.currency || "INR").toUpperCase() === "USD" ? "$" : "₹";
-                      return (
-                        <div className="border-b border-border/70 bg-muted/25 px-4 py-2.5 shrink-0">
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="flex items-center gap-2 flex-wrap min-w-0">
-                              <Badge variant="outline" className={cn("text-[10px] font-bold", badgeMeta.className)}>
-                                {badgeMeta.label} Details
-                              </Badge>
-                              {sd.reference_code && (
-                                <span className="text-[11px] font-mono font-bold text-foreground">
-                                  #{sd.reference_code}
-                                </span>
-                              )}
-                              <Badge variant="outline" className="text-[10px] font-semibold capitalize">
-                                {formatStatusLabel(sd.status || "pending")}
-                              </Badge>
-                              {sd.payment_status && (
-                                <Badge variant="outline" className="text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
-                                  Pay: {sd.payment_status}
-                                </Badge>
-                              )}
-                              {sd.fulfillment_status && (
-                                <Badge variant="outline" className="text-[10px] font-semibold bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30">
-                                  {sd.fulfillment_status}
-                                </Badge>
-                              )}
-                              {typeof sd.amount === "number" && sd.amount > 0 && (
-                                <span className="text-xs font-extrabold font-mono text-emerald-700 dark:text-emerald-300">
-                                  {sym}
-                                  {sd.amount.toLocaleString("en-IN")}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              {sd.source_url && (
-                                <a
-                                  href={sd.source_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
-                                >
-                                  <span>View Listing</span>
-                                  <ExternalLink className="size-3" />
-                                </a>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setSalesDetailsExpanded((v) => !v)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
-                              >
-                                <span>{salesDetailsExpanded ? "Hide details" : "Show details"}</span>
-                                <ChevronDown
-                                  className={cn(
-                                    "size-3.5 transition-transform",
-                                    salesDetailsExpanded ? "rotate-180" : "",
-                                  )}
-                                />
-                              </button>
-                            </div>
-                          </div>
-
-                          {salesDetailsExpanded && (
-                            <div className="mt-2 pt-2 border-t border-border/50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1.5 text-[11px]">
-                              <div className="min-w-0">
-                                <span className="text-muted-foreground font-semibold">Subject / Item: </span>
-                                <span className="text-foreground font-medium">
-                                  {sd.title}
-                                  {sd.vertical_type ? ` (${sd.vertical_type})` : ""}
-                                </span>
-                              </div>
-                              {(sd.customer_name || sd.customer_phone || sd.customer_email) && (
-                                <div className="min-w-0 truncate">
-                                  <span className="text-muted-foreground font-semibold">Customer: </span>
-                                  <span className="text-foreground">
-                                    {[sd.customer_name, sd.customer_phone, sd.customer_email]
-                                      .filter(Boolean)
-                                      .join(" • ")}
-                                  </span>
-                                </div>
-                              )}
-                              {(sd.store_name || sd.seller_name) && (
-                                <div className="min-w-0 truncate">
-                                  <span className="text-muted-foreground font-semibold">Business / Seller: </span>
-                                  <span className="text-foreground">
-                                    {[sd.store_name, sd.seller_name].filter(Boolean).join(" • ")}
-                                  </span>
-                                </div>
-                              )}
-                              {(sd.scheduled_date || sd.scheduled_time || sd.check_out_date || sd.booking_mode) && (
-                                <div className="min-w-0">
-                                  <span className="text-muted-foreground font-semibold">Schedule: </span>
-                                  <span className="text-foreground">
-                                    {[
-                                      sd.scheduled_date
-                                        ? sd.check_out_date
-                                          ? `${sd.scheduled_date} → ${sd.check_out_date}`
-                                          : sd.scheduled_date
-                                        : null,
-                                      sd.scheduled_time || null,
-                                      sd.booking_mode || null,
-                                      sd.guests_or_attendees ? `${sd.guests_or_attendees} guest(s)` : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" • ")}
-                                  </span>
-                                </div>
-                              )}
-                              {sd.shipping_address && (
-                                <div className="min-w-0 sm:col-span-2">
-                                  <span className="text-muted-foreground font-semibold">Address: </span>
-                                  <span className="text-foreground">{sd.shipping_address}</span>
-                                </div>
-                              )}
-                              {sd.payment_method && (
-                                <div className="min-w-0">
-                                  <span className="text-muted-foreground font-semibold">Payment Method: </span>
-                                  <span className="text-foreground">{sd.payment_method}</span>
-                                </div>
-                              )}
-                              {Array.isArray(sd.items) && sd.items.length > 0 && (
-                                <div className="col-span-full flex flex-wrap items-center gap-1.5 pt-0.5">
-                                  <span className="text-muted-foreground font-semibold">Items:</span>
-                                  {sd.items.map((it, idx) => (
-                                    <Badge
-                                      key={idx}
-                                      variant="secondary"
-                                      className="text-[10px] font-medium px-2 py-0.5"
-                                    >
-                                      {it.product_name} × {it.quantity} ({sym}
-                                      {Number(it.total_price || 0).toLocaleString("en-IN")})
-                                    </Badge>
-                                  ))}
-                                </div>
-                              )}
-                              {sd.notes && (
-                                <div className="col-span-full text-muted-foreground">
-                                  <span className="font-semibold">Notes: </span>
-                                  <span className="text-foreground/90">{sd.notes}</span>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-
                   {/* Messages Feed */}
                   {selectedTaskMeta && selectedTaskMeta.can_participate === false ? (
                     <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3 bg-muted/10">
@@ -4504,6 +4351,21 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                             const stStyle = STATUS_STYLE_MAP[st.status] || STATUS_STYLE_MAP.pending;
                             const tagCount = subTaskMessageCounts.get(st.id) || 0;
                             const deliverables = Array.isArray(st.deliverables) ? st.deliverables : [];
+                            const completedDeliverablesCount = deliverables.filter(
+                              (d) => d.status === "completed" || d.status === "passed",
+                            ).length;
+                            const pendingDeliverablesCount = Math.max(
+                              0,
+                              deliverables.length - completedDeliverablesCount,
+                            );
+                            const isTaskCompleted = st.status === "completed";
+                            const activeDelivFilter = deliverableFilterBySubTask[st.id] || "all";
+                            const filteredDeliverables =
+                              activeDelivFilter === "completed"
+                                ? deliverables.filter((d) => d.status === "completed" || d.status === "passed")
+                                : activeDelivFilter === "pending"
+                                  ? deliverables.filter((d) => d.status !== "completed" && d.status !== "passed")
+                                  : deliverables;
                             const updates = Array.isArray(st.work_updates) ? st.work_updates : [];
                             const isAddingDeliverable = showDeliverableFormForId === st.id;
                             const isCommentsOpen = openCommentsSubTaskId === st.id;
@@ -4541,10 +4403,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                     onClick={toggleSelectTask}
                                     className="w-full text-left flex items-start justify-between gap-1.5 cursor-pointer"
                                   >
-                                    <span className="text-xs font-bold text-foreground leading-snug line-clamp-2">
-                                      {st.title}
+                                    <span className="text-xs font-bold text-foreground leading-snug line-clamp-2 inline-flex items-center gap-1 min-w-0">
+                                      <span className="truncate">{st.title}</span>
+                                      {isTaskCompleted && (
+                                        <CheckCircle2
+                                          aria-label="Completed task"
+                                          className="size-3.5 text-emerald-600 shrink-0"
+                                        />
+                                      )}
                                     </span>
-                                    <div className="flex items-center gap-1 shrink-0">
+                                    <div className="flex items-center flex-wrap justify-end gap-1 shrink-0">
                                       {Number(st.price) > 0 && (
                                         <span
                                           title="Task cost (added to work total)"
@@ -4557,12 +4425,27 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                         </span>
                                       )}
                                       {deliverables.length > 0 && (
-                                        <span
-                                          title={`${deliverables.length} deliverable(s)`}
-                                          className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300"
-                                        >
-                                          {deliverables.length} deliv
-                                        </span>
+                                        <>
+                                          <span
+                                            title={`${completedDeliverablesCount} completed deliverable(s)`}
+                                            className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-0.5"
+                                          >
+                                            <Check className="size-2.5 shrink-0" />
+                                            {completedDeliverablesCount} done
+                                          </span>
+                                          <span
+                                            title={`${pendingDeliverablesCount} pending deliverable(s)`}
+                                            className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                          >
+                                            {pendingDeliverablesCount} pend
+                                          </span>
+                                          <span
+                                            title={`${deliverables.length} total deliverable(s)`}
+                                            className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300"
+                                          >
+                                            {deliverables.length} all
+                                          </span>
+                                        </>
                                       )}
                                       {tagCount > 0 && (
                                         <span
@@ -5147,17 +5030,57 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                       </form>
                                     )}
 
-                                    <div className="space-y-1">
-                                      <span className="text-[10px] font-extrabold uppercase tracking-wide text-foreground/80 block">
-                                        Deliverables ({deliverables.length})
-                                      </span>
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wide text-foreground/80">
+                                          Deliverables ({deliverables.length})
+                                        </span>
+                                        {deliverables.length > 0 && (
+                                          <div className="flex items-center gap-1">
+                                            {(
+                                              [
+                                                { key: "all", label: `All (${deliverables.length})` },
+                                                { key: "completed", label: `Done (${completedDeliverablesCount})` },
+                                                { key: "pending", label: `Pending (${pendingDeliverablesCount})` },
+                                              ] as const
+                                            ).map((tab) => (
+                                              <button
+                                                key={tab.key}
+                                                type="button"
+                                                onClick={() =>
+                                                  setDeliverableFilterBySubTask((prev) => ({
+                                                    ...prev,
+                                                    [st.id]: tab.key,
+                                                  }))
+                                                }
+                                                className={cn(
+                                                  "h-5 px-1.5 rounded text-[10px] font-bold border transition-colors cursor-pointer",
+                                                  activeDelivFilter === tab.key
+                                                    ? tab.key === "completed"
+                                                      ? "bg-emerald-600 text-white border-emerald-600"
+                                                      : tab.key === "pending"
+                                                        ? "bg-amber-600 text-white border-amber-600"
+                                                        : "bg-indigo-600 text-white border-indigo-600"
+                                                    : "bg-background text-muted-foreground border-border hover:text-foreground",
+                                                )}
+                                              >
+                                                {tab.label}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
                                       {deliverables.length === 0 ? (
                                         <p className="text-[10px] text-muted-foreground italic">
                                           No deliverables added yet
                                         </p>
+                                      ) : filteredDeliverables.length === 0 ? (
+                                        <p className="text-[10px] text-muted-foreground italic">
+                                          No {activeDelivFilter} deliverables
+                                        </p>
                                       ) : (
                                         <div className="space-y-1.5">
-                                          {deliverables
+                                          {filteredDeliverables
                                             .slice(0, visibleDeliverablesBySubTask[st.id] ?? 30)
                                             .map((deliv, dIdx) => {
                                             const delivStatus = deliv.status || "pending";
@@ -5525,22 +5448,22 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                               </div>
                                             );
                                           })}
-                                          {deliverables.length > (visibleDeliverablesBySubTask[st.id] ?? 30) && (
+                                          {filteredDeliverables.length > (visibleDeliverablesBySubTask[st.id] ?? 30) && (
                                             <button
                                               type="button"
                                               onClick={() =>
                                                 setVisibleDeliverablesBySubTask((prev) => ({
                                                   ...prev,
                                                   [st.id]: Math.min(
-                                                    deliverables.length,
+                                                    filteredDeliverables.length,
                                                     (prev[st.id] ?? 30) + 30,
                                                   ),
                                                 }))
                                               }
                                               className="w-full py-1.5 rounded-lg border border-dashed border-primary/30 text-[10px] font-semibold text-primary hover:bg-primary/5 cursor-pointer"
                                             >
-                                              Showing {Math.min(visibleDeliverablesBySubTask[st.id] ?? 30, deliverables.length)} of{" "}
-                                              {deliverables.length} — Scroll or click to load 30 more
+                                              Showing {Math.min(visibleDeliverablesBySubTask[st.id] ?? 30, filteredDeliverables.length)} of{" "}
+                                              {filteredDeliverables.length} — Scroll or click to load 30 more
                                             </button>
                                           )}
                                         </div>

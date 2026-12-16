@@ -29,6 +29,8 @@ import { RelatedPopularSidebar, type SidebarCourseItem } from "./related-popular
 import { CourseBatchesSection, type ProgramBatch } from "./course-batches-section";
 import { CourseReviewsSection, type CourseReviewItem } from "./course-reviews-section";
 
+export const dynamic = "force-dynamic";
+
 interface Props {
   params: Promise<{ id: string }>;
 }
@@ -366,6 +368,10 @@ export async function generateMetadata({ params }: Props) {
 
 export default async function CourseDetailPage({ params }: Props) {
   const { id } = await params;
+
+  if (id && id.toLowerCase().startsWith("in-") && id.length > 3) {
+    redirect(`/courses-in-${id.slice(3).toLowerCase()}`);
+  }
 
   if (id && (id.includes("-in-") || id.startsWith("all-") || id.startsWith("in-"))) {
     const { categorySlug, city } = parseDiscoverySeoSlug(id);

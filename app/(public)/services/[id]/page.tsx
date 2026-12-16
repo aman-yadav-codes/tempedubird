@@ -44,7 +44,12 @@ async function fetchServiceRecord(idOrSlug: string) {
     } catch {}
     const { id: rawNumId } = extractIdFromSlug(rawSlug);
     const { id: withoutLocId } = extractIdFromSlug(withoutLocation);
-    const numId = rawNumId || withoutLocId || -1;
+    const isStrictIdLookup =
+      /^\d+$/.test(rawSlug) ||
+      /^\d+-/.test(rawSlug) ||
+      /^\d+$/.test(withoutLocation) ||
+      /^\d+-/.test(withoutLocation);
+    const numId = isStrictIdLookup ? (rawNumId || withoutLocId || -1) : -1;
 
     // 1. Query services table
     const serviceRes = await db.query(
@@ -87,15 +92,15 @@ async function fetchServiceRecord(idOrSlug: string) {
       LEFT JOIN professional_profiles pp ON pp.id = s.professional_profile_id
       WHERE COALESCE(s.status, 'active') = 'active'
         AND (
-          s.slug = $1
-          OR s.slug = $2
-          OR (s.id = $3 AND $3 > 0)
-          OR s.slug ILIKE $1
-          OR s.slug ILIKE $2
+          LOWER(s.slug) = $1
+          OR LOWER(s.slug) = $2
+          OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(s.slug, '')), '[^a-z0-9]+', '-', 'g')) = $1
+          OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(s.slug, '')), '[^a-z0-9]+', '-', 'g')) = $2
+          OR ($4::boolean = TRUE AND s.id = $3 AND $3 > 0)
         )
-      ORDER BY (CASE WHEN s.slug = $1 THEN 0 WHEN s.slug = $2 THEN 1 ELSE 2 END), s.id DESC
+      ORDER BY (CASE WHEN LOWER(s.slug) = $1 THEN 0 WHEN LOWER(s.slug) = $2 THEN 1 ELSE 2 END), s.id DESC
       LIMIT 1`,
-      [rawSlug, withoutLocation, numId]
+      [rawSlug, withoutLocation, numId, isStrictIdLookup]
     );
 
     if (serviceRes.rows.length > 0) {
@@ -166,15 +171,15 @@ async function fetchServiceRecord(idOrSlug: string) {
       LEFT JOIN professional_profiles pp ON pp.id = ms.professional_profile_id
       WHERE COALESCE(ms.is_active, TRUE) = TRUE
         AND (
-          ms.slug = $1
-          OR ms.slug = $2
-          OR (ms.id = $3 AND $3 > 0)
-          OR ms.slug ILIKE $1
-          OR ms.slug ILIKE $2
+          LOWER(ms.slug) = $1
+          OR LOWER(ms.slug) = $2
+          OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(ms.slug, '')), '[^a-z0-9]+', '-', 'g')) = $1
+          OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(ms.slug, '')), '[^a-z0-9]+', '-', 'g')) = $2
+          OR ($4::boolean = TRUE AND ms.id = $3 AND $3 > 0)
         )
-      ORDER BY (CASE WHEN ms.slug = $1 THEN 0 WHEN ms.slug = $2 THEN 1 ELSE 2 END), ms.id DESC
+      ORDER BY (CASE WHEN LOWER(ms.slug) = $1 THEN 0 WHEN LOWER(ms.slug) = $2 THEN 1 ELSE 2 END), ms.id DESC
       LIMIT 1`,
-      [rawSlug, withoutLocation, numId]
+      [rawSlug, withoutLocation, numId, isStrictIdLookup]
     );
 
     if (msRes.rows.length > 0) {
