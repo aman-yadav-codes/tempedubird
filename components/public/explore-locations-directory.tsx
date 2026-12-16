@@ -28,10 +28,8 @@ import {
 } from "@/components/ui/select";
 import { useUserCountry } from "@/hooks/use-user-country";
 import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
-import {
-  DIRECTORY_VERTICALS,
-  type BrowseLocationNode,
-} from "@/lib/queries/browse-directories";
+import { DIRECTORY_VERTICALS } from "@/lib/config/directory-verticals";
+import type { BrowseLocationNode } from "@/lib/queries/browse-directories";
 
 interface ExploreLocationsDirectoryProps {
   initialCountries: BrowseLocationNode[];
