@@ -1,23 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
-import Link from "next/link";
 import {
   Briefcase,
   Store,
   MapPin,
-  ChevronRight,
   Clock,
   Sparkles,
-  Phone,
   CheckCircle2,
   Calendar,
-  Share2,
   Star,
   ShieldCheck,
-  MessageCircle,
-  ArrowRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -27,8 +20,10 @@ import { useAuthStore, useCartStore, checkBuyerActionAllowed } from "@/store";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { buildBusinessSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 import { UnifiedActionDialog } from "@/components/checkout/unified-action-dialog";
-import { ListingQuickActions } from "@/components/public/listing-quick-actions";
-import { PortalBannerAd } from "@/components/public/portal-banner-ad";
+import {
+  UnifiedListingDetailShell,
+  type DetailQuickStat,
+} from "@/components/public/unified-listing-detail-shell";
 
 interface Props {
   service: any;
@@ -48,13 +43,16 @@ export function PublicServiceDetailView({
 
   const [bookingOpen, setBookingOpen] = useState(false);
 
+  const serviceTitle = service.name || service.title || "Professional Service";
   const price = Number(service.price || service.sale_price || service.regular_price || 0);
   const regularPrice = service.regular_price ? Number(service.regular_price) : null;
   const hasDiscount = Boolean(regularPrice && regularPrice > price);
   const discountPercent = hasDiscount && regularPrice ? Math.round(((regularPrice - price) / regularPrice) * 100) : 0;
+  const savingsAmount = hasDiscount && regularPrice ? Math.round(regularPrice - price) : 0;
 
   const providerName = provider?.name || service.provider_name || service.business_name || "Verified Service Center";
-  const providerLocation = [provider?.locality, provider?.city, provider?.state].filter(Boolean).join(", ") || service.city || "Varanasi";
+  const providerLocation =
+    [provider?.locality, provider?.city, provider?.state].filter(Boolean).join(", ") || service.city || "Varanasi";
   const providerPhone = provider?.phone || service.phone || "+91 9876543210";
   const providerWhatsapp = provider?.whatsapp || providerPhone.replace(/[^0-9]/g, "");
 
@@ -63,6 +61,8 @@ export function PublicServiceDetailView({
       ? buildProfessionalSeoUrl(provider)
       : buildBusinessSeoUrl(provider)
     : "#";
+
+  const imageUrl = service.default_image_url || service.image_url || "/placeholder-service.jpg";
 
   const handleBookNow = () => {
     if (!checkBuyerActionAllowed("Please sign in to book services", "make bookings")) {
@@ -83,7 +83,7 @@ export function PublicServiceDetailView({
     const added = addItem(
       {
         id: `srv_${service.id}`,
-        name: service.name || service.title,
+        name: serviceTitle,
         price: price,
         regular_price: regularPrice,
         image_url: service.default_image_url || service.image_url,
@@ -101,385 +101,275 @@ export function PublicServiceDetailView({
     );
 
     if (added) {
-      toast.success(`${service.name || service.title} added to your booked services!`);
+      toast.success(`${serviceTitle} added to your booked services!`);
       setIsOpen(true);
     }
   };
 
   const handleShare = () => {
     if (typeof window !== "undefined" && navigator.share) {
-      navigator.share({
-        title: service.name || service.title,
-        text: `Book ${service.name || service.title} in ${providerLocation}`,
-        url: window.location.href,
-      }).catch(() => {});
+      navigator
+        .share({
+          title: serviceTitle,
+          text: `Book ${serviceTitle} in ${providerLocation}`,
+          url: window.location.href,
+        })
+        .catch(() => {});
     } else if (typeof window !== "undefined") {
       navigator.clipboard.writeText(window.location.href);
       toast.success("Service link copied to clipboard!");
     }
   };
 
+  const quickStats: DetailQuickStat[] = [
+    {
+      label: "Estimated Time",
+      value: service.estimated_duration || `${service.duration_minutes || 60} mins`,
+      icon: <Clock className="size-4" />,
+      iconWrapClassName: "bg-blue-500/10 text-blue-600",
+    },
+    {
+      label: "Service Mode",
+      value: service.service_location || "Center & Doorstep",
+      icon: <MapPin className="size-4" />,
+      iconWrapClassName: "bg-indigo-500/10 text-indigo-600",
+    },
+    {
+      label: "Pricing Model",
+      value: <span className="capitalize">{service.pricing_model?.replace("_", " ") || "Fixed Price"}</span>,
+      icon: <Sparkles className="size-4" />,
+      iconWrapClassName: "bg-amber-500/10 text-amber-600",
+    },
+    {
+      label: "Guarantee",
+      value: "100% Verified",
+      icon: <ShieldCheck className="size-4" />,
+      iconWrapClassName: "bg-emerald-500/10 text-emerald-600",
+    },
+  ];
+
   return (
-    <div className="flex-1 bg-muted/20">
-      {/* Breadcrumb Header */}
-      <div className="border-b bg-card">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
-            <Link href="/" className="hover:text-primary transition-colors">Home</Link>
-            <ChevronRight className="size-3" />
-            <Link href="/services" className="hover:text-primary transition-colors">Services</Link>
-            {service.category_name && (
-              <>
-                <ChevronRight className="size-3" />
-                <span className="text-foreground font-medium">{service.category_name}</span>
-              </>
-            )}
-            <ChevronRight className="size-3" />
-            <span className="text-primary font-semibold truncate max-w-[240px]">{service.name || service.title}</span>
-          </div>
+    <UnifiedListingDetailShell
+      breadcrumbs={[
+        { label: "Home", href: "/" },
+        { label: "Services", href: "/services" },
+        ...(service.category_name ? [{ label: service.category_name }] : []),
+        { label: serviceTitle, className: "text-primary font-semibold truncate max-w-[240px]" },
+      ]}
+      adContext={{
+        section: "service",
+        city: service.city || provider?.city || null,
+        area: service.locality || provider?.locality || null,
+        businessCategoryId: provider?.category_id || service.business_category_id || null,
+        categoryId: service.category_id || null,
+        subcategoryId: service.subcategory_id || null,
+      }}
+      title={serviceTitle}
+      onShare={handleShare}
+      imageUrl={imageUrl}
+      imageAlt={serviceTitle}
+      imageTopLeftBadges={
+        <>
+          <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs px-2.5 py-1 flex items-center gap-1 shadow-sm border-0">
+            <ShieldCheck className="size-3" /> Verified Service
+          </Badge>
+          {service.subcategory_name && (
+            <Badge className="bg-black/60 text-white backdrop-blur-xs text-xs border-0">
+              {service.subcategory_name}
+            </Badge>
+          )}
+        </>
+      }
+      imageTopRightBadge={
+        hasDiscount ? (
+          <Badge className="bg-rose-600 text-white font-bold text-xs px-2.5 py-1 shadow-sm border-0">
+            {discountPercent}% OFF
+          </Badge>
+        ) : undefined
+      }
+      stats={quickStats}
+      topBadges={
+        <>
+          <Badge variant="outline" className="bg-primary/5 text-primary border-primary/20 text-xs font-bold">
+            {service.category_name || "Professional Service"}
+          </Badge>
+          <Badge variant="outline" className="text-xs text-emerald-600 border-emerald-300 bg-emerald-50/60 font-semibold">
+            Booking Open
+          </Badge>
+        </>
+      }
+      providerPrefix="Offered by"
+      providerName={providerName}
+      providerUrl={providerUrl}
+      providerIcon={
+        providerType === "professional" ? (
+          <Briefcase className="size-3.5 text-primary shrink-0" />
+        ) : (
+          <Store className="size-3.5 text-primary shrink-0" />
+        )
+      }
+      isVerified={Boolean(provider?.is_verified)}
+      verifiedAt={provider?.verified_at}
+      verifiedLabel="Verified Provider"
+      locationText={providerLocation}
+      priceLabel="Service Fee"
+      priceValue={price > 0 ? `₹${price.toLocaleString("en-IN")}` : "Contact for Quote"}
+      priceValueClassName="text-primary"
+      regularPriceText={hasDiscount && regularPrice ? `₹${regularPrice.toLocaleString("en-IN")}` : null}
+      discountBadge={
+        savingsAmount > 0 ? (
+          <Badge className="bg-emerald-500/15 text-emerald-700 border-0 text-[11px] font-bold">
+            Save ₹{savingsAmount.toLocaleString("en-IN")}
+          </Badge>
+        ) : undefined
+      }
+      priceCaption="Inclusive of all taxes & standard inspection"
+      primaryActions={
+        <div className="space-y-2">
+          <Button
+            size="lg"
+            onClick={(e) => {
+              if (!checkBuyerActionAllowed("Please sign in to book an appointment", "make bookings", e)) return;
+              setBookingOpen(true);
+            }}
+            className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm gap-2"
+          >
+            <Calendar className="size-4" /> Book Appointment Now
+          </Button>
+          <Button
+            variant="outline"
+            onClick={(e) => {
+              if (!checkBuyerActionAllowed("Please sign in to add services to your cart", "make bookings", e)) return;
+              handleBookNow();
+            }}
+            className="w-full text-xs font-semibold h-10 cursor-pointer gap-2"
+          >
+            <Sparkles className="size-4 text-primary" /> Add to Service Cart
+          </Button>
         </div>
-      </div>
+      }
+      quickActions={{
+        phone: providerPhone,
+        whatsapp: providerWhatsapp,
+        email: provider?.email || service.email,
+        whatsappText: `Hi, I am interested in booking ${serviceTitle}. Please share availability.`,
+        emailSubject: `Service Enquiry: ${serviceTitle}`,
+        onEnquiryEmailFallback: () => setBookingOpen(true),
+        cartItem: {
+          id: `srv_${service.id}`,
+          name: serviceTitle,
+          price: price,
+          regular_price: regularPrice,
+          image_url: service.default_image_url || service.image_url,
+          brand: providerName,
+          unit: service.pricing_model || "Service",
+          business_id: provider?.id || service.business_id || null,
+          business_name: providerName,
+          business_slug: provider?.slug || null,
+          item_type: "service",
+          vertical_type: "service",
+        },
+      }}
+      belowSplitContent={
+        <>
+          <div className="space-y-3">
+            <h3 className="text-base font-bold text-foreground">About This Service</h3>
+            <div className="prose prose-sm max-w-none text-muted-foreground leading-relaxed whitespace-pre-line text-xs sm:text-sm">
+              {service.description ||
+                `${serviceTitle} is offered with highest quality standards in ${providerLocation}. Expert professionals handle the entire service requirement with verified tools, clear timelines, and customer satisfaction guarantee.`}
+            </div>
+          </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 sm:pt-8">
-        <PortalBannerAd
-          section="service"
-          placement="top"
-          pageKind="detail"
-          city={service.city || provider?.city || null}
-          area={service.locality || provider?.locality || null}
-          businessCategoryId={provider?.category_id || service.business_category_id || null}
-          categoryId={service.category_id || null}
-          subcategoryId={service.subcategory_id || null}
-          hideFallback
-          className="mb-6"
-        />
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Main Service Content (2 Cols) */}
-          <div className="lg:col-span-2 space-y-6">
-            {/* Main Header Card */}
-            <Card className="rounded-2xl border shadow-xs overflow-hidden bg-card">
-              <div className="relative aspect-video sm:aspect-21/9 bg-muted overflow-hidden">
-                <Image
-                  src={service.default_image_url || service.image_url || "/placeholder-service.jpg"}
-                  alt={service.name || service.title}
-                  fill
-                  priority
-                  className="object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
-                <div className="absolute top-4 left-4 flex gap-2">
-                  <Badge className="bg-primary text-white font-bold text-xs shadow-sm">
-                    {service.category_name || "Professional Service"}
-                  </Badge>
-                  {service.subcategory_name && (
-                    <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-xs">
-                      {service.subcategory_name}
-                    </Badge>
-                  )}
+          <div className="space-y-3 pt-4 border-t">
+            <h3 className="text-base font-bold text-foreground">Key Inclusions &amp; Highlights</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              {[
+                "Complete end-to-end service execution by verified experts",
+                "Transparent pricing with no hidden travel or service charges",
+                "Full customer support and post-service warranty",
+                "Flexible scheduling (Morning, Afternoon & Evening slots)",
+              ].map((item, idx) => (
+                <div key={idx} className="flex items-start gap-2 text-foreground/80">
+                  <CheckCircle2 className="size-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <span>{item}</span>
                 </div>
-                <div className="absolute bottom-4 left-4 right-4 text-white">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                    {service.name || service.title}
-                  </h1>
-                  <p className="text-xs sm:text-sm text-white/80 mt-1 flex items-center gap-2">
-                    <MapPin className="size-3.5 text-primary" />
-                    Available in {providerLocation}
-                  </p>
-                </div>
-              </div>
-
-              <CardContent className="p-6 space-y-6">
-                {/* Highlights bar */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-muted/40 border">
-                  <div>
-                    <span className="text-[11px] text-muted-foreground block font-medium">Estimated Time</span>
-                    <span className="text-xs font-bold text-foreground flex items-center gap-1 mt-0.5">
-                      <Clock className="size-3.5 text-primary" />
-                      {service.estimated_duration || `${service.duration_minutes || 60} mins`}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-muted-foreground block font-medium">Service Location</span>
-                    <span className="text-xs font-bold text-foreground flex items-center gap-1 mt-0.5">
-                      <MapPin className="size-3.5 text-primary" />
-                      {service.service_location || "At Center & Doorstep"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-muted-foreground block font-medium">Pricing Model</span>
-                    <span className="text-xs font-bold text-foreground capitalize mt-0.5 block">
-                      {service.pricing_model?.replace("_", " ") || "Fixed Price"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-muted-foreground block font-medium">Guarantee</span>
-                    <span className="text-xs font-bold text-emerald-600 flex items-center gap-1 mt-0.5">
-                      <ShieldCheck className="size-3.5" />
-                      100% Verified
-                    </span>
-                  </div>
-                </div>
-
-                {/* Description */}
-                <div className="space-y-3">
-                  <h3 className="text-base font-bold text-foreground">About This Service</h3>
-                  <div className="prose prose-sm max-w-none text-muted-foreground leading-relaxed whitespace-pre-line text-xs sm:text-sm">
-                    {service.description ||
-                      `${service.name || service.title} is offered with highest quality standards in ${providerLocation}. Expert professionals handle the entire service requirement with verified tools, clear timelines, and customer satisfaction guarantee.`}
-                  </div>
-                </div>
-
-                {/* Key Benefits */}
-                <div className="space-y-3 pt-2 border-t">
-                  <h3 className="text-base font-bold text-foreground">Key Inclusions & Highlights</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    {[
-                      "Complete end-to-end service execution by verified experts",
-                      "Transparent pricing with no hidden travel or service charges",
-                      "Full customer support and post-service warranty",
-                      "Flexible scheduling (Morning, Afternoon & Evening slots)",
-                    ].map((item, idx) => (
-                      <div key={idx} className="flex items-start gap-2 text-foreground/80">
-                        <CheckCircle2 className="size-4 text-emerald-500 shrink-0 mt-0.5" />
-                        <span>{item}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Customer Reviews Section */}
-            <Card className="rounded-2xl border shadow-xs bg-card">
-              <CardHeader className="p-6 pb-3 border-b flex flex-row items-center justify-between">
-                <div>
-                  <CardTitle className="text-base font-bold text-foreground flex items-center gap-2">
-                    <Star className="size-4.5 text-amber-500 fill-amber-500" />
-                    Customer Reviews & Feedback ({reviews.length > 0 ? reviews.length : "Verified"})
-                  </CardTitle>
-                </div>
-              </CardHeader>
-              <CardContent className="p-6 space-y-4">
-                {(reviews.length > 0 ? reviews : [
+              ))}
+            </div>
+          </div>
+        </>
+      }
+      afterMainCard={
+        <Card className="rounded-2xl border shadow-xs bg-card">
+          <CardHeader className="p-6 pb-3 border-b flex flex-row items-center justify-between">
+            <CardTitle className="text-base font-bold text-foreground flex items-center gap-2">
+              <Star className="size-4.5 text-amber-500 fill-amber-500" />
+              Customer Reviews &amp; Feedback ({reviews.length > 0 ? reviews.length : "Verified"})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-6 space-y-4">
+            {(reviews.length > 0
+              ? reviews
+              : [
                   {
                     id: 1,
                     rating: 5,
                     title: "Excellent service on time",
-                    review: "Very professional team. Completed the entire task within the promised time frame. Highly recommended in Varanasi!",
+                    review: "Very professional team. Completed the entire task within the promised time frame.",
                     user_name: "Prakash Sharma",
-                    created_at: "2026-05-12T10:00:00Z",
                   },
                   {
                     id: 2,
                     rating: 5,
                     title: "Reasonable price and great quality",
-                    review: "Found this through the marketplace portal. Smooth communication, proper invoicing, and courteous staff.",
+                    review: "Smooth communication, proper invoicing, and courteous staff.",
                     user_name: "Ritu Verma",
-                    created_at: "2026-06-04T14:30:00Z",
                   },
-                ]).map((r) => (
-                  <div key={r.id} className="p-4 rounded-xl border bg-muted/20 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs text-foreground">{r.user_name || "Satisfied Client"}</span>
-                      <div className="flex items-center gap-1">
-                        {Array.from({ length: Math.max(0, Math.min(5, Math.round(Number(r.rating) || 5))) }).map((_, i) => (
-                          <Star key={i} className="size-3 text-amber-500 fill-amber-500" />
-                        ))}
-                      </div>
-                    </div>
-                    {r.title && <p className="text-xs font-semibold text-foreground">{r.title}</p>}
-                    <p className="text-xs text-muted-foreground">{r.review}</p>
+                ]
+            ).map((r) => (
+              <div key={r.id} className="p-4 rounded-xl border bg-muted/20 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs text-foreground">{r.user_name || "Satisfied Client"}</span>
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: Math.max(0, Math.min(5, Math.round(Number(r.rating) || 5))) }).map((_, i) => (
+                      <Star key={i} className="size-3 text-amber-500 fill-amber-500" />
+                    ))}
                   </div>
-                ))}
-              </CardContent>
-            </Card>
-            <PortalBannerAd
-              section="service"
-              placement="middle"
-              pageKind="detail"
-              city={service.city || provider?.city || null}
-              area={service.locality || provider?.locality || null}
-              businessCategoryId={provider?.category_id || service.business_category_id || null}
-              categoryId={service.category_id || null}
-              subcategoryId={service.subcategory_id || null}
-              spotIndex={1}
-              hideFallback
-            />
-          </div>
-
-          {/* Right Column (Booking, Pricing & Provider Card) */}
-          <div className="space-y-6 sticky-right-sidebar">
-            {/* Sticky Pricing & Booking Card */}
-            <Card className="py-0 gap-0 rounded-2xl border shadow-md bg-card overflow-hidden">
-              <div className="p-5 space-y-4">
-                <div>
-                  <span className="text-xs text-muted-foreground font-semibold">Service Fee</span>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-3xl font-black text-foreground">
-                      ₹{price > 0 ? price.toLocaleString("en-IN") : "Contact for Quote"}
-                    </span>
-                    {hasDiscount && (
-                      <>
-                        <span className="text-sm text-muted-foreground line-through">
-                          ₹{regularPrice?.toLocaleString("en-IN")}
-                        </span>
-                        <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 text-xs font-bold">
-                          {discountPercent}% OFF
-                        </Badge>
-                      </>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground mt-1">
-                    Inclusive of all taxes & standard inspection
-                  </p>
                 </div>
-
-                <div className="space-y-2.5">
-                  <Button
-                    onClick={(e) => {
-                      if (!checkBuyerActionAllowed("Please sign in to book an appointment", "make bookings", e)) return;
-                      setBookingOpen(true);
-                    }}
-                    className="w-full text-xs font-bold py-5 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
-                  >
-                    <Calendar className="size-4 mr-2" /> Book Appointment Now
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={(e) => {
-                      if (!checkBuyerActionAllowed("Please sign in to add services to your cart", "make bookings", e)) return;
-                      handleBookNow();
-                    }}
-                    className="w-full text-xs font-semibold py-5 cursor-pointer"
-                  >
-                    <Sparkles className="size-4 mr-2 text-primary" /> Add to Service Cart
-                  </Button>
-                </div>
-
-                {/* Direct Contact & Add to Cart Buttons */}
-                <div className="pt-2 border-t">
-                  <ListingQuickActions
-                    phone={providerPhone}
-                    whatsapp={providerWhatsapp}
-                    email={provider?.email || service.email}
-                    whatsappText={`Hi, I am interested in booking ${service.name || service.title}. Please share availability.`}
-                    emailSubject={`Service Enquiry: ${service.name || service.title}`}
-                    onEnquiryEmailFallback={() => setBookingOpen(true)}
-                    cartItem={{
-                      id: `srv_${service.id}`,
-                      name: service.name || service.title,
-                      price: price,
-                      regular_price: regularPrice,
-                      image_url: service.default_image_url || service.image_url,
-                      brand: providerName,
-                      unit: service.pricing_model || "Service",
-                      business_id: provider?.id || service.business_id || null,
-                      business_name: providerName,
-                      business_slug: provider?.slug || null,
-                      item_type: "service",
-                      vertical_type: "service",
-                    }}
-                  />
-                </div>
-
-                <div className="pt-2 border-t flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Share this service:</span>
-                  <button
-                    type="button"
-                    onClick={handleShare}
-                    className="flex items-center gap-1 hover:text-primary font-semibold transition-colors cursor-pointer"
-                  >
-                    <Share2 className="size-3.5" /> Share
-                  </button>
-                </div>
-
-                {/* Provider Info Section */}
-                <div className="pt-4 border-t space-y-3">
-                  <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">
-                    Offered By
-                  </span>
-                  <div className="flex items-start gap-3">
-                    {providerUrl !== "#" ? (
-                      <Link href={providerUrl} className="block cursor-pointer shrink-0" title={`Visit ${providerName} Profile`}>
-                        <div className="size-11 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 flex items-center justify-center font-bold text-base transition-colors">
-                          {providerType === "professional" ? <Briefcase className="size-5" /> : <Store className="size-5" />}
-                        </div>
-                      </Link>
-                    ) : (
-                      <div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold text-base shrink-0">
-                        {providerType === "professional" ? <Briefcase className="size-5" /> : <Store className="size-5" />}
-                      </div>
-                    )}
-                    <div className="flex-1 min-w-0">
-                      {providerUrl !== "#" ? (
-                        <Link href={providerUrl} className="block cursor-pointer group/prov" title={`Visit ${providerName} Profile`}>
-                          <h4 className="font-bold text-sm text-foreground group-hover/prov:text-primary group-hover/prov:underline transition-colors truncate">
-                            {providerName}
-                          </h4>
-                        </Link>
-                      ) : (
-                        <h4 className="font-bold text-sm text-foreground truncate">{providerName}</h4>
-                      )}
-                      <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                        <MapPin className="size-3 text-primary shrink-0" />
-                        <span className="truncate">{providerLocation}</span>
-                      </p>
-                      <Badge variant="secondary" className="mt-2 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
-                        <ShieldCheck className="size-3 mr-1" /> Verified Provider
-                      </Badge>
-                    </div>
-                  </div>
-
-                  {provider?.about && (
-                    <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
-                      {provider.about}
-                    </p>
-                  )}
-
-                  <Button asChild variant="outline" size="sm" className="w-full text-xs font-semibold">
-                    <Link href={providerUrl}>
-                      View Full Profile & All Listings <ArrowRight className="size-3.5 ml-1" />
-                    </Link>
-                  </Button>
-                </div>
+                {r.title && <p className="text-xs font-semibold text-foreground">{r.title}</p>}
+                <p className="text-xs text-muted-foreground">{r.review}</p>
               </div>
-            </Card>
-            <PortalBannerAd
-              section="service"
-              placement="right_sidebar"
-              pageKind="detail"
-              city={service.city || provider?.city || null}
-              area={service.locality || provider?.locality || null}
-              businessCategoryId={provider?.category_id || service.business_category_id || null}
-              categoryId={service.category_id || null}
-              subcategoryId={service.subcategory_id || null}
-              spotIndex={2}
-              hideFallback
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Unified Booking Modal */}
-      <UnifiedActionDialog
-        open={bookingOpen}
-        onOpenChange={setBookingOpen}
-        item={{
-          id: service.id,
-          name: service.name || service.title || "Service",
-          verticalType: "service",
-          price: price,
-          regularPrice: regularPrice,
-          durationLabel: service.estimated_duration || (service.duration_minutes ? `${service.duration_minutes} mins` : null),
-          providerName: providerName,
-          providerAddress: providerLocation,
-          providerPhone: providerPhone,
-          businessId: providerType === "business" ? (provider?.id || service.business_id || service.businessId || null) : (service.business_id || null),
-          professionalId: providerType === "professional" ? (provider?.id || service.professional_id || service.professionalId || null) : (service.professional_id || null),
-          institutionId: provider?.institution_id || service.institution_id || null,
-          sellerUserId: provider?.user_id || service.user_id || null,
-        }}
-      />
-    </div>
+            ))}
+          </CardContent>
+        </Card>
+      }
+      modalContent={
+        <UnifiedActionDialog
+          open={bookingOpen}
+          onOpenChange={setBookingOpen}
+          item={{
+            id: service.id,
+            name: serviceTitle,
+            verticalType: "service",
+            price: price,
+            regularPrice: regularPrice,
+            durationLabel:
+              service.estimated_duration || (service.duration_minutes ? `${service.duration_minutes} mins` : null),
+            providerName: providerName,
+            providerAddress: providerLocation,
+            providerPhone: providerPhone,
+            businessId:
+              providerType === "business"
+                ? provider?.id || service.business_id || service.businessId || null
+                : service.business_id || null,
+            professionalId:
+              providerType === "professional"
+                ? provider?.id || service.professional_id || service.professionalId || null
+                : service.professional_id || null,
+            institutionId: provider?.institution_id || service.institution_id || null,
+            sellerUserId: provider?.user_id || service.user_id || null,
+          }}
+        />
+      }
+    />
   );
 }

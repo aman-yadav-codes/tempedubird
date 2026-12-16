@@ -118,7 +118,7 @@ export default async function JobDetailPage({ params }: Props) {
           }}
         />
       )}
-      <JobDetailClient params={params} />
+      <JobDetailClient params={params} initialJob={job} />
     </>
   );
 }
