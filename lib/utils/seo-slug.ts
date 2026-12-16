@@ -288,7 +288,7 @@ export function buildServiceSeoUrl(service: {
 
 /**
  * Build rich SEO-friendly URL for a Course / Academic Program
- * Format: /{category}/{course-name}
+ * Format: /{category}-courses/{course-name}
  */
 export function buildCourseSeoUrl(course: {
   id?: number | string;
@@ -303,7 +303,15 @@ export function buildCourseSeoUrl(course: {
   state?: string | null;
   institution_name?: string | null;
 }): string {
-  const catSlug = slugify(course.category_name || course.category_slug || "education-coaching") || "education-coaching";
+  const rawCat = stripLeadingVerticalPrefix(
+    stripTrailingInLoc(slugify(course.category_name || course.category_slug || "")),
+    "course"
+  );
+  const cleanCat =
+    !rawCat || rawCat === "courses" || rawCat === "course" || rawCat.startsWith("all-")
+      ? "education-coaching"
+      : rawCat.replace(/-courses?$/i, "") || "education-coaching";
+  const catWithVertical = `${cleanCat}-courses`;
   const title = course.name || course.title || `course-${course.id}`;
   const baseSlug = stripLocationSuffixFromSlug(course.slug || title, {
     locality: course.locality,
@@ -311,7 +319,7 @@ export function buildCourseSeoUrl(course: {
     state: course.state,
   });
 
-  return `/${catSlug}/${baseSlug}`;
+  return `/${catWithVertical}/${baseSlug}`;
 }
 
 /**

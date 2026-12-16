@@ -96,14 +96,34 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         : targetSlug.includes("-in-")
           ? targetSlug.split("-in-").pop() || ""
           : "";
-      return {
-        type: "explore" as const,
-        category: parsedRootOnlyCatVert.categorySlug,
-        subcategory: targetSlug.startsWith("in-") ? "" : withoutLocation,
-        categoryName: parsedRootOnlyCatVert.categoryName || undefined,
-        categoryType: parsedRootOnlyCatVert.vertical,
-        city: cityPart || parsedRootOnlyCatVert.city || "",
-      };
+      let isCategorySubSlug =
+        targetSlug.startsWith("in-") ||
+        targetSlug.startsWith("all-") ||
+        targetSlug.startsWith("category-") ||
+        Boolean(KNOWN_CATEGORY_SLUG_LABELS[withoutLocation] || KNOWN_CATEGORY_SLUG_LABELS[targetSlug]);
+      if (!isCategorySubSlug && withoutLocation) {
+        try {
+          const subCatCheck = await db.query(
+            `SELECT id FROM categories WHERE COALESCE(is_deleted, FALSE) = FALSE AND (LOWER(slug) = $1 OR LOWER(slug) = $2) LIMIT 1`,
+            [withoutLocation, targetSlug]
+          );
+          if (subCatCheck.rows.length > 0) {
+            isCategorySubSlug = true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (isCategorySubSlug) {
+        return {
+          type: "explore" as const,
+          category: parsedRootOnlyCatVert.categorySlug,
+          subcategory: targetSlug.startsWith("in-") ? "" : withoutLocation,
+          categoryName: parsedRootOnlyCatVert.categoryName || undefined,
+          categoryType: parsedRootOnlyCatVert.vertical,
+          city: cityPart || parsedRootOnlyCatVert.city || "",
+        };
+      }
     }
 
     // 0a. Check if this path represents a Category Listing or Location Filter route
@@ -633,8 +653,8 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           mc.university_name,
           mc.icon_url,
           mc.thumbnail_url,
-          COALESCE(c.name, 'Digital 2D Animation') AS category_name,
-          COALESCE(c.slug, 'digital-2d-animation') AS category_slug,
+          COALESCE(c.name, 'Education & Coaching') AS category_name,
+          COALESCE(c.slug, 'education-coaching') AS category_slug,
           inst.name AS institution_name,
           inst.slug AS institution_slug,
           inst.id AS institution_id,
@@ -647,10 +667,11 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         LEFT JOIN institution_profiles inst ON inst.id = ic.institution_id
         LEFT JOIN locations loc ON loc.id = inst.location_id
         WHERE COALESCE(mc.is_active, TRUE) = TRUE
+          AND COALESCE(mc.is_deleted, FALSE) = FALSE
           AND (
             LOWER(mc.slug) = $1
             OR LOWER(mc.slug) = $2
-            OR ($5::boolean = TRUE AND mc.id = $3 AND $3 > 0)
+            OR ($4::boolean = TRUE AND mc.id = $3 AND $3 > 0)
             OR (LENGTH(COALESCE(mc.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
               LOWER(mc.slug) LIKE $2 || '-%'
               OR $1 LIKE LOWER(mc.slug) || '-%'
@@ -659,7 +680,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           )
         ORDER BY (CASE WHEN LOWER(mc.slug) = $1 THEN 0 WHEN LOWER(mc.slug) = $2 THEN 1 ELSE 2 END), mc.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1, fullJoinedSlug, isStrictBusinessIdSlug]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
       );
 
       if (masterCourseRes.rows.length > 0) {
@@ -709,7 +730,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           AND (
             LOWER(ip.slug) = $1
             OR LOWER(ip.slug) = $2
-            OR ($5::boolean = TRUE AND ip.id = $3 AND $3 > 0)
+            OR ($4::boolean = TRUE AND ip.id = $3 AND $3 > 0)
             OR (LENGTH(COALESCE(ip.slug, '')) >= 8 AND LENGTH($2) >= 8 AND (
               LOWER(ip.slug) LIKE $2 || '-%'
               OR $1 LIKE LOWER(ip.slug) || '-%'
@@ -718,7 +739,7 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
           )
         ORDER BY (CASE WHEN LOWER(ip.slug) = $1 THEN 0 WHEN LOWER(ip.slug) = $2 THEN 1 ELSE 2 END), ip.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1, fullJoinedSlug, isStrictBusinessIdSlug]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
       );
 
       if (courseRes.rows.length > 0) {
@@ -1290,6 +1311,18 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
       "financial", "finance",
       "places", "place",
     ]);
+    if (numId === 0 && parsedRootOnlyCatVert && withoutLocation) {
+      const cityPart = targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() || "" : "";
+      return {
+        type: "explore" as const,
+        category: parsedRootOnlyCatVert.categorySlug,
+        subcategory: withoutLocation,
+        categoryName: parsedRootOnlyCatVert.categoryName || undefined,
+        categoryType: parsedRootOnlyCatVert.vertical,
+        city: cityPart || parsedRootOnlyCatVert.city || "",
+      };
+    }
+
     if (numId === 0 && verticalRoutePrefixes.has(rawCategory) && withoutLocation) {
       const cityPart = targetSlug.includes("-in-") ? targetSlug.split("-in-").pop() || "" : "";
       return {
@@ -1677,6 +1710,10 @@ export default async function SeoCategoryProfilePage({ params }: Props) {
   if (data.type === "course") {
     const c = data.course;
     const canonicalUrl = buildCourseSeoUrl(c);
+    const currentPath = `/${resolved.category}/${resolved.slug.join("/")}`.toLowerCase();
+    if (canonicalUrl && canonicalUrl.toLowerCase() !== currentPath) {
+      redirect(canonicalUrl);
+    }
 
     return (
       <>
