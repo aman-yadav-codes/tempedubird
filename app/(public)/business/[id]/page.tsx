@@ -2,7 +2,7 @@ import { cache, Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
-import { extractIdFromSlug, buildBusinessSeoUrl } from "@/lib/utils/seo-slug";
+import { extractIdFromSlug, buildBusinessSeoUrl, slugify } from "@/lib/utils/seo-slug";
 import { PublicBusinessProfileClient } from "@/components/profile/public-business-profile-client";
 import { filterListingsByBusinessCategory } from "@/lib/utils/business-vertical-filter";
 import { getAllCompanyFaqs, getCompanyPaymentMethods } from "@/lib/queries/company";
@@ -19,9 +19,10 @@ interface Props {
   params: Promise<{ id: string }> | { id: string };
 }
 
-export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
+export const fetchBusinessFullData = cache(async (idOrSlug: string, preferredCategorySlug?: string) => {
   try {
     const rawParam = String(idOrSlug || "").trim();
+    const prefCat = slugify(preferredCategorySlug || "");
     const explicitBpMatch = /^bp:(\d+)$/i.exec(rawParam);
     const explicitIpMatch = /^ip:(\d+)$/i.exec(rawParam);
     const explicitBpId = explicitBpMatch ? Number(explicitBpMatch[1]) : 0;
@@ -38,7 +39,9 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
     const bpSelectSql = `SELECT
         bp.*,
         c.name AS category_name,
+        c.slug AS category_slug,
         sc.name AS subcategory_name,
+        sc.slug AS subcategory_slug,
         COALESCE(
           (
             SELECT ARRAY_AGG(sx.name ORDER BY arr.ord)
@@ -97,11 +100,48 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
         `${bpSelectSql}
          WHERE LOWER(bp.slug) = LOWER($1)
            AND COALESCE(bp.is_active, TRUE) = TRUE
-         ORDER BY (bp.institution_profile_id IS NOT NULL) DESC, (bp.user_id IS NOT NULL) DESC, bp.id DESC
+         ORDER BY (CASE WHEN $2 <> '' AND (LOWER(COALESCE(c.slug, '')) = $2 OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = $2) THEN 0 ELSE 1 END),
+           (bp.institution_profile_id IS NOT NULL) DESC, (bp.user_id IS NOT NULL) DESC, bp.id DESC
          LIMIT 1`,
-        [cleanParam]
+        [cleanParam, prefCat]
       );
       business = exactBpRes.rows[0] ?? null;
+
+      if (!business) {
+        // Fallback: exact slugified business name match (including stripped trailing -N legacy suffix) or unambiguous legacy token match
+        const normParam = slugify(cleanParam);
+        const strippedNumParam = normParam.replace(/-\d+$/, "");
+        const paramTokens = normParam.split("-").filter((t) => t.length >= 3 && !["and", "the", "for", "pvt", "ltd"].includes(t));
+        const nameMatchRes = await db.query(
+          `${bpSelectSql}
+           WHERE COALESCE(bp.is_active, TRUE) = TRUE
+             AND (
+               TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', '')), '[^a-z0-9]+', '-', 'g')) IN ($1, $3)
+               OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(REPLACE(REPLACE(COALESCE(bp.name, ''), '''', ''), '&', 'and')), '[^a-z0-9]+', '-', 'g')) IN ($1, $3)
+             )
+           ORDER BY (CASE WHEN $2 <> '' AND (LOWER(COALESCE(c.slug, '')) = $2 OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = $2) THEN 0 ELSE 1 END),
+             (bp.institution_profile_id IS NOT NULL) DESC, bp.id ASC
+           LIMIT 1`,
+          [normParam, prefCat, strippedNumParam || normParam]
+        );
+        business = nameMatchRes.rows[0] ?? null;
+
+        if (!business && paramTokens.length >= 2) {
+          const likeClauses = paramTokens.map((_, idx) => `bp.name ILIKE $${idx + 2}`).join(" AND ");
+          const tokenRes = await db.query(
+            `${bpSelectSql}
+             WHERE COALESCE(bp.is_active, TRUE) = TRUE
+               AND ${likeClauses}
+             ORDER BY (CASE WHEN $1 <> '' AND (LOWER(COALESCE(c.slug, '')) = $1 OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(c.name, '')), '[^a-z0-9]+', '-', 'g')) = $1) THEN 0 ELSE 1 END),
+               LENGTH(bp.name) ASC, bp.id DESC
+             LIMIT 2`,
+            [prefCat, ...paramTokens.map((t) => `%${t}%`)]
+          );
+          if (tokenRes.rows.length === 1 || prefCat) {
+            business = tokenRes.rows[0] ?? null;
+          }
+        }
+      }
 
       if (!business) {
         // Check exact institution_profiles slug and prefer its linked business_profiles row if one exists
@@ -188,6 +228,7 @@ export const fetchBusinessFullData = cache(async (idOrSlug: string) => {
           l.longitude,
           'IN'::text AS country_code,
           TRUE AS is_verified,
+          COALESCE(ip.updated_at, ip.created_at) AS verified_at,
           ip.is_active,
           COALESCE(
             NULLIF(TRIM(ip.logo_url), ''),
@@ -1010,18 +1051,18 @@ export default async function BusinessProfilePage({ params }: Props) {
     notFound();
   }
 
-  // Canonical SEO redirect to category + subcategory + location URL
+  // Canonical SEO redirect to /business/{category}/{business-slug}
   const canonicalSeoUrl = buildBusinessSeoUrl(data.business);
-  if (canonicalSeoUrl && !canonicalSeoUrl.startsWith("/business/")) {
+  const currentPath = `/business/${resolvedParams.id}`;
+  if (canonicalSeoUrl && canonicalSeoUrl.toLowerCase() !== currentPath.toLowerCase()) {
     redirect(canonicalSeoUrl);
   }
 
   const bizScopeIds = [data.business.id, data.business.institution_profile_id].filter(
     (v): v is number => typeof v === "number" && Number.isInteger(v) && v > 0
   );
-  const storefrontPath = data.business.slug
-    ? `/business/${data.business.slug}`
-    : `/business/${resolvedParams.id}`;
+  const catSlug = slugify(data.business.category_slug || data.business.category_name || "");
+  const storefrontPath = canonicalSeoUrl || (data.business.slug ? `/business/${data.business.slug}` : `/business/${resolvedParams.id}`);
   const seoTextContent =
     (await findSeoTextContentForUrl(storefrontPath, bizScopeIds).catch(() => null)) ||
     (await findSeoTextContentForUrl("/", bizScopeIds).catch(() => null));
@@ -1036,7 +1077,7 @@ export default async function BusinessProfilePage({ params }: Props) {
           reviews: data.reviews || [],
           breadcrumbs: [
             ...(data.business.category_name
-              ? [{ name: data.business.category_name, url: "/businesses" }]
+              ? [{ name: data.business.category_name, url: catSlug ? `/businesses/${catSlug}` : "/businesses" }]
               : [{ name: "Businesses", url: "/businesses" }]),
             { name: data.business.name, url: canonicalSeoUrl || storefrontPath },
           ],

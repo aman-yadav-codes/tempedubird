@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { formatCombinedAddress } from "@/lib/utils/format-address";
+import { buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 import {
   Building2,
   MapPin,
@@ -87,6 +88,7 @@ import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
 import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
 import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
+import { VerifiedBadge } from "@/components/shared/verified-badge";
 import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import { PortalBannerAd } from "@/components/public/portal-banner-ad";
@@ -1383,10 +1385,11 @@ export function PublicBusinessProfileClient({
                     {business.name}
                   </h1>
                   {business.is_verified && (
-                    <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 text-xs py-0.5">
-                      <ShieldCheck className="size-3.5" />
-                      <span>Verified Business</span>
-                    </Badge>
+                    <VerifiedBadge
+                      verifiedAt={business.verified_at}
+                      label="Verified Business"
+                      variant="solid"
+                    />
                   )}
                   {business.is_featured && (
                     <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-xs py-0.5">
@@ -1785,8 +1788,12 @@ export function PublicBusinessProfileClient({
                             Verification
                           </span>
                           {business.is_verified ? (
-                            <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 block flex items-center gap-1">
-                              <ShieldCheck className="size-3.5" /> Verified
+                            <span className="mt-0.5 block">
+                              <VerifiedBadge
+                                verifiedAt={business.verified_at}
+                                label="Verified"
+                                variant="inline"
+                              />
                             </span>
                           ) : (
                             <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 mt-0.5 block flex items-center gap-1">
@@ -2535,12 +2542,10 @@ export function PublicBusinessProfileClient({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                           {professionals.slice(0, 6).map((prof) => {
                             const isOwnerMember = Boolean(prof.is_owner || prof.member_type === "owner");
-                            const resolvedProfSlug =
-                              prof.slug ||
-                              (prof.user_id
-                                ? `${String(prof.name || "member").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member"}-staff-${prof.user_id}`
-                                : null);
-                            const profUrl = resolvedProfSlug ? `/professional/${resolvedProfSlug}` : null;
+                            const profUrl =
+                              prof.slug || prof.user_id || prof.name
+                                ? buildProfessionalSeoUrl(prof)
+                                : null;
                             const cardInner = (
                               <div
                                 className={cn(
@@ -2739,9 +2744,11 @@ export function PublicBusinessProfileClient({
                             <span>Business Owner / Leadership</span>
                           </span>
                           {business.is_verified && (
-                            <Badge variant="outline" className="text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 border-emerald-500/30">
-                              Verified
-                            </Badge>
+                            <VerifiedBadge
+                              verifiedAt={business.verified_at}
+                              label="Verified"
+                              variant="outline"
+                            />
                           )}
                         </CardTitle>
                       </CardHeader>
@@ -4874,12 +4881,10 @@ export function PublicBusinessProfileClient({
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
                   {professionals.map((prof) => {
                     const isOwnerMember = Boolean(prof.is_owner || prof.member_type === "owner");
-                    const resolvedProfSlug =
-                      prof.slug ||
-                      (prof.user_id
-                        ? `${String(prof.name || "member").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member"}-staff-${prof.user_id}`
-                        : null);
-                    const profUrl = resolvedProfSlug ? `/professional/${resolvedProfSlug}` : null;
+                    const profUrl =
+                      prof.slug || prof.user_id || prof.name
+                        ? buildProfessionalSeoUrl(prof)
+                        : null;
                     return (
                     <Card
                       key={prof.id}
@@ -5076,8 +5081,12 @@ export function PublicBusinessProfileClient({
                             Verification
                           </span>
                           {business.is_verified ? (
-                            <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 block flex items-center gap-1">
-                              <ShieldCheck className="size-3.5" /> Verified Store
+                            <span className="mt-0.5 block">
+                              <VerifiedBadge
+                                verifiedAt={business.verified_at}
+                                label="Verified Store"
+                                variant="inline"
+                              />
                             </span>
                           ) : (
                             <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 mt-0.5 block flex items-center gap-1">

@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth/category-business-type-roles";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { ensureUserPasswordsTable } from "./user-passwords";
+import { syncUserProfessionalSlug } from "@/lib/utils/slug-sync";
 
 type Queryable = {
   query: <T extends QueryResultRow = QueryResultRow>(
@@ -2455,6 +2456,7 @@ export const createAdminUserWithDetails = async (
     await replaceUserDocuments(client, user.id, data.documents, adminId);
     await replaceStaffSalaryComponents(client, user.id, data.salary_components);
     await replaceStaffCommissionStructure(client, user.id, data.commission);
+    await syncUserProfessionalSlug(client, user.id);
 
     await client.query("COMMIT");
 
@@ -3194,6 +3196,7 @@ export const updateAdminUserWithDetails = async (
     await replaceUserDocuments(client, id, data.documents, adminId);
     await replaceStaffSalaryComponents(client, id, data.salary_components);
     await replaceStaffCommissionStructure(client, id, data.commission);
+    await syncUserProfessionalSlug(client, id);
 
     await client.query("COMMIT");
 

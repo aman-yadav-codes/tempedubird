@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
-import { parseDiscoverySeoSlug } from "@/lib/utils/seo-slug";
+import { parseDiscoverySeoSlug, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +40,10 @@ export default async function BusinessesAliasOrListingPage({
   const { categorySlug, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const canonicalUrl = buildDiscoverySeoUrl({ type: "business", category: categorySlug, location: city });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

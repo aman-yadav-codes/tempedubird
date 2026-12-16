@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
-import { parseDiscoverySeoSlug } from "@/lib/utils/seo-slug";
+import { parseDiscoverySeoSlug, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
 import { extractStaffUserIdFromSlug } from "@/lib/queries/professional-detail";
 import type { Metadata } from "next";
@@ -49,13 +49,27 @@ export default async function ProfessionalsAliasOrListingPage({
     if (profCheck.rows.length > 0) {
       redirect(`/professional/${profCheck.rows[0].slug || profCheck.rows[0].id}`);
     }
+    const staffCheck = await db.query(
+      `SELECT professional_slug FROM user_profiles WHERE user_id = $1 AND NULLIF(TRIM(professional_slug), '') IS NOT NULL LIMIT 1`,
+      [numId]
+    );
+    if (staffCheck.rows.length > 0) {
+      redirect(`/professional/${staffCheck.rows[0].professional_slug}`);
+    }
   } else if (!rawId.includes("-in-") && !rawId.startsWith("all-") && !rawId.startsWith("in-")) {
     const profCheck = await db.query(
-      `SELECT id, slug FROM professional_profiles WHERE slug = $1 AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
+      `SELECT id, slug FROM professional_profiles WHERE LOWER(slug) = LOWER($1) AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
       [rawId]
     );
     if (profCheck.rows.length > 0) {
       redirect(`/professional/${profCheck.rows[0].slug || profCheck.rows[0].id}`);
+    }
+    const staffCheck = await db.query(
+      `SELECT professional_slug FROM user_profiles WHERE LOWER(professional_slug) = LOWER($1) LIMIT 1`,
+      [rawId]
+    );
+    if (staffCheck.rows.length > 0) {
+      redirect(`/professional/${staffCheck.rows[0].professional_slug}`);
     }
   }
 
@@ -63,6 +77,10 @@ export default async function ProfessionalsAliasOrListingPage({
   const { categorySlug, categoryName, city } = parseDiscoverySeoSlug(rawId);
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
+  const canonicalUrl = buildDiscoverySeoUrl({ type: "professional", category: categorySlug, location: city });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

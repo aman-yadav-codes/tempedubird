@@ -45,7 +45,12 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
   const ownerPhone = owner?.phone || property.phone || "+91 9876543210";
   const ownerWhatsapp = owner?.whatsapp || ownerPhone.replace(/[^0-9]/g, "");
   const businessSlug = owner?.slug || property.business_slug || property.business_id;
-  const businessUrl = businessSlug ? `/business/${businessSlug}` : (owner ? buildBusinessSeoUrl(owner) : "#");
+  const businessUrl =
+    owner && (owner.category_slug || owner.category_name)
+      ? buildBusinessSeoUrl(owner)
+      : businessSlug
+      ? `/business/${businessSlug}`
+      : "#";
 
   const price = Number(property.price || property.rent_amount || 0);
 

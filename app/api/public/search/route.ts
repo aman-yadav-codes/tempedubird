@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { parseSearchIntent } from "@/lib/utils/search-intent";
-import { buildBusinessSeoUrl, buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, buildDiscoverySeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
@@ -123,8 +123,10 @@ export async function GET(req: NextRequest) {
             ), '[]'::jsonb) AS platform_branches_list,
             c.id AS category_id,
             c.name AS category_name,
+            c.slug AS category_slug,
             sc.id AS subcategory_id,
-            sc.name AS subcategory_name
+            sc.name AS subcategory_name,
+            sc.slug AS subcategory_slug
           FROM business_profiles bp
           LEFT JOIN categories c ON c.id = bp.category_id
           LEFT JOIN categories sc ON sc.id = bp.subcategory_id
@@ -159,7 +161,9 @@ export async function GET(req: NextRequest) {
             name: r.name,
             slug: r.slug,
             category_name: r.category_name || r.business_type,
+            category_slug: r.category_slug,
             subcategory_name: r.subcategory_name,
+            subcategory_slug: r.subcategory_slug,
             city: displayCity,
             state: displayState,
             country_code: r.country_code,
@@ -206,8 +210,10 @@ export async function GET(req: NextRequest) {
             pp.institution_profile_id,
             c.id AS category_id,
             c.name AS category_name,
+            c.slug AS category_slug,
             sc.id AS subcategory_id,
-            sc.name AS subcategory_name
+            sc.name AS subcategory_name,
+            sc.slug AS subcategory_slug
           FROM professional_profiles pp
           LEFT JOIN categories c ON c.id = pp.category_id
           LEFT JOIN categories sc ON sc.id = pp.subcategory_id
@@ -224,20 +230,23 @@ export async function GET(req: NextRequest) {
           LIMIT 6`,
           params
         );
-        const ppRows = res.rows.map((r: any) => ({
-          id: r.id,
-          title: r.name,
-          category_name: r.category_name || "Professional",
-          subcategory_name: r.subcategory_name,
-          designation: r.designation || r.profession_type || "Professional",
-          subtitle: [r.designation || r.profession_type, r.category_name, r.subcategory_name, r.city, r.state].filter(Boolean).join(" • "),
-          slug: r.slug,
-          href: `/professional/${r.slug || r.id}`,
-          profileHref: `/professional/${r.slug || r.id}`,
-          listingHref: `/professionals?q=${encodeURIComponent(r.name)}`,
-          logo_url: r.avatar_url,
-          type: "professional",
-        }));
+        const ppRows = res.rows.map((r: any) => {
+          const profUrl = buildProfessionalSeoUrl(r);
+          return {
+            id: r.id,
+            title: r.name,
+            category_name: r.category_name || "Professional",
+            subcategory_name: r.subcategory_name,
+            designation: r.designation || r.profession_type || "Professional",
+            subtitle: [r.designation || r.profession_type, r.category_name, r.subcategory_name, r.city, r.state].filter(Boolean).join(" • "),
+            slug: r.slug,
+            href: profUrl,
+            profileHref: profUrl,
+            listingHref: `/professionals?q=${encodeURIComponent(r.name)}`,
+            logo_url: r.avatar_url,
+            type: "professional",
+          };
+        });
 
         const staffLocFilter = filterLocation
           ? `AND (COALESCE(ul_city.name, bp_assoc.city, '') ILIKE $3 OR COALESCE(ul_state.name, bp_assoc.state, '') ILIKE $3 OR COALESCE(ul_area.name, bp_assoc.locality, '') ILIKE $3)`
@@ -245,6 +254,7 @@ export async function GET(req: NextRequest) {
         const staffSearchRes = await db.query(
           `SELECT DISTINCT ON (u.id)
             u.id,
+            up.professional_slug,
             COALESCE(NULLIF(TRIM(u.full_name), ''), u.email) AS name,
             COALESCE(d.name, up.designation, r.name, 'Business Owner') AS designation,
             COALESCE(r.name, 'Professional') AS profession_type,
@@ -288,7 +298,16 @@ export async function GET(req: NextRequest) {
         );
 
         const staffRows = staffSearchRes.rows.map((r: any) => {
-          const staffSlug = buildStaffProfessionalSlug(r.name, r.id);
+          const staffSlug = r.professional_slug || buildStaffProfessionalSlug(r.name, r.id);
+          const staffUrl = buildProfessionalSeoUrl({
+            id: r.id,
+            user_id: r.id,
+            name: r.name,
+            slug: staffSlug,
+            professional_slug: r.professional_slug,
+            profession_type: r.profession_type,
+            designation: r.designation,
+          });
           return {
             id: r.id,
             title: r.name,
@@ -297,8 +316,8 @@ export async function GET(req: NextRequest) {
             designation: r.designation || r.profession_type || "Professional",
             subtitle: [r.designation || r.profession_type, r.category_name, r.subcategory_name, r.city, r.state].filter(Boolean).join(" • "),
             slug: staffSlug,
-            href: `/professional/${staffSlug}`,
-            profileHref: `/professional/${staffSlug}`,
+            href: staffUrl,
+            profileHref: staffUrl,
             listingHref: `/professionals?q=${encodeURIComponent(r.name)}`,
             logo_url: r.avatar_url,
             type: "professional",
@@ -327,8 +346,10 @@ export async function GET(req: NextRequest) {
             mp.default_image_url,
             c.id AS category_id,
             c.name AS category_name,
+            c.slug AS category_slug,
             sc.id AS subcategory_id,
             sc.name AS subcategory_name,
+            sc.slug AS subcategory_slug,
             COALESCE(bp.slug, seller.slug, bp.id::text, seller.id::text) AS business_slug,
             COALESCE(bp.name, seller.business_name, mp.brand) AS business_name
           FROM master_products mp
@@ -399,8 +420,10 @@ export async function GET(req: NextRequest) {
             ms.default_image_url,
             c.id AS category_id,
             c.name AS category_name,
+            c.slug AS category_slug,
             sc.id AS subcategory_id,
             sc.name AS subcategory_name,
+            sc.slug AS subcategory_slug,
             COALESCE(bp.slug, pp_biz.slug, bp.id::text, pp_biz.id::text) AS business_slug,
             COALESCE(bp.name, pp_biz.name) AS business_name,
             pp.slug AS professional_slug,

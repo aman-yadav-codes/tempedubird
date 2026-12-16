@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
@@ -210,6 +211,14 @@ export default async function EventAliasOrListingPage({
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
   const isRootEventAlias = categorySlug === "event" || categorySlug === "events";
+  const canonicalUrl = buildDiscoverySeoUrl({
+    type: "event",
+    category: isRootEventAlias ? "" : categorySlug,
+    location: city,
+  });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

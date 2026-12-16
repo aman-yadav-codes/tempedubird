@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getCountryConfig, formatCountryCurrency } from "@/lib/config/country-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { db } from "@/lib/db/db";
-import { buildDiscoverySeoUrl, inferListingTypeFromCategorySlug, parseVerticalLocationSlug } from "@/lib/utils/seo-slug";
+import { buildDiscoverySeoUrl, inferListingTypeFromCategorySlug, parseCategoryVerticalSlug, parseVerticalLocationSlug } from "@/lib/utils/seo-slug";
 import { Search, MapPin, Building2, Briefcase, Star, Phone, MessageSquare, ExternalLink, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -60,9 +60,40 @@ export async function generateMetadata({ params }: Props) {
     };
   }
 
+  const rawCatLower = category.toLowerCase().trim();
+  const beforeInMeta = rawCatLower.includes("-in-") ? rawCatLower.split("-in-")[0] : rawCatLower;
+  const exactCatRes = await db.query(
+    `SELECT id, name, slug, category_type FROM categories WHERE LOWER(slug) = $1 LIMIT 1`,
+    [beforeInMeta]
+  );
+
+  if (exactCatRes.rows.length > 0) {
+    const cat = exactCatRes.rows[0];
+    return {
+      title: `${cat.name} Listings & Services | 143Panda`,
+      description: `Explore top-rated businesses, professionals, products, and services in ${cat.name}. Verified local providers with authentic reviews.`,
+    };
+  }
+
+  const catVertMeta = parseCategoryVerticalSlug(category);
+  if (catVertMeta) {
+    const catTitle = catVertMeta.categoryName || catVertMeta.categorySlug.replace(/-/g, " ");
+    const locTitle = catVertMeta.city ? ` in ${catVertMeta.city}` : "";
+    const canonical = buildDiscoverySeoUrl({
+      type: catVertMeta.vertical,
+      category: catVertMeta.categorySlug,
+      location: catVertMeta.locationSlug,
+    });
+    return {
+      title: `${catTitle} ${catVertMeta.label}${locTitle} | 143Panda`,
+      description: `Discover verified ${catTitle.toLowerCase()} ${catVertMeta.label.toLowerCase()}${locTitle}. Compare ratings, pricing, reviews, and book or enquire online.`,
+      alternates: canonical ? { canonical } : undefined,
+    };
+  }
+
   const catRes = await db.query(
     `SELECT id, name, slug FROM categories WHERE slug = $1 OR name ILIKE $2 LIMIT 1`,
-    [category.toLowerCase(), `%${category.replace(/-/g, " ")}%`]
+    [rawCatLower, `%${category.replace(/-/g, " ")}%`]
   );
 
   if (catRes.rows.length > 0) {
@@ -133,6 +164,83 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
       );
     }
 
+    const beforeInRaw = rawCat.includes("-in-") ? rawCat.split("-in-")[0] : rawCat;
+    const exactDbCatRes = await db.query(
+      `SELECT id, name, slug, category_type FROM categories
+       WHERE LOWER(slug) = $1
+       ORDER BY (CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END), (CASE WHEN category_type = 'academic' THEN 1 ELSE 0 END)
+       LIMIT 1`,
+      [beforeInRaw]
+    );
+
+    if (exactDbCatRes.rows.length > 0) {
+      const cat = exactDbCatRes.rows[0];
+      const targetType =
+        sp?.type && typeof sp.type === "string"
+          ? sp.type
+          : cat.category_type || "business";
+      const cityFromSlug = rawCat.includes("-in-") ? rawCat.split("-in-").pop() || "" : "";
+      const dest = buildDiscoverySeoUrl({
+        type: targetType,
+        category: cat.slug || cat.name,
+        location: loc || cityFromSlug,
+      });
+      if (dest && dest.toLowerCase() !== `/${rawCat}`) {
+        redirect(dest);
+      }
+      const queryStr = sp?.q && typeof sp.q === "string" ? sp.q : "";
+      return (
+        <CustomerExplorePage
+          key={`cat-exact-${targetType}-${cat.slug}-${loc || cityFromSlug}`}
+          initialType={targetType}
+          initialCategory={cat.slug}
+          initialCategoryName={cat.name}
+          initialCity={loc || cityFromSlug}
+          initialQuery={queryStr}
+        />
+      );
+    }
+
+    const catVert = parseCategoryVerticalSlug(rawCat);
+    if (catVert) {
+      const canonicalPath = buildDiscoverySeoUrl({
+        type: catVert.vertical,
+        category: catVert.categorySlug,
+        location: loc || catVert.locationSlug,
+      });
+      const queryStr = sp?.q && typeof sp.q === "string" ? sp.q : "";
+      const qSuffix = queryStr ? `?q=${encodeURIComponent(queryStr)}` : "";
+      if (canonicalPath && canonicalPath.toLowerCase() !== `/${rawCat}`) {
+        redirect(`${canonicalPath}${qSuffix}`);
+      }
+      const pageTitle = `${catVert.categoryName || catVert.categorySlug.replace(/-/g, " ")} ${catVert.label}${catVert.city ? ` in ${catVert.city}` : ""}`;
+      return (
+        <>
+          <PageStructuredData
+            payload={{
+              pageType: "category",
+              url: canonicalPath,
+              title: `${pageTitle} | 143Panda`,
+              description: `Browse verified ${pageTitle.toLowerCase()} on 143Panda.`,
+              location: catVert.city ? { name: catVert.city, type: "city", city: catVert.city } : null,
+              breadcrumbs: [
+                { name: catVert.label, url: catVert.prefix },
+                { name: pageTitle, url: canonicalPath },
+              ],
+            }}
+          />
+          <CustomerExplorePage
+            key={`cat-vert-${catVert.vertical}-${catVert.categorySlug}-${catVert.locationSlug || ""}`}
+            initialType={catVert.vertical}
+            initialCategory={catVert.categorySlug}
+            initialCategoryName={catVert.categoryName}
+            initialCity={catVert.city || loc || ""}
+            initialQuery={queryStr}
+          />
+        </>
+      );
+    }
+
     const inferredVertical = inferListingTypeFromCategorySlug(rawCat);
     if (inferredVertical) {
       const topLevelAliases = new Set([
@@ -167,15 +275,6 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
         />
       );
     }
-
-    const vertLocMeta = parseVerticalLocationSlug(category);
-  if (vertLocMeta) {
-    return {
-      title: `${vertLocMeta.label} in ${vertLocMeta.city} | 143Panda`,
-      description: `Discover verified ${vertLocMeta.label.toLowerCase()} in ${vertLocMeta.city}. Compare ratings, pricing, reviews, and book or enquire online.`,
-      alternates: { canonical: `${vertLocMeta.prefix}-in-${vertLocMeta.locationSlug}` },
-    };
-  }
 
   const catRes = await db.query(
       `SELECT id, name, slug, category_type FROM categories
@@ -220,16 +319,6 @@ export default async function CategoryOrCountryPage({ params, searchParams }: Pr
 
   const country = upper;
   const config = getCountryConfig(country);
-
-  // Fetch top categories
-  const vertLocMeta = parseVerticalLocationSlug(category);
-  if (vertLocMeta) {
-    return {
-      title: `${vertLocMeta.label} in ${vertLocMeta.city} | 143Panda`,
-      description: `Discover verified ${vertLocMeta.label.toLowerCase()} in ${vertLocMeta.city}. Compare ratings, pricing, reviews, and book or enquire online.`,
-      alternates: { canonical: `${vertLocMeta.prefix}-in-${vertLocMeta.locationSlug}` },
-    };
-  }
 
   const catRes = await db.query(
     `SELECT id, name, slug, icon, type FROM categories WHERE parent_id IS NULL AND is_active = true ORDER BY name ASC LIMIT 12`

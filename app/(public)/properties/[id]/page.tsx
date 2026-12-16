@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
 import { parseDiscoverySeoSlug, extractIdFromSlug, KNOWN_CATEGORY_SLUG_LABELS } from "@/lib/utils/seo-slug";
 import CustomerExplorePage from "@/app/(public)/explore/page";
@@ -214,6 +215,14 @@ export default async function PropertyAliasOrListingPage({
   const sp = searchParams ? await searchParams : {};
   const query = typeof sp.q === "string" ? sp.q : "";
   const isRootPropertyAlias = categorySlug === "property" || categorySlug === "properties";
+  const canonicalUrl = buildDiscoverySeoUrl({
+    type: "property",
+    category: isRootPropertyAlias ? "" : categorySlug,
+    location: city,
+  });
+  if (canonicalUrl) {
+    redirect(query ? `${canonicalUrl}?q=${encodeURIComponent(query)}` : canonicalUrl);
+  }
 
   return (
     <CustomerExplorePage

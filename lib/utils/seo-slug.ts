@@ -190,25 +190,58 @@ export function buildBusinessSeoUrl(biz: {
   country_code?: string | null;
 }): string {
   const baseBizSlug = resolveBusinessBaseSlug(biz);
-  const rawCat = biz.category_name || biz.category_slug || "";
-  const catSlug = slugify(rawCat);
-  if (!catSlug || catSlug === "services" || catSlug === "general" || catSlug === "businesses") {
+  const catSlug = slugify(biz.category_slug || biz.category_name || "");
+  if (!catSlug || catSlug === "general" || catSlug === "businesses") {
     return `/business/${baseBizSlug}`;
   }
 
-  return `/${catSlug}/${baseBizSlug}`;
+  return `/business/${catSlug}/${baseBizSlug}`;
+}
+
+/**
+ * Build rich SEO-friendly URL slug for a Professional Profile
+ * Format: {profession/designation}-{name} (avoiding duplicate prefixes)
+ */
+export function buildProfessionalSlugBase(prof: {
+  id?: number | string;
+  user_id?: number | string | null;
+  name?: string | null;
+  profession_type?: string | null;
+  designation?: string | null;
+  professional_title?: string | null;
+  role_name?: string | null;
+}): string {
+  const roleText =
+    prof.profession_type ||
+    prof.designation ||
+    prof.professional_title ||
+    prof.role_name ||
+    "";
+  const roleSlug = slugify(roleText);
+  const nameSlug = slugify(prof.name || "");
+  if (roleSlug && nameSlug) {
+    if (nameSlug === roleSlug || nameSlug.startsWith(`${roleSlug}-`)) {
+      return nameSlug;
+    }
+    return `${roleSlug}-${nameSlug}`;
+  }
+  return nameSlug || roleSlug || `professional-${prof.id ?? prof.user_id ?? ""}`;
 }
 
 /**
  * Build rich SEO-friendly URL for a Professional Profile
- * Format: /{profession-type-or-category}/{name}
+ * Format: /professional/{profession/designation}-{name}
  */
 export function buildProfessionalSeoUrl(prof: {
   id?: number | string;
+  user_id?: number | string | null;
   name?: string;
   slug?: string | null;
+  professional_slug?: string | null;
   profession_type?: string | null;
   designation?: string | null;
+  professional_title?: string | null;
+  role_name?: string | null;
   category_name?: string | null;
   category_slug?: string | null;
   subcategory_name?: string | null;
@@ -217,13 +250,13 @@ export function buildProfessionalSeoUrl(prof: {
   city?: string | null;
   state?: string | null;
 }): string {
-  const catSlug = slugify(prof.category_name || prof.category_slug || prof.profession_type || "consultants") || "consultants";
-  const baseProfSlug = stripLocationSuffixFromSlug(
-    prof.slug || prof.name || `professional-${prof.id}`,
-    { locality: prof.locality, city: prof.city, state: prof.state }
-  );
+  const storedSlug = String(prof.professional_slug || prof.slug || "").trim();
+  const baseSlug =
+    storedSlug && !/^prof-\d+$/i.test(storedSlug) && !/-staff-\d+$/i.test(storedSlug)
+      ? slugify(storedSlug)
+      : buildProfessionalSlugBase(prof);
 
-  return `/${catSlug}/${baseProfSlug}`;
+  return `/professional/${baseSlug || prof.id || prof.user_id || ""}`;
 }
 
 /**
@@ -444,10 +477,94 @@ export function extractCanonicalCitySlug(locationRaw?: string | null): string {
   return city ? slugify(city) : "";
 }
 
+const VERTICAL_URL_SUFFIX_MAP: Record<
+  string,
+  { vertical: string; verticalSlug: string; prefix: string; label: string }
+> = {
+  businesses: { vertical: "business", verticalSlug: "businesses", prefix: "/businesses", label: "Businesses" },
+  business: { vertical: "business", verticalSlug: "businesses", prefix: "/businesses", label: "Businesses" },
+  professionals: { vertical: "professional", verticalSlug: "professionals", prefix: "/professionals", label: "Professionals" },
+  professional: { vertical: "professional", verticalSlug: "professionals", prefix: "/professionals", label: "Professionals" },
+  products: { vertical: "product", verticalSlug: "products", prefix: "/products", label: "Products" },
+  product: { vertical: "product", verticalSlug: "products", prefix: "/products", label: "Products" },
+  shopping: { vertical: "product", verticalSlug: "products", prefix: "/products", label: "Products" },
+  services: { vertical: "service", verticalSlug: "services", prefix: "/services", label: "Services" },
+  service: { vertical: "service", verticalSlug: "services", prefix: "/services", label: "Services" },
+  courses: { vertical: "course", verticalSlug: "courses", prefix: "/courses", label: "Courses" },
+  course: { vertical: "course", verticalSlug: "courses", prefix: "/courses", label: "Courses" },
+  academic: { vertical: "course", verticalSlug: "courses", prefix: "/courses", label: "Courses" },
+  jobs: { vertical: "job", verticalSlug: "jobs", prefix: "/jobs", label: "Jobs" },
+  job: { vertical: "job", verticalSlug: "jobs", prefix: "/jobs", label: "Jobs" },
+  properties: { vertical: "property", verticalSlug: "properties", prefix: "/properties", label: "Properties" },
+  property: { vertical: "property", verticalSlug: "properties", prefix: "/properties", label: "Properties" },
+  vehicles: { vertical: "vehicle", verticalSlug: "vehicles", prefix: "/vehicles", label: "Vehicles" },
+  vehicle: { vertical: "vehicle", verticalSlug: "vehicles", prefix: "/vehicles", label: "Vehicles" },
+  events: { vertical: "event", verticalSlug: "events", prefix: "/events", label: "Events" },
+  event: { vertical: "event", verticalSlug: "events", prefix: "/events", label: "Events" },
+  dishes: { vertical: "dish", verticalSlug: "dishes", prefix: "/dishes", label: "Dishes" },
+  dish: { vertical: "dish", verticalSlug: "dishes", prefix: "/dishes", label: "Dishes" },
+  rooms: { vertical: "room", verticalSlug: "rooms", prefix: "/rooms", label: "Rooms" },
+  room: { vertical: "room", verticalSlug: "rooms", prefix: "/rooms", label: "Rooms" },
+  financials: { vertical: "financial", verticalSlug: "financial", prefix: "/financial", label: "Finance" },
+  financial: { vertical: "financial", verticalSlug: "financial", prefix: "/financial", label: "Finance" },
+  finance: { vertical: "financial", verticalSlug: "financial", prefix: "/financial", label: "Finance" },
+  places: { vertical: "places", verticalSlug: "places", prefix: "/places", label: "Places to Visit" },
+  place: { vertical: "places", verticalSlug: "places", prefix: "/places", label: "Places to Visit" },
+  "places-to-visit": { vertical: "places", verticalSlug: "places", prefix: "/places", label: "Places to Visit" },
+  category: { vertical: "business", verticalSlug: "businesses", prefix: "/businesses", label: "Businesses" },
+  categories: { vertical: "business", verticalSlug: "businesses", prefix: "/businesses", label: "Businesses" },
+  all: { vertical: "business", verticalSlug: "businesses", prefix: "/businesses", label: "Businesses" },
+};
+
+const VERTICAL_SUFFIX_KEYS_SORTED = Object.keys(VERTICAL_URL_SUFFIX_MAP)
+  .filter((k) => !["category", "categories", "all", "shopping", "academic", "places-to-visit"].includes(k))
+  .sort((a, b) => b.length - a.length);
+
+function stripTrailingInLoc(slug: string): string {
+  const idx = slug.lastIndexOf("-in-");
+  if (idx <= 0) return slug;
+  const after = slug.slice(idx + 4);
+  if (after && !/\d+$/.test(after) && !after.includes("-store") && after !== "store") {
+    return slug.slice(0, idx);
+  }
+  return slug;
+}
+
+const VERTICAL_LEADING_PREFIXES: Record<string, string[]> = {
+  business: ["businesses-", "business-"],
+  professional: ["professionals-", "professional-"],
+  product: ["products-", "product-"],
+  service: ["services-", "service-"],
+  course: ["courses-", "course-"],
+  job: ["jobs-", "job-"],
+  property: ["properties-", "property-"],
+  vehicle: ["vehicles-", "vehicle-"],
+  event: ["events-", "event-"],
+  dish: ["dishes-", "dish-"],
+  room: ["rooms-", "room-"],
+  financial: ["financials-", "financial-", "finance-"],
+  places: ["places-", "place-"],
+};
+
+export function stripLeadingVerticalPrefix(catSlug: string, verticalKey?: string | null): string {
+  let clean = catSlug;
+  if (!clean) return "";
+  const normVert = (verticalKey || "").toLowerCase().trim();
+  const mappedVert = VERTICAL_URL_SUFFIX_MAP[normVert]?.vertical || normVert;
+  const prefixes = VERTICAL_LEADING_PREFIXES[mappedVert] || [];
+  for (const pfx of prefixes) {
+    if (clean.startsWith(pfx) && clean.length > pfx.length) {
+      clean = clean.slice(pfx.length);
+      break;
+    }
+  }
+  return clean;
+}
+
 /**
  * Build structured discovery / listing SEO URL
- * Format: /{listingType}/{category-slug}-in-{location}
- * Example: /professionals/doctors-and-healthcare-in-varanasi
+ * Format: /{category-slug}-{vertical} (or /{category-slug}-{vertical}-in-{location})
+ * Example: /education-and-coaching-professionals or /automotive-vehicles-in-varanasi
  */
 export function buildDiscoverySeoUrl({
   type,
@@ -467,54 +584,96 @@ export function buildDiscoverySeoUrl({
   locality?: string | null;
 }): string {
   const normType = (type || "").toLowerCase().trim();
-  let prefix = "/businesses";
-  const isFinancial = normType === "financial" || normType === "finance";
-  const isPlaces = normType === "places" || normType === "place" || normType === "places-to-visit";
+  const vertMeta = VERTICAL_URL_SUFFIX_MAP[normType] || VERTICAL_URL_SUFFIX_MAP.businesses;
+  const verticalSlug = vertMeta.verticalSlug;
+  const prefix = vertMeta.prefix;
 
-  if (normType === "professional" || normType === "professionals") prefix = "/professionals";
-  else if (normType === "product" || normType === "products" || normType === "shopping") prefix = "/products";
-  else if (normType === "course" || normType === "courses") prefix = "/courses";
-  else if (normType === "job" || normType === "jobs") prefix = "/jobs";
-  else if (normType === "business" || normType === "businesses" || normType === "category" || normType === "categories") prefix = "/businesses";
-  else if (normType === "service" || normType === "services") prefix = "/services";
-  else if (isFinancial) prefix = "/financial";
-  else if (normType === "property" || normType === "properties") prefix = "/properties";
-  else if (normType === "vehicle" || normType === "vehicles") prefix = "/vehicles";
-  else if (normType === "event" || normType === "events") prefix = "/events";
-  else if (normType === "dish" || normType === "dishes") prefix = "/dishes";
-  else if (normType === "room" || normType === "rooms") prefix = "/rooms";
-  else if (isPlaces) prefix = "/places";
-  else if (!normType || normType === "all") {
-    prefix = "/businesses";
-  }
+  const normalizeCatInput = (rawVal?: string | null): string => {
+    let s = stripTrailingInLoc(slugify(rawVal || ""));
+    if (!s || s.startsWith("all-")) return "";
+    s = stripLeadingVerticalPrefix(s, vertMeta.vertical);
+    if (!s || s.startsWith("all-")) return "";
+    if (s === verticalSlug || VERTICAL_URL_SUFFIX_MAP[s]?.vertical === vertMeta.vertical) return "";
+    return s;
+  };
 
-  let bizCatSlug = slugify(businessCategory || "");
-  if (bizCatSlug.startsWith("all-")) bizCatSlug = "";
-
+  const bizCatSlug = normalizeCatInput(businessCategory);
   const rawSubOrCat = subcategory || category || "";
-  let catSlug = slugify(rawSubOrCat);
-  if (catSlug.startsWith("all-")) catSlug = "";
+  const catSlug = normalizeCatInput(rawSubOrCat);
 
   const locRaw = city || location || [locality, city].filter(Boolean).join(" ") || locality || "";
   const locSlug = extractCanonicalCitySlug(locRaw);
 
   if (bizCatSlug && catSlug && bizCatSlug !== catSlug && subcategory) {
     return locSlug
-      ? `${prefix}/${bizCatSlug}/${catSlug}-in-${locSlug}`
-      : `${prefix}/${bizCatSlug}/${catSlug}`;
+      ? `/${bizCatSlug}-${verticalSlug}/${catSlug}-in-${locSlug}`
+      : `/${bizCatSlug}-${verticalSlug}/${catSlug}`;
   }
 
   const effectiveCatSlug = catSlug || bizCatSlug;
-  let basePath = prefix;
   if (effectiveCatSlug && locSlug) {
-    basePath = `${prefix}/${effectiveCatSlug}-in-${locSlug}`;
-  } else if (effectiveCatSlug) {
-    basePath = `${prefix}/${effectiveCatSlug}`;
-  } else if (locSlug) {
-    basePath = `${prefix}-in-${locSlug}`;
+    return `/${effectiveCatSlug}-${verticalSlug}-in-${locSlug}`;
+  }
+  if (effectiveCatSlug) {
+    return `/${effectiveCatSlug}-${verticalSlug}`;
+  }
+  if (locSlug) {
+    return `${prefix}-in-${locSlug}`;
+  }
+  return prefix;
+}
+
+/**
+ * Parse a category-then-vertical single-segment slug like
+ * "education-and-coaching-professionals" or "automotive-vehicles-in-varanasi".
+ */
+export function parseCategoryVerticalSlug(rawSlug: string | undefined | null): {
+  vertical: string;
+  verticalSlug: string;
+  prefix: string;
+  label: string;
+  categorySlug: string;
+  categoryName: string;
+  locationSlug: string;
+  city: string;
+} | null {
+  if (!rawSlug) return null;
+  const clean = String(rawSlug).trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+  if (!clean) return null;
+
+  const inIdx = clean.lastIndexOf("-in-");
+  const beforeIn = inIdx !== -1 ? clean.slice(0, inIdx) : clean;
+  const rawLoc = inIdx !== -1 ? clean.slice(inIdx + 4).replace(/^\/+|\/+$/g, "") : "";
+  const locationSlug = rawLoc && !KNOWN_COUNTRIES.has(rawLoc) ? rawLoc : "";
+
+  for (const suffix of VERTICAL_SUFFIX_KEYS_SORTED) {
+    const token = `-${suffix}`;
+    if (beforeIn.endsWith(token) && beforeIn.length > token.length) {
+      const categoryPart = beforeIn.slice(0, beforeIn.length - token.length);
+      if (!categoryPart || categoryPart === "in") continue;
+      const meta = VERTICAL_URL_SUFFIX_MAP[suffix];
+      const normalizedCat = categoryPart.startsWith("all-") ? "" : categoryPart;
+      const rawCity = locationSlug
+        ? locationSlug
+            .split("-")
+            .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : ""))
+            .join(" ")
+        : "";
+      const city = rawCity ? extractCleanCity(rawCity) || rawCity : "";
+      return {
+        vertical: meta.vertical,
+        verticalSlug: meta.verticalSlug,
+        prefix: meta.prefix,
+        label: meta.label,
+        categorySlug: normalizedCat,
+        categoryName: normalizedCat ? formatCategorySlug(normalizedCat) : "",
+        locationSlug,
+        city,
+      };
+    }
   }
 
-  return basePath;
+  return null;
 }
 
 const VERTICAL_LOCATION_URL_MAP: Record<string, { vertical: string; prefix: string; label: string }> = {

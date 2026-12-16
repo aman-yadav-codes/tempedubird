@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { getUserCatalogScope } from "@/lib/auth/institution-scope";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 function slugify(text: string) {
   return text
@@ -199,14 +200,11 @@ export async function POST(req: Request) {
       const durationMinutes = Number(ms.duration_minutes) || 60;
       const durationUnit = ms.duration_unit || "minutes";
 
-      let baseSlug = slugify(ms.name || `service-${ms.id}`);
-      let serviceSlug = `${baseSlug}-${businessProfileId || user.id || Date.now()}`;
-
-      // Check slug uniqueness
-      const slugCheck = await db.query(`SELECT id FROM services WHERE slug = $1`, [serviceSlug]);
-      if (slugCheck.rows.length > 0) {
-        serviceSlug = `${baseSlug}-${Date.now().toString().slice(-6)}`;
-      }
+      const serviceSlug = await generateUniqueSlug(db, {
+        table: "services",
+        name: ms.name || `service-${ms.id}`,
+        fallbackPrefix: "service",
+      });
 
       if (existingCheck.rows.length === 0) {
         // Insert into services

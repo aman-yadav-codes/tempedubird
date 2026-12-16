@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { getUserCatalogScope } from "@/lib/auth/institution-scope";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 let serviceColumnsEnsured = false;
 async function ensureServiceColumns() {
@@ -287,10 +288,11 @@ export async function POST(req: Request) {
     const effectiveSubCat = subcategory_id ? Number(subcategory_id) : null;
     const effectiveCategory = effectiveSubCat || effectiveMainCat;
 
-    const baseSlug = customSlug?.trim()
-      ? customSlug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")
-      : cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const slug = `${baseSlug}-${Date.now().toString().slice(-4)}`;
+    const slug = await generateUniqueSlug(db, {
+      table: "master_services",
+      name: customSlug?.trim() || cleanName,
+      fallbackPrefix: "service",
+    });
 
     const synonymsArr = Array.isArray(synonyms)
       ? synonyms.map((s: string) => String(s).trim()).filter(Boolean)
@@ -493,6 +495,16 @@ export async function PATCH(req: Request) {
     const attributesJson = attributes !== undefined ? (typeof attributes === "object" ? JSON.stringify(attributes) : String(attributes)) : undefined;
     const supportedModels = Array.isArray(supported_pricing_models) ? supported_pricing_models : undefined;
 
+    const nextSlug =
+      slug?.trim() || name?.trim()
+        ? await generateUniqueSlug(db, {
+            table: "master_services",
+            name: slug?.trim() || name.trim(),
+            excludeId: Number(id),
+            fallbackPrefix: "service",
+          })
+        : null;
+
     const result = await db.query(
       `
       UPDATE master_services
@@ -529,7 +541,7 @@ export async function PATCH(req: Request) {
     `,
       [
         name !== undefined ? name.trim() : null,
-        slug !== undefined ? slug.trim() : null,
+        nextSlug,
         description !== undefined ? description : null,
         default_image_url !== undefined ? default_image_url : null,
         additionalImagesArr !== undefined ? additionalImagesArr : null,

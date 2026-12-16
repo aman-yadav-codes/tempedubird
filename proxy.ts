@@ -9,7 +9,7 @@
 
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { isKnownRoleRoutePrefix } from "@/lib/auth/role-routes";
+import { isAdminChildSegment, isKnownRoleRoutePrefix } from "@/lib/auth/role-routes";
 import { getAppModeForHost } from "@/lib/deployment/app-mode";
 import {
     STAGING_ACCESS_COOKIE,
@@ -32,7 +32,9 @@ const PUBLIC_TOP_LEVEL_ROUTES = new Set([
     "blogs",
     "business",
     "businesses",
+    "categories",
     "contact",
+    "content-creation",
     "copyright",
     "courses",
     "customer",
@@ -43,6 +45,8 @@ const PUBLIC_TOP_LEVEL_ROUTES = new Set([
     "explore",
     "facilities",
     "faqs",
+    "finance",
+    "financial",
     "forgot-password",
     "founder",
     "franchise",
@@ -56,11 +60,14 @@ const PUBLIC_TOP_LEVEL_ROUTES = new Set([
     "institutions",
     "jobs",
     "libraries",
+    "locations",
     "login",
     "mission-vision",
     "notes",
     "packages",
     "partnership",
+    "places",
+    "places-to-visit",
     "platformadmin",
     "practice",
     "privacy",
@@ -358,6 +365,8 @@ async function handleProxyRequest(
         !firstSegment.startsWith("_next") &&
         !firstSegment.includes(".") &&
         !PUBLIC_TOP_LEVEL_ROUTES.has(firstSegment) &&
+        segments.length >= 2 &&
+        isAdminChildSegment(segments[1]) &&
         request.cookies.get("refresh_token")
     ) {
         const rewriteUrl = request.nextUrl.clone();

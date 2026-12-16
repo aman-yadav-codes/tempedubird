@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
 import { getUserCatalogScope } from "@/lib/auth/institution-scope";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 function slugify(text: string) {
   return text
@@ -170,8 +171,11 @@ export async function POST(req: Request) {
           : 0;
 
         const durationStr = `${mc.duration_value || 1} ${mc.duration_unit || "Year"}`;
-        const baseSlug = slugify(mc.name || `course-${mc.id}`);
-        const courseSlug = `${baseSlug}-${businessProfileId || institutionId || Date.now().toString().slice(-4)}`;
+        const courseSlug = await generateUniqueSlug(db, {
+          table: "institution_courses",
+          name: mc.name || `course-${mc.id}`,
+          fallbackPrefix: "course",
+        });
 
         await db.query(
           `INSERT INTO institution_courses (

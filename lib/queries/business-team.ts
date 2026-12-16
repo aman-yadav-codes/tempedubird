@@ -57,6 +57,7 @@ export async function fetchBusinessTeamMembers(
            up.designation,
            up.experience_years,
            d.name AS designation_name,
+           up.professional_slug,
            COALESCE(NULLIF(ul.full_address, ''), NULLIF(ul.formatted_address, '')) AS full_address,
            ul_area.name AS area,
            ul_city.name AS user_city,
@@ -92,7 +93,8 @@ export async function fetchBusinessTeamMembers(
           id: `owner-${ownerRow.user_id}`,
           user_id: Number(ownerRow.user_id),
           name: displayName,
-          slug: buildStaffProfessionalSlug(displayName, ownerRow.user_id),
+          slug: ownerRow.professional_slug || buildStaffProfessionalSlug(displayName, ownerRow.user_id),
+          professional_slug: ownerRow.professional_slug || null,
           designation: String(
             business.founder_title ||
               ownerRow.designation_name ||
@@ -219,6 +221,7 @@ export async function fetchBusinessTeamMembers(
          COALESCE(d.name, up.designation, r.name, up.department, 'Staff Member') AS designation,
          COALESCE(r.name, up.department, 'Staff') AS profession_type,
          r.code AS role_code,
+         up.professional_slug,
          COALESCE(up.avatar_url, u.avatar_url) AS avatar_url,
          COALESCE(up.experience_years::text, '') AS experience_years,
          up.branch_name,
@@ -264,7 +267,8 @@ export async function fetchBusinessTeamMembers(
         id: `staff-${uid}`,
         user_id: uid,
         name: row.name,
-        slug: buildStaffProfessionalSlug(row.name, uid),
+        slug: row.professional_slug || buildStaffProfessionalSlug(row.name, uid),
+        professional_slug: row.professional_slug || null,
         designation: row.designation,
         profession_type: row.profession_type || "Staff",
         avatar_url: row.avatar_url,

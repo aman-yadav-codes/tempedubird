@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { getAuthenticatedUser } from "@/lib/auth/auth";
+import { generateUniqueProfessionalSlug } from "@/lib/utils/slug-sync";
 
 export async function GET(req: Request) {
   try {
@@ -69,10 +70,19 @@ export async function PUT(req: Request) {
           return NextResponse.json({ error: "Professional profile not found" }, { status: 404 });
         }
 
+        const updatedProfSlug = await generateUniqueProfessionalSlug(client, {
+          name,
+          profession_type: body.profession_type || body.professional_title || "Professional",
+          title: body.professional_title,
+          excludeProfId: Number(profileId),
+          excludeUserId: user.id,
+        });
+
         await client.query(
           `UPDATE professional_profiles
            SET 
              name = $1,
+             slug = $30,
              professional_title = $2,
              profession_type = $3,
              phone = $4,
@@ -132,21 +142,17 @@ export async function PUT(req: Request) {
             body.latitude ? Number(body.latitude) : null,
             body.longitude ? Number(body.longitude) : null,
             profileId,
+            updatedProfSlug,
           ]
         );
       } else {
         // Insert new
-        const rawSlug = name
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "");
-        let candidateSlug = rawSlug || "pro";
-        let suffix = 1;
-        while (true) {
-          const chk = await client.query(`SELECT id FROM professional_profiles WHERE slug = $1 LIMIT 1`, [candidateSlug]);
-          if (chk.rows.length === 0) break;
-          candidateSlug = `${rawSlug}-${suffix++}`;
-        }
+        const candidateSlug = await generateUniqueProfessionalSlug(client, {
+          name,
+          profession_type: body.profession_type || body.professional_title || "Professional",
+          title: body.professional_title,
+          excludeUserId: user.id,
+        });
 
         const insertRes = await client.query(
           `INSERT INTO professional_profiles (

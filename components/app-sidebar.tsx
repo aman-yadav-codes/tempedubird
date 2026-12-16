@@ -286,6 +286,11 @@ const navItems: SidebarItem[] = [
         icon: FileText,
     },
     {
+        title: "Verification Services",
+        url: "/platformadmin/verification",
+        icon: ShieldCheck,
+    },
+    {
         title: "Roles & Permissions",
         url: "/admin/access-control?section=roles",
         icon: ShieldCheck,
@@ -1661,6 +1666,7 @@ export function AppSidebar() {
                         }];
                     }
                     if (item.url === "/platformadmin/content/blog" || item.url === "/admin/content/blog") return [item];
+                    if (item.url === "/platformadmin/verification") return [item];
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [item];
                     if (item.url === "/admin/catalog/products") return [item];
                 } else {
@@ -1682,6 +1688,7 @@ export function AppSidebar() {
                     if (item.url === "/platformadmin/content/blog") {
                         return hasRoleModuleAccess(["articles_blog"]) ? [item] : [];
                     }
+                    if (item.url === "/platformadmin/verification") return [];
                     if (item.url.startsWith("/admin/categories") || item.url === "/admin/content/categories") return [];
                     if (item.url === "/admin/catalog/products") return [];
                 }

@@ -20,6 +20,7 @@ export type NearbyBusinessItem = {
   logo_url: string | null;
   banner_url: string | null;
   is_verified: boolean;
+  verified_at?: string | null;
   is_featured: boolean;
   established_year: number | null;
   rating: number | null;
@@ -155,6 +156,7 @@ export async function fetchNearbySimilarBusinesses(
            bp.logo_url,
            bp.banner_url,
            COALESCE(bp.is_verified, FALSE) AS is_verified,
+           bp.verified_at,
            COALESCE(bp.is_featured, FALSE) AS is_featured,
            bp.established_year,
            COALESCE(rev.avg_rating, 0)::float AS rating,
@@ -252,6 +254,7 @@ export async function fetchNearbySimilarBusinesses(
                   AND LOWER(COALESCE(m.media_type, '')) IN ('banner', 'cover', 'photo', 'gallery') AND m.url IS NOT NULL AND m.url <> ''
                 ORDER BY m.sort_order ASC, m.id ASC LIMIT 1) AS banner_url,
                TRUE AS is_verified,
+               COALESCE(ip.updated_at, ip.created_at) AS verified_at,
                FALSE AS is_featured,
                ip.established_year,
                COALESCE(rev.avg_rating, 0)::float AS rating,
@@ -346,6 +349,7 @@ export async function fetchNearbySimilarBusinesses(
         logo_url: r.logo_url || null,
         banner_url: r.banner_url || null,
         is_verified: Boolean(r.is_verified),
+        verified_at: r.verified_at ? new Date(r.verified_at).toISOString() : null,
         is_featured: Boolean(r.is_featured),
         established_year: r.established_year ? Number(r.established_year) : null,
         rating: r.rating && Number(r.rating) > 0 ? Number(r.rating) : null,

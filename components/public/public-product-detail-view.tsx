@@ -69,6 +69,9 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
   const storeSlugOrId = effectiveSeller?.slug || effectiveSeller?.id || product.business_slug || product.business_id;
 
   const storeUrl = useMemo(() => {
+    if (seller && (seller.category_slug || seller.category_name)) {
+      return buildBusinessSeoUrl(seller);
+    }
     if (storeSlugOrId) {
       return `/business/${storeSlugOrId}`;
     }
@@ -76,7 +79,7 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
       return `/business/${effectiveSeller.slug || effectiveSeller.id}`;
     }
     return "#";
-  }, [effectiveSeller, storeSlugOrId]);
+  }, [seller, effectiveSeller, storeSlugOrId]);
 
   const cartItemId = `prod_${product.id}`;
   const currentCartQty = getItemQuantity(cartItemId);

@@ -79,6 +79,7 @@ const PUBLIC_TOP_LEVEL_SEGMENTS = new Set([
   "test",
   "vehicles",
   "vendors",
+  "verification-services",
 ]);
 const ADMIN_CHILD_SEGMENTS = new Set([
   "access-control",
@@ -120,6 +121,7 @@ const ADMIN_CHILD_SEGMENTS = new Set([
   "notifications",
   "operations",
   "orders",
+  "packages",
   "performance",
   "profile",
   "profiles",
@@ -132,6 +134,7 @@ const ADMIN_CHILD_SEGMENTS = new Set([
   "text-content",
   "settings",
   "staff",
+  "verification",
   "students",
   "support",
   "team",
@@ -244,6 +247,10 @@ export function getRoleRouteBase(user: RoleRouteUser) {
 
 export function isKnownRoleRoutePrefix(prefix: string) {
   return KNOWN_ROLE_PREFIXES.has(prefix);
+}
+
+export function isAdminChildSegment(segment: string | undefined | null) {
+  return Boolean(segment && ADMIN_CHILD_SEGMENTS.has(segment));
 }
 
 export function toCanonicalAdminPath(pathname: string) {

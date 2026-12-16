@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { resolveTenantContext } from "@/lib/records/tenant-context";
 import { resolveValidListingType } from "@/lib/catalog/listing-types";
+import { generateUniqueSlug } from "@/lib/utils/slug-sync";
 
 export async function GET(req: Request, props: { params: Promise<{ id: string }> }) {
   try {
@@ -220,11 +221,23 @@ export async function PUT(req: Request, props: { params: Promise<{ id: string }>
       }
     }
 
+    const nextSlug =
+      title && title.trim()
+        ? await generateUniqueSlug(db, {
+            table: "business_records",
+            name: title.trim(),
+            excludeId: recordId,
+            fallbackPrefix: "listing",
+            activeFilterSql: "is_deleted = FALSE",
+          })
+        : null;
+
     // Update business_records
     const updateRes = await db.query(`
       UPDATE business_records
       SET
         title = COALESCE($1, title),
+        slug = COALESCE($16, slug),
         description = COALESCE($2, description),
         category_id = $3,
         subcategory_id = $4,
@@ -256,7 +269,8 @@ export async function PUT(req: Request, props: { params: Promise<{ id: string }>
       featured_image !== undefined ? featured_image : null,
       metadata ? JSON.stringify(metadata) : null,
       tenant.userId,
-      recordId
+      recordId,
+      nextSlug
     ]);
 
     const updatedRecord = updateRes.rows[0];
