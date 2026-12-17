@@ -46,6 +46,17 @@ import {
   Boxes,
   Package,
   RefreshCw,
+  SlidersHorizontal,
+  Check,
+  ShoppingBag,
+  Wrench,
+  Home,
+  Car,
+  Wallet,
+  UtensilsCrossed,
+  BedDouble,
+  CalendarDays,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore, useCartStore } from "@/store";
@@ -73,6 +84,7 @@ import type { PublicInstitutionNavItem, PublicNavbarBrand } from "@/lib/api/publ
 import { useCategoryAvailability, type CategoryKey } from "@/hooks/use-category-availability";
 import { useUserLocation } from "@/hooks/use-user-location";
 import { useActiveIntent } from "@/hooks/use-active-intent";
+import { INTENT_MODES, type IntentIconName } from "@/lib/catalog/intent-modes";
 import { LanguageTranslatorMenu } from "@/components/shared/language-translator-menu";
 import { findCityCoordinates, resolveLocationSelectionDetails } from "@/lib/utils/geo-location";
 import { extractCleanCity } from "@/lib/utils/seo-slug";
@@ -234,7 +246,7 @@ export function PublicNavbar({
     requestLocation,
     availableLocations,
   } = useUserLocation();
-  const { intentConfig, clearActiveIntent } = useActiveIntent();
+  const { activeMode, intentConfig, setActiveIntent, clearActiveIntent } = useActiveIntent();
 
   const [navLocationQuery, setNavLocationQuery] = useState("");
   const [navLocationSuggestions, setNavLocationSuggestions] = useState<any[]>([]);
@@ -413,25 +425,42 @@ export function PublicNavbar({
 
         {/* Right Actions & Dropdowns */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {!isInstitutionView && intentConfig && (
-            <button
-              type="button"
-              onClick={async () => {
-                await clearActiveIntent();
-                if (typeof window !== "undefined") {
-                  window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
-                }
-                if (pathname !== "/") {
-                  router.push("/#intent-marketplace-hub");
-                }
-              }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0052CC] text-[11px] font-bold transition-colors cursor-pointer shrink-0"
-              title="Change active browsing mode"
-            >
-              <span>{intentConfig.shortLabel}</span>
-              <RefreshCw className="size-3 text-[#0066EE]" />
-              <span>Change Mode</span>
-            </button>
+          {!isInstitutionView && (
+            <div className="hidden sm:inline-flex items-center gap-1.5 shrink-0">
+              {intentConfig && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await clearActiveIntent();
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+                    }
+                    if (pathname !== "/") {
+                      router.push("/#intent-marketplace-hub");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0052CC] text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+                  title="Change active browsing mode"
+                >
+                  <span>{intentConfig.shortLabel}</span>
+                  <RefreshCw className="size-3 text-[#0066EE]" />
+                  <span>Change Mode</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(new CustomEvent("143panda-open-active-filter"));
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-slate-200 text-slate-700 hover:text-[#0066EE] text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+                title="Filter active mode"
+              >
+                <SlidersHorizontal className="size-3 text-[#0066EE]" />
+                <span>Filter</span>
+              </button>
+            </div>
           )}
           <LanguageTranslatorMenu compactOnMobile />
           {/* Location Dropdown (Hidden on Institution Website) */}
@@ -719,43 +748,74 @@ export function PublicNavbar({
               </div>
             </div>
           ) : (
-            <div className="space-y-1">
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-2 pt-1 pb-1">
-                Explore Categories
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {platformCategoryItems.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = pathname === item.href;
+            <div className="space-y-2.5">
+              <div className="px-1">
+                <p className="text-xs font-black text-slate-900">What are you looking for today?</p>
+                <p className="text-[11px] text-slate-500">Choose one option to get started.</p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {INTENT_MODES.map((m) => {
+                  const INTENT_ICON_MAP: Record<IntentIconName, React.ComponentType<{ className?: string }>> = {
+                    ShoppingBag,
+                    Wrench,
+                    GraduationCap,
+                    Briefcase,
+                    Home,
+                    Car,
+                    Wallet,
+                    UtensilsCrossed,
+                    BedDouble,
+                    CalendarDays,
+                    MapPin,
+                    Users,
+                  };
+                  const IconComp = INTENT_ICON_MAP[m.iconName] || ShoppingBag;
+                  const isSelected = activeMode === m.id;
                   return (
-                    <Link
-                      key={item.label}
-                      href={item.href}
-                      onClick={() => { setActiveTab(item.label); setMobileMenuOpen(false); }}
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={async () => {
+                        await setActiveIntent({
+                          active_mode: m.id,
+                          selected_category_id: null,
+                          selected_subcategory_id: null,
+                          selected_category_name: null,
+                          selected_category_slug: null,
+                          selected_subcategory_name: null,
+                          selected_subcategory_slug: null,
+                        });
+                        setMobileMenuOpen(false);
+                        if (typeof window !== "undefined") {
+                          sessionStorage.setItem("143panda_intent_stage", "2");
+                          window.dispatchEvent(new CustomEvent("143panda-open-intent-stage2", { detail: { mode: m.id } }));
+                        }
+                        if (pathname !== "/") {
+                          router.push("/#intent-marketplace-hub");
+                        } else {
+                          const el = document.getElementById("intent-marketplace-hub");
+                          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }
+                      }}
                       className={cn(
-                        "flex items-center gap-2 p-2 rounded-xl text-xs font-semibold transition-all",
-                        isActive
-                          ? "bg-sky-50 text-[#0052CC] font-bold border border-sky-200"
-                          : "text-slate-800 hover:bg-slate-100"
+                        "relative flex flex-col items-center text-center p-3 rounded-2xl border transition-all cursor-pointer",
+                        isSelected
+                          ? "border-[#0066EE] bg-sky-50/80 ring-2 ring-[#0066EE]/20 shadow-xs"
+                          : "border-slate-200/80 bg-white hover:border-sky-300 hover:bg-slate-50/70"
                       )}
                     >
-                      <Icon className={cn("h-4 w-4", isActive ? "text-[#0052CC]" : "text-[#0066EE]")} />
-                      <span>{item.label}</span>
-                    </Link>
+                      {isSelected && (
+                        <span className="absolute top-2 right-2 size-4 rounded-full bg-[#0066EE] text-white flex items-center justify-center">
+                          <Check className="size-2.5" />
+                        </span>
+                      )}
+                      <div className={cn("size-9 rounded-xl flex items-center justify-center mb-1.5", m.iconBg, m.iconColor)}>
+                        <IconComp className="size-4" />
+                      </div>
+                      <span className="text-[11px] font-extrabold text-slate-900 leading-tight">{m.title}</span>
+                    </button>
                   );
                 })}
-              </div>
-
-              {/* Add Listings Mobile Action */}
-              <div className="pt-2">
-                <Link
-                  href="/contact"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl border border-sky-200 bg-sky-50/60 text-[#0066EE] font-bold text-xs hover:bg-sky-100 transition-colors"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Partner With Us / Enquire</span>
-                </Link>
               </div>
             </div>
           )}

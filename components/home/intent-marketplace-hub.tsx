@@ -117,18 +117,31 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
   const [loadingListings, setLoadingListings] = useState(false);
   const [focusedItems, setFocusedItems] = useState<any[]>([]);
 
-  // Synchronize initial / persisted active mode when hydrated
+  // Synchronize initial / persisted active mode when hydrated (without overriding explicit Stage 2 transitions)
+  const hydratedStageRef = React.useRef(false);
   useEffect(() => {
     if (!mounted) return;
-    if (activeMode && intentConfig) {
-      setDraftMode(activeMode);
-      setStage(3);
-    } else {
-      setStage(1);
+    const pendingStage2 =
+      typeof window !== "undefined" && sessionStorage.getItem("143panda_intent_stage") === "2";
+    if (pendingStage2) {
+      if (typeof window !== "undefined") sessionStorage.removeItem("143panda_intent_stage");
+      if (activeMode) setDraftMode(activeMode);
+      setStage(2);
+      hydratedStageRef.current = true;
+      return;
+    }
+    if (!hydratedStageRef.current) {
+      hydratedStageRef.current = true;
+      if (activeMode && intentConfig) {
+        setDraftMode(activeMode);
+        setStage(3);
+      } else {
+        setStage(1);
+      }
     }
   }, [mounted, activeMode, intentConfig]);
 
-  // Listen for global "open-intent-selector" event (triggered by Header "Change Mode")
+  // Listen for global "open-intent-selector" & "open-intent-stage2" events
   useEffect(() => {
     const handleOpenSelector = () => {
       setStage(1);
@@ -142,8 +155,26 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
         el.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     };
+    const handleOpenStage2 = (e: any) => {
+      const m = e?.detail?.mode as IntentModeId | undefined;
+      if (m) setDraftMode(m);
+      setSelectedCat(null);
+      setSubcategories([]);
+      setFilterValues({});
+      setFocusedQuery("");
+      setFocusedPage(1);
+      setStage(2);
+      const el = document.getElementById("intent-marketplace-hub");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
     window.addEventListener("143panda-open-intent-selector", handleOpenSelector);
-    return () => window.removeEventListener("143panda-open-intent-selector", handleOpenSelector);
+    window.addEventListener("143panda-open-intent-stage2", handleOpenStage2);
+    return () => {
+      window.removeEventListener("143panda-open-intent-selector", handleOpenSelector);
+      window.removeEventListener("143panda-open-intent-stage2", handleOpenStage2);
+    };
   }, []);
 
   const currentCfg: IntentModeConfig | null = useMemo(() => {
@@ -414,30 +445,33 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
   return (
     <section
       id="intent-marketplace-hub"
-      className="py-10 sm:py-14 bg-gradient-to-b from-slate-50/70 via-white to-slate-50/60 border-b border-slate-100"
+      className="py-7 sm:py-14 bg-gradient-to-b from-slate-50/70 via-white to-slate-50/60 border-b border-slate-100"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 space-y-5 sm:space-y-8">
         {/* Top Interactive 3-Stage Stepper Header */}
         <div className="text-center space-y-3">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-50 border border-sky-200/80 text-[#0066EE] text-xs font-extrabold">
-            <Sparkles className="size-3.5 text-amber-500" />
+          <div className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-2xl bg-sky-50 border border-sky-200/80 text-[#0066EE] text-[11px] sm:text-xs font-extrabold leading-snug max-w-full">
+            <Sparkles className="size-3.5 text-amber-500 shrink-0" />
             <span>Choose what you need, and get a focused experience!</span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 max-w-5xl mx-auto pt-2">
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-3 max-w-5xl mx-auto pt-1 sm:pt-2">
             {[
               {
                 num: 1,
                 title: "Choose Your Intent",
+                mobileTitle: "Intent",
                 sub: "What are you looking for today?",
               },
               {
                 num: 2,
                 title: "Select Category",
+                mobileTitle: "Category",
                 sub: "Choose a category and subcategory",
               },
               {
                 num: 3,
                 title: "Enjoy Focused Experience",
+                mobileTitle: "Explore",
                 sub: intentConfig
                   ? `Search, filter and explore ${intentConfig.shortLabel} only`
                   : "Search, filter and explore your selection only",
@@ -455,7 +489,7 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
                     else if (s.num === 3 && activeMode) setStage(3);
                   }}
                   className={cn(
-                    "flex items-center gap-3 px-4 py-3 rounded-2xl border text-left transition-all cursor-pointer",
+                    "flex flex-col sm:flex-row items-center sm:items-center gap-1.5 sm:gap-3 px-2 sm:px-4 py-2.5 sm:py-3 rounded-xl sm:rounded-2xl border text-center sm:text-left transition-all cursor-pointer min-w-0",
                     isCurrent
                       ? "bg-[#0066EE] text-white border-[#0066EE] shadow-md shadow-blue-600/20"
                       : isDone
@@ -465,7 +499,7 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
                 >
                   <span
                     className={cn(
-                      "size-7 rounded-full flex items-center justify-center text-xs font-black shrink-0",
+                      "size-6 sm:size-7 rounded-full flex items-center justify-center text-[11px] sm:text-xs font-black shrink-0",
                       isCurrent
                         ? "bg-white text-[#0066EE]"
                         : isDone
@@ -475,11 +509,12 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
                   >
                     {isDone ? <Check className="size-3.5" /> : s.num}
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold truncate">{s.title}</div>
+                  <div className="min-w-0 w-full">
+                    <div className="text-[11px] sm:text-xs font-extrabold truncate sm:hidden">{s.mobileTitle}</div>
+                    <div className="hidden sm:block text-xs font-extrabold truncate">{s.title}</div>
                     <div
                       className={cn(
-                        "text-[11px] truncate",
+                        "hidden md:block text-[11px] truncate",
                         isCurrent ? "text-blue-100" : "text-slate-500"
                       )}
                     >
@@ -494,9 +529,9 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
 
         {/* STAGE 1: INITIAL INTENT SELECTION SCREEN */}
         {stage === 1 && (
-          <Card className="max-w-5xl mx-auto p-5 sm:p-8 rounded-3xl border border-slate-200/90 bg-white shadow-sm space-y-6">
+          <Card className="max-w-5xl mx-auto p-4 sm:p-8 rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white shadow-sm space-y-5">
             <div className="text-center space-y-1">
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+              <h2 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight">
                 What are you looking for today?
               </h2>
               <p className="text-xs sm:text-sm text-slate-500">
@@ -504,7 +539,7 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
               </p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
               {INTENT_MODES.map((m) => {
                 const selected = draftMode === m.id;
                 return (
@@ -746,10 +781,10 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
 
         {/* STAGE 3: FOCUSED INTENT EXPERIENCE */}
         {stage === 3 && intentConfig && (
-          <Card className="max-w-5xl mx-auto p-5 sm:p-7 rounded-3xl border border-slate-200/90 bg-white shadow-sm space-y-5">
+          <Card className="max-w-5xl mx-auto p-3.5 sm:p-7 rounded-2xl sm:rounded-3xl border border-slate-200/90 bg-white shadow-sm space-y-4 sm:space-y-5 overflow-hidden">
             {/* Stage 3 Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                 <div
                   className={cn(
                     "size-10 rounded-xl flex items-center justify-center shrink-0",
@@ -759,29 +794,32 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
                 >
                   {renderIntentIcon(intentConfig.iconName, "size-5")}
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-lg sm:text-xl font-black text-slate-900 truncate">
+                    <h2 className="text-base sm:text-xl font-black text-slate-900">
                       {intentConfig.shortLabel}
                     </h2>
-                    <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                    <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] sm:text-[11px] font-bold">
                       {intentConfig.modeBadge} Active
                     </Badge>
                     {(activeIntent.selected_category_name || activeIntent.selected_subcategory_name) && (
-                      <Badge variant="outline" className="text-[11px] font-semibold bg-sky-50/70 text-[#0052CC] border-sky-200">
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] sm:text-[11px] font-semibold bg-sky-50/70 text-[#0052CC] border-sky-200 max-w-full whitespace-normal text-left leading-snug break-words"
+                      >
                         {[activeIntent.selected_category_name, activeIntent.selected_subcategory_name]
                           .filter(Boolean)
                           .join(" › ")}
                       </Badge>
                     )}
                   </div>
-                  <p className="text-xs text-slate-500 truncate">
+                  <p className="text-xs text-slate-500 leading-snug">
                     Showing only {intentConfig.shortLabel.toLowerCase()} search, filters and listings
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full lg:w-auto shrink-0">
                 <Button
                   type="button"
                   variant="outline"
@@ -806,7 +844,7 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
                   type="button"
                   size="sm"
                   onClick={() => router.push(buildExplorePortalUrl())}
-                  className="h-8 text-xs font-bold bg-[#0066EE] hover:bg-[#0052CC] text-white gap-1 cursor-pointer"
+                  className="col-span-2 sm:col-span-1 h-8 text-xs font-bold bg-[#0066EE] hover:bg-[#0052CC] text-white gap-1 cursor-pointer justify-center"
                 >
                   <span>Full {intentConfig.shortLabel} Portal</span>
                   <ExternalLink className="size-3" />
@@ -917,20 +955,20 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
                     return (
                       <div
                         key={`${intentConfig.id}-${it.id}-${idx}`}
-                        className="p-3.5 sm:p-4 flex items-center justify-between gap-3 hover:bg-sky-50/40 transition-colors"
+                        className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-sky-50/40 transition-colors"
                       >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="flex items-start sm:items-center gap-3 min-w-0 w-full sm:flex-1">
                           <div className="size-10 rounded-xl bg-sky-50 border border-sky-100 text-[#0066EE] flex items-center justify-center shrink-0">
                             {renderIntentIcon(intentConfig.iconName, "size-5")}
                           </div>
                           <div className="min-w-0 flex-1">
                             <Link
                               href={href}
-                              className="text-sm font-bold text-slate-900 hover:text-[#0066EE] truncate block"
+                              className="text-sm font-bold text-slate-900 hover:text-[#0066EE] line-clamp-2 sm:truncate block leading-snug"
                             >
                               {title}
                             </Link>
-                            <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap mt-0.5">
+                            <div className="text-[11px] text-slate-500 flex items-center gap-x-2 gap-y-0.5 flex-wrap mt-0.5">
                               {org && <span className="font-semibold text-slate-700">{org}</span>}
                               {loc && (
                                 <span className="inline-flex items-center gap-0.5">
@@ -945,10 +983,11 @@ export function IntentMarketplaceHub({ locationLabel }: IntentMarketplaceHubProp
                           </div>
                         </div>
 
-                        <div className="shrink-0">
+                        <div className="w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
                           <ListingQuickActions
                             compact
                             stopPropagation
+                            className="w-full sm:w-auto"
                             phone={it.phone || it.seller_info?.phone || it.business_phone}
                             whatsapp={
                               it.whatsapp ||

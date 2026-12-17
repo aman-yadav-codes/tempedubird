@@ -56,6 +56,12 @@ import {
   HardHat,
   Bed,
   RefreshCw,
+  SlidersHorizontal,
+  Check,
+  Home,
+  Wallet,
+  CalendarDays,
+  Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +78,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useUserLocation } from "@/hooks/use-user-location";
 import { useActiveIntent } from "@/hooks/use-active-intent";
+import { INTENT_MODES, type IntentIconName } from "@/lib/catalog/intent-modes";
 import { LanguageTranslatorMenu } from "@/components/shared/language-translator-menu";
 import { useUserCountry } from "@/hooks/use-user-country";
 import { cn } from "@/lib/utils";
@@ -297,7 +304,7 @@ export function PlatformAdminHeader() {
   const { country, setCountry, availableCountries } = useUserCountry();
 
   // Search state
-  const { activeMode, intentConfig, clearActiveIntent } = useActiveIntent();
+  const { activeMode, intentConfig, setActiveIntent, clearActiveIntent } = useActiveIntent();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -629,27 +636,62 @@ export function PlatformAdminHeader() {
             <Link href="/partnership" className="text-xs font-medium text-slate-700 hover:text-primary transition-colors">
               Partner with us
             </Link>
-            {mounted && intentConfig && (
-              <button
-                type="button"
-                onClick={async () => {
-                  await clearActiveIntent();
-                  if (typeof window !== "undefined") {
-                    window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
-                  }
-                  if (pathname !== "/") {
-                    router.push("/#intent-marketplace-hub");
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0052CC] text-xs font-bold transition-colors cursor-pointer shrink-0"
-                title="Change browsing mode / intent"
-              >
-                <span className="size-1.5 rounded-full bg-[#0066EE]" />
-                <span>{intentConfig.shortLabel}</span>
-                <span className="text-slate-300">|</span>
-                <RefreshCw className="size-3 text-[#0066EE]" />
-                <span>Change Mode</span>
-              </button>
+            {mounted && (
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                {intentConfig ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await clearActiveIntent();
+                      if (typeof window !== "undefined") {
+                        window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+                      }
+                      if (pathname !== "/") {
+                        router.push("/#intent-marketplace-hub");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0052CC] text-xs font-bold transition-colors cursor-pointer shrink-0"
+                    title="Change browsing mode / intent"
+                  >
+                    <span className="size-1.5 rounded-full bg-[#0066EE]" />
+                    <span>{intentConfig.shortLabel}</span>
+                    <span className="text-slate-300">|</span>
+                    <RefreshCw className="size-3 text-[#0066EE]" />
+                    <span>Change Mode</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== "undefined") {
+                        window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+                      }
+                      if (pathname !== "/") {
+                        router.push("/#intent-marketplace-hub");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0052CC] text-xs font-bold transition-colors cursor-pointer shrink-0"
+                    title="Choose browsing mode"
+                  >
+                    <Sparkles className="size-3 text-amber-500" />
+                    <span>Choose Mode</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("143panda-open-active-filter"));
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-slate-700 hover:text-[#0066EE] text-xs font-bold transition-colors cursor-pointer shrink-0 shadow-2xs"
+                  title={intentConfig ? `Filter in ${intentConfig.modeBadge}` : "Filter by active mode"}
+                >
+                  <SlidersHorizontal className="size-3 text-[#0066EE]" />
+                  <span>Filter</span>
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -668,8 +710,8 @@ export function PlatformAdminHeader() {
             </Link>
           )}
           {/* Website Language Translator Dropdown (Default: English) */}
-          <div className="hidden md:flex items-center">
-            <LanguageTranslatorMenu />
+          <div className="flex items-center">
+            <LanguageTranslatorMenu compactOnMobile />
           </div>
           {/* Country Flag Selector (Dynamic Country & Currency: ZA 🇿🇦, IN 🇮🇳, US 🇺🇸 etc.) - Desktop Only */}
           <div className="hidden md:flex items-center">
@@ -821,6 +863,41 @@ export function PlatformAdminHeader() {
         </div>
       </div>
 
+          {/* Mobile & Tablet Active Mode + Filter Strip */}
+      {mounted && (
+        <div className="md:hidden border-t border-sky-100/70 bg-sky-50/50 px-3 py-1.5 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              if (intentConfig) await clearActiveIntent();
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+              }
+              if (pathname !== "/") router.push("/#intent-marketplace-hub");
+            }}
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#0052CC] min-w-0 truncate cursor-pointer"
+          >
+            <span className="size-1.5 rounded-full bg-[#0066EE] shrink-0" />
+            <span className="truncate">
+              {intentConfig ? intentConfig.modeBadge : "Choose Intent Mode"}
+            </span>
+            <RefreshCw className="size-3 text-[#0066EE] shrink-0 ml-0.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("143panda-open-active-filter"));
+              }
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-sky-200 text-[#0066EE] text-[11px] font-bold shadow-2xs shrink-0 cursor-pointer"
+          >
+            <SlidersHorizontal className="size-3" />
+            <span>Filter</span>
+          </button>
+        </div>
+      )}
+
       {/* Mobile Navigation Drawer */}
       <Dialog open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <DialogContent className="w-[92vw] max-w-md p-0 overflow-hidden rounded-2xl border shadow-2xl">
@@ -943,7 +1020,7 @@ export function PlatformAdminHeader() {
             {/* 2. Location & Country & Language Selectors (Moved into Toggle Bar) */}
             <div className="flex items-center justify-between gap-2 pb-1">
               <span className="text-[11px] font-bold text-slate-500">Translate Website</span>
-              <LanguageTranslatorMenu align="end" />
+              <LanguageTranslatorMenu variant="select" />
             </div>
             <div className="grid grid-cols-2 gap-2">
               {/* Location Button */}
@@ -1007,78 +1084,75 @@ export function PlatformAdminHeader() {
               </DropdownMenu>
             </div>
 
-            {/* 3. Categories & Directory */}
-            <div className="pt-1">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground pb-2">
-                Categories &amp; Directory
-              </p>
-              <div className="space-y-1.5">
-                {TOP_NAV_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const isExpanded = expandedMobileCategory === item.label;
-                  const subcategories = getItemSubcategories(item);
-
+            {/* 3. Choose Your Intent Mode (matching homepage design) */}
+            <div className="pt-1 space-y-2.5">
+              <div className="space-y-0.5">
+                <p className="text-xs font-black text-slate-900">What are you looking for today?</p>
+                <p className="text-[11px] text-slate-500">Choose one option to get started.</p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {INTENT_MODES.map((m) => {
+                  const INTENT_ICON_MAP: Record<IntentIconName, React.ComponentType<{ className?: string }>> = {
+                    ShoppingBag,
+                    Wrench,
+                    GraduationCap,
+                    Briefcase,
+                    Home,
+                    Car,
+                    Wallet,
+                    UtensilsCrossed,
+                    BedDouble,
+                    CalendarDays,
+                    MapPin,
+                    Users,
+                  };
+                  const IconComp = INTENT_ICON_MAP[m.iconName] || ShoppingBag;
+                  const isSelected = activeMode === m.id;
                   return (
-                    <div key={item.label} className="rounded-xl border border-transparent transition-colors overflow-hidden">
-                      {/* Main Category Header Button / Toggle */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExpandedMobileCategory(isExpanded ? null : item.label);
-                        }}
-                        className={`flex items-center justify-between w-full p-2.5 rounded-xl text-sm font-bold transition-colors cursor-pointer ${
-                          isExpanded ? "bg-sky-50 text-sky-700" : "hover:bg-muted text-foreground"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <div className={`size-7 rounded-lg flex items-center justify-center transition-colors ${
-                            isExpanded ? "bg-sky-600 text-white" : "bg-primary/10 text-primary"
-                          }`}>
-                            <Icon className="size-3.5" />
-                          </div>
-                          <span>{item.label}</span>
-                        </div>
-                        <ChevronRight
-                          className={`size-4 text-muted-foreground transition-transform duration-200 ${
-                            isExpanded ? "rotate-90 text-sky-600" : ""
-                          }`}
-                        />
-                      </button>
-
-                      {/* Subcategories Accordion Content */}
-                      {isExpanded && (
-                        <div className="pl-9 pr-2 py-2 space-y-1 bg-slate-50/80 rounded-b-xl border-t border-sky-100/60 animate-in fade-in slide-in-from-top-1 duration-150">
-                          {/* Subcategory items */}
-                          {subcategories.map((sub: any) => {
-                            const navHref = getNavHref(item, sub);
-                            return (
-                              <Link
-                                key={sub.label}
-                                href={navHref}
-                                onClick={() => setMobileNavOpen(false)}
-                                className="block text-xs font-medium text-slate-700 hover:text-sky-600 py-1.5 px-2 rounded-lg hover:bg-sky-100/50 transition-colors"
-                              >
-                                {sub.label}
-                              </Link>
-                            );
-                          })}
-                        </div>
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={async () => {
+                        await setActiveIntent({
+                          active_mode: m.id,
+                          selected_category_id: null,
+                          selected_subcategory_id: null,
+                          selected_category_name: null,
+                          selected_category_slug: null,
+                          selected_subcategory_name: null,
+                          selected_subcategory_slug: null,
+                        });
+                        setMobileNavOpen(false);
+                        if (typeof window !== "undefined") {
+                          sessionStorage.setItem("143panda_intent_stage", "2");
+                          window.dispatchEvent(new CustomEvent("143panda-open-intent-stage2", { detail: { mode: m.id } }));
+                        }
+                        if (pathname !== "/") {
+                          router.push("/#intent-marketplace-hub");
+                        } else {
+                          const el = document.getElementById("intent-marketplace-hub");
+                          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }
+                      }}
+                      className={`relative flex flex-col items-center text-center p-3 rounded-2xl border transition-all cursor-pointer ${
+                        isSelected
+                          ? "border-[#0066EE] bg-sky-50/80 ring-2 ring-[#0066EE]/20 shadow-xs"
+                          : "border-slate-200/80 bg-white hover:border-sky-300 hover:bg-slate-50/70"
+                      }`}
+                    >
+                      {isSelected && (
+                        <span className="absolute top-2 right-2 size-4 rounded-full bg-[#0066EE] text-white flex items-center justify-center">
+                          <Check className="size-2.5" />
+                        </span>
                       )}
-                    </div>
+                      <div className={`size-9 rounded-xl flex items-center justify-center mb-1.5 ${m.iconBg} ${m.iconColor}`}>
+                        <IconComp className="size-4" />
+                      </div>
+                      <span className="text-[11px] font-extrabold text-slate-900 leading-tight">{m.title}</span>
+                    </button>
                   );
                 })}
               </div>
-            </div>
-
-            <div className="pt-2 border-t space-y-2">
-              <Link
-                href={toRoleRoutePath(user?.has_business_profile || user?.has_professional_profile ? "/admin/profiles" : "/admin/company?tab=contact-branches&mode=create", user)}
-                onClick={() => setMobileNavOpen(false)}
-                className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-primary text-primary-foreground font-bold text-xs shadow-xs"
-              >
-                <Plus className="size-3.5" />
-                <span>+ Register Business / Add Listing</span>
-              </Link>
             </div>
           </div>
         </DialogContent>

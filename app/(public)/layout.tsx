@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { PublicNavbar } from "@/components/public/public-navbar";
 import { PublicFooter } from "@/components/public/public-footer";
+import { ActiveModeFilterSheet } from "@/components/public/active-mode-filter-sheet";
 import { LeadTrackerProvider } from "@/components/public/lead-tracker-provider";
 import { PlatformAdminLayout } from "@/components/platform-admin/platform-admin-layout";
 import { ConfigurationErrorScreen } from "@/components/configuration-error-screen";
@@ -160,6 +161,7 @@ export default async function PublicLayout({ children }: { children: React.React
           />
         </Suspense>
         <main className="public-main-shell flex-1 w-full min-w-0">{children}</main>
+        <ActiveModeFilterSheet />
         <PublicFooter configuredInstitutionId={configuredInstId} companyContact={footerCompanyContact} />
       </LeadTrackerProvider>
     </div>

@@ -533,6 +533,21 @@ function CustomerExplorePageContent({
   const [showAllSidebarCategories, setShowAllSidebarCategories] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.dataset.exploreFilters = "true";
+    window.dispatchEvent(new CustomEvent("143panda-explore-mounted"));
+    const handleOpenFilter = () => {
+      setMobileFiltersOpen(true);
+    };
+    window.addEventListener("143panda-open-active-filter", handleOpenFilter);
+    return () => {
+      delete document.body.dataset.exploreFilters;
+      window.dispatchEvent(new CustomEvent("143panda-explore-mounted"));
+      window.removeEventListener("143panda-open-active-filter", handleOpenFilter);
+    };
+  }, []);
+
   // Helper to keep browser URL in sync using ONLY clean structured URLs
   const syncUrlParams = useCallback(
     (overrides?: {
@@ -2351,6 +2366,121 @@ function CustomerExplorePageContent({
         </button>
       </div>
 
+      {/* 0. Mobile Search, Location, Radius, Rating & Sort (moved from top bar on mobile) */}
+      {isMobile && (
+        <div className="space-y-2.5 pb-2 border-b border-slate-200">
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">Keyword Search</label>
+            <div className="relative">
+              <Search className="size-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={productNameSearch}
+                onChange={(e) => setProductNameSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    syncUrlParams({ q: productNameSearch });
+                    performSearch();
+                    setMobileFiltersOpen(false);
+                  }
+                }}
+                placeholder="Search listings, products, services..."
+                className="w-full h-9 pl-8 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-900 outline-none focus:bg-white focus:border-blue-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1 col-span-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700">Location</label>
+                <button
+                  type="button"
+                  onClick={handleUseCurrentLocation}
+                  disabled={detectingLoc}
+                  className="text-[11px] font-bold text-emerald-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <LocateFixed className="size-3" />
+                  <span>{detectingLoc ? "Detecting..." : "Use GPS"}</span>
+                </button>
+              </div>
+              <div className="relative flex items-center">
+                <MapPin className="size-3.5 text-blue-600 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  list="explore-mobile-location-options"
+                  value={selectedLocationLabel || city || ""}
+                  onChange={(e) => selectExploreLocation(e.target.value || "All Locations")}
+                  placeholder="All Locations or city..."
+                  className="w-full h-9 pl-8 pr-7 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 outline-none focus:bg-white"
+                />
+                {(selectedLocationLabel || city) && (
+                  <button
+                    type="button"
+                    onClick={() => selectExploreLocation("All Locations")}
+                    className="absolute right-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label="Clear location"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+                <datalist id="explore-mobile-location-options">
+                  {availableLocations.map((loc) => (
+                    <option key={loc.id} value={loc.name} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700">Radius</label>
+              <select
+                value={radius}
+                onChange={(e) => setRadius(e.target.value)}
+                className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 px-2.5 outline-none cursor-pointer"
+              >
+                <option value="no_radius">No radius</option>
+                <option value="5">5 km</option>
+                <option value="10">10 km</option>
+                <option value="25">25 km</option>
+                <option value="50">50 km</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700">Rating</label>
+              <select
+                value={minRating}
+                onChange={(e) => setMinRating(Number(e.target.value))}
+                className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 px-2.5 outline-none cursor-pointer"
+              >
+                <option value="0">All</option>
+                <option value="4.5">4.5+ ★</option>
+                <option value="4.0">4.0+ ★</option>
+                <option value="3.5">3.5+ ★</option>
+              </select>
+            </div>
+
+            <div className="space-y-1 col-span-2">
+              <label className="text-xs font-semibold text-slate-700">Sort By</label>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 px-2.5 outline-none cursor-pointer"
+              >
+                <option value="featured">Name / Featured</option>
+                <option value="name_asc">Name (A-Z)</option>
+                <option value="name_desc">Name (Z-A)</option>
+                <option value="rating_desc">Highest Rated</option>
+                <option value="newest">Newest</option>
+                <option value="price_asc">Price: Low to High</option>
+                <option value="price_desc">Price: High to Low</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 1. Listing Type / Active Intent Mode */}
       {isIntentLocked && intentConfig ? (
         <div className="p-3 rounded-xl bg-sky-50/90 border border-sky-200 space-y-2">
@@ -2833,9 +2963,9 @@ function CustomerExplorePageContent({
           </div>
         </div>
 
-        {/* 2. Unified 1-Row Search & Filter Controls Bar (Hidden on Professionals view) */}
+        {/* 2. Unified 1-Row Search & Filter Controls Bar (Hidden on Mobile; moved into bottom Filter Icon Drawer) */}
         {activeType !== "professional" && (
-          <div className="bg-white rounded-2xl shadow-xs border border-slate-200/90 p-2 flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap items-center gap-2">
+          <div className="hidden md:flex bg-white rounded-2xl shadow-xs border border-slate-200/90 p-2 md:flex-wrap lg:flex-nowrap items-center gap-2">
             {/* 1. First: Keyword Search Box */}
             <div className="relative flex-1 w-full min-w-[200px]">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
@@ -4740,22 +4870,21 @@ function CustomerExplorePageContent({
         countryCode={country || undefined}
       />
 
-      {/* Mobile Sticky Floating Filter Button */}
+      {/* Mobile & Tablet Sticky Floating Filter Icon Button in Bottom Corner */}
       <div className={cn(
         "fixed right-4 z-40 lg:hidden transition-all duration-300",
-        mobileCartCount > 0 ? "bottom-20" : "bottom-6"
+        mobileCartCount > 0 ? "bottom-20" : "bottom-5"
       )}>
         <button
           type="button"
           onClick={() => setMobileFiltersOpen(true)}
-          className="h-12 px-5 rounded-full bg-[#0070f3] hover:bg-blue-600 text-white font-bold text-xs shadow-2xl flex items-center gap-2 active:scale-95 transition-all cursor-pointer border-2 border-white/40 ring-4 ring-blue-500/20"
+          className="relative size-12 rounded-full bg-[#0066EE] hover:bg-[#0052CC] text-white shadow-2xl flex items-center justify-center active:scale-95 transition-all cursor-pointer border-2 border-white/50 ring-4 ring-blue-500/20"
           title="Open Filters"
           aria-label="Open Filters"
         >
-          <SlidersHorizontal className="size-4" />
-          <span>Filters</span>
-          {(selectedSubcategoryId || (activeType && activeType !== "all") || effectiveBusinessCategoryId || minRating > 0 || verifiedOnly) && (
-            <span className="size-2 rounded-full bg-amber-300 ring-2 ring-blue-600 animate-pulse" />
+          <SlidersHorizontal className="size-5" />
+          {(selectedSubcategoryId || (activeType && activeType !== "all") || effectiveBusinessCategoryId || minRating > 0 || verifiedOnly || productNameSearch) && (
+            <span className="absolute top-1.5 right-1.5 size-2.5 rounded-full bg-amber-300 ring-2 ring-[#0066EE] animate-pulse" />
           )}
         </button>
       </div>

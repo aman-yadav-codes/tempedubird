@@ -166,7 +166,7 @@ export function ListingQuickActions({
     <div
       className={cn(
         compact
-          ? "inline-flex items-center gap-1.5 shrink-0"
+          ? "flex items-center justify-between sm:inline-flex gap-1.5 shrink-0"
           : cn("grid gap-1.5 w-full", isBookingOrCourseWithDualAction ? "grid-cols-5" : "grid-cols-4"),
         className
       )}

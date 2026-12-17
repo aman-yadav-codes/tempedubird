@@ -46,26 +46,37 @@ function readGoogTransCookie(): string | null {
 function writeGoogTransCookie(langCode: string) {
   if (typeof document === "undefined") return;
   const host = window.location.hostname;
+  const hostParts = host.split(".");
+  const rootDomain = hostParts.length >= 2 ? hostParts.slice(-2).join(".") : "";
   if (langCode === "en") {
     document.cookie = "googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
     if (host && host !== "localhost") {
+      document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=${host};`;
       document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=.${host};`;
+    }
+    if (rootDomain && rootDomain !== "localhost") {
+      document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=.${rootDomain};`;
     }
     return;
   }
   const val = `/en/${langCode}`;
   document.cookie = `googtrans=${val}; path=/; SameSite=Lax`;
   if (host && host !== "localhost") {
+    document.cookie = `googtrans=${val}; path=/; domain=${host}; SameSite=Lax`;
     document.cookie = `googtrans=${val}; path=/; domain=.${host}; SameSite=Lax`;
+  }
+  if (rootDomain && rootDomain !== "localhost") {
+    document.cookie = `googtrans=${val}; path=/; domain=.${rootDomain}; SameSite=Lax`;
   }
 }
 
 function applyGoogleTranslateCombo(langCode: string): boolean {
   if (typeof document === "undefined") return false;
   const select = document.querySelector<HTMLSelectElement>("select.goog-te-combo");
-  if (!select) return false;
+  if (!select || select.options.length === 0) return false;
   select.value = langCode === "en" ? "" : langCode;
   select.dispatchEvent(new Event("change", { bubbles: true }));
+  select.dispatchEvent(new Event("input", { bubbles: true }));
   return true;
 }
 
@@ -87,11 +98,13 @@ function hideGoogleTranslateBanner() {
 interface LanguageTranslatorMenuProps {
   compactOnMobile?: boolean;
   align?: "start" | "center" | "end";
+  variant?: "dropdown" | "select";
 }
 
 export function LanguageTranslatorMenu({
   compactOnMobile = false,
   align = "end",
+  variant = "dropdown",
 }: LanguageTranslatorMenuProps) {
   const [selectedCode, setSelectedCode] = useState<string>("en");
   const [mounted, setMounted] = useState(false);
@@ -122,7 +135,11 @@ export function LanguageTranslatorMenu({
       if (!document.getElementById("google_translate_element")) {
         const container = document.createElement("div");
         container.id = "google_translate_element";
-        container.className = "sr-only";
+        container.style.position = "fixed";
+        container.style.left = "-9999px";
+        container.style.top = "-9999px";
+        container.style.opacity = "0";
+        container.style.pointerEvents = "none";
         container.setAttribute("aria-hidden", "true");
         document.body.appendChild(container);
       }
@@ -211,16 +228,47 @@ export function LanguageTranslatorMenu({
     setTimeout(hideGoogleTranslateBanner, 500);
     toast.success(`Translating page to ${lang.name}`);
     if (!applied) {
-      // Retry briefly while Google Translate widget finishes initializing
-      setTimeout(() => {
-        if (!applyGoogleTranslateCombo(lang.code) && typeof window !== "undefined") {
-          window.location.reload();
+      let attempts = 0;
+      const timer = setInterval(() => {
+        attempts += 1;
+        if (applyGoogleTranslateCombo(lang.code)) {
+          clearInterval(timer);
+          setTimeout(hideGoogleTranslateBanner, 150);
+        } else if (attempts >= 6) {
+          clearInterval(timer);
+          if (typeof window !== "undefined") {
+            window.location.reload();
+          }
         }
-      }, 650);
+      }, 350);
     }
   };
 
   const activeLang = SITE_LANGUAGES.find((l) => l.code === selectedCode) || SITE_LANGUAGES[0];
+
+  if (variant === "select") {
+    return (
+      <div className="notranslate relative inline-flex items-center">
+        <Languages className="size-3.5 text-[#0066EE] absolute left-2.5 pointer-events-none" />
+        <select
+          value={activeLang.code}
+          onChange={(e) => {
+            const chosen = SITE_LANGUAGES.find((l) => l.code === e.target.value);
+            if (chosen) handleSelectLanguage(chosen);
+          }}
+          aria-label="Translate website language"
+          className="h-8 pl-7 pr-7 rounded-full border border-sky-200 bg-white text-xs font-bold text-slate-800 appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0066EE]/20 shadow-2xs"
+        >
+          {SITE_LANGUAGES.map((lang) => (
+            <option key={lang.code} value={lang.code}>
+              {lang.name} ({lang.shortCode})
+            </option>
+          ))}
+        </select>
+        <ChevronDown className="size-3 text-slate-400 absolute right-2.5 pointer-events-none" />
+      </div>
+    );
+  }
 
   return (
     <DropdownMenu modal={false}>
@@ -243,7 +291,7 @@ export function LanguageTranslatorMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align={align}
-        className="notranslate w-52 p-1.5 rounded-xl shadow-lg border-sky-100 max-h-80 overflow-y-auto"
+        className="notranslate z-[120] w-52 p-1.5 rounded-xl shadow-lg border-sky-100 max-h-80 overflow-y-auto"
       >
         <DropdownMenuLabel className="text-[10px] uppercase font-bold text-slate-400 px-2 py-1">
           Translate Website
@@ -253,6 +301,7 @@ export function LanguageTranslatorMenu({
           return (
             <DropdownMenuItem
               key={lang.code}
+              onSelect={() => handleSelectLanguage(lang)}
               onClick={() => handleSelectLanguage(lang)}
               className={cn(
                 "cursor-pointer text-xs font-medium gap-2 py-2 px-2.5 rounded-lg flex items-center justify-between",

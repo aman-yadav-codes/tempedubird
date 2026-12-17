@@ -1499,81 +1499,99 @@ export function PublicBusinessProfileClient({
               </div>
             </div>
 
-            {/* Right: Quick Action Buttons */}
-            <div className="flex flex-col sm:flex-row md:flex-col lg:flex-row items-stretch sm:items-center gap-2.5 shrink-0 pt-2 md:pt-0">
-              <Button
-                type="button"
-                onClick={(e) => {
-                  if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
-                  setEnquiryOpen(true);
-                }}
-                className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
-              >
-                <Send className="size-4" />
-                <span>Send Enquiry</span>
-              </Button>
-
-              <a
-                href={mapsUrl}
-                onClick={(e) => {
-                  if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
-                }}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-xl border bg-background hover:bg-muted text-foreground shadow-xs text-xs font-bold transition-colors cursor-pointer"
-                title="Get Directions on Google Maps"
-              >
-                <Navigation className="size-4 text-primary" />
-                <span>Directions</span>
-              </a>
-
-              <div className="flex items-center gap-2">
-                {cleanWhatsapp && (
-                  <a
-                    href={`https://wa.me/${cleanWhatsapp}`}
+            {/* Right: Quick Action Buttons + Desktop Local Shopkeeper Tribute */}
+            <div className="flex flex-col items-stretch md:items-end gap-3 shrink-0 pt-2 md:pt-0 md:max-w-[440px]">
+              <div className="flex flex-col sm:flex-row md:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+                  <Button
+                    type="button"
                     onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                      if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
+                      setEnquiryOpen(true);
+                    }}
+                    className="w-full sm:w-auto bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-1.5 cursor-pointer text-xs h-10 px-3 sm:px-4"
+                  >
+                    <Send className="size-4 shrink-0" />
+                    <span className="truncate">Send Enquiry</span>
+                  </Button>
+
+                  <a
+                    href={mapsUrl}
+                    onClick={(e) => {
+                      if (!checkAuthOrPrompt("Please sign in to get directions", e)) return;
                     }}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors"
-                    title="Chat on WhatsApp"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 h-10 px-3 sm:px-3.5 rounded-xl border bg-background hover:bg-muted text-foreground shadow-xs text-xs font-bold transition-colors cursor-pointer"
+                    title="Get Directions on Google Maps"
                   >
-                    <MessageCircle className="size-5" />
+                    <Navigation className="size-4 text-primary shrink-0" />
+                    <span className="truncate">Directions</span>
                   </a>
-                )}
-                {displayPhone && (
-                  <a
-                    href={`tel:${cleanPhone || displayPhone}`}
-                    onClick={(e) => {
-                      if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
-                    }}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
-                    title="Call Phone"
-                  >
-                    <Phone className="size-4" />
-                  </a>
-                )}
-                {displayEmail && (
-                  <a
-                    href={`mailto:${displayEmail}`}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
-                    title="Send Email"
-                  >
-                    <Mail className="size-4" />
-                  </a>
-                )}
-                {business.website && (
-                  <a
-                    href={business.website.startsWith("http") ? business.website : `https://${business.website}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
-                    title="Visit Official Website"
-                  >
-                    <Globe className="size-4" />
-                  </a>
-                )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {cleanWhatsapp && (
+                    <a
+                      href={`https://wa.me/${cleanWhatsapp}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
+                      }}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs transition-colors"
+                      title="Chat on WhatsApp"
+                    >
+                      <MessageCircle className="size-5" />
+                    </a>
+                  )}
+                  {displayPhone && (
+                    <a
+                      href={`tel:${cleanPhone || displayPhone}`}
+                      onClick={(e) => {
+                        if (!checkAuthOrPrompt("Please sign in to call this business", e)) return;
+                      }}
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
+                      title="Call Phone"
+                    >
+                      <Phone className="size-4" />
+                    </a>
+                  )}
+                  {displayEmail && (
+                    <a
+                      href={`mailto:${displayEmail}`}
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
+                      title="Send Email"
+                    >
+                      <Mail className="size-4" />
+                    </a>
+                  )}
+                  {business.website && (
+                    <a
+                      href={business.website.startsWith("http") ? business.website : `https://${business.website}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center size-10 rounded-xl bg-muted hover:bg-muted/80 text-foreground border shadow-xs transition-colors"
+                      title="Visit Official Website"
+                    >
+                      <Globe className="size-4" />
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* Desktop Static Emotional Message about Supporting Local Shopkeepers */}
+              <div className="hidden md:block w-full rounded-xl bg-gradient-to-br from-rose-50/85 via-sky-50/75 to-amber-50/60 border border-rose-100 px-3.5 py-2.5 text-left shadow-2xs">
+                <p className="text-[11px] text-slate-700 leading-relaxed font-medium">
+                  Behind every neighbourhood counter stands a real family&rsquo;s dream, honest hands &amp; warm care &mdash; your single visit keeps their shutters lifted and our streets alive.
+                </p>
+                <Link
+                  href="/143-reasons-to-love-your-neighbourhood-businesses"
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-extrabold text-[#0066EE] hover:text-rose-600 hover:underline transition-colors"
+                >
+                  <Heart className="size-3 fill-rose-500 text-rose-500 shrink-0" />
+                  <span>143 Reasons to Love Your Neighbourhood Businesses &rarr;</span>
+                </Link>
               </div>
             </div>
           </div>

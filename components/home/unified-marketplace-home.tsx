@@ -828,7 +828,7 @@ export function UnifiedMarketplaceHome() {
             {/* Brand Slogan */}
             <div className="pt-2 text-center">
               <Link
-                href="/143-reasons"
+                href="/143-reasons-to-love-your-neighbourhood-businesses"
                 className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-slate-600 hover:text-[#0066EE] transition-colors group"
               >
                 <span>
