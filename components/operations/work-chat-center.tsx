@@ -3327,8 +3327,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                               )}
                             >
                               {!isMine && (
-                                <div className="size-7 rounded-full bg-primary/15 text-primary text-[10px] font-black flex items-center justify-center shrink-0">
-                                  {getInitials(m.sender_name)}
+                                <div className="size-7 rounded-full bg-primary/15 text-primary text-[10px] font-black flex items-center justify-center shrink-0 overflow-hidden">
+                                  {(m as any).sender_avatar ? (
+                                    <img
+                                      src={(m as any).sender_avatar}
+                                      alt={m.sender_name || "User"}
+                                      className="size-full object-cover"
+                                    />
+                                  ) : (
+                                    getInitials(m.sender_name)
+                                  )}
                                 </div>
                               )}
 
@@ -3728,8 +3736,16 @@ export function WorkChatPageView({ initialTaskId = null }: { initialTaskId?: num
                                 )}
                               >
                                 <div className="flex items-center gap-2 min-w-0">
-                                  <span className="size-6 rounded-full bg-primary/15 text-primary text-[10px] font-black inline-flex items-center justify-center shrink-0">
-                                    {getInitials(member.name)}
+                                  <span className="size-6 rounded-full bg-primary/15 text-primary text-[10px] font-black inline-flex items-center justify-center shrink-0 overflow-hidden">
+                                    {(member as any).avatar_url ? (
+                                      <img
+                                        src={(member as any).avatar_url}
+                                        alt={member.name || "User"}
+                                        className="size-full object-cover"
+                                      />
+                                    ) : (
+                                      getInitials(member.name)
+                                    )}
                                   </span>
                                   <span className="font-semibold truncate">{member.name}</span>
                                 </div>

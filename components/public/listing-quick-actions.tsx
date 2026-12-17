@@ -26,13 +26,17 @@ export interface ListingQuickActionCartItem {
     | "product"
     | "dish"
     | "service"
+    | "financial"
     | "vehicle"
     | "property"
     | "event"
     | "room"
     | "course"
     | "job"
-    | "professional";
+    | "professional"
+    | "business"
+    | "place"
+    | "places";
 }
 
 interface ListingQuickActionsProps {
@@ -43,6 +47,8 @@ interface ListingQuickActionsProps {
   emailSubject?: string;
   cartItem: ListingQuickActionCartItem;
   stopPropagation?: boolean;
+  compact?: boolean;
+  quantity?: number;
   className?: string;
   onEnquiry?: () => void;
   onEnquiryEmailFallback?: () => void;
@@ -56,6 +62,8 @@ export function ListingQuickActions({
   emailSubject,
   cartItem,
   stopPropagation = false,
+  compact = false,
+  quantity = 1,
   className,
   onEnquiry,
   onEnquiryEmailFallback,
@@ -106,14 +114,24 @@ export function ListingQuickActions({
         professional_id: cartItem.professional_id ?? null,
         seller_user_id: cartItem.seller_user_id ?? null,
         item_type: cartItem.item_type || "service",
-        vertical_type: cartItem.vertical_type === "job" ? "service" : cartItem.vertical_type,
+        vertical_type:
+          cartItem.vertical_type === "job" ||
+          cartItem.vertical_type === "business" ||
+          cartItem.vertical_type === "place" ||
+          cartItem.vertical_type === "places"
+            ? "service"
+            : cartItem.vertical_type,
       },
-      1
+      Math.max(1, quantity)
     );
 
     if (added) {
-      toast.success(`${cartItem.name} added to cart!`);
-      setIsOpen(true);
+      toast.success(`${cartItem.name} added to cart!`, {
+        action: {
+          label: "View Cart",
+          onClick: () => setIsOpen(true),
+        },
+      });
     }
   };
 
@@ -125,8 +143,34 @@ export function ListingQuickActions({
     ? `mailto:${email}${emailSubject ? `?subject=${encodeURIComponent(emailSubject)}` : ""}`
     : undefined;
 
+  const vt = cartItem.vertical_type;
+  const isEnquiryOnlyJob =
+    vt === "job" || vt === "business" || vt === "place" || vt === "places";
+  const isBookingOrCourseWithDualAction =
+    !isEnquiryOnlyJob &&
+    (vt === "room" ||
+      vt === "service" ||
+      vt === "financial" ||
+      vt === "event" ||
+      vt === "property" ||
+      vt === "vehicle" ||
+      vt === "professional" ||
+      vt === "course" ||
+      vt === "dish") &&
+    Boolean(onEnquiry || onEnquiryEmailFallback);
+
+  const btnPadding = compact ? "p-1.5 sm:p-2" : "p-2";
+  const iconSize = compact ? "size-3.5 sm:size-4" : "size-4";
+
   return (
-    <div className={cn("grid grid-cols-4 gap-1.5 w-full", className)}>
+    <div
+      className={cn(
+        compact
+          ? "inline-flex items-center gap-1.5 shrink-0"
+          : cn("grid gap-1.5 w-full", isBookingOrCourseWithDualAction ? "grid-cols-5" : "grid-cols-4"),
+        className
+      )}
+    >
       {/* 1. Call */}
       {cleanPhone ? (
         <a
@@ -135,10 +179,13 @@ export function ListingQuickActions({
             handleStop(e);
             if (!checkAuthOrPrompt("Please sign in to call", e)) return;
           }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors cursor-pointer"
+          className={cn(
+            "inline-flex items-center justify-center rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors cursor-pointer",
+            btnPadding
+          )}
           title={`Call ${cleanPhone}`}
         >
-          <Phone className="size-4" />
+          <Phone className={iconSize} />
         </a>
       ) : (
         <button
@@ -147,10 +194,13 @@ export function ListingQuickActions({
             handleStop(e);
             toast.info("Phone number not provided");
           }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-blue-50/50 text-blue-300 cursor-not-allowed"
+          className={cn(
+            "inline-flex items-center justify-center rounded-lg bg-blue-50/50 text-blue-300 cursor-not-allowed",
+            btnPadding
+          )}
           title="Phone not available"
         >
-          <Phone className="size-4" />
+          <Phone className={iconSize} />
         </button>
       )}
 
@@ -164,10 +214,13 @@ export function ListingQuickActions({
             handleStop(e);
             if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
           }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors cursor-pointer"
+          className={cn(
+            "inline-flex items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors cursor-pointer",
+            btnPadding
+          )}
           title="Chat on WhatsApp"
         >
-          <MessageCircle className="size-4" />
+          <MessageCircle className={iconSize} />
         </a>
       ) : (
         <button
@@ -176,10 +229,13 @@ export function ListingQuickActions({
             handleStop(e);
             toast.info("WhatsApp number not provided");
           }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50/50 text-emerald-300 cursor-not-allowed"
+          className={cn(
+            "inline-flex items-center justify-center rounded-lg bg-emerald-50/50 text-emerald-300 cursor-not-allowed",
+            btnPadding
+          )}
           title="WhatsApp not available"
         >
-          <MessageCircle className="size-4" />
+          <MessageCircle className={iconSize} />
         </button>
       )}
 
@@ -191,10 +247,13 @@ export function ListingQuickActions({
             handleStop(e);
             if (!checkAuthOrPrompt("Please sign in to send an email", e)) return;
           }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors cursor-pointer"
+          className={cn(
+            "inline-flex items-center justify-center rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors cursor-pointer",
+            btnPadding
+          )}
           title={`Email ${email}`}
         >
-          <Mail className="size-4" />
+          <Mail className={iconSize} />
         </a>
       ) : onEnquiryEmailFallback ? (
         <button
@@ -204,10 +263,13 @@ export function ListingQuickActions({
             if (!checkBuyerActionAllowed("Please sign in to send an email enquiry", "send enquiries", e)) return;
             onEnquiryEmailFallback();
           }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors cursor-pointer"
+          className={cn(
+            "inline-flex items-center justify-center rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors cursor-pointer",
+            btnPadding
+          )}
           title="Send Email / Enquiry"
         >
-          <Mail className="size-4" />
+          <Mail className={iconSize} />
         </button>
       ) : (
         <button
@@ -216,28 +278,32 @@ export function ListingQuickActions({
             handleStop(e);
             toast.info("Email address not provided");
           }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-purple-50/50 text-purple-300 cursor-not-allowed"
+          className={cn(
+            "inline-flex items-center justify-center rounded-lg bg-purple-50/50 text-purple-300 cursor-not-allowed",
+            btnPadding
+          )}
           title="Email not available"
         >
-          <Mail className="size-4" />
+          <Mail className={iconSize} />
         </button>
       )}
 
-      {/* 4. Vertical-specific action: Cart (product/dish), Booking (room/service/event/property/vehicle/professional), Enquiry (job/course) */}
+      {/* 4. Booking / Enquiry action (when applicable) + Cart action (all purchasable & bookable items) */}
       {(() => {
-        const vt = cartItem.vertical_type;
-        const isEnquiryVertical = Boolean(onEnquiry) || vt === "job" || vt === "course";
+        const isCourseOrJobEnquiry =
+          Boolean(onEnquiry) &&
+          (vt === "job" || vt === "course" || vt === "business" || vt === "place" || vt === "places" || vt === "dish");
         const isBookingVertical =
-          !isEnquiryVertical &&
-          (vt === "room" ||
-            vt === "service" ||
-            vt === "event" ||
-            vt === "property" ||
-            vt === "vehicle" ||
-            vt === "professional");
+          vt === "room" ||
+          vt === "service" ||
+          vt === "financial" ||
+          vt === "event" ||
+          vt === "property" ||
+          vt === "vehicle" ||
+          vt === "professional";
 
-        if (isEnquiryVertical && (onEnquiry || onEnquiryEmailFallback)) {
-          return (
+        const quickActionButton =
+          (isCourseOrJobEnquiry || isEnquiryOnlyJob) && (onEnquiry || onEnquiryEmailFallback) ? (
             <button
               type="button"
               onClick={(e) => {
@@ -246,59 +312,85 @@ export function ListingQuickActions({
                 if (isPlatformAdminRestrictedUser(user)) return;
                 (onEnquiry ?? onEnquiryEmailFallback)?.();
               }}
-              className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
-              title={vt === "job" ? "Apply / Enquire" : "Send Enquiry"}
-              aria-label={vt === "job" ? "Apply / Enquire" : "Send Enquiry"}
+              className={cn(
+                "inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer",
+                btnPadding,
+                isEnquiryOnlyJob
+                  ? "bg-amber-50 text-amber-600 hover:bg-amber-100"
+                  : "bg-sky-50 text-[#0066EE] hover:bg-sky-100"
+              )}
+              title={
+                vt === "job"
+                  ? "Apply / Enquire"
+                  : vt === "dish"
+                  ? "Order / Enquire"
+                  : "Send Enquiry"
+              }
+              aria-label={
+                vt === "job"
+                  ? "Apply / Enquire"
+                  : vt === "dish"
+                  ? "Order / Enquire"
+                  : "Send Enquiry"
+              }
             >
-              <Send className="size-4" />
+              <Send className={iconSize} />
             </button>
-          );
-        }
-
-        if (isBookingVertical) {
-          return (
+          ) : isBookingVertical && (onEnquiry || onEnquiryEmailFallback) ? (
             <button
               type="button"
               onClick={(e) => {
                 handleStop(e);
                 if (!checkBuyerActionAllowed("Please sign in to make a booking", "make bookings", e)) return;
                 if (isPlatformAdminRestrictedUser(user)) return;
-                if (onEnquiryEmailFallback) {
-                  onEnquiryEmailFallback();
-                } else {
-                  handleAddToCart(e);
-                }
+                (onEnquiry ?? onEnquiryEmailFallback)?.();
               }}
-              className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
-              title={vt === "room" ? "Book Room" : "Book Now"}
-              aria-label={vt === "room" ? "Book Room" : "Book Now"}
+              className={cn(
+                "inline-flex items-center justify-center rounded-lg bg-sky-50 text-[#0066EE] hover:bg-sky-100 transition-colors cursor-pointer",
+                btnPadding
+              )}
+              title={vt === "room" ? "Book Room Now" : "Book / Enquire Now"}
+              aria-label={vt === "room" ? "Book Room Now" : "Book / Enquire Now"}
             >
-              <CalendarCheck className="size-4" />
+              <CalendarCheck className={iconSize} />
             </button>
-          );
-        }
+          ) : null;
 
-        return (
+        const addToCartButton = !isEnquiryOnlyJob ? (
           <button
             type="button"
             onClick={handleAddToCart}
             className={cn(
-              "inline-flex items-center justify-center gap-1 p-2 rounded-lg transition-colors cursor-pointer",
+              "inline-flex items-center justify-center gap-1 rounded-lg transition-colors cursor-pointer",
+              btnPadding,
               inCartQty > 0
                 ? "bg-emerald-600 text-white hover:bg-emerald-700"
                 : "bg-amber-50 text-amber-600 hover:bg-amber-100"
             )}
-            title={inCartQty > 0 ? `In Cart (${inCartQty})` : "Add to Cart"}
+            title={
+              inCartQty > 0
+                ? `In Cart (${inCartQty})`
+                : isBookingVertical || vt === "course"
+                ? "Add Booking to Cart"
+                : "Add to Cart"
+            }
           >
             {inCartQty > 0 ? (
               <>
-                <Check className="size-4" />
+                <Check className={iconSize} />
                 <span className="text-[10px] font-bold">{inCartQty}</span>
               </>
             ) : (
-              <ShoppingCart className="size-4" />
+              <ShoppingCart className={iconSize} />
             )}
           </button>
+        ) : null;
+
+        return (
+          <>
+            {quickActionButton}
+            {addToCartButton}
+          </>
         );
       })()}
     </div>

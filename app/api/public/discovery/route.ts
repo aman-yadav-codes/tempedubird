@@ -3,6 +3,7 @@ import { db } from "@/lib/db/db";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { extractCleanCity } from "@/lib/utils/seo-slug";
 import { resolveValidListingType } from "@/lib/catalog/listing-types";
+import { getIntentConfig } from "@/lib/catalog/intent-modes";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
 
@@ -12,7 +13,14 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || searchParams.get("query") || "").trim();
-    let type = searchParams.get("type") || "all"; // 'all' | 'business' | 'professional' | 'product' | 'service'
+    const rawModeParam = (searchParams.get("mode") || searchParams.get("active_mode") || "").trim();
+    const activeIntentCfg = getIntentConfig(rawModeParam);
+    let type = activeIntentCfg?.discoveryType || searchParams.get("type") || "all"; // 'all' | 'business' | 'professional' | 'product' | 'service'
+    const workModeFilter = (searchParams.get("workMode") || searchParams.get("work_mode") || "").trim().toLowerCase();
+    const experienceFilter = (searchParams.get("experience") || "").trim().toLowerCase();
+    const listingPurposeFilter = (searchParams.get("listingPurpose") || searchParams.get("purpose") || "").trim().toLowerCase();
+    const fuelTypeFilter = (searchParams.get("fuelType") || searchParams.get("fuel") || "").trim().toLowerCase();
+    const dietaryFilter = (searchParams.get("dietary") || "").trim().toLowerCase();
     let country = (searchParams.get("country") || "").trim();
     const state = (searchParams.get("state") || "").trim();
     let city = (searchParams.get("city") || searchParams.get("location") || "").trim();
@@ -103,15 +111,13 @@ export async function GET(req: NextRequest) {
       subcategoryParam = "";
     }
 
-    // Enforce Listing Type & Business Category dependency validation (Rules 2-6)
-    // Dish: only Food, Dining & Cafe. Rooms: only Hospitality. Property: only Real Estate.
-    // Vehicle: only Automotive. Finance: only Financial Services. Otherwise auto-fallback to "business".
-    if (type && type !== "all" && businessCategoryId) {
+    // Enforce Listing Type & Business Category dependency validation (Rules 2-6) when intent isn't explicitly locked
+    if (!activeIntentCfg && type && type !== "all" && businessCategoryId) {
       const bcRow = await db.query(`SELECT slug FROM categories WHERE id = $1 LIMIT 1`, [businessCategoryId]);
       if (bcRow.rows.length > 0) {
         type = resolveValidListingType(type, bcRow.rows[0].slug);
       }
-    } else if (type && type !== "all" && categoryParam) {
+    } else if (!activeIntentCfg && type && type !== "all" && categoryParam) {
       // Check if categoryParam is explicitly a root business category (e.g. hospitality, automotive, construction)
       const bcRow = await db.query(
         `SELECT slug FROM categories WHERE (slug = $1 OR name ILIKE $1) AND category_type = 'business' AND parent_id IS NULL LIMIT 1`,
@@ -2371,6 +2377,37 @@ export async function GET(req: NextRequest) {
       })(),
     ]);
 
+    if (workModeFilter && workModeFilter !== "all") {
+      jobs = jobs.filter((j: any) => {
+        const wm = String(j.work_mode || "").toLowerCase();
+        const emp = String(j.employment_type || "").toLowerCase();
+        return wm.includes(workModeFilter) || emp.includes(workModeFilter);
+      });
+    }
+    if (experienceFilter && experienceFilter !== "all") {
+      jobs = jobs.filter((j: any) => {
+        const exp = String(j.experience_level || "").toLowerCase();
+        return exp.includes(experienceFilter);
+      });
+    }
+    if (listingPurposeFilter && listingPurposeFilter !== "all") {
+      properties = properties.filter((p: any) => {
+        const blob = `${p.listing_purpose || ""} ${p.title || ""} ${p.description || ""}`.toLowerCase();
+        return blob.includes(listingPurposeFilter);
+      });
+    }
+    if (fuelTypeFilter && fuelTypeFilter !== "all") {
+      vehicles = vehicles.filter((v: any) =>
+        String(v.fuel_type || v.details?.fuel_type || "").toLowerCase().includes(fuelTypeFilter)
+      );
+    }
+    if (dietaryFilter && dietaryFilter !== "all") {
+      dishes = dishes.filter((d: any) => {
+        const isVeg = d.is_veg !== false;
+        return dietaryFilter === "veg" ? isVeg : !isVeg;
+      });
+    }
+
     const total = businesses.length + professionals.length + products.length + services.length + courses.length + jobs.length + properties.length + vehicles.length + events.length + dishes.length + rooms.length;
 
     return NextResponse.json(
@@ -2394,6 +2431,7 @@ export async function GET(req: NextRequest) {
             limit,
             query: q,
             type,
+            active_mode: activeIntentCfg?.id ?? null,
             businessId: scopedBusinessId,
             institutionId: scopedInstitutionId,
             filters: { country, state, city, locality, postalCode, categoryId },

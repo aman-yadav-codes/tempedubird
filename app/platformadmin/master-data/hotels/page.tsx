@@ -7,7 +7,7 @@ export default function HotelMastersPage() {
       title="Hotel & Hospitality Masters Management"
       subtitle="Configure room categories, subcategories, room types, bed arrangements, room amenities, view types, occupancy limits, and meal plans."
       iconName="BedDouble"
-      accentColor="from-purple-600 to-violet-600"
+      accentColor="from-sky-500 to-blue-600"
     />
   );
 }

@@ -163,19 +163,6 @@ export function PublicEventDetailView({ event, owner }: Props) {
           ? "Complimentary entry with prior online registration"
           : "Includes all-access pass and event materials"
       }
-      primaryActions={
-        <Button
-          size="lg"
-          onClick={(e) => {
-            if (!checkBuyerActionAllowed("Please sign in to register or book passes for this event", "make bookings", e)) return;
-            setRegisterOpen(true);
-          }}
-          className="w-full text-sm font-bold h-11 cursor-pointer bg-purple-600 hover:bg-purple-700 text-white shadow-sm gap-2"
-        >
-          <Ticket className="size-4" />
-          {isFree ? "Register for Free Pass" : "Book Event Pass"}
-        </Button>
-      }
       quickActions={{
         phone: ownerPhone,
         whatsapp: ownerWhatsapp,

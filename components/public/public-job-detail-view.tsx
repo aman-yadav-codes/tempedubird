@@ -153,19 +153,6 @@ export function PublicJobDetailView({ job, employer }: Props) {
       priceValue={job.salary_range || "Best in Industry"}
       priceValueClassName="text-emerald-600 text-2xl sm:text-3xl"
       priceCaption="Plus performance incentives & annual appraisal"
-      primaryActions={
-        <Button
-          size="lg"
-          onClick={(e) => {
-            if (!checkBuyerActionAllowed("Please sign in to apply for this position", "apply for jobs or submit bookings", e))
-              return;
-            setApplyOpen(true);
-          }}
-          className="w-full text-sm font-bold h-11 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white shadow-sm gap-2"
-        >
-          <Send className="size-4" /> Apply for this Position
-        </Button>
-      }
       quickActions={{
         phone: employerPhone,
         whatsapp: employerWhatsapp,

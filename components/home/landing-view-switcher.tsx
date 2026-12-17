@@ -130,7 +130,7 @@ export function LandingViewSwitcher({
                     className={cn(
                       "flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 cursor-pointer select-none",
                       activeView === "institution"
-                        ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-600/30 ring-1 ring-white/30 scale-[1.02]"
+                        ? "bg-gradient-to-r from-[#0284C7] to-[#0066EE] text-white shadow-lg shadow-blue-600/30 ring-1 ring-white/30 scale-[1.02]"
                         : "text-slate-400 hover:text-white hover:bg-white/5"
                     )}
                   >
@@ -182,7 +182,7 @@ export function LandingViewSwitcher({
                 className={cn(
                   "flex-1 sm:flex-initial flex items-center justify-center gap-2.5 px-4 sm:px-6 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 cursor-pointer select-none",
                   activeView === "institution"
-                    ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-600/30 ring-1 ring-white/30 scale-[1.02]"
+                    ? "bg-gradient-to-r from-[#0284C7] to-[#0066EE] text-white shadow-lg shadow-blue-600/30 ring-1 ring-white/30 scale-[1.02]"
                     : "text-slate-400 hover:text-white hover:bg-white/5"
                 )}
               >

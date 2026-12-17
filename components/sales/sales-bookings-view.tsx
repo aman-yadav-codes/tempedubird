@@ -18,6 +18,8 @@ import {
   Phone,
   Mail,
   MoreVertical,
+  MoreHorizontal,
+  Eye,
   Check,
   AlertCircle,
   ExternalLink,
@@ -58,6 +60,14 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useAuthStore } from "@/store";
 import { toast } from "sonner";
 
@@ -134,6 +144,7 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
   );
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [updatingBookingId, setUpdatingBookingId] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<"table" | "calendar">("table");
 
   useEffect(() => {
@@ -265,12 +276,14 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
     }
   };
 
-  const handleUpdateStatus = async (status: string) => {
-    if (!selectedBooking) return;
+  const handleUpdateStatus = async (status: string, targetBooking?: Booking) => {
+    const booking = targetBooking || selectedBooking;
+    if (!booking) return;
     setUpdatingStatus(true);
+    setUpdatingBookingId(booking.id);
     try {
       const targetEndpoint =
-        selectedBooking.direction === "sent" && selectedBooking.is_seller === false
+        booking.direction === "sent" && booking.is_seller === false
           ? "/api/customer/bookings"
           : endpoint;
       const res = await fetch(targetEndpoint, {
@@ -279,12 +292,14 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
           "Content-Type": "application/json",
           ...authHeaders,
         },
-        body: JSON.stringify({ id: selectedBooking.id, status }),
+        body: JSON.stringify({ id: booking.id, status }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
         toast.success(`Booking status marked as ${status}`);
-        setSelectedBooking(null);
+        if (!targetBooking || selectedBooking?.id === booking.id) {
+          setSelectedBooking(null);
+        }
         loadBookings();
       } else {
         toast.error(data.error || "Failed to update booking status");
@@ -293,6 +308,7 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
       toast.error("Network error while updating status");
     } finally {
       setUpdatingStatus(false);
+      setUpdatingBookingId(null);
     }
   };
 
@@ -353,6 +369,53 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
     return <Badge variant="outline" className="text-xs">{status}</Badge>;
   };
 
+  const renderStatusOrActions = (item: Booking, isIncoming: boolean) => {
+    const isPending = (item.status || "").toLowerCase() === "pending";
+    if (!isPending) return getStatusBadge(item.status);
+
+    const isRowUpdating = updatingBookingId === item.id;
+    if (isRowUpdating) {
+      return <Loader2 className="size-4 animate-spin text-muted-foreground" />;
+    }
+
+    return (
+      <div className="inline-flex items-center gap-1.5">
+        {isIncoming && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            title="Confirm booking"
+            aria-label="Confirm booking"
+            disabled={updatingStatus}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleUpdateStatus("confirmed", item);
+            }}
+            className="size-7 rounded-full border-emerald-500/40 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 cursor-pointer"
+          >
+            <CheckCircle2 className="size-4" />
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          title="Cancel booking"
+          aria-label="Cancel booking"
+          disabled={updatingStatus}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleUpdateStatus("cancelled", item);
+          }}
+          className="size-7 rounded-full border-rose-500/40 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
+        >
+          <XCircle className="size-4" />
+        </Button>
+      </div>
+    );
+  };
+
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
@@ -373,17 +436,29 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
 
         <div className="flex items-center gap-2">
           {!isCustomerOnly && (
-            <Button
-              asChild
-              size="sm"
-              variant="outline"
-              className="h-9 text-xs gap-1.5 border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800 font-semibold"
-            >
-              <Link href={calendarHref}>
-                <Calendar className="size-3.5" />
-                <span>Calendar</span>
-              </Link>
-            </Button>
+            <>
+              <Button
+                asChild
+                size="sm"
+                variant="outline"
+                className="h-9 text-xs gap-1.5 font-semibold"
+              >
+                <Link href={calendarHref.replace(/\/sales\/bookings\/calendar$/, "/company?tab=working-hours")}>
+                  <span>Booking Slot Configuration</span>
+                </Link>
+              </Button>
+              <Button
+                asChild
+                size="sm"
+                variant="outline"
+                className="h-9 text-xs gap-1.5 border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-800 font-semibold"
+              >
+                <Link href={calendarHref}>
+                  <Calendar className="size-3.5" />
+                  <span>Calendar</span>
+                </Link>
+              </Button>
+            </>
           )}
           {!isCustomerOnly && !isPlatformAdmin && (
             <Button
@@ -394,9 +469,6 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
               <Plus className="size-3.5 mr-1.5" /> Add Booking
             </Button>
           )}
-          <Button size="sm" variant="outline" onClick={loadBookings} className="h-9 text-xs">
-            <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} /> Refresh
-          </Button>
         </div>
       </div>
 
@@ -494,124 +566,173 @@ export function SalesBookingsView({ scope = "admin" }: SalesBookingsViewProps) {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead className="text-xs font-semibold">Booking #</TableHead>
-                  <TableHead className="text-xs font-semibold">Customer Details</TableHead>
-                  <TableHead className="text-xs font-semibold">Service Name</TableHead>
-                  <TableHead className="text-xs font-semibold">Seller &amp; Store</TableHead>
-                  <TableHead className="text-xs font-semibold">Origin Page</TableHead>
-                  <TableHead className="text-xs font-semibold">Appointment Slot</TableHead>
-                  <TableHead className="text-xs font-semibold">Price</TableHead>
-                  <TableHead className="text-xs font-semibold">Status</TableHead>
-                  <TableHead className="text-xs font-semibold text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((item) => (
-                  <TableRow key={item.id} className="hover:bg-muted/30">
-                    <TableCell className="font-mono text-xs font-semibold text-primary">
-                      {item.booking_number}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <span className="font-medium text-foreground block">{item.customer_name}</span>
-                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                        {item.customer_phone && <span>{item.customer_phone}</span>}
-                        {item.customer_email && <span>• {item.customer_email}</span>}
+          <>
+            {/* Mobile Card View */}
+            <div className="md:hidden divide-y divide-border">
+              {filtered.map((item) => {
+                const isIncoming = item.direction ? item.direction !== "sent" : item.is_seller !== false;
+                return (
+                  <div
+                    key={item.id}
+                    className={`p-3.5 space-y-2 transition-colors ${
+                      isIncoming
+                        ? "bg-emerald-50/75 hover:bg-emerald-100/80 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40"
+                        : "bg-rose-50/75 hover:bg-rose-100/80 dark:bg-rose-950/25 dark:hover:bg-rose-950/40"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-mono text-xs font-bold text-primary block truncate">
+                          {item.booking_number}
+                        </span>
+                        <span className="text-xs font-semibold text-foreground block mt-0.5">
+                          {item.service_name}
+                        </span>
                       </div>
-                      {item.buyer_business_name && (
-                        <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
-                          <Building2 className="size-2.5 shrink-0" />
-                          <span>Made by: {item.buyer_business_name}</span>
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs font-medium">
-                      <div className="space-y-1">
-                        <span>{item.service_name}</span>
-                        {item.vertical_type && (
-                          <Badge variant="secondary" className="ml-1.5 text-[10px] font-semibold">
-                            {BOOKING_VERTICAL_LABELS[item.vertical_type] || item.vertical_type}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex items-center gap-1.5 font-bold text-foreground">
-                        <Store className="size-3.5 text-primary shrink-0" />
-                        <span className="truncate max-w-[150px]">{item.store_name || item.business_name || item.professional_name || "—"}</span>
-                      </div>
-                      <div className="flex items-center gap-1 text-[11px] text-muted-foreground mt-0.5">
-                        <User className="size-3 shrink-0" />
-                        <span className="truncate max-w-[150px]">Seller: {item.seller_name || "Business Owner"}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {item.source_url ? (
-                        <a
-                          href={item.source_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline bg-primary/5 hover:bg-primary/10 border border-primary/20 rounded-md px-2 py-1 transition-colors"
+                      {renderStatusOrActions(item, isIncoming)}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="truncate">
+                        {item.store_name || item.business_name || item.professional_name || "—"}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-2.5 text-xs bg-background/80"
+                          onClick={() => setSelectedBooking(item)}
                         >
-                          <Globe className="size-3 shrink-0" />
-                          <span className="truncate max-w-[100px]">View Page</span>
-                          <ExternalLink className="size-2.5 shrink-0" />
-                        </a>
-                      ) : (
-                        <span className="text-[11px] text-muted-foreground italic">Directory</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <Calendar className="size-3 text-muted-foreground" />
-                        <span>{item.booking_date ? String(item.booking_date).slice(0, 10) : "TBD"}</span>
-                      </div>
-                      {item.booking_time && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground pl-4 mt-0.5">
-                          <Clock className="size-2.5" />
-                          <span>{item.booking_time}</span>
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs font-bold">
-                      {item.total_price ? `₹${Number(item.total_price).toLocaleString("en-IN")}` : "Free"}
-                    </TableCell>
-                    <TableCell>{getStatusBadge(item.status)}</TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1.5">
+                          <Eye className="size-3.5 mr-1" /> View Details
+                        </Button>
                         <OpenSalesChatButton
                           sourceType="booking"
                           sourceId={item.id}
                           size="sm"
                           variant="outline"
                           label="Chat"
-                          className="h-7 px-2 text-xs"
+                          className="h-7 px-2.5 text-xs bg-background/80"
                         />
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-8 text-xs text-primary hover:text-primary"
-                          onClick={() => setSelectedBooking(item)}
-                        >
-                          Manage
-                        </Button>
                       </div>
-                    </TableCell>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop & Tablet Responsive Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <Table>
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    <TableHead className="text-xs font-semibold whitespace-nowrap">Booking #</TableHead>
+                    <TableHead className="text-xs font-semibold">Service Name</TableHead>
+                    <TableHead className="text-xs font-semibold">Seller &amp; Store</TableHead>
+                    <TableHead className="text-xs font-semibold whitespace-nowrap">Status</TableHead>
+                    <TableHead className="text-xs font-semibold text-right whitespace-nowrap">Action</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((item) => {
+                    const isIncoming = item.direction ? item.direction !== "sent" : item.is_seller !== false;
+                    return (
+                      <TableRow
+                        key={item.id}
+                        className={`transition-colors ${
+                          isIncoming
+                            ? "bg-emerald-50/75 hover:bg-emerald-100/80 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40"
+                            : "bg-rose-50/75 hover:bg-rose-100/80 dark:bg-rose-950/25 dark:hover:bg-rose-950/40"
+                        }`}
+                      >
+                        <TableCell className="font-mono text-xs font-semibold text-primary whitespace-nowrap">
+                          {item.booking_number}
+                        </TableCell>
+                        <TableCell className="text-xs font-medium">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{item.service_name}</span>
+                            {item.vertical_type && (
+                              <Badge variant="secondary" className="text-[10px] font-semibold">
+                                {BOOKING_VERTICAL_LABELS[item.vertical_type] || item.vertical_type}
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <div className="flex items-center gap-1.5 font-bold text-foreground">
+                            <Store className="size-3.5 text-primary shrink-0" />
+                            <span className="truncate max-w-[180px]">{item.store_name || item.business_name || item.professional_name || "—"}</span>
+                          </div>
+                          <div className="flex items-center gap-1 text-[11px] text-muted-foreground mt-0.5">
+                            <User className="size-3 shrink-0" />
+                            <span className="truncate max-w-[180px]">Seller: {item.seller_name || "Business Owner"}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">{renderStatusOrActions(item, isIncoming)}</TableCell>
+                        <TableCell className="text-right whitespace-nowrap">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon" className="size-8 cursor-pointer" title="Actions" aria-label="Actions">
+                                <MoreHorizontal className="size-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-64">
+                              <DropdownMenuLabel className="text-[11px] font-normal space-y-1 py-1.5">
+                                <div className="font-semibold text-foreground truncate">
+                                  Customer: {item.customer_name || "—"}
+                                </div>
+                                {(item.customer_phone || item.customer_email) && (
+                                  <div className="text-[10px] text-muted-foreground truncate">
+                                    {[item.customer_phone, item.customer_email].filter(Boolean).join(" • ")}
+                                  </div>
+                                )}
+                                <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                                  <span className="text-muted-foreground">
+                                    {item.booking_date ? String(item.booking_date).slice(0, 10) : "TBD"}
+                                    {item.booking_time ? ` • ${item.booking_time}` : ""}
+                                  </span>
+                                  <span className="font-bold text-foreground shrink-0">
+                                    {item.total_price ? `₹${Number(item.total_price).toLocaleString("en-IN")}` : "Free"}
+                                  </span>
+                                </div>
+                              </DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onClick={() => setSelectedBooking(item)}
+                                className="text-xs cursor-pointer"
+                              >
+                                <Eye className="size-3.5 mr-2 text-primary" />
+                                View Details
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={(e) => e.preventDefault()}
+                                className="p-0 focus:bg-accent"
+                              >
+                                <OpenSalesChatButton
+                                  sourceType="booking"
+                                  sourceId={item.id}
+                                  size="sm"
+                                  variant="ghost"
+                                  label="Chat"
+                                  className="w-full justify-start h-8 px-2 text-xs font-normal rounded-sm"
+                                />
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </>
         )}
       </Card>
       )}
 
       {/* Booking Details & Status Management Dialog */}
       <Dialog open={Boolean(selectedBooking)} onOpenChange={(open) => !open && setSelectedBooking(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <CalendarCheck2 className="size-4 text-primary" /> Booking #{selectedBooking?.booking_number}

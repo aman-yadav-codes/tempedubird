@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LogOut, Loader2, ChevronDown, Package, Store, User as UserIcon, Settings, Heart } from "lucide-react";
+import { LogOut, Loader2, ChevronDown, Package, Store, User as UserIcon, Settings, Heart, LayoutDashboard } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAuthStore } from "@/store";
@@ -148,17 +148,12 @@ export function AdminUserProfileMenu() {
           >
             <div className="relative">
               <Avatar className="h-7 w-7 border border-border shadow-xs">
-                <AvatarImage src={user.avatar_url || ""} alt={displayName} />
+                <AvatarImage src={(user as any).profile_image_url || user.avatar_url || ""} alt={displayName} />
                 <AvatarFallback className="text-[11px] font-bold bg-destructive/10 text-destructive">
                   {initials}
                 </AvatarFallback>
               </Avatar>
               <span className="absolute bottom-0 right-0 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-background" />
-            </div>
-
-            <div className="hidden md:flex flex-col text-left leading-tight max-w-[120px]">
-              <span className="text-xs font-bold truncate">{displayName}</span>
-              <span className="text-[10px] text-muted-foreground truncate">{roleBadgeLabel}</span>
             </div>
 
             <ChevronDown className="h-3.5 w-3.5 text-muted-foreground opacity-70" />
@@ -170,7 +165,7 @@ export function AdminUserProfileMenu() {
           <DropdownMenuLabel className="font-normal p-2 bg-muted/40 rounded-lg">
             <div className="flex items-start gap-3">
               <Avatar className="h-10 w-10 border border-border">
-                <AvatarImage src={user.avatar_url || ""} alt={displayName} />
+                <AvatarImage src={(user as any).profile_image_url || user.avatar_url || ""} alt={displayName} />
                 <AvatarFallback className="font-bold text-sm bg-destructive/15 text-destructive">
                   {initials}
                 </AvatarFallback>
@@ -190,6 +185,16 @@ export function AdminUserProfileMenu() {
           </DropdownMenuLabel>
 
           <DropdownMenuSeparator className="my-1" />
+
+          <DropdownMenuItem asChild>
+            <Link
+              href={toRoleRoutePath("/admin", user)}
+              className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2.5 text-foreground hover:text-primary rounded-lg hover:bg-muted"
+            >
+              <LayoutDashboard className="size-4 text-primary" />
+              <span>Dashboard</span>
+            </Link>
+          </DropdownMenuItem>
 
           {/* Navigation Items: My Packages & My Store only for sellers, not for customers */}
           {isSeller && (

@@ -483,6 +483,7 @@ const fetchUserByIdUncached = async (
       full_name: string;
       email: string;
       phone: string | null;
+      avatar_url: string | null;
       is_active: boolean;
       is_verified: boolean;
     }>(`
@@ -491,6 +492,7 @@ const fetchUserByIdUncached = async (
         u.full_name,
         u.email,
         u.phone,
+        u.avatar_url,
         u.is_active,
         u.is_verified,
         up.under_institution_id
@@ -710,6 +712,7 @@ const fetchUserByIdUncached = async (
     full_name: user.full_name,
     email: user.email,
     phone: user.phone,
+    avatar_url: user.avatar_url || null,
     is_active: user.is_active,
     is_verified: user.is_verified,
     roles,

@@ -19,7 +19,7 @@ export async function GET(req: Request) {
       return handlePublicDesignationsGet(req);
     }
 
-    await requireAdmin(req);
+    const adminUser = await requireAdmin(req);
 
     const url = new URL(req.url);
     const { limit, offset } = getPagination(
@@ -27,9 +27,17 @@ export async function GET(req: Request) {
       url.searchParams.get("limit")
     );
     const search = url.searchParams.get("search")?.trim() || "";
+    const reqInstId = Number(url.searchParams.get("institutionId") || 0);
+    const fallbackInstId =
+      Number(
+        (adminUser as any)?.under_institution_id ||
+          (adminUser as any)?.memberships?.[0]?.institution_id ||
+          0
+      ) || 0;
+    const institutionId = reqInstId > 0 ? reqInstId : fallbackInstId > 0 ? fallbackInstId : null;
 
     const [{ data, total }, stats] = await Promise.all([
-      listDesignations(db, { search, limit, offset }),
+      listDesignations(db, { search, limit, offset, institutionId }),
       getDesignationStats(db),
     ]);
 

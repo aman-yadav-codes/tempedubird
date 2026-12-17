@@ -312,15 +312,15 @@ export function MyRolesProfilesView() {
             {businessProfile && <Badge variant="secondary" className="text-[10px] ml-1 bg-blue-100 text-blue-700">Active</Badge>}
           </TabsTrigger>
           <TabsTrigger value="professional" className="text-xs font-semibold gap-2 py-2">
-            <Briefcase className="size-4 text-purple-600" /> Professional Provider Workspace
-            {professionalProfile && <Badge variant="secondary" className="text-[10px] ml-1 bg-purple-100 text-purple-700">Active</Badge>}
+            <Briefcase className="size-4 text-[#0066EE]" /> Professional Provider Workspace
+            {professionalProfile && <Badge variant="secondary" className="text-[10px] ml-1 bg-sky-100 text-[#0052CC]">Active</Badge>}
           </TabsTrigger>
         </TabsList>
 
         {/* ================= TAB 1: ALL ROLES OVERVIEW ================= */}
         <TabsContent value="roles" className="space-y-6">
           {/* Overview Banner */}
-          <Card className="rounded-2xl border shadow-xs bg-linear-to-r from-blue-50/60 via-indigo-50/30 to-purple-50/40 dark:from-blue-950/20 dark:via-background dark:to-purple-950/20">
+          <Card className="rounded-2xl border shadow-xs bg-linear-to-r from-sky-50/70 via-white to-amber-50/40 dark:from-sky-950/20 dark:via-background dark:to-amber-950/20">
             <CardHeader className="pb-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>

@@ -1,5 +1,10 @@
 import { Pool } from "pg";
 import { Designation, ListDesignationsOptions, CreateDesignationData } from "@/lib/types/designation";
+import {
+  ensureCategoryBusinessTypeRolesSchema,
+  resolveCategoryRolesWithMeta,
+  resolveInstitutionBusinessCategoryScope,
+} from "@/lib/auth/category-business-type-roles";
 
 export async function listDesignations(
   db: Pool,
@@ -9,49 +14,100 @@ export async function listDesignations(
   const limit = opts.limit ?? 10;
   const offset = opts.offset ?? 0;
   const numericSearch = /^\d+$/.test(search) ? Number(search) : null;
+  const institutionId = Number(opts.institutionId || 0);
 
-  const whereClause = `
-    WHERE is_deleted = FALSE
-    AND (
-      $1 = ''
-      OR (
-        $2::int IS NOT NULL
-        AND id = $2::int
-      )
-      OR (
-        $2::int IS NULL
-        AND (
-          name ILIKE '%' || $1 || '%'
-          OR slug ILIKE '%' || $1 || '%'
-        )
-      )
-    )
-  `;
+  await ensureCategoryBusinessTypeRolesSchema(db).catch(() => {});
 
-  const [dataResult, countResult] = await Promise.all([
-    db.query(
-      `
-        SELECT id, name, slug, is_active, is_deleted, created_at
-        FROM designations
-        ${whereClause}
-        ORDER BY id ASC, name ASC
-        LIMIT $3 OFFSET $4
-      `,
-      [search, numericSearch, limit, offset]
-    ),
-    db.query(
-      `
-        SELECT COUNT(*)::int AS count
-        FROM designations
-        ${whereClause}
-      `,
-      [search, numericSearch]
-    ),
-  ]);
+  // Resolve activated role names for the specific business type (if institutionId given)
+  // or across all business types (`business_type_roles` / `category_business_type_roles`)
+  let activatedRoleRows: { id: number; name: string; slug: string; created_at: string }[] = [];
+  try {
+    if (institutionId > 0) {
+      const scope = await resolveInstitutionBusinessCategoryScope(db, institutionId);
+      const resolved = await resolveCategoryRolesWithMeta({
+        categoryId: scope.categoryId || 0,
+        subcategoryId: scope.subcategoryId || 0,
+        businessTypeId: scope.businessTypeId,
+      });
+      activatedRoleRows = resolved.roles
+        .filter((r) => r.is_enabled && r.name)
+        .map((r) => ({
+          id: 1000000 + Number(r.id),
+          name: r.name,
+          slug: r.code || r.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+          created_at: r.updated_at || new Date(0).toISOString(),
+        }));
+    } else {
+      const rRes = await db.query<{ id: number; name: string; code: string; created_at: string }>(
+        `SELECT r.id, r.name, r.code, COALESCE(r.created_at, NOW())::text AS created_at
+         FROM roles r
+         WHERE COALESCE(r.is_deleted, FALSE) = FALSE
+           AND LOWER(r.code) <> 'platform_admin'
+           AND r.institution_id IS NULL
+           AND (
+             EXISTS (
+               SELECT 1 FROM category_business_type_roles cbtr
+               WHERE cbtr.role_id = r.id AND cbtr.is_enabled = TRUE
+             )
+             OR EXISTS (
+               SELECT 1 FROM business_type_roles btr
+               WHERE btr.role_id = r.id AND btr.is_enabled = TRUE
+             )
+           )
+         ORDER BY r.name ASC`
+      );
+      activatedRoleRows = rRes.rows.map((r) => ({
+        id: 1000000 + Number(r.id),
+        name: r.name,
+        slug: r.code || r.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        created_at: r.created_at,
+      }));
+    }
+  } catch {
+    activatedRoleRows = [];
+  }
+
+  const desigRes = await db.query<Designation>(
+    `SELECT id, name, slug, is_active, is_deleted, created_at
+     FROM designations
+     WHERE is_deleted = FALSE AND is_active = TRUE
+     ORDER BY id ASC, name ASC`
+  );
+
+  // Merge designations + activated business-type roles deduplicated case-insensitively
+  const mergedMap = new Map<string, Designation>();
+  for (const r of activatedRoleRows) {
+    const key = r.name.trim().toLowerCase();
+    if (!key || mergedMap.has(key)) continue;
+    mergedMap.set(key, {
+      id: r.id,
+      name: r.name.trim(),
+      slug: r.slug,
+      is_active: true,
+      is_deleted: false,
+      created_at: r.created_at,
+    });
+  }
+  for (const d of desigRes.rows) {
+    const key = (d.name || "").trim().toLowerCase();
+    if (!key) continue;
+    if (!mergedMap.has(key)) {
+      mergedMap.set(key, d);
+    }
+  }
+
+  const allItems = Array.from(mergedMap.values()).filter((item) => {
+    if (!search) return true;
+    if (numericSearch !== null) return item.id === numericSearch;
+    const s = search.toLowerCase();
+    return item.name.toLowerCase().includes(s) || (item.slug || "").toLowerCase().includes(s);
+  });
+
+  allItems.sort((a, b) => a.name.localeCompare(b.name));
 
   return {
-    data: dataResult.rows as Designation[],
-    total: countResult.rows[0].count as number,
+    data: allItems.slice(offset, offset + limit),
+    total: allItems.length,
   };
 }
 

@@ -301,14 +301,14 @@ export function AboutOverviewPageView({ initialProfile, companyPage }: AboutOver
           </div>
 
           {/* Card 2: About Founder & Leadership */}
-          <div className="rounded-3xl border border-purple-200/80 dark:border-purple-900/40 bg-gradient-to-b from-purple-50/60 via-card to-card dark:from-purple-950/20 p-8 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between group">
+          <div className="rounded-3xl border border-amber-200/80 dark:border-amber-900/40 bg-gradient-to-b from-amber-50/60 via-card to-card dark:from-amber-950/20 p-8 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between group">
             <div className="space-y-4">
-              <div className="size-14 rounded-2xl bg-purple-600 text-white flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
+              <div className="size-14 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
                 <User className="size-7" />
               </div>
               <div>
-                <span className="text-xs font-bold text-purple-600 uppercase tracking-wider">Visionary Leadership</span>
-                <h3 className="text-2xl font-black text-foreground mt-1 group-hover:text-purple-600 transition-colors">
+                <span className="text-xs font-bold text-amber-600 uppercase tracking-wider">Visionary Leadership</span>
+                <h3 className="text-2xl font-black text-foreground mt-1 group-hover:text-[#0066EE] transition-colors">
                   About Our Founder
                 </h3>
               </div>
@@ -317,11 +317,11 @@ export function AboutOverviewPageView({ initialProfile, companyPage }: AboutOver
               </p>
               <div className="space-y-2 pt-2 border-t border-border/60 text-xs text-muted-foreground">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="size-3.5 text-purple-600" />
+                  <CheckCircle2 className="size-3.5 text-[#0066EE]" />
                   <span>Founding vision & journey</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="size-3.5 text-purple-600" />
+                  <CheckCircle2 className="size-3.5 text-[#0066EE]" />
                   <span>Founder's personal message</span>
                 </div>
                 <div className="flex items-center gap-2">

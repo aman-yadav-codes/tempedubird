@@ -175,7 +175,7 @@ export function CourseReviewsSection({
           <div className="flex items-center gap-2">
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
               <DialogTrigger asChild>
-                <Button className="h-9 gap-1.5 rounded-xl bg-[#800000] hover:bg-[#600000] text-white text-xs font-bold shadow-xs cursor-pointer">
+                <Button className="h-9 gap-1.5 rounded-xl bg-[#0066EE] hover:bg-[#0052CC] text-white text-xs font-bold shadow-xs cursor-pointer">
                   <Star className="size-3.5 fill-white text-white" />
                   <span>Rate & Write Review</span>
                 </Button>
@@ -290,7 +290,7 @@ export function CourseReviewsSection({
                       <Button
                         type="submit"
                         disabled={submitting || !reviewComment.trim()}
-                        className="text-xs bg-[#800000] hover:bg-[#600000] text-white"
+                        className="text-xs bg-[#0066EE] hover:bg-[#0052CC] text-white"
                       >
                         {submitting ? (
                           <>
@@ -353,7 +353,7 @@ export function CourseReviewsSection({
 
                   <div className="flex-1 h-2 rounded-full bg-muted/50 overflow-hidden border border-border/40">
                     <div
-                      className="h-full rounded-full bg-[#800000] transition-all duration-500"
+                      className="h-full rounded-full bg-[#0066EE] transition-all duration-500"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -437,7 +437,7 @@ export function CourseReviewsSection({
               <Button
                 size="sm"
                 onClick={() => setDialogOpen(true)}
-                className="mt-2 text-xs font-bold bg-[#800000] hover:bg-[#600000] text-white rounded-xl"
+                className="mt-2 text-xs font-bold bg-[#0066EE] hover:bg-[#0052CC] text-white rounded-xl"
               >
                 Write First Review
               </Button>

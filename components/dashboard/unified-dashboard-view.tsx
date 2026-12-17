@@ -402,7 +402,7 @@ export function UnifiedDashboardView({
 
       {/* 2. Active Professional Profile Showcase */}
       {professionalProfile && (
-        <div className="rounded-2xl border border-purple-200/80 dark:border-purple-900/40 bg-gradient-to-r from-purple-50/70 via-white to-blue-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 p-5 shadow-xs">
+        <div className="rounded-2xl border border-sky-200/80 dark:border-sky-900/40 bg-gradient-to-r from-sky-50/70 via-white to-amber-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 p-5 shadow-xs">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-4">
               {professionalProfile.avatar_url ? (
@@ -412,13 +412,13 @@ export function UnifiedDashboardView({
                   className="size-14 rounded-2xl object-cover border-2 border-white shadow-sm shrink-0 bg-white"
                 />
               ) : (
-                <div className="size-14 rounded-2xl bg-purple-600/10 text-purple-600 flex items-center justify-center font-black text-xl border-2 border-white shadow-sm shrink-0">
+                <div className="size-14 rounded-2xl bg-[#0066EE]/10 text-[#0066EE] flex items-center justify-center font-black text-xl border-2 border-white shadow-sm shrink-0">
                   {professionalProfile.name?.[0]?.toUpperCase() || <UserCheck className="size-7" />}
                 </div>
               )}
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Badge className="bg-purple-600 text-white text-[10px] font-bold">
+                  <Badge className="bg-[#0066EE] text-white text-[10px] font-bold">
                     Professional Profile
                   </Badge>
                   {professionalProfile.is_verified && (
@@ -446,7 +446,7 @@ export function UnifiedDashboardView({
                   ) : null}
                   {(professionalProfile.city || professionalProfile.state) && (
                     <span className="flex items-center gap-1">
-                      <MapPin className="size-3.5 text-purple-600" />
+                      <MapPin className="size-3.5 text-[#0066EE]" />
                       {[professionalProfile.city, professionalProfile.state].filter(Boolean).join(", ")}
                     </span>
                   )}

@@ -38,6 +38,8 @@ export interface DetailQuickActionsConfig {
   email?: string | null;
   whatsappText?: string;
   emailSubject?: string;
+  quantity?: number;
+  onEnquiry?: () => void;
   onEnquiryEmailFallback?: () => void;
   cartItem?: ListingQuickActionCartItem | null;
 }
@@ -74,7 +76,7 @@ export interface UnifiedListingDetailShellProps {
   priceUnit?: string | null;
   priceCaption?: React.ReactNode;
   beforePrimaryAction?: React.ReactNode;
-  primaryActions: React.ReactNode;
+  primaryActions?: React.ReactNode;
   quickActions?: DetailQuickActionsConfig;
   belowSplitContent?: React.ReactNode;
   afterMainCard?: React.ReactNode;
@@ -312,6 +314,8 @@ export function UnifiedListingDetailShell({
                         email={quickActions.email || undefined}
                         whatsappText={quickActions.whatsappText}
                         emailSubject={quickActions.emailSubject}
+                        quantity={quickActions.quantity}
+                        onEnquiry={quickActions.onEnquiry}
                         onEnquiryEmailFallback={quickActions.onEnquiryEmailFallback}
                         cartItem={quickActions.cartItem ?? undefined}
                       />

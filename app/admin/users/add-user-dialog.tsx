@@ -272,13 +272,16 @@ export function AddUserDialog({
     form.under_institution_id,
   ]);
 
+  const stripShiftDescription = (val?: string | null) =>
+    String(val || "").replace(/\s*\(.*$/, "").trim();
+
   const computedShiftOptions = useMemo(() => {
     const defaultShifts = [
-      "09:00 AM - 05:00 PM (General Shift)",
-      "08:00 AM - 02:00 PM (Morning Shift)",
-      "10:00 AM - 06:00 PM (Regular Day Shift)",
-      "02:00 PM - 08:00 PM (Evening Shift)",
-      "08:00 PM - 06:00 AM (Night Shift)",
+      "09:00 AM - 05:00 PM",
+      "08:00 AM - 02:00 PM",
+      "10:00 AM - 06:00 PM",
+      "02:00 PM - 08:00 PM",
+      "08:00 PM - 06:00 AM",
     ];
 
     const activeSetups = attendanceShifts.filter(
@@ -303,12 +306,12 @@ export function AddUserDialog({
     }> = [];
 
     for (const s of activeSetups) {
-      const formatted = formatShiftSetupLabel(s);
-      if (!seenValues.has(formatted)) {
-        seenValues.add(formatted);
+      const timeOnly = stripShiftDescription(formatShiftSetupLabel(s));
+      if (timeOnly && !seenValues.has(timeOnly)) {
+        seenValues.add(timeOnly);
         uniqueFromSetups.push({
-          value: formatted,
-          label: formatted,
+          value: timeOnly,
+          label: timeOnly,
           isFromSetup: true,
           title: s.title,
         });
@@ -518,7 +521,6 @@ function getRoleDisplay(role: RoleOption) {
   const dialogSteps = useMemo(
     () => [
       { label: "Account Details", icon: UserRound },
-      { label: "About", icon: Info },
       { label: "Address & Location", icon: MapPin },
       { label: "Education", icon: GraduationCap },
       { label: "Experience", icon: Briefcase },
@@ -526,11 +528,11 @@ function getRoleDisplay(role: RoleOption) {
     ],
     []
   );
-  const aboutStepIndex = 1;
-  const addressStepIndex = 2;
-  const educationStepIndex = 3;
-  const experienceStepIndex = 4;
-  const certificatesStepIndex = 5;
+  const aboutStepIndex = 0;
+  const addressStepIndex = 1;
+  const educationStepIndex = 2;
+  const experienceStepIndex = 3;
+  const certificatesStepIndex = 4;
   const documentsStepIndex = -1;
   const salaryStepIndex = -1;
   const commissionStepIndex = -1;
@@ -982,20 +984,18 @@ function getRoleDisplay(role: RoleOption) {
 
   const fetchDesignations = useCallback(
     async (search: string, page: number) => {
-      if (!accessToken) {
-        return { data: [], hasMore: false };
-      }
-
       const params = new URLSearchParams({
         search,
         page: String(page),
         limit: "10",
       });
+      const instId = form.under_institution_id || effectivePreferredInstitution?.id;
+      if (instId && Number(instId) > 0) {
+        params.set("institutionId", String(instId));
+      }
 
       const res = await fetch(`/api/admin/master-data/designations?${params.toString()}`, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
       });
 
       if (!res.ok) {
@@ -1008,7 +1008,7 @@ function getRoleDisplay(role: RoleOption) {
         hasMore: page < (json.pageCount ?? page),
       };
     },
-    [accessToken]
+    [accessToken, form.under_institution_id, effectivePreferredInstitution?.id]
   );
 
   useEffect(() => {
@@ -1817,9 +1817,9 @@ function getRoleDisplay(role: RoleOption) {
 
         <form
           onSubmit={(event) => event.preventDefault()}
-          className="space-y-4 sm:space-y-5 min-w-0 w-full"
+          className="space-y-2.5 min-w-0 w-full"
         >
-          <div className="relative pb-2 w-full min-w-0">
+          <div className="relative pb-1 w-full min-w-0">
             {tabScrollHints.left && (
               <div className="pointer-events-none absolute left-1 top-0 z-10 flex h-12 items-center">
                 <span className="grid size-7 animate-pulse place-items-center rounded-full border bg-background/90 text-muted-foreground shadow">
@@ -1879,10 +1879,10 @@ function getRoleDisplay(role: RoleOption) {
           </div>
 
           {activeStep === 0 && (
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               {/* Personal Details */}
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="space-y-1.5">
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <div className="space-y-1">
                   <Label htmlFor="add-user-name" className="text-xs font-semibold">Full Name *</Label>
                   <Input
                     id="add-user-name"
@@ -1926,52 +1926,46 @@ function getRoleDisplay(role: RoleOption) {
                 </div>
               </div>
 
-              {/* Employment Dates & Shift Timing Card */}
-              <div className="p-3.5 rounded-lg border bg-card/60 shadow-xs space-y-3">
-                <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:justify-between border-b pb-2">
-                  <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
-                    <Calendar className="size-3.5 text-primary" />
-                    Employment Dates & Work Schedule
-                  </Label>
-                  <span className="text-[11px] text-muted-foreground">Joining, birthday, and shift details</span>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="space-y-1.5">
+              {/* Employment Dates, Shift Timing & Choose Role in 1 Row */}
+              <div className="p-2.5 rounded-lg border bg-card/60 shadow-xs space-y-2">
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 items-start">
+                  <div className="space-y-1">
                     <Label htmlFor="add-user-joining-date" className="text-xs font-medium">Joining Date</Label>
                     <Input
                       id="add-user-joining-date"
                       type="date"
                       value={form.joining_date || ""}
                       onChange={(e) => updateForm("joining_date", e.target.value)}
-                      className="h-9 text-xs bg-background"
+                      className="h-8 text-xs bg-background"
                     />
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     <Label htmlFor="add-user-dob" className="text-xs font-medium">Date of Birth</Label>
                     <Input
                       id="add-user-dob"
                       type="date"
                       value={form.date_of_birth || ""}
                       onChange={(e) => updateForm("date_of_birth", e.target.value)}
-                      className="h-9 text-xs bg-background"
+                      className="h-8 text-xs bg-background"
                     />
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     <Label htmlFor="add-user-shift" className="text-xs font-medium flex items-center gap-1">
                       <Clock className="size-3 text-muted-foreground" />
                       Shift Timing
                     </Label>
                     <Select
-                      value={
-                        computedShiftOptions.some((opt) => opt.value === form.shift_timing)
-                          ? form.shift_timing
-                          : form.shift_timing
+                      value={(() => {
+                        const cleanCurrent = stripShiftDescription(form.shift_timing);
+                        if (computedShiftOptions.some((opt) => opt.value === cleanCurrent)) {
+                          return cleanCurrent;
+                        }
+                        return form.shift_timing
                           ? "custom"
-                          : (computedShiftOptions[0]?.value || "09:00 AM - 05:00 PM (General Shift)")
-                      }
+                          : (computedShiftOptions[0]?.value || "09:00 AM - 05:00 PM");
+                      })()}
                       onValueChange={(val) => {
                         if (val !== "custom") {
                           updateForm("shift_timing", val);
@@ -1980,7 +1974,7 @@ function getRoleDisplay(role: RoleOption) {
                         }
                       }}
                     >
-                      <SelectTrigger id="add-user-shift" className="h-9 text-xs bg-background">
+                      <SelectTrigger id="add-user-shift" className="w-full h-8 text-xs bg-background">
                         <SelectValue placeholder="Select shift timing" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1998,9 +1992,125 @@ function getRoleDisplay(role: RoleOption) {
                       </SelectContent>
                     </Select>
                   </div>
+
+                  {showRoleAssignment && (
+                    <div className="space-y-1">
+                      <Label htmlFor="add-user-role" className="text-xs font-medium">
+                        Choose Role <span className="text-destructive">*</span>
+                      </Label>
+                      <Select
+                        value={form.role_id}
+                        onValueChange={(value) => {
+                          const nextRole = roles.find((role) => String(role.id) === value);
+                          const nextRoleIsTeacher = nextRole?.code === "teacher";
+                          const nextRoleIsInstitutionScoped = nextRole?.scope_code === "institution" && !currentUserIsPlatformAdmin;
+                          const enforcePreferredInstitution = Boolean(
+                            preferredInstitution &&
+                            nextRoleIsInstitutionScoped &&
+                            !currentUserIsPlatformAdmin
+                          );
+                          const preferredInstitutionId = enforcePreferredInstitution && preferredInstitution
+                            ? String(preferredInstitution.id)
+                            : "";
+                          const nextRoleAllowsMultipleInstitutions =
+                            currentUserIsPlatformAdmin && nextRole?.code === "institution_admin";
+                          const nextRoleCanHaveDesignation = true;
+                          if (!nextRoleIsInstitutionScoped) {
+                            setSelectedInstitutionBoardId(null);
+                          }
+                          const isDesig = Boolean(nextRole?.is_designation);
+                          setForm((prev) => ({
+                            ...prev,
+                            role_id: value,
+                            is_teacher: nextRoleIsTeacher,
+                            teacher_type: nextRoleIsTeacher
+                              ? "institute_teacher"
+                              : "",
+                            designation_id: isDesig ? String(nextRole?.id) : nextRoleCanHaveDesignation ? prev.designation_id : "",
+                            designation_name: isDesig ? (nextRole?.name || "") : nextRoleCanHaveDesignation ? prev.designation_name : "",
+                            ...(nextRoleIsInstitutionScoped && !nextRoleIsTeacher
+                              ? {
+                                institution_ids: preferredInstitutionId
+                                  ? [preferredInstitutionId]
+                                  : nextRoleAllowsMultipleInstitutions
+                                  ? (prev.institution_ids.length
+                                    ? prev.institution_ids
+                                    : prev.under_institution_id
+                                      ? [prev.under_institution_id]
+                                      : [])
+                                  : (prev.under_institution_id
+                                    ? [prev.under_institution_id]
+                                    : prev.institution_ids[0]
+                                      ? [prev.institution_ids[0]]
+                                      : []),
+                                under_institution_id: preferredInstitutionId || prev.under_institution_id || prev.institution_ids[0] || "",
+                                under_institution_name: preferredInstitutionId && preferredInstitution
+                                  ? preferredInstitution.name
+                                  : prev.under_institution_name,
+                                teaching_categories: [],
+                                teaching_subjects: [],
+                                hourly_charges: "",
+                              }
+                              : {
+                                institution_ids:
+                                  !currentUserIsPlatformAdmin && preferredInstitution
+                                    ? [String(preferredInstitution.id)]
+                                    : [],
+                                under_institution_id:
+                                  !currentUserIsPlatformAdmin && preferredInstitution
+                                    ? String(preferredInstitution.id)
+                                    : nextRoleIsTeacher
+                                      ? preferredInstitutionId || prev.under_institution_id
+                                      : "",
+                                under_institution_name:
+                                  !currentUserIsPlatformAdmin && preferredInstitution
+                                    ? preferredInstitution.name
+                                    : nextRoleIsTeacher
+                                      ? (preferredInstitutionId && preferredInstitution
+                                        ? preferredInstitution.name
+                                        : prev.under_institution_name)
+                                      : "",
+                                ...(!nextRoleIsTeacher
+                                  ? {
+                                    teaching_categories: [],
+                                    teaching_subjects: [],
+                                    hourly_charges: "",
+                                  }
+                                  : {}),
+                              }),
+                          }));
+                        }}
+                      >
+                        <SelectTrigger id="add-user-role" className="w-full h-8 bg-background text-xs">
+                          <SelectValue placeholder="Select role" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {availableRoles.map((role) => {
+                            const display = getRoleDisplay(role);
+                            return (
+                              <SelectItem key={`role-${role.id}`} value={String(role.id)}>
+                                <span className="flex items-center gap-2">
+                                  <span className="text-base">{display.icon}</span>
+                                  <span className="font-medium">{display.label}</span>
+                                </span>
+                              </SelectItem>
+                            );
+                          })}
+                        </SelectContent>
+                      </Select>
+                      {selectedRoleIsGuest && (
+                        <p className="text-xs text-muted-foreground">
+                          Guest is a temporary role for users whose business has not been
+                          created yet. It has no business or admin permissions and can be
+                          changed to Business Owner later.
+                        </p>
+                      )}
+                      <FieldError message={errors.role_id} />
+                    </div>
+                  )}
                 </div>
 
-                {(!computedShiftOptions.some((opt) => opt.value === form.shift_timing) || form.shift_timing === "custom") && (
+                {(!computedShiftOptions.some((opt) => opt.value === stripShiftDescription(form.shift_timing)) || form.shift_timing === "custom") && (
                   <div className="pt-1">
                     <Input
                       placeholder="Enter custom shift timing (e.g. 07:30 AM - 01:30 PM / Rotational)"
@@ -2010,127 +2120,6 @@ function getRoleDisplay(role: RoleOption) {
                     />
                   </div>
                 )}
-              </div>
-
-              {/* Choose Role & Options */}
-              <div className="grid gap-3 sm:grid-cols-2 items-end">
-                {showRoleAssignment && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="add-user-role" className="text-xs font-semibold">
-                      Choose Role <span className="text-destructive">*</span>
-                    </Label>
-                    <Select
-                      value={form.role_id}
-                      onValueChange={(value) => {
-                        const nextRole = roles.find((role) => String(role.id) === value);
-                        const nextRoleIsTeacher = nextRole?.code === "teacher";
-                        const nextRoleIsInstitutionScoped = nextRole?.scope_code === "institution" && !currentUserIsPlatformAdmin;
-                        const enforcePreferredInstitution = Boolean(
-                          preferredInstitution &&
-                          nextRoleIsInstitutionScoped &&
-                          !currentUserIsPlatformAdmin
-                        );
-                        const preferredInstitutionId = enforcePreferredInstitution && preferredInstitution
-                          ? String(preferredInstitution.id)
-                          : "";
-                        const nextRoleAllowsMultipleInstitutions =
-                          currentUserIsPlatformAdmin && nextRole?.code === "institution_admin";
-                        const nextRoleCanHaveDesignation = true; // Any role can have a designation
-                        if (!nextRoleIsInstitutionScoped) {
-                          setSelectedInstitutionBoardId(null);
-                        }
-                        const isDesig = Boolean(nextRole?.is_designation);
-                        setForm((prev) => ({
-                          ...prev,
-                          role_id: value,
-                          is_teacher: nextRoleIsTeacher,
-                          teacher_type: nextRoleIsTeacher
-                            ? "institute_teacher"
-                            : "",
-                          designation_id: isDesig ? String(nextRole?.id) : nextRoleCanHaveDesignation ? prev.designation_id : "",
-                          designation_name: isDesig ? (nextRole?.name || "") : nextRoleCanHaveDesignation ? prev.designation_name : "",
-                          ...(nextRoleIsInstitutionScoped && !nextRoleIsTeacher
-                            ? {
-                              institution_ids: preferredInstitutionId
-                                ? [preferredInstitutionId]
-                                : nextRoleAllowsMultipleInstitutions
-                                ? (prev.institution_ids.length
-                                  ? prev.institution_ids
-                                  : prev.under_institution_id
-                                    ? [prev.under_institution_id]
-                                    : [])
-                                : (prev.under_institution_id
-                                  ? [prev.under_institution_id]
-                                  : prev.institution_ids[0]
-                                    ? [prev.institution_ids[0]]
-                                    : []),
-                              under_institution_id: preferredInstitutionId || prev.under_institution_id || prev.institution_ids[0] || "",
-                              under_institution_name: preferredInstitutionId && preferredInstitution
-                                ? preferredInstitution.name
-                                : prev.under_institution_name,
-                              teaching_categories: [],
-                              teaching_subjects: [],
-                              hourly_charges: "",
-                            }
-                            : {
-                              institution_ids:
-                                !currentUserIsPlatformAdmin && preferredInstitution
-                                  ? [String(preferredInstitution.id)]
-                                  : [],
-                              under_institution_id:
-                                !currentUserIsPlatformAdmin && preferredInstitution
-                                  ? String(preferredInstitution.id)
-                                  : nextRoleIsTeacher
-                                    ? preferredInstitutionId || prev.under_institution_id
-                                    : "",
-                              under_institution_name:
-                                !currentUserIsPlatformAdmin && preferredInstitution
-                                  ? preferredInstitution.name
-                                  : nextRoleIsTeacher
-                                    ? (preferredInstitutionId && preferredInstitution
-                                      ? preferredInstitution.name
-                                      : prev.under_institution_name)
-                                    : "",
-                              ...(!nextRoleIsTeacher
-                                ? {
-                                  teaching_categories: [],
-                                  teaching_subjects: [],
-                                  hourly_charges: "",
-                                }
-                                : {}),
-                            }),
-                        }));
-                      }}
-                    >
-                      <SelectTrigger id="add-user-role" className="w-full h-10 bg-background text-xs">
-                        <SelectValue placeholder="Select role" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {availableRoles.map((role) => {
-                          const display = getRoleDisplay(role);
-                          return (
-                            <SelectItem key={`role-${role.id}`} value={String(role.id)}>
-                              <span className="flex items-center gap-2">
-                                <span className="text-base">{display.icon}</span>
-                                <span className="font-medium">{display.label}</span>
-                              </span>
-                            </SelectItem>
-                          );
-                        })}
-                      </SelectContent>
-                    </Select>
-                    {selectedRoleIsGuest && (
-                      <p className="text-xs text-muted-foreground">
-                        Guest is a temporary role for users whose business has not been
-                        created yet. It has no business or admin permissions and can be
-                        changed to Business Owner later.
-                      </p>
-                    )}
-                    <FieldError message={errors.role_id} />
-                  </div>
-                )}
-
-                
               </div>
 
               {/* Institution Selection for Institution-Scoped Staff Roles (Hidden when Active Workspace already scopes it) */}
@@ -2189,27 +2178,13 @@ function getRoleDisplay(role: RoleOption) {
                   </div>
                 </div>
               )}
-            </div>
-          )}
 
-                    {/* STEP 1: About Staff Profile & Marketplace */}
-          {activeStep === 1 && (
-            <div className="space-y-4">
-              <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs">
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <Info className="h-4 w-4 text-primary" />
-                    About Staff Profile
-                  </h4>
-                  <p className="text-[11px] text-muted-foreground">
-                    Set the profile picture, bio summary, and marketplace visibility for this staff member.
-                  </p>
-                </div>
-
+              {/* About Staff Profile & Marketplace (Merged into Account Details) */}
+              <div className="space-y-2.5 rounded-lg border bg-card/60 p-2.5 shadow-xs">
                 {/* 2-column layout matching design */}
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2 items-start">
                   {/* Profile Picture (Single image upload only, no URL input) */}
-                  <div className="space-y-3 rounded-lg border bg-muted/10 p-3 flex flex-col justify-between min-w-0">
+                  <div className="space-y-2 rounded-lg border bg-muted/10 p-2.5 flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <Label className="text-xs font-semibold flex items-center gap-1.5">
                         <ImageIcon className="h-3.5 w-3.5 text-primary" />
@@ -2229,13 +2204,13 @@ function getRoleDisplay(role: RoleOption) {
                       }}
                     />
 
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       {form.avatar_url ? (
                         <div className="relative group shrink-0">
                           <img
                             src={form.avatar_url}
                             alt="Profile Avatar"
-                            className="h-16 w-16 rounded-full object-cover border-2 border-primary/30 shadow-xs"
+                            className="h-12 w-12 rounded-full object-cover border-2 border-primary/30 shadow-xs"
                           />
                           <button
                             type="button"
@@ -2243,34 +2218,34 @@ function getRoleDisplay(role: RoleOption) {
                             className="absolute -top-1 -right-1 bg-destructive text-white rounded-full p-0.5 shadow-xs hover:scale-110 transition-transform cursor-pointer"
                             title="Remove photo"
                           >
-                            <XIcon className="h-3.5 w-3.5" />
+                            <XIcon className="h-3 w-3" />
                           </button>
                         </div>
                       ) : (
-                        <div className="h-16 w-16 rounded-full bg-primary/10 border-2 border-dashed border-primary/30 grid place-items-center text-xs font-black text-primary shrink-0">
+                        <div className="h-12 w-12 rounded-full bg-primary/10 border-2 border-dashed border-primary/30 grid place-items-center text-xs font-black text-primary shrink-0">
                           {form.full_name?.slice(0, 2)?.toUpperCase() || "AV"}
                         </div>
                       )}
 
-                      <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex-1 min-w-0 space-y-1">
                         {!form.avatar_url ? (
                           <>
                             <Button
                               type="button"
-                              size="sm"
+                              size="xs"
                               disabled={uploadingAvatar}
                               onClick={() => avatarInputRef.current?.click()}
                               className="w-full sm:w-auto gap-1.5 text-xs"
                             >
                               {uploadingAvatar ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                <Loader2 className="h-3 w-3 animate-spin" />
                               ) : (
-                                <Plus className="h-3.5 w-3.5" />
+                                <Plus className="h-3 w-3" />
                               )}
                               {uploadingAvatar ? "Uploading..." : "Upload Photo"}
                             </Button>
-                            <p className="text-[11px] text-muted-foreground">
-                              Upload 1 profile image (max 5MB)
+                            <p className="text-[10px] text-muted-foreground">
+                              Max 5MB
                             </p>
                           </>
                         ) : (
@@ -2296,39 +2271,37 @@ function getRoleDisplay(role: RoleOption) {
 
                   {/* About Staff / Bio */}
                   <div className="space-y-1.5 min-w-0">
-                    <Label htmlFor="add-user-about" className="text-xs font-semibold">About Staff / Bio</Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="add-user-about" className="text-xs font-semibold">About Staff / Bio</Label>
+                      {showAdminControls && (
+                        <label htmlFor="add-user-marketplace" className="flex items-center gap-1.5 cursor-pointer text-[11px] font-medium">
+                          <Checkbox
+                            id="add-user-marketplace"
+                            checked={Boolean(form.is_marketplace_enabled ?? true)}
+                            onCheckedChange={(checked) =>
+                              updateForm("is_marketplace_enabled", checked === true)
+                            }
+                          />
+                          <span>Show on Marketplace</span>
+                        </label>
+                      )}
+                    </div>
                     <Textarea
                       id="add-user-about"
                       value={form.about || ""}
                       onChange={(e) => updateForm("about", e.target.value)}
                       placeholder="Brief background, bio summary, or introduction..."
                       rows={5}
-                      className="text-xs font-medium resize-none h-[120px]"
+                      className="text-xs font-medium resize-y min-h-[120px]"
                     />
                   </div>
                 </div>
-
-                {/* Account Options - Marketplace */}
-                {showAdminControls && (
-                  <div className="flex min-h-11 items-center gap-2.5 rounded-lg border px-3.5 py-2 bg-primary/5 border-primary/20">
-                    <Checkbox
-                      id="add-user-marketplace"
-                      checked={Boolean(form.is_marketplace_enabled ?? true)}
-                      onCheckedChange={(checked) =>
-                        updateForm("is_marketplace_enabled", checked === true)
-                      }
-                    />
-                    <Label htmlFor="add-user-marketplace" className="cursor-pointer text-xs font-medium">
-                      Show on Marketplace
-                    </Label>
-                  </div>
-                )}
               </div>
             </div>
           )}
 
-          {/* STEP 2: Address & Location */}
-          {activeStep === 2 && (
+          {/* STEP 1: Address & Location */}
+          {activeStep === 1 && (
             <div className="space-y-4">
               <div className="space-y-3 rounded-xl border bg-card/60 p-4 shadow-xs">
                 <GoogleLocationPicker
@@ -2347,8 +2320,8 @@ function getRoleDisplay(role: RoleOption) {
             </div>
           )}
 
-          {/* STEP 3: Education & Qualifications */}
-          {activeStep === 3 && (
+          {/* STEP 2: Education & Qualifications */}
+          {activeStep === 2 && (
             <div className="space-y-4">
               <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs min-w-0">
                 <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b pb-3">
@@ -2415,8 +2388,8 @@ function getRoleDisplay(role: RoleOption) {
             </div>
           )}
 
-          {/* STEP 4: Previous Work Experience & Institutions */}
-          {activeStep === 4 && (
+          {/* STEP 3: Previous Work Experience & Institutions */}
+          {activeStep === 3 && (
             <div className="space-y-4">
               <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs min-w-0">
                 <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b pb-3">
@@ -2463,6 +2436,7 @@ function getRoleDisplay(role: RoleOption) {
                         index={idx}
                         errors={errors}
                         accessToken={accessToken}
+                        institutionId={form.under_institution_id || effectivePreferredInstitution?.id || null}
                         onChange={(patch) => {
                           setForm((prev) => ({
                             ...prev,
@@ -2483,8 +2457,8 @@ function getRoleDisplay(role: RoleOption) {
             </div>
           )}
 
-          {/* STEP 5: Certifications & Specialized Training */}
-          {activeStep === 5 && (
+          {/* STEP 4: Certifications & Specialized Training */}
+          {activeStep === 4 && (
             <div className="space-y-4">
               <div className="space-y-4 rounded-xl border bg-card/60 p-3.5 sm:p-5 shadow-xs min-w-0">
                 <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b pb-3">

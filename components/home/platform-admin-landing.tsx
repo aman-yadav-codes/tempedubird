@@ -78,7 +78,7 @@ const CORE_VALUE_PROPOSITIONS = [
     title: "Find & Compare Top Institutions",
     description:
       "Explore thousands of verified universities, colleges, and coaching centers. Compare transparent student ratings, faculty credentials, fee structures, and placement records.",
-    color: "from-rose-500/10 to-orange-500/10 text-rose-600 border-rose-200/80",
+    color: "from-sky-500/10 to-blue-500/10 text-[#0066EE] border-sky-200/80",
     href: "/institutes",
     actionText: "Explore Institutions",
   },
@@ -118,7 +118,7 @@ const CORE_VALUE_PROPOSITIONS = [
     title: "Real-Time Student Performance Tracking",
     description:
       "Empowering parents and students with live attendance monitoring, test score breakdowns, weakness diagnosis, grade trends, and direct report cards.",
-    color: "from-purple-500/10 to-indigo-500/10 text-purple-600 border-purple-200/80",
+    color: "from-sky-500/10 to-amber-500/10 text-[#0066EE] border-sky-200/80",
     href: "/parent",
     actionText: "Parent Tracking Hub",
   },
@@ -318,20 +318,20 @@ export function PlatformAdminLanding() {
       {/* 1. HERO SECTION (MULTI-INTENT DISCOVERY & RATING HUB) */}
       <section className="relative overflow-hidden bg-gradient-to-b from-[#FFFDFD] via-[#FFF9F9] to-white py-12 lg:py-20 border-b border-gray-100">
         {/* Background Decorative Circles */}
-        <div className="absolute top-10 left-1/2 -translate-x-1/2 w-[1000px] h-[500px] bg-gradient-to-r from-rose-200/20 via-amber-200/20 to-orange-200/20 blur-3xl -z-10 pointer-events-none rounded-full" />
+        <div className="absolute top-10 left-1/2 -translate-x-1/2 w-[1000px] h-[500px] bg-gradient-to-r from-sky-200/25 via-amber-200/20 to-blue-200/25 blur-3xl -z-10 pointer-events-none rounded-full" />
 
         <div className="container mx-auto px-4">
           <div className="max-w-4xl mx-auto text-center space-y-6">
             {/* Top Verified Pill */}
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-extrabold shadow-xs">
-              <Sparkles className="h-3.5 w-3.5 text-rose-600" />
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-sky-50 border border-sky-200/80 text-[#0052CC] text-xs font-extrabold shadow-xs">
+              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
               <span>India&apos;s #1 Education Discovery, Rating & Performance Ecosystem</span>
             </div>
 
             {/* Main Headline */}
-            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-gray-900 tracking-tight leading-[1.15]">
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-slate-900 tracking-tight leading-[1.15]">
               Find Top Institutions, Highest-Rated Courses &{" "}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-rose-600 via-red-600 to-amber-600">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#0284C7] via-[#0066EE] to-amber-500">
                 Expert Faculty
               </span>
             </h1>
@@ -359,7 +359,7 @@ export function PlatformAdminLanding() {
                     className="w-full bg-slate-50 hover:bg-slate-100/70 focus:bg-white text-gray-900 text-sm font-medium py-3 pl-11 pr-10 rounded-xl border border-gray-200 outline-none transition-all placeholder:text-gray-400"
                   />
                   {isSearching ? (
-                    <Loader2 className="absolute right-3.5 h-4 w-4 animate-spin text-rose-600" />
+                    <Loader2 className="absolute right-3.5 h-4 w-4 animate-spin text-[#0066EE]" />
                   ) : searchQuery ? (
                     <button
                       type="button"
@@ -376,7 +376,7 @@ export function PlatformAdminLanding() {
                 </div>
                 <button
                   type="submit"
-                  className="w-full sm:w-auto bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm px-7 py-3 rounded-xl transition-all shadow-md shrink-0 cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full sm:w-auto bg-[#0066EE] hover:bg-[#0052CC] text-white font-extrabold text-sm px-7 py-3 rounded-xl transition-all shadow-md shrink-0 cursor-pointer flex items-center justify-center gap-2"
                 >
                   <Search className="h-4 w-4" />
                   <span>Search</span>
@@ -393,7 +393,7 @@ export function PlatformAdminLanding() {
                       onClick={() => setSearchCategoryFilter("all")}
                       className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                         searchCategoryFilter === "all"
-                          ? "bg-rose-600 text-white shadow-xs"
+                          ? "bg-[#0066EE] text-white shadow-xs"
                           : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                       }`}
                     >
@@ -405,7 +405,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("businesses")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "businesses"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -418,7 +418,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("professionals")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "professionals"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -431,7 +431,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("products")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "products"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -444,7 +444,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("services")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "services"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -457,7 +457,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("courses")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "courses"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -470,7 +470,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("institutes")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "institutes"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -483,7 +483,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("teachers")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "teachers"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -496,7 +496,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("practice")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "practice"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -509,7 +509,7 @@ export function PlatformAdminLanding() {
                         onClick={() => setSearchCategoryFilter("notes")}
                         className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                           searchCategoryFilter === "notes"
-                            ? "bg-rose-600 text-white shadow-xs"
+                            ? "bg-[#0066EE] text-white shadow-xs"
                             : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
                         }`}
                       >
@@ -522,7 +522,7 @@ export function PlatformAdminLanding() {
                   <div className="overflow-y-auto p-2 divide-y divide-gray-50 flex-1">
                     {isSearching ? (
                       <div className="flex items-center justify-center py-10 text-gray-400 gap-2 text-xs">
-                        <Loader2 className="h-4 w-4 animate-spin text-rose-600" />
+                        <Loader2 className="h-4 w-4 animate-spin text-[#0066EE]" />
                         <span>Searching across courses, institutes, teachers...</span>
                       </div>
                     ) : searchTotal === 0 ? (
@@ -538,27 +538,27 @@ export function PlatformAdminLanding() {
                           searchResults.businesses.length > 0 && (
                             <div className="space-y-1">
                               <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-2 pt-1 flex items-center gap-1.5">
-                                <Building2 className="h-3 w-3 text-rose-600" /> Businesses & Enterprises
+                                <Building2 className="h-3 w-3 text-[#0066EE]" /> Businesses & Enterprises
                               </p>
                               {searchResults.businesses.map((item: any) => (
                                 <Link
                                   key={`biz-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
                                     <div className="flex items-center gap-1.5">
-                                      <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                      <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                         {item.title}
                                       </p>
-                                      <Badge variant="outline" className="text-[9px] px-1.5 py-0 font-bold border-rose-200 text-rose-700 bg-rose-50/50">
+                                      <Badge variant="outline" className="text-[9px] px-1.5 py-0 font-bold border-sky-200 text-[#0052CC] bg-sky-50/50">
                                         Business
                                       </Badge>
                                     </div>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -577,11 +577,11 @@ export function PlatformAdminLanding() {
                                   key={`prof-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
                                     <div className="flex items-center gap-1.5">
-                                      <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                      <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                         {item.title}
                                       </p>
                                       <Badge variant="outline" className="text-[9px] px-1.5 py-0 font-bold border-indigo-200 text-indigo-700 bg-indigo-50/50">
@@ -590,7 +590,7 @@ export function PlatformAdminLanding() {
                                     </div>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -609,11 +609,11 @@ export function PlatformAdminLanding() {
                                   key={`prod-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
                                     <div className="flex items-center gap-1.5">
-                                      <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                      <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                         {item.title}
                                       </p>
                                       <Badge variant="outline" className="text-[9px] px-1.5 py-0 font-bold border-emerald-200 text-emerald-700 bg-emerald-50/50">
@@ -622,7 +622,7 @@ export function PlatformAdminLanding() {
                                     </div>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -641,11 +641,11 @@ export function PlatformAdminLanding() {
                                   key={`srv-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
                                     <div className="flex items-center gap-1.5">
-                                      <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                      <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                         {item.title}
                                       </p>
                                       <Badge variant="outline" className="text-[9px] px-1.5 py-0 font-bold border-amber-200 text-amber-700 bg-amber-50/50">
@@ -654,7 +654,7 @@ export function PlatformAdminLanding() {
                                     </div>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -673,15 +673,15 @@ export function PlatformAdminLanding() {
                                   key={`course-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
-                                    <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                    <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                       {item.title}
                                     </p>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -700,15 +700,15 @@ export function PlatformAdminLanding() {
                                   key={`inst-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
-                                    <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                    <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                       {item.title}
                                     </p>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -727,15 +727,15 @@ export function PlatformAdminLanding() {
                                   key={`teacher-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
-                                    <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                    <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                       {item.title}
                                     </p>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -754,15 +754,15 @@ export function PlatformAdminLanding() {
                                   key={`practice-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
-                                    <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                    <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                       {item.title}
                                     </p>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -781,15 +781,15 @@ export function PlatformAdminLanding() {
                                   key={`note-${item.id}`}
                                   href={item.href}
                                   onClick={() => setIsSearchOpen(false)}
-                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-rose-50/60 transition-colors group cursor-pointer"
+                                  className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50/70 transition-colors group cursor-pointer"
                                 >
                                   <div className="min-w-0 pr-2">
-                                    <p className="text-xs font-bold text-gray-900 group-hover:text-rose-700 truncate">
+                                    <p className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] truncate">
                                       {item.title}
                                     </p>
                                     <p className="text-[11px] text-gray-500 truncate">{item.subtitle}</p>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-rose-600 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                                  <ChevronRight className="h-4 w-4 text-gray-300 group-hover:text-[#0066EE] shrink-0 transition-transform group-hover:translate-x-0.5" />
                                 </Link>
                               ))}
                             </div>
@@ -876,7 +876,7 @@ export function PlatformAdminLanding() {
               return (
                 <Card
                   key={prop.title}
-                  className="p-6 bg-white border border-gray-200/80 rounded-2xl shadow-xs hover:shadow-xl hover:border-rose-300 transition-all flex flex-col justify-between group"
+                  className="p-6 bg-white border border-gray-200/80 rounded-2xl shadow-xs hover:shadow-xl hover:border-sky-300 transition-all flex flex-col justify-between group"
                 >
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
@@ -901,7 +901,7 @@ export function PlatformAdminLanding() {
                   <div className="pt-4 border-t border-gray-100 mt-4">
                     <Link
                       href={prop.href}
-                      className="text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1 group-hover:translate-x-0.5 transition-transform"
+                      className="text-xs font-bold text-[#0066EE] hover:text-[#0052CC] flex items-center gap-1 group-hover:translate-x-0.5 transition-transform"
                     >
                       <span>{prop.actionText}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -961,7 +961,7 @@ export function PlatformAdminLanding() {
                 </ul>
 
                 <div className="pt-2">
-                  <Button asChild className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-sm">
+                  <Button asChild className="bg-[#0066EE] hover:bg-[#0052CC] text-white font-bold text-xs shadow-sm">
                     <Link href="/institutes">
                       Start Comparing Institutes <ArrowRight className="h-3.5 w-3.5 ml-1" />
                     </Link>
@@ -970,9 +970,9 @@ export function PlatformAdminLanding() {
               </div>
 
               {/* Sample Institute Comparison Card A */}
-              <div className="p-5 rounded-2xl border-2 border-rose-500/20 bg-rose-50/20 space-y-4 relative">
+              <div className="p-5 rounded-2xl border-2 border-[#0066EE]/20 bg-sky-50/30 space-y-4 relative">
                 <div className="flex items-center justify-between">
-                  <Badge className="bg-rose-600 text-white text-[10px] font-bold">Top Ranked</Badge>
+                  <Badge className="bg-[#0066EE] text-white text-[10px] font-bold">Top Ranked</Badge>
                   <div className="flex items-center gap-1 text-amber-500 font-extrabold text-xs">
                     <Star className="h-3.5 w-3.5 fill-amber-400" />
                     <span>4.9 / 5.0 (850+ reviews)</span>
@@ -1061,8 +1061,8 @@ export function PlatformAdminLanding() {
           <div className="container mx-auto px-4 space-y-8">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-bold mb-2">
-                  <Building2 className="h-3.5 w-3.5 text-rose-600" />
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 border border-sky-200/80 text-[#0052CC] text-xs font-bold mb-2">
+                  <Building2 className="h-3.5 w-3.5 text-[#0066EE]" />
                   <span>
                     {location && location !== "All Locations"
                       ? `Institutions in & near ${location}`
@@ -1076,7 +1076,7 @@ export function PlatformAdminLanding() {
                   Accredited schools, colleges, coaching institutes, and universities with student reviews and verified credentials.
                 </p>
               </div>
-              <Button variant="outline" className="gap-2 shrink-0 border-rose-200 hover:bg-rose-50 hover:text-rose-700" asChild>
+              <Button variant="outline" className="gap-2 shrink-0 border-sky-200 hover:bg-sky-50 hover:text-[#0052CC]" asChild>
                 <Link href="/institutes">
                   Explore All Institutes <ArrowRight className="h-4 w-4" />
                 </Link>
@@ -1087,12 +1087,12 @@ export function PlatformAdminLanding() {
               {partnerInstitutes.slice(0, 8).map((inst: any) => (
                 <Card
                   key={inst.id}
-                  className="p-6 bg-white border border-gray-200/80 rounded-2xl shadow-xs hover:shadow-xl hover:border-rose-300 transition-all flex flex-col justify-between group"
+                  className="p-6 bg-white border border-gray-200/80 rounded-2xl shadow-xs hover:shadow-xl hover:border-sky-300 transition-all flex flex-col justify-between group"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="h-12 w-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold text-lg shrink-0 border border-rose-100 group-hover:scale-105 transition-transform overflow-hidden relative">
+                        <div className="h-12 w-12 rounded-xl bg-sky-50 text-[#0066EE] flex items-center justify-center font-bold text-lg shrink-0 border border-sky-100 group-hover:scale-105 transition-transform overflow-hidden relative">
                           {inst.logo_url ? (
                             <Image src={inst.logo_url} alt={inst.name || "Institute"} fill className="object-cover" />
                           ) : (
@@ -1100,7 +1100,7 @@ export function PlatformAdminLanding() {
                           )}
                         </div>
                         <div className="min-w-0">
-                          <h3 className="font-extrabold text-gray-900 group-hover:text-rose-600 transition-colors text-base truncate">
+                          <h3 className="font-extrabold text-gray-900 group-hover:text-[#0066EE] transition-colors text-base truncate">
                             {inst.name || `Institution #${inst.id}`}
                           </h3>
                           <p className="text-xs text-gray-500 flex items-center gap-1 mt-0.5 truncate">
@@ -1135,7 +1135,7 @@ export function PlatformAdminLanding() {
                     </span>
                     <Link
                       href={`/institutes/${inst.slug || inst.id}`}
-                      className="text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1 group-hover:translate-x-0.5 transition-transform"
+                      className="text-xs font-bold text-[#0066EE] hover:text-[#0052CC] flex items-center gap-1 group-hover:translate-x-0.5 transition-transform"
                     >
                       View Details & Courses <ArrowRight className="h-3 w-3" />
                     </Link>
@@ -1153,8 +1153,8 @@ export function PlatformAdminLanding() {
           <div className="container mx-auto px-4 space-y-8">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-bold mb-2">
-                  <UserCheck className="h-3.5 w-3.5 text-rose-600" />
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 border border-sky-200/80 text-[#0052CC] text-xs font-bold mb-2">
+                  <UserCheck className="h-3.5 w-3.5 text-[#0066EE]" />
                   <span>Marketplace Faculty Directory</span>
                 </div>
                 <h2 className="text-3xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">
@@ -1164,7 +1164,7 @@ export function PlatformAdminLanding() {
                   Connect with experienced professors, competitive coaches, and subject specialists with high student ratings.
                 </p>
               </div>
-              <Button variant="outline" className="gap-2 shrink-0 border-rose-200 hover:bg-rose-50 hover:text-rose-700" asChild>
+              <Button variant="outline" className="gap-2 shrink-0 border-sky-200 hover:bg-sky-50 hover:text-[#0052CC]" asChild>
                 <Link href="/teachers">
                   All Faculty <ArrowRight className="h-4 w-4" />
                 </Link>
@@ -1173,9 +1173,9 @@ export function PlatformAdminLanding() {
 
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
               {teachers.map((t: any) => (
-                <Card key={t.id} className="p-5 rounded-2xl border border-gray-200/80 bg-white hover:border-rose-300 hover:shadow-md transition-all space-y-4 text-center flex flex-col justify-between">
+                <Card key={t.id} className="p-5 rounded-2xl border border-gray-200/80 bg-white hover:border-sky-300 hover:shadow-md transition-all space-y-4 text-center flex flex-col justify-between">
                   <div className="space-y-3">
-                    <div className="mx-auto h-20 w-20 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center font-bold text-xl overflow-hidden relative border border-rose-100">
+                    <div className="mx-auto h-20 w-20 rounded-full bg-sky-50 text-[#0066EE] flex items-center justify-center font-bold text-xl overflow-hidden relative border border-sky-100">
                       {t.avatar_url ? (
                         <Image src={t.avatar_url} alt={t.full_name} fill sizes="80px" className="object-cover" />
                       ) : (
@@ -1184,7 +1184,7 @@ export function PlatformAdminLanding() {
                     </div>
                     <div>
                       <h4 className="font-bold text-base text-gray-900 leading-snug">{t.full_name}</h4>
-                      <p className="text-xs text-rose-600 font-semibold mt-0.5">{t.designation || "Subject Specialist"}</p>
+                      <p className="text-xs text-[#0066EE] font-semibold mt-0.5">{t.designation || "Subject Specialist"}</p>
                       <p className="text-[11px] text-gray-500 mt-1">{t.institution_name || "Partner Institute"}</p>
                       <div className="flex items-center justify-center gap-1 text-amber-500 font-bold text-xs mt-2">
                         <Star className="h-3.5 w-3.5 fill-amber-400" />
@@ -1193,7 +1193,7 @@ export function PlatformAdminLanding() {
                     </div>
                   </div>
                   <div className="pt-3 border-t border-gray-100">
-                    <Link href={`/teachers`} className="text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center justify-center gap-1">
+                    <Link href={`/teachers`} className="text-xs font-bold text-[#0066EE] hover:text-[#0052CC] flex items-center justify-center gap-1">
                       View Profile & Reviews <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </div>
@@ -1208,7 +1208,7 @@ export function PlatformAdminLanding() {
       <section className="py-16 bg-gradient-to-b from-slate-900 via-gray-900 to-slate-900 text-white relative overflow-hidden">
         <div className="container mx-auto px-4 space-y-12 relative z-10">
           <div className="max-w-3xl mx-auto text-center space-y-3">
-            <Badge className="bg-rose-600 text-white font-bold px-3 py-1 text-xs border-0">
+            <Badge className="bg-[#0066EE] text-white font-bold px-3 py-1 text-xs border-0">
               <Zap className="h-3.5 w-3.5 mr-1" /> Practice & Assessment Platform
             </Badge>
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white">
@@ -1274,11 +1274,11 @@ export function PlatformAdminLanding() {
       {/* 9. PARENT & GUARDIAN 360° CHILD PERFORMANCE MONITORING */}
       <section className="py-16 bg-white border-b border-gray-100">
         <div className="container mx-auto px-4 space-y-10">
-          <div className="max-w-6xl mx-auto rounded-3xl bg-gradient-to-r from-rose-50 via-amber-50 to-orange-50 border border-rose-200/80 p-8 sm:p-12">
+          <div className="max-w-6xl mx-auto rounded-3xl bg-gradient-to-r from-sky-50 via-white to-amber-50/70 border border-sky-200/80 p-8 sm:p-12">
             <div className="grid lg:grid-cols-12 gap-8 items-center">
               <div className="lg:col-span-7 space-y-5">
-                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white text-rose-700 text-xs font-extrabold border border-rose-200 shadow-2xs">
-                  <Users className="h-3.5 w-3.5 text-rose-600" />
+                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white text-[#0052CC] text-xs font-extrabold border border-sky-200 shadow-2xs">
+                  <Users className="h-3.5 w-3.5 text-[#0066EE]" />
                   <span>Dedicated Parent & Guardian Portal</span>
                 </div>
 
@@ -1291,41 +1291,41 @@ export function PlatformAdminLanding() {
                 </p>
 
                 <div className="grid sm:grid-cols-2 gap-3 text-xs text-gray-700 font-medium">
-                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-rose-100">
+                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-sky-100">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                     <span>Live daily attendance alerts</span>
                   </div>
-                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-rose-100">
+                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-sky-100">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                     <span>Instant exam results & score cards</span>
                   </div>
-                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-rose-100">
+                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-sky-100">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                     <span>Subject-wise weak area diagnosis</span>
                   </div>
-                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-rose-100">
+                  <div className="flex items-center gap-2 bg-white/80 p-2.5 rounded-xl border border-sky-100">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                     <span>Direct teacher & mentor chat</span>
                   </div>
                 </div>
 
                 <div className="pt-2 flex flex-wrap items-center gap-3">
-                  <Button asChild className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md">
+                  <Button asChild className="bg-[#0066EE] hover:bg-[#0052CC] text-white font-bold text-xs shadow-md">
                     <Link href="/parent/children">
                       Access Parent Dashboard <ArrowRight className="h-3.5 w-3.5 ml-1" />
                     </Link>
                   </Button>
-                  <Button asChild variant="outline" className="border-rose-300 text-rose-700 hover:bg-white text-xs font-bold">
+                  <Button asChild variant="outline" className="border-sky-300 text-[#0052CC] hover:bg-white text-xs font-bold">
                     <Link href="/help">How Parent Tracking Works</Link>
                   </Button>
                 </div>
               </div>
 
               {/* Right Illustration Card */}
-              <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-rose-100 shadow-xl space-y-4">
+              <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-sky-100 shadow-xl space-y-4">
                 <div className="flex items-center justify-between border-b pb-3">
                   <div className="flex items-center gap-2">
-                    <div className="h-8 w-8 rounded-full bg-rose-100 text-rose-600 font-bold flex items-center justify-center text-xs">
+                    <div className="h-8 w-8 rounded-full bg-sky-100 text-[#0066EE] font-bold flex items-center justify-center text-xs">
                       A
                     </div>
                     <div>
@@ -1356,12 +1356,12 @@ export function PlatformAdminLanding() {
                   </div>
                 </div>
 
-                <div className="p-3 bg-rose-50 rounded-xl text-xs text-rose-900 space-y-1">
+                <div className="p-3 bg-sky-50 rounded-xl text-xs text-slate-900 space-y-1">
                   <p className="font-bold flex items-center gap-1">
-                    <Sparkles className="h-3.5 w-3.5 text-rose-600" />
+                    <Sparkles className="h-3.5 w-3.5 text-[#0066EE]" />
                     AI Mentor Recommendation
                   </p>
-                  <p className="text-[11px] text-rose-700 leading-relaxed">
+                  <p className="text-[11px] text-[#0052CC] leading-relaxed">
                     Practice 15 more questions in &quot;Rotational Dynamics&quot; to push Physics score to 100%.
                   </p>
                 </div>
@@ -1375,10 +1375,10 @@ export function PlatformAdminLanding() {
       <WhyChooseUsSection />
 
       {/* 11. LIVE PLATFORM ADMIN CONTACT & HELP DESK */}
-      <section className="py-16 bg-gradient-to-b from-slate-50/70 via-rose-50/20 to-white border-t border-gray-100">
+      <section className="py-16 bg-gradient-to-b from-slate-50/70 via-sky-50/30 to-white border-t border-gray-100">
         <div className="container mx-auto px-4 space-y-8">
           <div className="text-center max-w-2xl mx-auto space-y-2">
-            <Badge variant="outline" className="border-rose-500/30 bg-rose-500/10 text-rose-600 font-bold px-3 py-1 text-xs">
+            <Badge variant="outline" className="border-[#0066EE]/30 bg-[#0066EE]/10 text-[#0066EE] font-bold px-3 py-1 text-xs">
               <Phone className="h-3.5 w-3.5 mr-1" /> Platform Administration & Support
             </Badge>
             <h2 className="text-3xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">
@@ -1392,11 +1392,11 @@ export function PlatformAdminLanding() {
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4 max-w-5xl mx-auto">
             {/* Phone Support */}
             <Card className="p-6 bg-white border border-gray-200/90 rounded-2xl shadow-xs hover:shadow-lg transition-all text-center space-y-3">
-              <div className="h-12 w-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+              <div className="h-12 w-12 rounded-2xl bg-sky-50 text-[#0066EE] flex items-center justify-center mx-auto">
                 <Phone className="h-6 w-6" />
               </div>
               <h3 className="font-extrabold text-sm text-gray-900">National Helpline</h3>
-              <p className="text-xs font-bold text-rose-600">{contactData.phone}</p>
+              <p className="text-xs font-bold text-[#0066EE]">{contactData.phone}</p>
               <p className="text-[11px] text-gray-500">Toll-free student & parent guidance</p>
             </Card>
 
@@ -1436,10 +1436,10 @@ export function PlatformAdminLanding() {
             <div className="pt-8 max-w-5xl mx-auto space-y-4">
               <div className="flex items-center justify-between border-b pb-2">
                 <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                  <Building2 className="h-5 w-5 text-rose-600" />
+                  <Building2 className="h-5 w-5 text-[#0066EE]" />
                   Our Regional Branches & Offices
                 </h3>
-                <Link href="/contact" className="text-xs font-semibold text-rose-600 hover:underline flex items-center gap-1">
+                <Link href="/contact" className="text-xs font-semibold text-[#0066EE] hover:underline flex items-center gap-1">
                   View Full Directory <ChevronRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
@@ -1448,11 +1448,11 @@ export function PlatformAdminLanding() {
                 {platformBranches.map((b) => (
                   <div
                     key={b.id}
-                    className="p-4 rounded-xl border border-gray-200/80 bg-white shadow-xs hover:border-rose-300 transition-all space-y-2"
+                    className="p-4 rounded-xl border border-gray-200/80 bg-white shadow-xs hover:border-sky-300 transition-all space-y-2"
                   >
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-sm text-gray-900">{b.branch_name}</h4>
-                      <Badge variant="outline" className="text-[10px] font-bold text-rose-600 border-rose-200 bg-rose-50">
+                      <Badge variant="outline" className="text-[10px] font-bold text-[#0066EE] border-sky-200 bg-sky-50">
                         {b.city}
                       </Badge>
                     </div>
@@ -1460,7 +1460,7 @@ export function PlatformAdminLanding() {
                     <div className="pt-2 flex flex-wrap items-center gap-3 text-[11px] text-gray-500 border-t">
                       {b.phone && (
                         <span className="flex items-center gap-1">
-                          <Phone className="h-3 w-3 text-rose-500" /> {b.phone}
+                          <Phone className="h-3 w-3 text-[#0066EE]" /> {b.phone}
                         </span>
                       )}
                       {b.email && (

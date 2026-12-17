@@ -267,11 +267,11 @@ export function MissionVisionPageView({ initialProfile, companyPage }: MissionVi
         </div>
 
         {/* VISION CARD */}
-        <div id="vision" className="scroll-mt-24 rounded-3xl border border-purple-200/80 dark:border-purple-900/50 bg-gradient-to-br from-purple-50/70 via-card to-card dark:from-purple-950/20 p-8 sm:p-12 shadow-sm relative overflow-hidden">
-          <div className="absolute top-0 right-0 -mt-10 -mr-10 size-48 rounded-full bg-purple-500/10 blur-2xl pointer-events-none" />
+        <div id="vision" className="scroll-mt-24 rounded-3xl border border-amber-200/80 dark:border-amber-900/50 bg-gradient-to-br from-amber-50/70 via-card to-card dark:from-amber-950/20 p-8 sm:p-12 shadow-sm relative overflow-hidden">
+          <div className="absolute top-0 right-0 -mt-10 -mr-10 size-48 rounded-full bg-amber-500/10 blur-2xl pointer-events-none" />
           <div className="grid gap-8 lg:grid-cols-[1fr_360px] items-center">
             <div className="space-y-5">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20 text-xs font-bold uppercase tracking-wider">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 text-xs font-bold uppercase tracking-wider">
                 <Compass className="size-3.5" />
                 <span>Our Long-Term Horizon</span>
               </div>
@@ -280,7 +280,7 @@ export function MissionVisionPageView({ initialProfile, companyPage }: MissionVi
                 Our Vision for Tomorrow
               </h2>
 
-              <blockquote className="border-l-4 border-purple-600 pl-4 py-1 italic text-base sm:text-lg text-foreground font-medium leading-relaxed bg-purple-500/5 rounded-r-xl">
+              <blockquote className="border-l-4 border-amber-500 pl-4 py-1 italic text-base sm:text-lg text-foreground font-medium leading-relaxed bg-amber-500/5 rounded-r-xl">
                 &ldquo;{visionText}&rdquo;
               </blockquote>
 

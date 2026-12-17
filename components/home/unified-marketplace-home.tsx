@@ -59,12 +59,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useUserLocation } from "@/hooks/use-user-location";
+import { useActiveIntent } from "@/hooks/use-active-intent";
+import { IntentMarketplaceHub } from "@/components/home/intent-marketplace-hub";
 import { useCartStore } from "@/store/slices/cart.store";
 import { TrendingLocationCategories } from "@/components/home/trending-location-categories";
 import { ProductStoresDialog } from "@/components/public/product-stores-dialog";
 import { ServiceStoresDialog } from "@/components/public/service-stores-dialog";
 import { ServiceBookingDialog, BookingServiceItem } from "@/components/checkout/service-booking-dialog";
-import { buildDiscoverySeoUrl, detectSearchIntentVertical } from "@/lib/utils/seo-slug";
+import { buildDiscoverySeoUrl, detectSearchIntentVertical, extractCleanCity } from "@/lib/utils/seo-slug";
+import { readStoredUserCoords } from "@/lib/utils/geo-location";
 import { toast } from "sonner";
 
 interface ProductData {
@@ -171,7 +174,23 @@ interface SearchResultItem {
   business_name?: string;
   logo_url?: string | null;
   avatar_url?: string | null;
-  type: "business" | "professional" | "product" | "service" | "category" | "course" | "institute" | "teacher" | "practice" | "notes";
+  type:
+    | "business"
+    | "professional"
+    | "product"
+    | "service"
+    | "category"
+    | "course"
+    | "institute"
+    | "teacher"
+    | "practice"
+    | "notes"
+    | "job"
+    | "property"
+    | "vehicle"
+    | "event"
+    | "dish"
+    | "room";
 }
 
 interface SearchResultsState {
@@ -185,6 +204,12 @@ interface SearchResultsState {
   teachers: SearchResultItem[];
   practice: SearchResultItem[];
   notes: SearchResultItem[];
+  jobs?: SearchResultItem[];
+  properties?: SearchResultItem[];
+  vehicles?: SearchResultItem[];
+  events?: SearchResultItem[];
+  dishes?: SearchResultItem[];
+  rooms?: SearchResultItem[];
 }
 
 // Curated product categories for the filter tabs (avoids showing all dozens of categories)
@@ -206,6 +231,7 @@ export function UnifiedMarketplaceHome() {
     isDetecting,
     isDetected,
   } = useUserLocation();
+  const { activeMode, intentConfig, clearActiveIntent } = useActiveIntent();
   const { addItem } = useCartStore();
 
   const displayCity = useMemo(() => {
@@ -288,17 +314,15 @@ export function UnifiedMarketplaceHome() {
       try {
         let coordsParams = "";
         try {
-          const rawCoords = localStorage.getItem("143panda_user_coords");
-          if (rawCoords) {
-            const parsed = JSON.parse(rawCoords);
-            if (typeof parsed?.lat === "number" && typeof parsed?.lng === "number") {
-              coordsParams = `&lat=${parsed.lat}&lng=${parsed.lng}`;
-            }
+          const parsed = readStoredUserCoords();
+          if (parsed) {
+            coordsParams = `&lat=${parsed.lat}&lng=${parsed.lng}`;
           }
         } catch {
           // ignore storage errors
         }
-        const res = await fetch(`/api/public/search?q=${encodeURIComponent(trimmed)}${coordsParams}`);
+        const modeParam = activeMode ? `&mode=${encodeURIComponent(activeMode)}` : "";
+        const res = await fetch(`/api/public/search?q=${encodeURIComponent(trimmed)}${coordsParams}${modeParam}`);
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.results) {
@@ -314,7 +338,7 @@ export function UnifiedMarketplaceHome() {
     }, 180);
 
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, activeMode]);
 
   // Autocomplete filtering based on active pill
   const displayedSearchItems = useMemo(() => {
@@ -327,6 +351,12 @@ export function UnifiedMarketplaceHome() {
 
     return [
       ...(searchResults.categories || []),
+      ...(searchResults.jobs || []),
+      ...(searchResults.properties || []),
+      ...(searchResults.vehicles || []),
+      ...(searchResults.events || []),
+      ...(searchResults.dishes || []),
+      ...(searchResults.rooms || []),
       ...(searchResults.products || []),
       ...(searchResults.services || []),
       ...(searchResults.businesses || []),
@@ -344,6 +374,7 @@ export function UnifiedMarketplaceHome() {
     businesses: searchResults?.businesses?.length || 0,
     professionals: searchResults?.professionals?.length || 0,
     categories: searchResults?.categories?.length || 0,
+    courses: searchResults?.courses?.length || 0,
   }), [totalSearchCount, searchResults]);
 
   // Load live data from /api/public/discovery
@@ -352,7 +383,8 @@ export function UnifiedMarketplaceHome() {
     async function fetchDiscovery() {
       try {
         setLoading(true);
-        const cityParam = userLocation && userLocation.toLowerCase() !== "all locations" ? `&city=${encodeURIComponent(userLocation)}` : "";
+        const cleanCity = extractCleanCity(userLocation);
+        const cityParam = userLocation && userLocation.toLowerCase() !== "all locations" ? `&city=${encodeURIComponent(cleanCity || userLocation)}` : "";
         const res = await fetch(`/api/public/discovery?limit=12${cityParam}`);
         if (res.ok) {
           const json = await res.json();
@@ -403,9 +435,15 @@ export function UnifiedMarketplaceHome() {
     const q = (customQuery !== undefined ? customQuery : searchQuery).trim();
     if (!q) return;
     setIsDropdownOpen(false);
+    const cleanCity = extractCleanCity(userLocation);
+    if (intentConfig) {
+      const basePath = buildDiscoverySeoUrl({ type: intentConfig.discoveryType, city: cleanCity });
+      router.push(`${basePath}?q=${encodeURIComponent(q)}`);
+      return;
+    }
     const detectedType = detectSearchIntentVertical(q);
     if (detectedType) {
-      const basePath = buildDiscoverySeoUrl({ type: detectedType, city: userLocation });
+      const basePath = buildDiscoverySeoUrl({ type: detectedType, city: cleanCity });
       router.push(`${basePath}?q=${encodeURIComponent(q)}`);
       return;
     }
@@ -418,11 +456,11 @@ export function UnifiedMarketplaceHome() {
     ].filter((c) => c.count > 0);
     if (counts.length > 0) {
       counts.sort((a, b) => b.count - a.count);
-      const basePath = buildDiscoverySeoUrl({ type: counts[0].type, city: userLocation });
+      const basePath = buildDiscoverySeoUrl({ type: counts[0].type, city: cleanCity });
       router.push(`${basePath}?q=${encodeURIComponent(q)}`);
       return;
     }
-    const locParam = userLocation && userLocation !== "All Locations" ? `&city=${encodeURIComponent(userLocation)}` : "";
+    const locParam = userLocation && userLocation !== "All Locations" ? `&city=${encodeURIComponent(cleanCity || userLocation)}` : "";
     router.push(`/explore?q=${encodeURIComponent(q)}${locParam}`);
   };
 
@@ -469,16 +507,16 @@ export function UnifiedMarketplaceHome() {
               </button>
             </div>
 
-            {/* Centered Brand Wordmark */}
-            <div className="space-y-2">
-              <h1 className="text-5xl sm:text-6xl md:text-7xl font-black tracking-tight text-[#071933] leading-none select-none">
-                <span>143</span>
-                <span className="text-[#0066cc]">P</span>
-                <span className="text-[#ea4335]">a</span>
-                <span className="text-[#fbbc05]">n</span>
-                <span className="text-[#0066cc]">d</span>
-                <span className="text-[#34a853]">a</span>
-              </h1>
+            {/* Centered Brand Logo */}
+            <div className="flex justify-center py-1">
+              <Image
+                src="/images/143panda-logo.png"
+                alt="143Panda"
+                width={300}
+                height={120}
+                priority
+                className="h-24 sm:h-28 md:h-32 w-auto object-contain select-none"
+              />
             </div>
 
             {/* Centered Search Box & Autocomplete */}
@@ -508,7 +546,7 @@ export function UnifiedMarketplaceHome() {
                       setIsDropdownOpen(false);
                     }
                   }}
-                  placeholder="What are you looking for?"
+                  placeholder={intentConfig ? intentConfig.searchPlaceholder : "What are you looking for?"}
                   className="w-full h-11 pl-3 pr-4 bg-transparent text-slate-900 placeholder:text-slate-400 text-xs sm:text-sm font-medium focus:outline-none focus:ring-0 border-0"
                 />
 
@@ -662,7 +700,7 @@ export function UnifiedMarketplaceHome() {
                                 onClick={() => {
                                   setIsDropdownOpen(false);
                                   if (item.type === "product") {
-                                    router.push(`${buildDiscoverySeoUrl({ type: "product", category: item.title, city: userLocation })}?q=${encodeURIComponent(item.title)}`);
+                                    router.push(`${buildDiscoverySeoUrl({ type: "product", category: item.title, city: extractCleanCity(userLocation) })}?q=${encodeURIComponent(item.title)}`);
                                   } else if (isProfile) {
                                     router.push(item.profileHref || item.href);
                                   } else {
@@ -678,10 +716,10 @@ export function UnifiedMarketplaceHome() {
                                     : item.type === "service"
                                       ? "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-400"
                                       : item.type === "business"
-                                        ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-400"
+                                        ? "bg-blue-100 text-[#0066EE] dark:bg-blue-950 dark:text-blue-400"
                                         : item.type === "professional"
                                           ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400"
-                                          : "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400"
+                                          : "bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200"
                                     }`}
                                 >
                                   {item.type === "product" ? (
@@ -711,11 +749,11 @@ export function UnifiedMarketplaceHome() {
                                         ? "border-amber-300 text-amber-700 bg-amber-50 dark:bg-amber-950/40"
                                         : item.type === "service"
                                           ? "border-sky-300 text-sky-700 bg-sky-50 dark:bg-sky-950/40"
-                                          : item.type === "business"
-                                            ? "border-indigo-300 text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40"
-                                            : item.type === "professional"
-                                              ? "border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40"
-                                              : "border-rose-300 text-rose-700 bg-rose-50 dark:bg-rose-950/40"
+                                            : item.type === "business"
+                                              ? "border-blue-300 text-[#0066EE] bg-blue-50 dark:bg-blue-950/40"
+                                              : item.type === "professional"
+                                                ? "border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40"
+                                                : "border-slate-300 text-slate-800 bg-slate-50 dark:bg-slate-800/60"
                                         }`}
                                     >
                                       {item.type}
@@ -801,9 +839,32 @@ export function UnifiedMarketplaceHome() {
                 </button>
               ))}
             </div>
+
+            {intentConfig && (
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 border border-sky-200 text-[#0052CC] text-xs font-bold">
+                  <span>{intentConfig.modeBadge} Active</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await clearActiveIntent();
+                      if (typeof window !== "undefined") {
+                        window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+                      }
+                    }}
+                    className="ml-1 underline hover:text-[#0066EE] cursor-pointer"
+                  >
+                    Change Mode
+                  </button>
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </section>
+
+      {/* ================= 2. 143PANDA INTENT-BASED MARKETPLACE FLOW ================= */}
+      <IntentMarketplaceHub locationLabel={userLocation} />
 
       {/* ================= 8. WHY CHOOSE EDUBIRD PLATFORM ================= */}
       <section className="py-14 sm:py-18 bg-muted/15">

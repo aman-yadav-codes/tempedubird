@@ -439,8 +439,9 @@ export function BookingsCalendarManagementPage({ scope = "workspace" }: Bookings
           )}
         </div>
 
-        {/* Right Side Beside Calendar: Slot Duration & Max Bookings Per Slot */}
+        {/* Right Side Beside Calendar: Summary */}
         <div className="xl:col-span-4 space-y-4">
+          {false && (
           <Card className="rounded-xl border shadow-xs overflow-hidden">
             <CardHeader className="pb-3 border-b bg-muted/30">
               <CardTitle className="text-sm font-bold flex items-center gap-2">
@@ -579,6 +580,7 @@ export function BookingsCalendarManagementPage({ scope = "workspace" }: Bookings
               )}
             </CardContent>
           </Card>
+          )}
 
           {/* Summary Card for Requested Meetings & Consultations */}
           <Card className="rounded-xl border shadow-xs">

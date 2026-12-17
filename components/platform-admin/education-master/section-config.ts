@@ -350,6 +350,7 @@ export const EDUCATION_MASTER_SECTIONS: SectionConfig[] = [
       { key: "id", label: "Course ID", sortKey: "id", renderType: "id" },
       { key: "name", label: "Course Name", sortKey: "name" },
       { key: "code", label: "Code", sortKey: "code", renderType: "badge" },
+      { key: "academic_level_name", label: "Academic Level", sortKey: "education_level_id", renderType: "badge" },
       { key: "authority_type", label: "Authority Type", sortKey: "authority_type", renderType: "badge" },
       { key: "board_name", label: "Board" },
       { key: "university_label", label: "University" },
@@ -367,9 +368,14 @@ export const EDUCATION_MASTER_SECTIONS: SectionConfig[] = [
         { label: "Institute", value: "institute" },
       ],
     },
+    filter2: {
+      label: "Academic Level",
+      optionKey: "academicLevels",
+    },
     formFields: [
       { key: "name", label: "Course / Programme Name", type: "text", required: true },
       { key: "code", label: "Course Code", type: "text" },
+      { key: "education_level_id", label: "Academic Level", type: "option_select", optionKey: "academicLevels", required: true },
       {
         key: "authority_type",
         label: "Authority Type",

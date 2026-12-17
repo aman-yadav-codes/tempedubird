@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   FileSpreadsheet,
   Download,
   ExternalLink,
@@ -40,6 +42,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useActiveInstitution } from "@/hooks/use-active-institution";
+import { useAuthStore } from "@/store";
+import { toRoleRoutePath } from "@/lib/auth/role-routes";
 
 type SalarySlipItem = {
   id: number;
@@ -75,6 +79,7 @@ type StaffSalarySlipsDialogProps = {
   onOpenChange: (open: boolean) => void;
   staffUser: { id: number; full_name: string; email?: string } | null;
   accessToken: string | null;
+  onRequireSalaryRecord?: () => void;
 };
 
 export function StaffSalarySlipsDialog({
@@ -82,11 +87,15 @@ export function StaffSalarySlipsDialog({
   onOpenChange,
   staffUser,
   accessToken,
+  onRequireSalaryRecord,
 }: StaffSalarySlipsDialogProps) {
+  const router = useRouter();
+  const { user } = useAuthStore();
   const { activeInstitutionId } = useActiveInstitution();
   const [loading, setLoading] = useState(false);
   const [slips, setSlips] = useState<SalarySlipItem[]>([]);
   const [generating, setGenerating] = useState(false);
+  const [hasSalaryRecord, setHasSalaryRecord] = useState<boolean | null>(null);
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   // Preview State
@@ -117,13 +126,40 @@ export function StaffSalarySlipsDialog({
     }
   };
 
+  const checkSalaryRecordStatus = async () => {
+    if (!staffUser || !accessToken) return;
+    try {
+      const instQuery = activeInstitutionId ? `&institutionId=${activeInstitutionId}` : "";
+      const res = await fetch(
+        `/api/admin/staff/salary?mode=self&staffUserId=${staffUser.id}&month=${selectedMonth}${instQuery}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      const json = await res.json();
+      if (res.ok) {
+        const rawComps =
+          Array.isArray(json.components) && json.components.length > 0
+            ? json.components
+            : json.salary?.[0]?.components || [];
+        const totalEarnings = rawComps
+          .filter((c: any) => String(c.type || c.component_type || "EARNING").toUpperCase() !== "DEDUCTION")
+          .reduce((acc: number, c: any) => acc + (Number(c.amount) || 0), 0);
+        setHasSalaryRecord(rawComps.length > 0 && totalEarnings > 0);
+      } else {
+        setHasSalaryRecord(false);
+      }
+    } catch {
+      setHasSalaryRecord(false);
+    }
+  };
+
   useEffect(() => {
     if (!open || !staffUser || !accessToken) return;
 
     let isMounted = true;
     setLoading(true);
+    setHasSalaryRecord(null);
 
-    loadSlips().finally(() => {
+    Promise.all([loadSlips(), checkSalaryRecordStatus()]).finally(() => {
       if (isMounted) setLoading(false);
     });
 
@@ -141,8 +177,23 @@ export function StaffSalarySlipsDialog({
     return `${year}-${month}`;
   });
 
+  const redirectToSalaryRecord = () => {
+    toast.error("Salary record is not added properly. Redirecting to Salary Records to add it first.");
+    if (onRequireSalaryRecord) {
+      onRequireSalaryRecord();
+    } else {
+      onOpenChange(false);
+      const salaryPath = toRoleRoutePath("/admin/staff/salary", user);
+      router.push(staffUser ? `${salaryPath}?staffUserId=${staffUser.id}` : salaryPath);
+    }
+  };
+
   const handleGenerateSlip = async () => {
     if (!staffUser || !accessToken) return;
+    if (hasSalaryRecord === false) {
+      redirectToSalaryRecord();
+      return;
+    }
     setGenerating(true);
     try {
       const res = await fetch(`/api/admin/staff/salary-slips`, {
@@ -158,6 +209,11 @@ export function StaffSalarySlipsDialog({
         }),
       });
       const json = await res.json();
+      if (res.status === 400 && json?.code === "SALARY_RECORD_REQUIRED") {
+        setHasSalaryRecord(false);
+        redirectToSalaryRecord();
+        return;
+      }
       if (!res.ok) throw new Error(json.error || "Failed to generate salary slip");
 
       toast.success("Salary slip generated successfully");
@@ -312,6 +368,28 @@ export function StaffSalarySlipsDialog({
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto pt-3 space-y-3 pr-1 pb-6">
+              {hasSalaryRecord === false && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                  <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="size-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block font-bold">Salary Record Required</strong>
+                      <span>
+                        No valid salary components are configured for {staffUser?.full_name}. Add their Salary Record before generating a salary slip.
+                      </span>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={redirectToSalaryRecord}
+                    className="h-7 text-xs font-bold border-amber-600/40 text-amber-800 hover:bg-amber-500/20 shrink-0 cursor-pointer"
+                  >
+                    Add Salary Record
+                  </Button>
+                </div>
+              )}
               {slips.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-10 text-center bg-muted/5">
                   <FileSpreadsheet className="mx-auto h-10 w-10 text-muted-foreground/40 mb-2" />

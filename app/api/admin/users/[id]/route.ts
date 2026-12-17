@@ -285,12 +285,7 @@ function getProfileRoleError(
     return "Teacher profile fields are only allowed for Teacher role";
   }
 
-  // Any role can have a designation (designation is allowed for any staff/user role)
-
-  if (roleCode === "institution_admin" && !data.profile.designation_id) {
-    return "Select a designation for this role";
-  }
-
+  // Any role can have an optional designation
   return null;
 }
 

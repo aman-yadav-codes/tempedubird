@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Briefcase, Info, ExternalLink, Calendar, Clock, Sparkles } from "lucide-react";
+import { Briefcase, Info, ExternalLink, Calendar, Clock, Sparkles, ShoppingCart, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -12,7 +12,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useAuthStore, checkAuthOrPrompt } from "@/store";
+import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
+import { toast } from "sonner";
 import { FavoriteHeartButton } from "@/components/shared/favorite-heart-button";
 import { isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { buildServiceSeoUrl } from "@/lib/utils/seo-slug";
@@ -36,6 +37,7 @@ export function CompactServiceCard({
 }: CompactServiceCardProps) {
   const router = useRouter();
   const { user } = useAuthStore();
+  const { addItem, getItemQuantity, setIsOpen } = useCartStore();
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -102,6 +104,44 @@ export function CompactServiceCard({
       onBook(s);
     } else {
       router.push(serviceDetailUrl);
+    }
+  };
+
+  const cartItemId = `srv_${s.id}`;
+  const inCartQty = mounted ? getItemQuantity(cartItemId) : 0;
+
+  const handleAddBookingToCart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!checkBuyerActionAllowed("Please sign in to add bookings to cart", "make bookings", e)) {
+      return;
+    }
+    const added = addItem(
+      {
+        id: cartItemId,
+        name: serviceTitle,
+        price: Number(basePrice) || 0,
+        regular_price: s.regular_price ?? null,
+        image_url: imageUrl || null,
+        brand: effectiveBusiness.name,
+        unit: pricingModel || "Service",
+        business_id: effectiveBusiness.id ? Number(effectiveBusiness.id) : null,
+        business_name: effectiveBusiness.name,
+        business_slug: effectiveBusiness.slug || null,
+        institution_id: effectiveBusiness.institution_profile_id ?? effectiveBusiness.institution_id ?? null,
+        seller_user_id: effectiveBusiness.user_id ?? null,
+        item_type: "service",
+        vertical_type: "service",
+      },
+      1
+    );
+    if (added) {
+      toast.success(`${serviceTitle} added to cart!`, {
+        action: {
+          label: "View Cart",
+          onClick: () => setIsOpen(true),
+        },
+      });
     }
   };
 
@@ -259,14 +299,31 @@ export function CompactServiceCard({
               Owner
             </Badge>
           ) : (
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleBook}
-              className="h-7 text-[11px] font-bold px-3 bg-foreground text-background hover:bg-foreground/90 cursor-pointer shadow-2xs shrink-0"
-            >
-              Book
-            </Button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleAddBookingToCart}
+                className={`h-7 text-[11px] font-bold px-2.5 gap-1 cursor-pointer shadow-2xs shrink-0 ${
+                  inCartQty > 0
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100"
+                    : "border-sky-200 text-[#0066EE] hover:bg-sky-50"
+                }`}
+                title="Add service booking to cart"
+              >
+                {inCartQty > 0 ? <Check className="size-3" /> : <ShoppingCart className="size-3" />}
+                <span>{inCartQty > 0 ? `In Cart (${inCartQty})` : "Add"}</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleBook}
+                className="h-7 text-[11px] font-bold px-3 bg-[#0066EE] text-white hover:bg-[#0052CC] cursor-pointer shadow-2xs shrink-0"
+              >
+                Book
+              </Button>
+            </div>
           )}
         </div>
       </div>

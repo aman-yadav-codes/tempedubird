@@ -138,7 +138,7 @@ export function GalleryPageView({
       <section className="border-b border-border bg-gradient-to-b from-card/80 via-card/40 to-background py-10 lg:py-14">
         <div className="container mx-auto px-4">
           <div className="max-w-3xl space-y-3">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/10 text-[#800000] border border-rose-500/20 text-xs font-bold uppercase tracking-wider">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 text-[#0066EE] border border-sky-500/20 text-xs font-bold uppercase tracking-wider">
               <ImageIcon className="h-3.5 w-3.5" />
               <span>Photo Gallery & Showcase</span>
             </div>
@@ -162,7 +162,7 @@ export function GalleryPageView({
                     onClick={() => setSelectedCategory(cat.key)}
                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer select-none ${
                       isSelected
-                        ? "bg-[#800000] text-white shadow-md shadow-rose-950/20"
+                        ? "bg-[#0066EE] text-white shadow-md shadow-blue-950/20"
                         : "bg-card text-foreground hover:bg-muted border border-border"
                     }`}
                   >

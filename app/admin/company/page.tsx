@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { BookingSlotConfigCard } from "@/components/sales/booking-slot-config-card";
 import {
   Building2,
   BookOpen,
@@ -3329,6 +3330,8 @@ export default function AdminCompanyPage() {
               )}
             </CardContent>
           </Card>
+
+          <BookingSlotConfigCard />
         </TabsContent>
 
         {/* 2. Address / Branch Offices Tab */}

@@ -195,16 +195,20 @@ export const adminCreateUserSchema = z.object({
     .optional(),
   experiences: z
     .array(
-      z.object({
-        job_title: capitalizedString(150),
-        company_id: z.coerce.number().int().nullable().optional(),
-        company_name: capitalizedString(150),
-        from_month: z.preprocess(emptyToNull, z.union([monthSchema, z.null()]).optional()),
-        from_year: z.preprocess(emptyToNull, z.union([yearSchema, z.null()]).optional()),
-        to_month: z.preprocess(emptyToNull, z.union([monthSchema, z.null()]).optional()),
-        to_year: z.preprocess(emptyToNull, z.union([yearSchema, z.null()]).optional()),
-        is_current: z.boolean().default(false),
-      })
+      z
+        .object({
+          job_title: nullableCapitalizedString(150),
+          company_id: z.coerce.number().int().nullable().optional(),
+          company_name: nullableCapitalizedString(150),
+          from_month: z.preprocess(emptyToNull, z.union([monthSchema, z.null()]).optional()),
+          from_year: z.preprocess(emptyToNull, z.union([yearSchema, z.null()]).optional()),
+          to_month: z.preprocess(emptyToNull, z.union([monthSchema, z.null()]).optional()),
+          to_year: z.preprocess(emptyToNull, z.union([yearSchema, z.null()]).optional()),
+          is_current: z.boolean().default(false),
+        })
+        .refine((val) => Boolean(val.job_title || val.company_name), {
+          message: "Please provide a job title or company name for each experience entry",
+        })
     )
     .max(20)
     .default([]),

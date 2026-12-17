@@ -11,6 +11,7 @@ export interface ListDesignationsOptions {
     search?: string;
     limit?: number;
     offset?: number;
+    institutionId?: number | null;
 }
 
 export interface CreateDesignationData {

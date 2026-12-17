@@ -27,8 +27,8 @@
 .editor-command-menu-item.is-active,
 .editor-command-menu-item[data-selected="true"] {
   color: #fff !important;
-  background-color: rgb(239 68 68 / 0.35) !important;
-  border-left-color: rgb(248 113 113) !important;
+  background-color: rgb(0 102 238 / 0.35) !important;
+  border-left-color: rgb(56 189 248) !important;
 }
 
 @theme inline {
@@ -76,55 +76,55 @@
 }
 
 :root {
-  --background: #FAFAFA;
-  --foreground: #18181B;
+  --background: #F8FAFC;
+  --foreground: #0F172A;
 
   --card: #FFFFFF;
-  --card-foreground: #18181B;
+  --card-foreground: #0F172A;
 
   --popover: #FFFFFF;
-  --popover-foreground: #18181B;
+  --popover-foreground: #0F172A;
 
-  --primary: #DC2626;
+  --primary: #0066EE;
   --primary-foreground: #FFFFFF;
 
-  --secondary: #F5F5F5;
-  --secondary-foreground: #18181B;
+  --secondary: #F1F5F9;
+  --secondary-foreground: #0F172A;
 
-  --muted: #F5F5F5;
-  --muted-foreground: #71717A;
+  --muted: #F1F5F9;
+  --muted-foreground: #64748B;
 
-  --accent: #DC2626;
-  --accent-foreground: #FFFFFF;
+  --accent: #EFF6FF;
+  --accent-foreground: #0052CC;
 
   --destructive: #DC2626;
   --destructive-foreground: #FFFFFF;
-  --chat-flash-background: rgb(254 226 226);
-  --chat-flash-ring: rgb(220 38 38 / 0.28);
+  --chat-flash-background: rgb(219 234 254);
+  --chat-flash-ring: rgb(0 102 238 / 0.28);
 
-  --border: #E4E4E7;
-  --input: #D4D4D8;
-  --ring: #DC2626;
+  --border: #E2E8F0;
+  --input: #CBD5E1;
+  --ring: #0066EE;
 
-  --chart-1: #DC2626;
-  --chart-2: #B91C1C;
-  --chart-3: #D4A017;
-  --chart-4: #2563EB;
+  --chart-1: #0066EE;
+  --chart-2: #F59E0B;
+  --chart-3: #0F172A;
+  --chart-4: #0284C7;
   --chart-5: #16A34A;
 
   --radius: 0.625rem;
 
-  --sidebar: #F5F5F5;
-  --sidebar-foreground: #18181B;
+  --sidebar: #F8FAFC;
+  --sidebar-foreground: #0F172A;
 
-  --sidebar-primary: #DC2626;
+  --sidebar-primary: #0066EE;
   --sidebar-primary-foreground: #FFFFFF;
 
-  --sidebar-accent: #DC2626;
-  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-accent: #EFF6FF;
+  --sidebar-accent-foreground: #0052CC;
 
-  --sidebar-border: #E4E4E7;
-  --sidebar-ring: #DC2626;
+  --sidebar-border: #E2E8F0;
+  --sidebar-ring: #0066EE;
 }
 
 .dark {
@@ -137,7 +137,7 @@
   --popover: #18181B;
   --popover-foreground: #FAFAFA;
 
-  --primary: #EF4444;
+  --primary: #2563EB;
   --primary-foreground: #FFFFFF;
 
   --secondary: #18181B;
@@ -146,35 +146,35 @@
   --muted: #111113;
   --muted-foreground: #A1A1AA;
 
-  --accent: #EF4444;
-  --accent-foreground: #FFFFFF;
+  --accent: #1E3A5F;
+  --accent-foreground: #E0F2FE;
 
   --destructive: #EF4444;
   --destructive-foreground: #FFFFFF;
-  --chat-flash-background: rgb(127 29 29 / 0.72);
-  --chat-flash-ring: rgb(239 68 68 / 0.36);
+  --chat-flash-background: rgb(30 58 138 / 0.72);
+  --chat-flash-ring: rgb(59 130 246 / 0.36);
 
   --border: #27272A;
   --input: #3F3F46;
-  --ring: #EF4444;
+  --ring: #3B82F6;
 
-  --chart-1: #EF4444;
-  --chart-2: #F87171;
-  --chart-3: #E6B422;
-  --chart-4: #3B82F6;
+  --chart-1: #3B82F6;
+  --chart-2: #F59E0B;
+  --chart-3: #38BDF8;
+  --chart-4: #0EA5E9;
   --chart-5: #22C55E;
 
-  --sidebar: #18181B;
+  --sidebar: #0F172A;
   --sidebar-foreground: #FAFAFA;
 
-  --sidebar-primary: #EF4444;
+  --sidebar-primary: #2563EB;
   --sidebar-primary-foreground: #FFFFFF;
 
-  --sidebar-accent: #EF4444;
-  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-accent: #1E3A5F;
+  --sidebar-accent-foreground: #E0F2FE;
 
-  --sidebar-border: #27272A;
-  --sidebar-ring: #EF4444;
+  --sidebar-border: #1E293B;
+  --sidebar-ring: #3B82F6;
 }
 
 
@@ -481,4 +481,30 @@
     top: 5rem;
     align-self: start;
   }
+}
+
+/* Suppress default Google Translate banner bar so sticky navbar stays flush at top */
+body > .skiptranslate:not(#google_translate_element),
+body > iframe.skiptranslate,
+iframe.goog-te-banner-frame,
+iframe.VIpgJd-ZVi9od-ORHb-OEVmcd,
+iframe[id$=".container"],
+.goog-te-banner-frame.skiptranslate,
+.VIpgJd-ZVi9od-ORHb-OEVmcd,
+.VIpgJd-ZVi9od-aZ2wEe-wOHMyf,
+#goog-gt-tt,
+.goog-te-balloon-frame {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  width: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+html,
+body {
+  top: 0px !important;
+  margin-top: 0px !important;
 }

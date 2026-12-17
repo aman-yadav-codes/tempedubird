@@ -47,7 +47,7 @@ export function PartnerProgramPageView({ config }: { config: PartnerProgramConfi
   return (
     <div className="min-h-screen bg-background pb-20">
       {/* Hero Banner */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950/90 text-white py-14 sm:py-20 border-b border-white/10">
+      <section className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-[#0F172A] to-[#0052CC]/90 text-white py-14 sm:py-20 border-b border-white/10">
         <div className="container mx-auto px-4 max-w-6xl space-y-6">
           <div className="opacity-90 [&_a]:text-slate-300 [&_span]:text-white [&_svg]:text-slate-400">
             <SeoBreadcrumbs items={[{ label: config.breadcrumbLabel }]} />

@@ -1041,6 +1041,33 @@ export async function handleDocumentPost(req: Request, defaultDocType: string) {
     let finalTemplateId = templateId || null;
     let finalFieldValues = fieldValues || {};
 
+    if (letterType === "salary_slip" || defaultDocType === "salary_slip" || body.month) {
+      if (!staffUserId) {
+        return NextResponse.json(
+          { error: "Staff member is required to generate a salary slip.", code: "SALARY_RECORD_REQUIRED" },
+          { status: 400 }
+        );
+      }
+      const salaryCompCheck = await db.query(
+        `SELECT label, amount, COALESCE(component_type, 'EARNING') as component_type
+         FROM staff_salary_components
+         WHERE user_id = $1`,
+        [staffUserId]
+      );
+      const configuredEarnings = salaryCompCheck.rows
+        .filter((c: any) => String(c.component_type || "EARNING").toUpperCase() !== "DEDUCTION")
+        .reduce((sum: number, c: any) => sum + (Number(c.amount) || 0), 0);
+      if (salaryCompCheck.rows.length === 0 || configuredEarnings <= 0) {
+        return NextResponse.json(
+          {
+            error: "Salary record is not configured properly for this staff member. Please add salary components in Salary Records first.",
+            code: "SALARY_RECORD_REQUIRED",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     if ((!finalHtml || !finalTitle) && (letterType === "salary_slip" || defaultDocType === "salary_slip" || body.month)) {
       const monthStr = body.month || new Date().toISOString().slice(0, 7);
       const [yearStr, monthNumStr] = monthStr.split("-");
@@ -1097,17 +1124,13 @@ export async function handleDocumentPost(req: Request, defaultDocType: string) {
             }
           });
         } else {
-          earnings = [
-            { name: "Basic Salary", amount: 24000 },
-            { name: "House Rent Allowance (HRA)", amount: 8000 },
-            { name: "Conveyance Allowance", amount: 2500 },
-            { name: "Special Allowance", amount: 3500 },
-          ];
-          deductionsList = [
-            { name: "Provident Fund (EPF)", amount: 1800 },
-            { name: "Professional Tax", amount: 200 },
-            { name: "Health Insurance (ESI)", amount: 500 },
-          ];
+          return NextResponse.json(
+            {
+              error: "Salary record is not configured properly for this staff member. Please add salary components in Salary Records first.",
+              code: "SALARY_RECORD_REQUIRED",
+            },
+            { status: 400 }
+          );
         }
 
         // Automatically calculate Bonus, Commission, and Attendance Deductions for this employee & month

@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useUserLocation } from "@/hooks/use-user-location";
+import { useActiveIntent } from "@/hooks/use-active-intent";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +66,7 @@ import {
   Home,
   BedDouble,
   UtensilsCrossed,
+  RefreshCw,
 } from "lucide-react";
 import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
 import { isPlatformAdminRestrictedUser } from "@/lib/auth/store-ownership";
@@ -75,6 +77,13 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { buildBusinessSeoUrl, buildProfessionalSeoUrl, buildCourseSeoUrl, buildJobSeoUrl, buildDiscoverySeoUrl, slugify, extractCleanCity, formatCategorySlug, inferListingTypeFromCategorySlug } from "@/lib/utils/seo-slug";
 import { getCatalogCountryMeta } from "@/lib/config/country-config";
+import {
+  readStoredUserCoords,
+  writeStoredUserCoords,
+  findCityCoordinates,
+  resolveLocationSelectionDetails,
+  type GeoCoords,
+} from "@/lib/utils/geo-location";
 import { OrderCheckoutDialog, CheckoutItem } from "@/components/checkout/order-checkout-dialog";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { CartFloatingButton } from "@/components/checkout/cart-floating-button";
@@ -449,7 +458,20 @@ function CustomerExplorePageContent({
   const urlBizCatParam = searchParams?.get("businessCategoryId") || searchParams?.get("business_category_id");
   const urlBizCat = urlBizCatParam && /^\d+$/.test(urlBizCatParam.trim()) ? Number(urlBizCatParam.trim()) : null;
 
-  const { location: userGlobalLocation, setLocation: setGlobalLocation } = useUserLocation();
+  const { location: userGlobalLocation, coords: globalCoords, setLocation: setGlobalLocation } = useUserLocation();
+  const {
+    mounted: intentMounted,
+    activeIntent,
+    activeMode,
+    intentConfig,
+    clearActiveIntent,
+  } = useActiveIntent();
+  const isIntentLocked = Boolean(
+    intentMounted &&
+      activeMode &&
+      intentConfig &&
+      (!initialType || initialType === intentConfig.discoveryType || urlType === "all")
+  );
 
   const [query, setQuery] = useState(urlQ);
   const [activeType, setActiveType] = useState<"all" | "business" | "service" | "product" | "professional" | "course" | "job" | "property" | "vehicle" | "event" | "dish" | "room" | "financial" | "places" | "place">(urlType as any);
@@ -463,6 +485,13 @@ function CustomerExplorePageContent({
   const normalizedUrlCity = urlCity && !["all", "all locations", "worldwide", "india", "united states", "usa", "us", "south africa", "za"].includes(urlCity.trim().toLowerCase()) ? urlCity.trim() : "";
   const [city, setCity] = useState<string>(
     extractCleanCity(urlCity) || normalizedUrlCity || extractCleanCity(userGlobalLocation) || ""
+  );
+  const urlExactLocParam = searchParams?.get("location") || "";
+  const [selectedLocationLabel, setSelectedLocationLabel] = useState<string>(
+    (urlExactLocParam && urlExactLocParam.toLowerCase() !== "all locations" ? urlExactLocParam : "") ||
+    extractCleanCity(urlCity) ||
+    normalizedUrlCity ||
+    (userGlobalLocation && userGlobalLocation !== "All Locations" ? userGlobalLocation : "")
   );
   const [locality, setLocality] = useState<string>("");
   const [postalCode, setPostalCode] = useState<string>("");
@@ -866,23 +895,61 @@ function CustomerExplorePageContent({
     }
 
     if (userOverrideCityRef.current === null) {
-      const resolvedCity = extractCleanCity(urlCity) || extractCleanCity(userGlobalLocation) || "";
-      setCity(resolvedCity);
+      const hasGlobalLoc = Boolean(userGlobalLocation && userGlobalLocation !== "All Locations");
+      const cleanUrlCity = extractCleanCity(urlCity);
+      const cleanGlobalCity = extractCleanCity(userGlobalLocation);
+      if (
+        hasGlobalLoc &&
+        (!cleanUrlCity || cleanGlobalCity.toLowerCase() === cleanUrlCity.toLowerCase())
+      ) {
+        setCity(cleanGlobalCity || cleanUrlCity || "");
+        setSelectedLocationLabel(userGlobalLocation);
+      } else {
+        const resolvedCity = cleanUrlCity || cleanGlobalCity || "";
+        setCity(resolvedCity);
+        setSelectedLocationLabel(resolvedCity || (hasGlobalLoc ? userGlobalLocation : ""));
+      }
+    }
+    if (globalCoords) {
+      setUserCoords(globalCoords);
     }
     if (urlCountry) setCountry(urlCountry);
 
     return () => {
       ignore = true;
     };
-  }, [urlQ, urlType, initialType, inferredTypeFromCat, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation, businessCategories]);
+  }, [urlQ, urlType, initialType, inferredTypeFromCat, urlCity, urlCountry, urlCategory, urlCategoryParam, urlSubcategoryParam, urlCategoryName, urlBizCat, userGlobalLocation, globalCoords, businessCategories]);
 
   // Helper called when user picks or clears location inside the filter bar
   const selectExploreLocation = useCallback(
-    (nextLocRaw: string) => {
-      const clean = extractCleanCity(nextLocRaw);
+    (nextLocRaw: string, nextCoords?: GeoCoords | null, cleanCityOverride?: string) => {
+      const trimmedRaw = (nextLocRaw || "").trim();
+      const isClearing = !trimmedRaw || trimmedRaw.toLowerCase() === "all locations";
+      const exactLabel = isClearing ? "" : trimmedRaw;
+      const clean = isClearing
+        ? ""
+        : cleanCityOverride !== undefined
+          ? extractCleanCity(cleanCityOverride) || cleanCityOverride
+          : extractCleanCity(trimmedRaw);
+
       userOverrideCityRef.current = clean;
       setCity(clean);
-      setGlobalLocation(clean || "All Locations", false);
+      setSelectedLocationLabel(exactLabel);
+
+      let finalCoords = nextCoords;
+      if (isClearing) {
+        finalCoords = null;
+      } else if (finalCoords === undefined) {
+        const known = findCityCoordinates(clean || exactLabel);
+        if (known) finalCoords = { lat: known.lat, lng: known.lng };
+      }
+
+      if (finalCoords !== undefined) {
+        setUserCoords(finalCoords);
+        writeStoredUserCoords(finalCoords);
+      }
+
+      setGlobalLocation(exactLabel || "All Locations", false, undefined, finalCoords);
       syncUrlParams({ city: clean });
       setLocSearchInput("");
       setLocSuggestions([]);
@@ -892,10 +959,18 @@ function CustomerExplorePageContent({
   );
 
   useEffect(() => {
+    const stored = readStoredUserCoords();
+    if (stored) {
+      setUserCoords(stored);
+      return;
+    }
     if (typeof window === "undefined" || !navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        if (readStoredUserCoords()) return;
+        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setUserCoords(next);
+        writeStoredUserCoords(next);
       },
       () => {
         // silent fallback if user hasn't granted GPS
@@ -914,18 +989,22 @@ function CustomerExplorePageContent({
       async (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
-        setUserCoords({ lat, lng });
+        const nextCoords = { lat, lng };
+        setUserCoords(nextCoords);
+        writeStoredUserCoords(nextCoords);
         let resolvedName = "";
+        let resolvedCity = "";
         try {
           const res = await fetch(`/api/public/places?action=reverse&lat=${lat}&lng=${lng}`);
           const json = await res.json();
-          resolvedName = json?.city || json?.locality || json?.name || "";
+          resolvedName = json?.name || json?.locality || json?.city || "";
+          resolvedCity = json?.city || resolvedName;
         } catch {
           // fallback
         }
         setDetectingLoc(false);
         if (resolvedName) {
-          selectExploreLocation(resolvedName);
+          selectExploreLocation(resolvedName, nextCoords, resolvedCity);
           toast.success(`Location set to ${resolvedName}`);
         } else {
           setLocDropdownOpen(false);
@@ -950,9 +1029,7 @@ function CustomerExplorePageContent({
       seller_info?: { latitude?: number | string | null; longitude?: number | string | null } | null;
     }) => {
       let km: number | null = null;
-      if (item.distance_km !== undefined && item.distance_km !== null && Number.isFinite(Number(item.distance_km))) {
-        km = Number(item.distance_km);
-      } else if (userCoords) {
+      if (userCoords) {
         const lat2 = Number(item.seller_info?.latitude ?? item.latitude ?? item.lat);
         const lng2 = Number(item.seller_info?.longitude ?? item.longitude ?? item.lng);
         if (Number.isFinite(lat2) && Number.isFinite(lng2) && (lat2 !== 0 || lng2 !== 0)) {
@@ -965,6 +1042,9 @@ function CustomerExplorePageContent({
             Math.cos(toRad(userCoords.lat)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
           km = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         }
+      }
+      if (km === null && item.distance_km !== undefined && item.distance_km !== null && Number.isFinite(Number(item.distance_km))) {
+        km = Number(item.distance_km);
       }
       if (km === null || !Number.isFinite(km)) return "-- km";
       return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`;
@@ -1020,11 +1100,18 @@ function CustomerExplorePageContent({
     const handleLocationChange = (e: any) => {
       const newLoc = e?.detail?.location;
       const newCountry = e?.detail?.countryCode;
+      const newCoords = e?.detail?.coords;
       if (newLoc !== undefined) {
-        const clean = extractCleanCity(newLoc);
+        const trimmed = (newLoc || "").trim();
+        const isClearing = !trimmed || trimmed.toLowerCase() === "all locations";
+        const clean = isClearing ? "" : extractCleanCity(trimmed);
         userOverrideCityRef.current = clean;
         setCity(clean);
+        setSelectedLocationLabel(isClearing ? "" : trimmed);
         syncUrlParams({ city: clean });
+      }
+      if (newCoords !== undefined) {
+        setUserCoords(newCoords || null);
       }
       if (newCountry) {
         setCountry(newCountry);
@@ -1061,10 +1148,15 @@ function CustomerExplorePageContent({
   const [dishes, setDishes] = useState<DiscoveryItem[]>([]);
   const [rooms, setRooms] = useState<DiscoveryItem[]>([]);
 
-  // Filter: Sort By, Keyword Search, Brand
+  // Filter: Sort By, Keyword Search, Brand, Intent-Specific Filters
   const [sortBy, setSortBy] = useState<string>("featured");
   const [productNameSearch, setProductNameSearch] = useState<string>("");
   const [selectedBrand, setSelectedBrand] = useState<string>("all");
+  const [jobWorkMode, setJobWorkMode] = useState<string>("all");
+  const [jobExperience, setJobExperience] = useState<string>("all");
+  const [propertyPurpose, setPropertyPurpose] = useState<string>("all");
+  const [vehicleFuel, setVehicleFuel] = useState<string>("all");
+  const [dishDietary, setDishDietary] = useState<string>("all");
   const [availableLocations, setAvailableLocations] = useState<Array<{ id: number; name: string; type: string }>>([]);
 
   // Load active SEO locations for the location filter
@@ -1820,6 +1912,40 @@ function CustomerExplorePageContent({
     );
   }, []);
 
+  // Enforce locked active intent on explore browsing unless direct mismatched SEO URL
+  useEffect(() => {
+    if (!intentMounted || !isIntentLocked || !intentConfig) return;
+    if (activeType !== intentConfig.discoveryType) {
+      setActiveType(intentConfig.discoveryType);
+    }
+    if (!urlCategory && !urlCategoryParam && activeIntent.selected_category_id && !selectedCategoryId) {
+      setSelectedCategoryId(activeIntent.selected_category_id);
+      if (activeIntent.selected_category_name) setSelectedCategoryName(activeIntent.selected_category_name);
+      if (activeIntent.selected_category_slug) setSelectedCategorySlug(activeIntent.selected_category_slug);
+    }
+    if (!urlSubcategoryParam && activeIntent.selected_subcategory_id && !selectedSubcategoryId) {
+      setSelectedSubcategoryId(activeIntent.selected_subcategory_id);
+      if (activeIntent.selected_subcategory_name) setSelectedSubcategoryName(activeIntent.selected_subcategory_name);
+      if (activeIntent.selected_subcategory_slug) setSelectedSubcategorySlug(activeIntent.selected_subcategory_slug);
+    }
+  }, [
+    intentMounted,
+    isIntentLocked,
+    intentConfig,
+    activeType,
+    urlCategory,
+    urlCategoryParam,
+    urlSubcategoryParam,
+    activeIntent.selected_category_id,
+    activeIntent.selected_category_name,
+    activeIntent.selected_category_slug,
+    activeIntent.selected_subcategory_id,
+    activeIntent.selected_subcategory_name,
+    activeIntent.selected_subcategory_slug,
+    selectedCategoryId,
+    selectedSubcategoryId,
+  ]);
+
   // Perform Search
   const performSearch = useCallback(async () => {
     setLoading(true);
@@ -1827,7 +1953,14 @@ function CustomerExplorePageContent({
       const params = new URLSearchParams();
       if (activeBusinessId) params.set("businessId", String(activeBusinessId));
       if (query.trim()) params.set("q", query.trim());
-      if (activeType !== "all") params.set("type", activeType);
+      if (isIntentLocked && activeMode) params.set("mode", activeMode);
+      const effectiveQueryType = isIntentLocked && intentConfig ? intentConfig.discoveryType : activeType;
+      if (effectiveQueryType !== "all") params.set("type", effectiveQueryType);
+      if (jobWorkMode !== "all") params.set("workMode", jobWorkMode);
+      if (jobExperience !== "all") params.set("experience", jobExperience);
+      if (propertyPurpose !== "all") params.set("listingPurpose", propertyPurpose);
+      if (vehicleFuel !== "all") params.set("fuelType", vehicleFuel);
+      if (dishDietary !== "all") params.set("dietary", dishDietary);
       if (country) params.set("country", country);
       if (city.trim()) params.set("city", city.trim());
       if (locality.trim()) params.set("locality", locality.trim());
@@ -1866,7 +1999,7 @@ function CustomerExplorePageContent({
     } finally {
       setLoading(false);
     }
-  }, [activeBusinessId, isBusinessMode, query, activeType, country, city, locality, postalCode, selectedBusinessCategoryId, selectedCategoryId, selectedSubcategoryId, selectedCategorySlug, selectedCategoryName, selectedSubcategorySlug, selectedSubcategoryName]);
+  }, [activeBusinessId, isBusinessMode, query, activeType, isIntentLocked, activeMode, intentConfig, jobWorkMode, jobExperience, propertyPurpose, vehicleFuel, dishDietary, country, city, locality, postalCode, selectedBusinessCategoryId, selectedCategoryId, selectedSubcategoryId, selectedCategorySlug, selectedCategoryName, selectedSubcategorySlug, selectedSubcategoryName]);
 
   useEffect(() => {
     performSearch();
@@ -2061,24 +2194,27 @@ function CustomerExplorePageContent({
   };
 
   const displayLocationText = useMemo(() => {
+    if (selectedLocationLabel) return selectedLocationLabel;
     if (city) return formatLocationAreaAndCity(city);
-    const cleanGlobal = extractCleanCity(userGlobalLocation);
-    if (userOverrideCityRef.current === null && cleanGlobal) {
-      return formatLocationAreaAndCity(cleanGlobal);
+    const hasGlobal = userGlobalLocation && userGlobalLocation !== "All Locations";
+    if (userOverrideCityRef.current === null && hasGlobal) {
+      return userGlobalLocation;
     }
     if (country && country.toUpperCase() !== "ALL") {
       const cm = getCatalogCountryMeta(country);
       if (cm?.name) return cm.name;
     }
     return "All Locations";
-  }, [city, userGlobalLocation, country]);
+  }, [selectedLocationLabel, city, userGlobalLocation, country]);
 
-  const effectiveFullLocation = formatLocationAreaAndCity(
-    city ||
-    (userOverrideCityRef.current === null ? extractCleanCity(userGlobalLocation) : "") ||
-    (country && country.toUpperCase() !== "ALL" ? getCatalogCountryMeta(country)?.name : "") ||
-    ""
-  );
+  const effectiveFullLocation =
+    selectedLocationLabel ||
+    formatLocationAreaAndCity(
+      city ||
+      (userOverrideCityRef.current === null && userGlobalLocation !== "All Locations" ? userGlobalLocation : "") ||
+      (country && country.toUpperCase() !== "ALL" ? getCatalogCountryMeta(country)?.name : "") ||
+      ""
+    );
 
   const getVerticalLabel = (t: string) => {
     switch (t) {
@@ -2186,7 +2322,9 @@ function CustomerExplorePageContent({
           type="button"
           onClick={() => {
             setProductNameSearch("");
-            setActiveType("all");
+            if (!isIntentLocked) {
+              setActiveType("all");
+            }
             setSelectedBusinessCategoryId(null);
             setSelectedCategoryId(null);
             setSelectedCategoryName("");
@@ -2195,12 +2333,17 @@ function CustomerExplorePageContent({
             setSelectedSubcategoryName("");
             setSelectedSubcategorySlug("");
             setSelectedBrand("all");
+            setJobWorkMode("all");
+            setJobExperience("all");
+            setPropertyPurpose("all");
+            setVehicleFuel("all");
+            setDishDietary("all");
             setCity("");
             setRadius("no_radius");
             setMinRating(0);
             setVerifiedOnly(false);
             setSortBy("featured");
-            syncUrlParams({ type: "all", city: "", category: null, subcategory: null, q: "", brand: "all" });
+            syncUrlParams({ type: isIntentLocked && intentConfig ? intentConfig.discoveryType : "all", city: "", category: null, subcategory: null, q: "", brand: "all" });
           }}
           className="text-xs font-semibold text-amber-600 hover:text-amber-700 transition-colors cursor-pointer"
         >
@@ -2208,7 +2351,38 @@ function CustomerExplorePageContent({
         </button>
       </div>
 
-      {/* 1. Listing Type / Vertical Dropdown (Always show all listing types) */}
+      {/* 1. Listing Type / Active Intent Mode */}
+      {isIntentLocked && intentConfig ? (
+        <div className="p-3 rounded-xl bg-sky-50/90 border border-sky-200 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+              Focused Portal Mode
+            </span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              {intentConfig.modeBadge}
+            </span>
+          </div>
+          <p className="text-xs text-slate-700 font-medium">
+            Showing only <strong>{intentConfig.shortLabel}</strong> categories, search &amp; filters.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              await clearActiveIntent();
+              setSelectedBusinessCategoryId(null);
+              setSelectedCategoryId(null);
+              setSelectedSubcategoryId(null);
+              router.push("/#intent-marketplace-hub");
+            }}
+            className="w-full h-8 text-xs font-bold border-sky-300 text-[#0066EE] hover:bg-white gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="size-3.5" />
+            <span>Change Mode</span>
+          </Button>
+        </div>
+      ) : (
       <div className="space-y-1.5">
         <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
           <span>Listing Type</span>
@@ -2262,6 +2436,89 @@ function CustomerExplorePageContent({
           <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400 pointer-events-none" />
         </div>
       </div>
+      )}
+
+      {/* 1b. Intent-Specific Quick Filters */}
+      {activeType === "job" && (
+        <div className="space-y-2.5 pt-2 border-t border-slate-200">
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">Job Type / Work Mode</label>
+            <select
+              value={jobWorkMode}
+              onChange={(e) => setJobWorkMode(e.target.value)}
+              className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 outline-none cursor-pointer"
+            >
+              <option value="all">All Job Types</option>
+              <option value="Full-time">Full-time</option>
+              <option value="Part-time">Part-time</option>
+              <option value="Remote">Remote</option>
+              <option value="Hybrid">Hybrid</option>
+              <option value="On-site">On-site</option>
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">Experience</label>
+            <select
+              value={jobExperience}
+              onChange={(e) => setJobExperience(e.target.value)}
+              className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 outline-none cursor-pointer"
+            >
+              <option value="all">All Experience</option>
+              <option value="Fresher">Fresher / Entry</option>
+              <option value="1-3">1–3 Years</option>
+              <option value="3-5">3–5 Years</option>
+              <option value="5+">5+ Years / Senior</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {activeType === "property" && (
+        <div className="space-y-1 pt-2 border-t border-slate-200">
+          <label className="text-xs font-semibold text-slate-700">Property Purpose</label>
+          <select
+            value={propertyPurpose}
+            onChange={(e) => setPropertyPurpose(e.target.value)}
+            className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 outline-none cursor-pointer"
+          >
+            <option value="all">Buy &amp; Rent</option>
+            <option value="sale">Buy / Sale</option>
+            <option value="rent">Rent / Lease</option>
+          </select>
+        </div>
+      )}
+
+      {activeType === "vehicle" && (
+        <div className="space-y-1 pt-2 border-t border-slate-200">
+          <label className="text-xs font-semibold text-slate-700">Fuel Type</label>
+          <select
+            value={vehicleFuel}
+            onChange={(e) => setVehicleFuel(e.target.value)}
+            className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 outline-none cursor-pointer"
+          >
+            <option value="all">All Fuel Types</option>
+            <option value="Petrol">Petrol</option>
+            <option value="Diesel">Diesel</option>
+            <option value="Electric">Electric</option>
+            <option value="CNG">CNG / Hybrid</option>
+          </select>
+        </div>
+      )}
+
+      {activeType === "dish" && (
+        <div className="space-y-1 pt-2 border-t border-slate-200">
+          <label className="text-xs font-semibold text-slate-700">Dietary Preference</label>
+          <select
+            value={dishDietary}
+            onChange={(e) => setDishDietary(e.target.value)}
+            className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs px-3 outline-none cursor-pointer"
+          >
+            <option value="all">All Dishes</option>
+            <option value="veg">Pure Veg</option>
+            <option value="non-veg">Non-Veg</option>
+          </select>
+        </div>
+      )}
 
       {/* 2. Business Category Filter - Platform mode only */}
       {!isBusinessMode && (
@@ -2551,6 +2808,28 @@ function CustomerExplorePageContent({
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {getSubtitle()}
             </p>
+            {isIntentLocked && intentConfig && (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  <span>{intentConfig.modeBadge} Active</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await clearActiveIntent();
+                    setSelectedBusinessCategoryId(null);
+                    setSelectedCategoryId(null);
+                    setSelectedSubcategoryId(null);
+                    router.push("/#intent-marketplace-hub");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white hover:bg-sky-50 border border-sky-200 text-[#0066EE] text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="size-3" />
+                  <span>Change Mode</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -2584,8 +2863,8 @@ function CustomerExplorePageContent({
                 <MapPin className="size-3.5 text-blue-600 shrink-0" />
                 <input
                   type="text"
-                  value={locDropdownOpen ? locSearchInput : (city || "")}
-                  placeholder={city || "Where are you now?"}
+                  value={locDropdownOpen ? locSearchInput : (selectedLocationLabel || city || "")}
+                  placeholder={selectedLocationLabel || city || "Where are you now?"}
                   onFocus={() => setLocDropdownOpen(true)}
                   onChange={(e) => {
                     setLocSearchInput(e.target.value);
@@ -2596,7 +2875,7 @@ function CustomerExplorePageContent({
                 />
                 {locLoading ? (
                   <Loader2 className="size-3.5 text-amber-500 animate-spin shrink-0" />
-                ) : city ? (
+                ) : (selectedLocationLabel || city) ? (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -2678,11 +2957,16 @@ function CustomerExplorePageContent({
                           <button
                             key={item.id || item.place_id}
                             type="button"
-                            onClick={() =>
+                            onClick={async () => {
+                              const fallbackLabel =
+                                item.name || (item.description ? item.description.split(",")[0].trim() : "");
+                              const resolved = await resolveLocationSelectionDetails(item);
                               selectExploreLocation(
-                                item.name || (item.description ? item.description.split(",")[0].trim() : "")
-                              )
-                            }
+                                resolved.label || fallbackLabel,
+                                resolved.coords,
+                                resolved.city || extractCleanCity(fallbackLabel)
+                              );
+                            }}
                             className="w-full flex items-start gap-2.5 px-3 py-2 text-left hover:bg-amber-50/60 transition-colors cursor-pointer"
                           >
                             <div className="h-7 w-7 rounded-lg bg-amber-50 flex items-center justify-center shrink-0 mt-0.5">
@@ -2713,9 +2997,21 @@ function CustomerExplorePageContent({
                         <button
                           key={loc.id}
                           type="button"
-                          onClick={() => selectExploreLocation(loc.name)}
+                          onClick={async () => {
+                            const known = findCityCoordinates(loc.name);
+                            if (known) {
+                              selectExploreLocation(loc.name, { lat: known.lat, lng: known.lng }, loc.name);
+                              return;
+                            }
+                            const resolved = await resolveLocationSelectionDetails({ name: loc.name });
+                            selectExploreLocation(
+                              resolved.label || loc.name,
+                              resolved.coords,
+                              resolved.city || loc.name
+                            );
+                          }}
                           className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
-                            city.toLowerCase() === loc.name.toLowerCase()
+                            (selectedLocationLabel || city).toLowerCase() === loc.name.toLowerCase()
                               ? "bg-blue-50 text-blue-700 font-bold"
                               : "text-slate-700 hover:bg-slate-50 font-medium"
                           }`}
@@ -2948,73 +3244,35 @@ function CustomerExplorePageContent({
                             </div>
 
                             {/* Footer Actions */}
-                            <div className="p-4 pt-0 border-t border-slate-100 mt-2 flex flex-col gap-2">
-                              <div className="grid grid-cols-4 gap-1.5 w-full pt-3">
-                                {biz.phone ? (
-                                  <a
-                                    href={`tel:${biz.phone}`}
-                                    onClick={(e) => {
-                                      if (!checkAuthOrPrompt("Please sign in to contact or call this business", e)) return;
-                                    }}
-                                    className="inline-flex items-center justify-center p-2 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
-                                    title="Call Business"
-                                  >
-                                    <Phone className="size-4" />
-                                  </a>
-                                ) : (
-                                  <span className="opacity-40 p-2 text-center text-slate-400"><Phone className="size-4 mx-auto" /></span>
-                                )}
-
-                                {whatsappClean ? (
-                                  <a
-                                    href={`https://wa.me/${whatsappClean}`}
-                                    onClick={(e) => {
-                                      if (!checkAuthOrPrompt("Please sign in to message on WhatsApp", e)) return;
-                                    }}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center justify-center p-2 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors"
-                                    title="Chat on WhatsApp"
-                                  >
-                                    <MessageCircle className="size-4" />
-                                  </a>
-                                ) : (
-                                  <span className="opacity-40 p-2 text-center text-slate-400"><MessageCircle className="size-4 mx-auto" /></span>
-                                )}
-
-                                {biz.email ? (
-                                  <a
-                                    href={`mailto:${biz.email}`}
-                                    className="inline-flex items-center justify-center p-2 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 transition-colors"
-                                    title="Send Email"
-                                  >
-                                    <Mail className="size-4" />
-                                  </a>
-                                ) : (
-                                  <span className="opacity-40 p-2 text-center text-slate-400"><Mail className="size-4 mx-auto" /></span>
-                                )}
-
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
-                                    setEnquiryModalItem({ ...biz, resultType: "business", businessId: biz.id });
-                                    setEnquiryForm({
-                                      name: user?.full_name || "",
-                                      email: user?.email || "",
-                                      phone: user?.phone || "",
-                                      message: `Hi ${biz.name}, I would like to enquire about your products and services.`,
-                                      preferredDate: "",
-                                      preferredTime: "",
-                                    });
-                                  }}
-                                  className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
-                                  title="Send Enquiry"
-                                >
-                                  <Send className="size-4" />
-                                </button>
-                              </div>
+                            <div className="p-4 pt-3 border-t border-slate-100 mt-2">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={biz.phone}
+                                whatsapp={biz.whatsapp || biz.phone}
+                                email={biz.email}
+                                whatsappText={`Hi ${biz.name}, I found your profile on 143Panda and would like to enquire.`}
+                                emailSubject={`Enquiry: ${biz.name}`}
+                                onEnquiry={() => {
+                                  setEnquiryModalItem({ ...biz, resultType: "business", businessId: biz.id });
+                                  setEnquiryForm({
+                                    name: user?.full_name || "",
+                                    email: user?.email || "",
+                                    phone: user?.phone || "",
+                                    message: `Hi ${biz.name}, I would like to enquire about your products and services.`,
+                                    preferredDate: "",
+                                    preferredTime: "",
+                                  });
+                                }}
+                                cartItem={{
+                                  id: `biz_${biz.id}`,
+                                  name: biz.name,
+                                  business_id: Number(biz.id) || null,
+                                  business_name: biz.name,
+                                  business_slug: biz.slug || null,
+                                  item_type: "service",
+                                  vertical_type: "business",
+                                }}
+                              />
                             </div>
                           </div>
                         );
@@ -3244,7 +3502,7 @@ function CustomerExplorePageContent({
                                 </div>
                                 {discountPercent > 0 && (
                                   <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                    <Badge className="bg-rose-600 text-white font-bold text-[10px] px-2 py-0.5 border-0">
+                                    <Badge className="bg-amber-500 text-slate-950 font-bold text-[10px] px-2 py-0.5 border-0">
                                       {discountPercent}% OFF
                                     </Badge>
                                   </div>
@@ -3621,22 +3879,15 @@ function CustomerExplorePageContent({
                                 )}
                               </div>
                             </CardContent>
-                            <CardFooter className="p-4 pt-0 border-t bg-muted/10 flex items-center justify-between gap-2">
-                              <Link href={jobUrl} className="flex-1" onClick={(e) => e.stopPropagation()}>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="w-full text-xs font-semibold cursor-pointer"
-                                >
-                                  View Details
-                                </Button>
-                              </Link>
-                              <Button
-                                size="sm"
-                                variant="default"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!checkBuyerActionAllowed("Please sign in to apply for this job opening", "apply for jobs or submit bookings", e)) return;
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={j.phone || j.business_phone || j.seller_info?.phone}
+                                whatsapp={j.whatsapp || j.phone || j.business_phone || j.seller_info?.phone}
+                                email={j.email || j.seller_info?.email}
+                                whatsappText={`Hi, I would like to apply for the "${j.title || j.name}" role.`}
+                                emailSubject={`Job Application: ${j.title || j.name}`}
+                                onEnquiry={() => {
                                   setEnquiryModalItem({ ...j, resultType: "job", jobId: j.id });
                                   setEnquiryForm({
                                     name: user?.full_name || "",
@@ -3647,10 +3898,17 @@ function CustomerExplorePageContent({
                                     preferredTime: "",
                                   });
                                 }}
-                                className="flex-1 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white"
-                              >
-                                Apply Now
-                              </Button>
+                                cartItem={{
+                                  id: `job_${j.id}`,
+                                  name: j.title || j.name,
+                                  business_id: Number(j.business_id) || null,
+                                  business_name: employerName || null,
+                                  business_slug: j.business_slug || null,
+                                  institution_id: Number(j.institution_id) || null,
+                                  item_type: "service",
+                                  vertical_type: "job",
+                                }}
+                              />
                             </CardFooter>
                           </Card>
                         );
@@ -4000,7 +4258,7 @@ function CustomerExplorePageContent({
                                   />
                                 </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                  <Badge className={e.is_free ? "bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5" : "bg-purple-600 text-white font-bold text-[10px] px-2 py-0.5"}>
+                                  <Badge className={e.is_free ? "bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5" : "bg-[#0066EE] text-white font-bold text-[10px] px-2 py-0.5"}>
                                     {e.is_free ? "Free Entry" : e.price ? `₹${Number(e.price).toLocaleString()}` : "Pass Required"}
                                   </Badge>
                                 </div>
@@ -4147,7 +4405,7 @@ function CustomerExplorePageContent({
                                   />
                                 </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                  <Badge className="bg-rose-600 text-white font-bold text-[10px] px-2 py-0.5">
+                                  <Badge className="bg-[#0066EE] text-white font-bold text-[10px] px-2 py-0.5">
                                     {d.price ? `₹${Number(d.price).toLocaleString()}` : "Price on Request"}
                                   </Badge>
                                 </div>
@@ -4161,7 +4419,7 @@ function CustomerExplorePageContent({
                                 )}
                               </div>
                               <CardContent className="p-4 space-y-2">
-                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-rose-600 transition-colors">
+                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-[#0066EE] transition-colors">
                                   <Link href={dishUrl}>
                                     {d.title || d.name}
                                   </Link>
@@ -4173,7 +4431,7 @@ function CustomerExplorePageContent({
                                       <Link
                                         href={d.business_slug ? `/business/${d.business_slug}` : d.business_id ? `/business/${d.business_id}` : "#"}
                                         onClick={(ev) => ev.stopPropagation()}
-                                        className="truncate font-medium text-slate-700 hover:text-rose-600 hover:underline transition-colors"
+                                        className="truncate font-medium text-slate-700 hover:text-[#0066EE] hover:underline transition-colors"
                                       >
                                         {d.business_name}
                                       </Link>
@@ -4192,7 +4450,7 @@ function CustomerExplorePageContent({
                                 )}
                                 <div className="flex items-center gap-2 text-[11px] text-slate-600 pt-1 flex-wrap">
                                   {d.subcategory_name || d.category_name ? (
-                                    <span className="bg-rose-50 text-rose-700 font-semibold px-2 py-0.5 rounded flex items-center gap-1">
+                                    <span className="bg-sky-50 text-[#0052CC] font-semibold px-2 py-0.5 rounded flex items-center gap-1">
                                       <Tag className="size-3" />
                                       {d.subcategory_name || d.category_name}
                                     </span>
@@ -4205,25 +4463,15 @@ function CustomerExplorePageContent({
                                 </div>
                               </CardContent>
                             </div>
-                            <CardFooter className="p-4 pt-0 border-t bg-slate-50/50 flex items-center justify-between gap-2 mt-2">
-                              {d.phone && (
-                                <a
-                                  href={`tel:${d.phone}`}
-                                  onClick={(ev) => {
-                                    ev.stopPropagation();
-                                    if (!checkAuthOrPrompt("Please sign in to contact or call the restaurant", ev)) return;
-                                  }}
-                                  className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 flex-1 transition-colors"
-                                >
-                                  <Phone className="size-3" /> Call
-                                </a>
-                              )}
-                              <Button
-                                size="sm"
-                                className="flex-1 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
-                                onClick={(ev) => {
-                                  ev.stopPropagation();
-                                  if (!checkBuyerActionAllowed("Please sign in to order or enquire about this dish", "place orders or enquiries", ev)) return;
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={d.phone || d.business_phone || d.seller_info?.phone}
+                                whatsapp={d.whatsapp || d.phone || d.business_phone || d.seller_info?.phone}
+                                email={d.email || d.seller_info?.email}
+                                whatsappText={`Hi, I would like to order "${d.title || d.name}".`}
+                                emailSubject={`Dish Order / Enquiry: ${d.title || d.name}`}
+                                onEnquiry={() => {
                                   setEnquiryModalItem({ ...d, resultType: "dish", dishId: d.id });
                                   setEnquiryForm({
                                     name: user?.full_name || "",
@@ -4234,9 +4482,20 @@ function CustomerExplorePageContent({
                                     preferredTime: "",
                                   });
                                 }}
-                              >
-                                Order / Enquire
-                              </Button>
+                                cartItem={{
+                                  id: `dish_${d.id}`,
+                                  name: d.title || d.name,
+                                  price: Number(d.price || d.suggested_price_inr || 0),
+                                  image_url: d.image_url || d.default_image_url || null,
+                                  brand: d.business_name || d.seller_info?.business_name || "Restaurant",
+                                  unit: d.serving_size || "Serving",
+                                  business_id: Number(d.business_id || d.seller_info?.business_id) || null,
+                                  business_name: d.business_name || d.seller_info?.business_name || null,
+                                  business_slug: d.business_slug || d.seller_info?.business_slug || null,
+                                  item_type: "product",
+                                  vertical_type: "dish",
+                                }}
+                              />
                             </CardFooter>
                           </Card>
                         );
@@ -4293,7 +4552,7 @@ function CustomerExplorePageContent({
                                   />
                                 </div>
                                 <div className="absolute top-2.5 right-2.5 pointer-events-none">
-                                  <Badge className="bg-indigo-600 text-white font-bold text-[10px] px-2 py-0.5">
+                                  <Badge className="bg-[#0066EE] text-white font-bold text-[10px] px-2 py-0.5">
                                     {r.price ? `₹${Number(r.price).toLocaleString()} / night` : "Check Rates"}
                                   </Badge>
                                 </div>

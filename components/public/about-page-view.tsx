@@ -321,8 +321,8 @@ export function AboutPageView({ initialProfile, companyPage }: AboutPageViewProp
           </div>
 
           {/* Vision Card */}
-          <div className="rounded-2xl sm:rounded-3xl border border-purple-200/60 dark:border-purple-900/40 bg-gradient-to-b from-purple-50/60 via-card to-card dark:from-purple-950/20 p-6 sm:p-8 shadow-xs hover:shadow-md transition-all duration-300 relative overflow-hidden group">
-            <div className="size-12 rounded-xl bg-purple-600 text-white flex items-center justify-center mb-5 shadow-sm group-hover:scale-110 transition-transform">
+          <div className="rounded-2xl sm:rounded-3xl border border-amber-200/70 dark:border-amber-900/40 bg-gradient-to-b from-amber-50/60 via-card to-card dark:from-amber-950/20 p-6 sm:p-8 shadow-xs hover:shadow-md transition-all duration-300 relative overflow-hidden group">
+            <div className="size-12 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center mb-5 shadow-sm group-hover:scale-110 transition-transform">
               <Compass className="size-6" />
             </div>
             <h3 className="text-xl font-bold text-foreground mb-3 flex items-center gap-2">

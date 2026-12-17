@@ -27,21 +27,29 @@ type ExperienceCardProps = {
     index: number;
     errors: Record<string, string>;
     accessToken: string | null;
+    institutionId?: number | string | null;
     onChange: (patch: Partial<ExperienceForm>) => void;
     onDelete: () => void;
 };
 
 async function fetchDesignations(
-    accessToken: string,
+    accessToken: string | null,
     search: string,
-    page: number
+    page: number,
+    institutionId?: number | string | null
 ) {
+    const params = new URLSearchParams({
+        search,
+        page: String(page),
+        limit: "10",
+    });
+    if (institutionId && Number(institutionId) > 0) {
+        params.set("institutionId", String(institutionId));
+    }
     const res = await fetch(
-        `/api/admin/master-data/designations?search=${encodeURIComponent(search)}&page=${page}&limit=10`,
+        `/api/admin/master-data/designations?${params.toString()}`,
         {
-            headers: {
-                Authorization: `Bearer ${accessToken}`,
-            },
+            headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
         }
     );
 
@@ -62,6 +70,7 @@ export function ExperienceCard({
     index,
     errors,
     accessToken,
+    institutionId,
     onChange,
     onDelete,
 }: ExperienceCardProps) {
@@ -87,7 +96,7 @@ export function ExperienceCard({
                         value={experience.job_title}
                         onChange={(value) => onChange({ job_title: value })}
                         fetcher={(search, page) =>
-                            fetchDesignations(accessToken!, search, page)
+                            fetchDesignations(accessToken, search, page, institutionId)
                         }
                         getValue={(item) => item.name}
                         getLabel={(item) => item.name}

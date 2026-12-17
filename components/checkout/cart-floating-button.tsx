@@ -29,9 +29,9 @@ export function CartFloatingButton() {
           className="flex items-center gap-3 text-left cursor-pointer select-none group"
           title="View Cart Items"
         >
-          <div className="relative flex items-center justify-center size-10 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 transition-transform group-hover:scale-105 group-active:scale-95">
+          <div className="relative flex items-center justify-center size-10 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-[#0066EE] transition-transform group-hover:scale-105 group-active:scale-95">
             <ShoppingCart className="size-5" />
-            <span className="absolute -top-1 -right-1 size-5 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center shadow-xs">
+            <span className="absolute -top-1 -right-1 size-5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black flex items-center justify-center shadow-xs">
               {totalCount}
             </span>
           </div>
@@ -46,7 +46,7 @@ export function CartFloatingButton() {
         <button
           type="button"
           onClick={toggleCart}
-          className="flex items-center gap-2 h-10 px-5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-extrabold text-xs shadow-md shadow-rose-600/20 transition-all cursor-pointer"
+          className="flex items-center gap-2 h-10 px-5 rounded-xl bg-[#0066EE] hover:bg-[#0052CC] active:scale-95 text-white font-extrabold text-xs shadow-md shadow-blue-600/20 transition-all cursor-pointer"
           title="Proceed to Checkout"
         >
           <span>View Cart &amp; Checkout</span>
@@ -59,12 +59,12 @@ export function CartFloatingButton() {
         <button
           type="button"
           onClick={toggleCart}
-          className="flex items-center gap-3 px-4 py-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer ring-4 ring-rose-500/20"
+          className="flex items-center gap-3 px-4 py-3 rounded-full bg-[#0066EE] hover:bg-[#0052CC] text-white font-bold text-xs shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer ring-4 ring-blue-500/20"
           title="View Cart & Checkout"
         >
           <div className="relative">
             <ShoppingCart className="size-5" />
-            <span className="absolute -top-2 -right-2.5 size-5 rounded-full bg-white text-rose-700 text-[10px] font-black flex items-center justify-center shadow-md">
+            <span className="absolute -top-2 -right-2.5 size-5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black flex items-center justify-center shadow-md">
               {totalCount}
             </span>
           </div>

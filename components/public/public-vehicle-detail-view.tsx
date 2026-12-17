@@ -153,18 +153,6 @@ export function PublicVehicleDetailView({ vehicle, owner }: Props) {
       priceValue={price > 0 ? `₹${price.toLocaleString("en-IN")}` : "Price on Request"}
       priceValueClassName="text-blue-600"
       priceCaption="Negotiable • Exchange bonus, RTO transfer & financing support available"
-      primaryActions={
-        <Button
-          size="lg"
-          onClick={(e) => {
-            if (!checkBuyerActionAllowed("Please sign in to book a test drive or enquire", "make bookings or send enquiries", e)) return;
-            setEnquiryOpen(true);
-          }}
-          className="w-full text-sm font-bold h-11 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white shadow-sm gap-2"
-        >
-          <KeyRound className="size-4" /> Book Test Drive / Enquire
-        </Button>
-      }
       quickActions={{
         phone: ownerPhone,
         whatsapp: ownerWhatsapp,

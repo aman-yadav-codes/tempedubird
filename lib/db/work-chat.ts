@@ -1183,12 +1183,14 @@ export async function getWorkMessagesPage(
 
   if (afterId) {
     const res = await db.query<WorkChatMessageRow>(
-      `SELECT id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
-              message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
-              reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at
-       FROM work_chat_messages
-       WHERE task_id = $1 AND id > $2
-       ORDER BY id ASC
+      `SELECT m.id, m.task_id, m.institution_id, m.sender_id, m.sender_name, m.sender_role,
+              COALESCE(NULLIF(u.avatar_url, ''), NULLIF(m.sender_avatar, '')) AS sender_avatar,
+              m.message, m.attachment_url, m.attachment_name, m.attachment_type, m.sub_task_id, m.sub_task_title,
+              m.reply_to_message_id, m.reply_to_sender_name, m.reply_to_message, m.edited_at, m.created_at
+       FROM work_chat_messages m
+       LEFT JOIN users u ON u.id = m.sender_id
+       WHERE m.task_id = $1 AND m.id > $2
+       ORDER BY m.id ASC
        LIMIT $3`,
       [taskId, afterId, limit + 1],
     );
@@ -1199,12 +1201,14 @@ export async function getWorkMessagesPage(
   if (beforeId) {
     const res = await db.query<WorkChatMessageRow>(
       `SELECT * FROM (
-         SELECT id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
-                message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
-                reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at
-         FROM work_chat_messages
-         WHERE task_id = $1 AND id < $2
-         ORDER BY id DESC
+         SELECT m.id, m.task_id, m.institution_id, m.sender_id, m.sender_name, m.sender_role,
+                COALESCE(NULLIF(u.avatar_url, ''), NULLIF(m.sender_avatar, '')) AS sender_avatar,
+                m.message, m.attachment_url, m.attachment_name, m.attachment_type, m.sub_task_id, m.sub_task_title,
+                m.reply_to_message_id, m.reply_to_sender_name, m.reply_to_message, m.edited_at, m.created_at
+         FROM work_chat_messages m
+         LEFT JOIN users u ON u.id = m.sender_id
+         WHERE m.task_id = $1 AND m.id < $2
+         ORDER BY m.id DESC
          LIMIT $3
        ) sub
        ORDER BY id ASC`,
@@ -1217,12 +1221,14 @@ export async function getWorkMessagesPage(
 
   const res = await db.query<WorkChatMessageRow>(
     `SELECT * FROM (
-       SELECT id, task_id, institution_id, sender_id, sender_name, sender_role, sender_avatar,
-              message, attachment_url, attachment_name, attachment_type, sub_task_id, sub_task_title,
-              reply_to_message_id, reply_to_sender_name, reply_to_message, edited_at, created_at
-       FROM work_chat_messages
-       WHERE task_id = $1
-       ORDER BY id DESC
+       SELECT m.id, m.task_id, m.institution_id, m.sender_id, m.sender_name, m.sender_role,
+              COALESCE(NULLIF(u.avatar_url, ''), NULLIF(m.sender_avatar, '')) AS sender_avatar,
+              m.message, m.attachment_url, m.attachment_name, m.attachment_type, m.sub_task_id, m.sub_task_title,
+              m.reply_to_message_id, m.reply_to_sender_name, m.reply_to_message, m.edited_at, m.created_at
+       FROM work_chat_messages m
+       LEFT JOIN users u ON u.id = m.sender_id
+       WHERE m.task_id = $1
+       ORDER BY m.id DESC
        LIMIT $2
      ) sub
      ORDER BY id ASC`,
@@ -1556,7 +1562,23 @@ export async function getWorkTeamMembers(task: WorkTaskDetail): Promise<WorkTeam
     }
   }
 
-  return Array.from(byId.values());
+  const list = Array.from(byId.values());
+  if (list.length > 0) {
+    try {
+      const avRes = await db.query<{ id: number; avatar_url: string | null }>(
+        `SELECT id, avatar_url FROM users WHERE id = ANY($1::int[]) AND NULLIF(avatar_url, '') IS NOT NULL`,
+        [list.map((m) => m.id)],
+      );
+      const avMap = new Map(avRes.rows.map((r) => [Number(r.id), r.avatar_url]));
+      for (const m of list) {
+        const av = avMap.get(m.id);
+        if (av) (m as any).avatar_url = av;
+      }
+    } catch {
+      // ignore avatar enrichment error
+    }
+  }
+  return list;
 }
 
 export async function appendWorkSubTask(input: {
