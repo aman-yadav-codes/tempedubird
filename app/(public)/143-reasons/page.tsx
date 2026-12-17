@@ -1,12 +1,5 @@
-import type { Metadata } from "next";
-import { Reasons143PageView } from "@/components/public/reasons-143-page-view";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "143 Reasons to Love Your Neighbourhood Businesses — Just Ask Panda | 143Panda",
-  description:
-    "Discover the 143 heartfelt reasons why supporting local shopkeepers, artisans, teachers, and neighbourhood businesses keeps families, streets, and communities alive.",
-};
-
-export default function Reasons143Page() {
-  return <Reasons143PageView />;
+export default function Reasons143LegacyRedirectPage() {
+  redirect("/143-reasons-to-love-your-neighbourhood-businesses");
 }
