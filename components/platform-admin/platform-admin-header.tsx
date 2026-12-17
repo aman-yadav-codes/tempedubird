@@ -614,224 +614,21 @@ export function PlatformAdminHeader() {
               />
             </div>
           </Link>
+
+          <div className="hidden md:flex items-center gap-5 ml-4">
+            <Link href="/about/mission-vision" className="text-xs font-medium text-slate-700 hover:text-primary transition-colors">
+              How Panda works
+            </Link>
+            <Link href="/partnership" className="text-xs font-medium text-slate-700 hover:text-primary transition-colors">
+              Partner with us
+            </Link>
+            <Link href="/partnership?program=refer-earn" className="text-xs font-medium text-slate-700 hover:text-primary transition-colors">
+              Refer &amp; Earn
+            </Link>
+          </div>
         </div>
 
         {/* Center: Top Navigation Menu with Responsive "More" Handling */}
-        <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1.5">
-          {TOP_NAV_ITEMS.map((item) => {
-            const isAlwaysVisible = ["Business", "Shopping", "Professionals", "Jobs", "Courses", "Property", "Vehicle"].includes(item.label);
-            const isSecondaryVisible = ["Events", "Financial"].includes(item.label);
-
-            // Dishes & Rooms are accessed via "More" dropdown
-            if (!isAlwaysVisible && !isSecondaryVisible) {
-              return null;
-            }
-
-            if ((item as any).isSpecialCategory) {
-              return (
-                <DropdownMenu key={item.label} modal={false}>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-xs cursor-pointer outline-none transition-colors group"
-                    >
-                      <LayoutGrid className="size-3.5" />
-                      <span>{item.label}</span>
-                      <ChevronDown className="size-3 text-sky-200 group-hover:text-white transition-transform group-data-[state=open]:rotate-180" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-[720px] max-w-[95vw] p-4 z-50 rounded-2xl shadow-2xl border-sky-100 bg-white">
-                    {/* Header */}
-                    <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <div className="size-6 rounded-md bg-sky-100 text-sky-600 flex items-center justify-center">
-                          <LayoutGrid className="size-3.5" />
-                        </div>
-                        <span className="text-sm font-bold text-slate-900">
-                          Business Categories
-                        </span>
-                      </div>
-                      <span className="text-xs text-sky-600 italic font-medium">
-                        Find the right business, faster!
-                      </span>
-                    </div>
-
-                    {/* 3-Column Categories Grid matching mockup */}
-                    <div className="grid grid-cols-3 gap-x-3 gap-y-1">
-                      {BUSINESS_MEGA_CATEGORIES.map((cat) => {
-                        const CatIcon = cat.icon;
-                        const navHref = getNavHref(item, cat);
-                        return (
-                          <DropdownMenuItem key={cat.label} asChild className="p-0 focus:bg-transparent">
-                            <Link
-                              href={navHref}
-                              className="flex items-center justify-between p-2 rounded-xl hover:bg-sky-50 text-slate-700 hover:text-sky-600 transition-colors group cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <div className={`size-6 rounded-md ${cat.bgClass} flex items-center justify-center shrink-0`}>
-                                  <CatIcon className={`size-3 ${cat.iconClass}`} />
-                                </div>
-                                <span className="text-xs font-medium truncate">
-                                  {cat.label}
-                                </span>
-                              </div>
-                              <ChevronRight className="size-3 text-slate-300 group-hover:text-sky-600 group-hover:translate-x-0.5 transition-all shrink-0 ml-1" />
-                            </Link>
-                          </DropdownMenuItem>
-                        );
-                      })}
-                    </div>
-
-                    {/* Footer Banner */}
-                    <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between bg-sky-50/70 -mx-4 -mb-4 px-4 py-2.5 rounded-b-2xl">
-                      <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-                        <TrendingUp className="size-4 text-sky-600" />
-                        <span>Explore Business Categories to Grow Your Business</span>
-                      </div>
-                    </div>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              );
-            }
-
-            const navItemElement = (
-              <DropdownMenu key={item.label} modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-800 hover:text-sky-600 hover:bg-sky-50/80 transition-colors cursor-pointer outline-none group"
-                  >
-                    <span>{item.label}</span>
-                    <ChevronDown className="size-3 text-slate-400 group-hover:text-sky-600 transition-transform group-data-[state=open]:rotate-180" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64 max-h-[420px] overflow-y-auto p-1.5 space-y-0.5 z-50 rounded-xl shadow-xl border-sky-100 scrollbar-thin">
-                  <div className="sticky top-0 z-10 px-2.5 py-1.5 mb-1 bg-sky-50/95 backdrop-blur-xs rounded-md flex items-center justify-between border-b border-sky-100 shadow-2xs">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
-                      Explore {item.label}
-                    </span>
-                  </div>
-                  {getItemSubcategories(item).map((sub) => {
-                    const navHref = getNavHref(item, sub);
-                    return (
-                      <DropdownMenuItem
-                        key={sub.label}
-                        asChild
-                      >
-                        <Link
-                          href={navHref}
-                          className="cursor-pointer text-xs py-1.5 px-2.5 rounded-md font-medium text-slate-700 hover:text-sky-600 hover:bg-sky-50 block w-full"
-                        >
-                          {sub.label}
-                        </Link>
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            );
-
-            if (isSecondaryVisible) {
-              return (
-                <div key={item.label} className="hidden 2xl:flex">
-                  {navItemElement}
-                </div>
-              );
-            }
-
-            return navItemElement;
-          })}
-
-          {/* Responsive "More" Dropdown: holds Dishes & Rooms on all desktop screens, and Events & Financial on < 2xl screens */}
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-800 hover:text-sky-600 hover:bg-sky-50/80 transition-colors cursor-pointer outline-none group"
-              >
-                <span>More</span>
-                <ChevronDown className="size-3 text-slate-400 group-hover:text-sky-600 transition-transform group-data-[state=open]:rotate-180" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56 p-1.5 space-y-1 z-50 rounded-xl shadow-xl border-sky-100 bg-white">
-              <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
-                More Categories
-              </div>
-
-              {/* Secondary items visible under More on < 2xl screens */}
-              {TOP_NAV_ITEMS.filter((item) => ["Events", "Financial"].includes(item.label)).map((item) => {
-                const ItemIcon = item.icon;
-                return (
-                  <div key={item.label} className="2xl:hidden">
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger className="cursor-pointer text-xs py-2 px-2.5 rounded-lg font-medium text-slate-700 hover:text-sky-600 hover:bg-sky-50 flex items-center justify-between gap-2 w-full">
-                        <div className="flex items-center gap-2 min-w-0">
-                          {ItemIcon && <ItemIcon className="size-3.5 text-sky-500 shrink-0" />}
-                          <span className="truncate">{item.label}</span>
-                        </div>
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="w-64 max-h-[420px] overflow-y-auto p-1.5 space-y-0.5 z-50 rounded-xl shadow-xl border-sky-100 scrollbar-thin">
-                        <div className="sticky top-0 z-10 px-2.5 py-1.5 mb-1 bg-sky-50/95 backdrop-blur-xs rounded-md flex items-center justify-between border-b border-sky-100 shadow-2xs">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
-                            Explore {item.label}
-                          </span>
-                        </div>
-                        {getItemSubcategories(item).map((sub) => {
-                          const navHref = getNavHref(item, sub);
-                          return (
-                            <DropdownMenuItem key={sub.label} asChild>
-                              <Link
-                                href={navHref}
-                                className="cursor-pointer text-xs py-1.5 px-2.5 rounded-md font-medium text-slate-700 hover:text-sky-600 hover:bg-sky-50 block w-full"
-                              >
-                                {sub.label}
-                              </Link>
-                            </DropdownMenuItem>
-                          );
-                        })}
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  </div>
-                );
-              })}
-
-              {/* Overflow items: Dishes, Rooms & Places to Visit */}
-              {TOP_NAV_ITEMS.filter((item) => ["Dishes", "Rooms", "Places to Visit"].includes(item.label)).map((item) => {
-                const ItemIcon = item.icon;
-                return (
-                  <DropdownMenuSub key={item.label}>
-                    <DropdownMenuSubTrigger className="cursor-pointer text-xs py-2 px-2.5 rounded-lg font-medium text-slate-700 hover:text-sky-600 hover:bg-sky-50 flex items-center justify-between gap-2 w-full">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {ItemIcon && <ItemIcon className="size-3.5 text-sky-500 shrink-0" />}
-                        <span className="truncate">{item.label}</span>
-                      </div>
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent className="w-64 max-h-[420px] overflow-y-auto p-1.5 space-y-0.5 z-50 rounded-xl shadow-xl border-sky-100 scrollbar-thin">
-                      <div className="sticky top-0 z-10 px-2.5 py-1.5 mb-1 bg-sky-50/95 backdrop-blur-xs rounded-md flex items-center justify-between border-b border-sky-100 shadow-2xs">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
-                          Explore {item.label}
-                        </span>
-                      </div>
-                      {getItemSubcategories(item).map((sub) => {
-                        const navHref = getNavHref(item, sub);
-                        return (
-                          <DropdownMenuItem key={sub.label} asChild>
-                            <Link
-                              href={navHref}
-                              className="cursor-pointer text-xs py-1.5 px-2.5 rounded-md font-medium text-slate-700 hover:text-sky-600 hover:bg-sky-50 block w-full"
-                            >
-                              {sub.label}
-                            </Link>
-                          </DropdownMenuItem>
-                        );
-                      })}
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </nav>
 
         {/* Right: Search, Chat/Messages, Cart, Country Flag, Location Selector, User Profile */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
@@ -1457,8 +1254,10 @@ export function PlatformAdminHeader() {
                               <span className="text-xs font-bold text-foreground truncate">
                                 {item.title}
                               </span>
-                              <Badge variant="outline" className="text-[9px] px-1 py-0 uppercase font-bold">
-                                {item.type}
+                              <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-bold">
+                                {item.type === "category"
+                                  ? item.subtitle?.split("•").pop()?.trim() || "Category"
+                                  : item.type}
                               </Badge>
                             </div>
                             {item.subtitle && (
@@ -1469,44 +1268,6 @@ export function PlatformAdminHeader() {
                           </div>
                         </div>
 
-                        <div className="flex items-center shrink-0">
-                          {item.type === "product" ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              className="h-6 text-[10px] font-bold px-2 gap-1 cursor-pointer"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSearchOpen(false);
-                                setSelectedProduct({ id: item.id, name: item.title });
-                                setStoresDialogOpen(true);
-                              }}
-                            >
-                              <Store className="size-3" />
-                              <span>Compare</span>
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              className="h-6 text-[10px] font-bold px-2 gap-0.5 cursor-pointer"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSearchOpen(false);
-                                if (isProfile) {
-                                  router.push(item.profileHref || item.href);
-                                } else {
-                                  router.push(item.storefrontHref || item.listingHref || item.href);
-                                }
-                              }}
-                            >
-                              <span>Open</span>
-                              <ChevronRight className="size-3" />
-                            </Button>
-                          )}
-                        </div>
                       </div>
                     );
                   })
@@ -1516,17 +1277,17 @@ export function PlatformAdminHeader() {
           ) : (
             /* Quick Categories */
             <div className="p-4 bg-muted/20 space-y-2.5 text-xs">
-              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
-                Quick Suggestions
+              <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wider block">
+                Best Offers
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {[
-                  { label: "Products", query: "products" },
-                  { label: "Services", query: "services" },
-                  { label: "Groceries & Supermarkets", query: "grocery" },
-                  { label: "Salons & Parlours", query: "salon" },
-                  { label: "Legal Services", query: "legal" },
-                  { label: "Health & Clinics", query: "clinic" },
+                  { label: "Best Product Deals", query: "discount" },
+                  { label: "Salon & Spa Offers", query: "salon" },
+                  { label: "Grocery Savings", query: "grocery" },
+                  { label: "Service Combos", query: "service" },
+                  { label: "Course Scholarships", query: "course" },
+                  { label: "Health Checkup Offers", query: "clinic" },
                 ].map((item) => (
                   <button
                     key={item.label}

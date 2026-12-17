@@ -84,6 +84,7 @@ import { CompactServiceCard } from "@/components/shared/compact-service-card";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
 import { PortalBannerAd, type AdListingSection } from "@/components/public/portal-banner-ad";
 import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
+import { RelatedListingBlogsSection } from "@/components/public/related-listing-blogs-section";
 import { formatCombinedAddress } from "@/lib/utils/format-address";
 import {
   isListingTypeAllowedForBusinessCategory,
@@ -477,6 +478,8 @@ function CustomerExplorePageContent({
     secondary_text?: string;
   }>>([]);
   const [locLoading, setLocLoading] = useState<boolean>(false);
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [detectingLoc, setDetectingLoc] = useState<boolean>(false);
   const locBoxRef = useRef<HTMLDivElement>(null);
 
   // Cascading Category & Subcategory states
@@ -886,6 +889,87 @@ function CustomerExplorePageContent({
       setLocDropdownOpen(false);
     },
     [setGlobalLocation, syncUrlParams]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      },
+      () => {
+        // silent fallback if user hasn't granted GPS
+      },
+      { enableHighAccuracy: false, timeout: 6000 }
+    );
+  }, []);
+
+  const handleUseCurrentLocation = useCallback(() => {
+    if (typeof window === "undefined" || !navigator.geolocation) {
+      toast.error("Geolocation is not supported by your browser");
+      return;
+    }
+    setDetectingLoc(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setUserCoords({ lat, lng });
+        let resolvedName = "";
+        try {
+          const res = await fetch(`/api/public/places?action=reverse&lat=${lat}&lng=${lng}`);
+          const json = await res.json();
+          resolvedName = json?.city || json?.locality || json?.name || "";
+        } catch {
+          // fallback
+        }
+        setDetectingLoc(false);
+        if (resolvedName) {
+          selectExploreLocation(resolvedName);
+          toast.success(`Location set to ${resolvedName}`);
+        } else {
+          setLocDropdownOpen(false);
+          toast.success("Current GPS location enabled for distance");
+        }
+      },
+      () => {
+        setDetectingLoc(false);
+        toast.error("Unable to access your current location");
+      },
+      { enableHighAccuracy: false, timeout: 8000 }
+    );
+  }, [selectExploreLocation]);
+
+  const formatItemDistance = useCallback(
+    (item: {
+      distance_km?: number | string | null;
+      latitude?: number | string | null;
+      longitude?: number | string | null;
+      lat?: number | string | null;
+      lng?: number | string | null;
+      seller_info?: { latitude?: number | string | null; longitude?: number | string | null } | null;
+    }) => {
+      let km: number | null = null;
+      if (item.distance_km !== undefined && item.distance_km !== null && Number.isFinite(Number(item.distance_km))) {
+        km = Number(item.distance_km);
+      } else if (userCoords) {
+        const lat2 = Number(item.seller_info?.latitude ?? item.latitude ?? item.lat);
+        const lng2 = Number(item.seller_info?.longitude ?? item.longitude ?? item.lng);
+        if (Number.isFinite(lat2) && Number.isFinite(lng2) && (lat2 !== 0 || lng2 !== 0)) {
+          const toRad = (deg: number) => (deg * Math.PI) / 180;
+          const R = 6371;
+          const dLat = toRad(lat2 - userCoords.lat);
+          const dLon = toRad(lng2 - userCoords.lng);
+          const a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(userCoords.lat)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+          km = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+      }
+      if (km === null || !Number.isFinite(km)) return "-- km";
+      return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`;
+    },
+    [userCoords]
   );
 
   // Close Google Places dropdown when clicking outside
@@ -2501,7 +2585,7 @@ function CustomerExplorePageContent({
                 <input
                   type="text"
                   value={locDropdownOpen ? locSearchInput : (city || "")}
-                  placeholder={city || "All Locations"}
+                  placeholder={city || "Where are you now?"}
                   onFocus={() => setLocDropdownOpen(true)}
                   onChange={(e) => {
                     setLocSearchInput(e.target.value);
@@ -2541,7 +2625,23 @@ function CustomerExplorePageContent({
 
               {locDropdownOpen && (
                 <div className="absolute left-0 top-full mt-1.5 w-full sm:w-[320px] rounded-2xl border border-slate-200 bg-white shadow-xl z-50 overflow-hidden">
-                  <div className="p-1.5 border-b border-slate-100">
+                  <div className="p-1.5 border-b border-slate-100 space-y-1">
+                    <button
+                      type="button"
+                      onClick={handleUseCurrentLocation}
+                      disabled={detectingLoc}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer bg-emerald-50/70 hover:bg-emerald-100/80 text-emerald-700 font-bold"
+                    >
+                      <span className="flex items-center gap-2">
+                        {detectingLoc ? (
+                          <Loader2 className="size-3.5 animate-spin text-emerald-600 shrink-0" />
+                        ) : (
+                          <LocateFixed className="size-3.5 text-emerald-600 shrink-0" />
+                        )}
+                        <span>{detectingLoc ? "Detecting location..." : "Use Current Location"}</span>
+                      </span>
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600">GPS</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => selectExploreLocation("All Locations")}
@@ -3089,20 +3189,150 @@ function CustomerExplorePageContent({
                       {firstVisibleSection === "product" && matchingCountBadge}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                      {filteredProducts.map((prod) => (
-                        <CompactProductCard
-                          key={prod.id}
-                          product={prod}
-                          business={prod.seller_info ? {
-                            id: prod.seller_info.business_id,
-                            name: prod.seller_info.business_name,
-                            slug: prod.seller_info.business_slug,
-                            institution_profile_id: prod.seller_info.institution_id,
-                            user_id: prod.seller_info.user_id,
-                          } : undefined}
-                        />
-                      ))}
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {filteredProducts.map((prod) => {
+                        const prodUrl = `/products/${prod.slug || prod.id}`;
+                        const storeName = prod.seller_info?.business_name || prod.business_name || "Local Store";
+                        const storeSlug = prod.seller_info?.business_slug || prod.business_slug;
+                        const storeId = prod.seller_info?.business_id || prod.business_id;
+                        const prodPrice = Number(prod.sale_price || prod.price || prod.discounted_price || prod.suggested_price || prod.suggested_price_inr || 0);
+                        const regularPrice = prod.regular_price ? Number(prod.regular_price) : prod.suggested_max_price ? Number(prod.suggested_max_price) : null;
+                        const hasDiscount = Boolean(regularPrice && regularPrice > prodPrice && prodPrice > 0);
+                        const discountPercent = hasDiscount && regularPrice ? Math.round(((regularPrice - prodPrice) / regularPrice) * 100) : 0;
+                        const savingsAmount = hasDiscount && regularPrice ? Math.round(regularPrice - prodPrice) : 0;
+                        const stockQty = prod.stock_quantity ? Number(prod.stock_quantity) : null;
+                        const prodImg = prod.default_image_url || prod.image_url;
+                        const brandLabel = prod.brand_name || prod.brand || "";
+                        const distText = formatItemDistance(prod);
+
+                        return (
+                          <Card
+                            key={`${prod.id}-${prod.slug || ""}`}
+                            onClick={() => router.push(prodUrl)}
+                            className="py-0 gap-0 rounded-2xl border shadow-xs hover:shadow-md transition-all overflow-hidden bg-card cursor-pointer group flex flex-col justify-between"
+                          >
+                            <div>
+                              <div className="relative aspect-16/10 bg-muted overflow-hidden">
+                                <Link href={prodUrl} className="block w-full h-full">
+                                  {prodImg ? (
+                                    <img
+                                      src={prodImg}
+                                      alt={prod.name || prod.title}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center bg-indigo-50 text-indigo-600">
+                                      <Package className="size-12 opacity-60" />
+                                    </div>
+                                  )}
+                                </Link>
+                                <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5" onClick={(ev) => ev.stopPropagation()}>
+                                  <FavoriteHeartButton
+                                    targetType="product"
+                                    targetId={prod.id}
+                                    businessId={Number(storeId) || null}
+                                    title={prod.name || prod.title}
+                                    subtitle={storeName}
+                                    imageUrl={prodImg}
+                                    targetUrl={prodUrl}
+                                    price={prodPrice || null}
+                                    businessName={storeName}
+                                  />
+                                  <Badge className="bg-emerald-600 text-white font-bold text-[10px] px-2 py-0.5 border-0">
+                                    {stockQty ? `${stockQty} in Stock` : "In Stock"}
+                                  </Badge>
+                                </div>
+                                {discountPercent > 0 && (
+                                  <div className="absolute top-2.5 right-2.5 pointer-events-none">
+                                    <Badge className="bg-rose-600 text-white font-bold text-[10px] px-2 py-0.5 border-0">
+                                      {discountPercent}% OFF
+                                    </Badge>
+                                  </div>
+                                )}
+                                {prod.city && (
+                                  <div className="absolute bottom-2.5 left-2.5 pointer-events-none">
+                                    <Badge variant="secondary" className="bg-black/60 text-white backdrop-blur-xs text-[10px] px-2 py-0.5 flex items-center gap-1">
+                                      <MapPin className="size-2.5" />
+                                      {prod.city}
+                                    </Badge>
+                                  </div>
+                                )}
+                              </div>
+                              <CardContent className="p-4 space-y-2">
+                                <h3 className="font-bold text-slate-900 text-sm line-clamp-1 group-hover:text-indigo-600 transition-colors">
+                                  <Link href={prodUrl}>{prod.name || prod.title}</Link>
+                                </h3>
+                                <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    <Building2 className="size-3 text-slate-400 shrink-0" />
+                                    {storeSlug || storeId ? (
+                                      <Link
+                                        href={storeSlug ? `/business/${storeSlug}` : `/business/${storeId}`}
+                                        onClick={(ev) => ev.stopPropagation()}
+                                        className="truncate font-medium text-slate-700 hover:text-indigo-600 hover:underline transition-colors"
+                                      >
+                                        {storeName}
+                                      </Link>
+                                    ) : (
+                                      <span className="truncate font-medium text-slate-700">{storeName}</span>
+                                    )}
+                                  </div>
+                                  {distText && (
+                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md shrink-0">
+                                      {distText}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                                  <div className="flex items-baseline gap-2 flex-wrap">
+                                    <span className="text-base font-black text-indigo-600">
+                                      {prodPrice > 0 ? `₹${prodPrice.toLocaleString("en-IN")}` : "Price on Request"}
+                                    </span>
+                                    {hasDiscount && regularPrice && (
+                                      <span className="text-xs text-slate-400 line-through">
+                                        MRP ₹{regularPrice.toLocaleString("en-IN")}
+                                      </span>
+                                    )}
+                                    {savingsAmount > 0 && (
+                                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full">
+                                        Save ₹{savingsAmount.toLocaleString("en-IN")}
+                                      </span>
+                                    )}
+                                    <span className="text-[11px] text-slate-500">/ {prod.unit || "piece"}</span>
+                                  </div>
+                                  <span className="bg-slate-100 text-slate-700 text-[11px] font-semibold px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
+                                    <Tag className="size-3" />
+                                    {brandLabel || "Brand"}
+                                  </span>
+                                </div>
+                              </CardContent>
+                            </div>
+                            <CardFooter className="p-3.5 px-4 !pt-3 border-t border-slate-100 mt-0">
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={prod.seller_info?.phone || prod.business_phone}
+                                whatsapp={prod.seller_info?.whatsapp || prod.seller_info?.phone || prod.business_phone}
+                                email={prod.seller_info?.email || prod.email}
+                                whatsappText={`Hi, I am interested in buying "${prod.name || prod.title}".`}
+                                emailSubject={`Product Enquiry: ${prod.name || prod.title}`}
+                                cartItem={{
+                                  id: `prod_${prod.id}`,
+                                  name: prod.name || prod.title,
+                                  price: prodPrice,
+                                  image_url: prodImg,
+                                  brand: brandLabel || storeName,
+                                  unit: prod.unit || "piece",
+                                  business_id: Number(storeId) || null,
+                                  business_name: storeName,
+                                  business_slug: storeSlug ? String(storeSlug) : null,
+                                  item_type: "product",
+                                  vertical_type: "product",
+                                }}
+                              />
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -3121,7 +3351,7 @@ function CustomerExplorePageContent({
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                       {filteredServices.map((srv) => (
                         <CompactServiceCard
-                          key={srv.id}
+                          key={`${srv.id}-${srv.slug || ""}`}
                           service={srv}
                           business={srv.seller_info ? {
                             id: srv.seller_info.business_id,
@@ -3937,15 +4167,22 @@ function CustomerExplorePageContent({
                                   </Link>
                                 </h3>
                                 {d.business_name && (
-                                  <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                                    <Building2 className="size-3 text-slate-400 shrink-0" />
-                                    <Link
-                                      href={d.business_slug ? `/business/${d.business_slug}` : d.business_id ? `/business/${d.business_id}` : "#"}
-                                      onClick={(ev) => ev.stopPropagation()}
-                                      className="truncate font-medium text-slate-700 hover:text-rose-600 hover:underline transition-colors"
-                                    >
-                                      {d.business_name}
-                                    </Link>
+                                  <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1 min-w-0">
+                                      <Building2 className="size-3 text-slate-400 shrink-0" />
+                                      <Link
+                                        href={d.business_slug ? `/business/${d.business_slug}` : d.business_id ? `/business/${d.business_id}` : "#"}
+                                        onClick={(ev) => ev.stopPropagation()}
+                                        className="truncate font-medium text-slate-700 hover:text-rose-600 hover:underline transition-colors"
+                                      >
+                                        {d.business_name}
+                                      </Link>
+                                    </div>
+                                    {formatItemDistance(d) && (
+                                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md shrink-0">
+                                        {formatItemDistance(d)}
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                                 {d.description && (
@@ -4222,6 +4459,16 @@ function CustomerExplorePageContent({
           </aside>
         </div>
       </div>
+
+      {/* Related Blog Articles by Listing Category */}
+      <RelatedListingBlogsSection
+        activeType={activeType}
+        businessCategoryId={selectedBusinessCategoryId}
+        categoryId={selectedCategoryId}
+        subcategoryId={selectedSubcategoryId}
+        categoryName={selectedCategoryName}
+        subcategoryName={selectedSubcategoryName}
+      />
 
       {/* Full-Width Active SEO Categories & Locations Internal Links Section */}
       <SeoDiscoveryLinks

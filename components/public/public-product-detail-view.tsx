@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import { MasterSellersDirectory } from "@/components/public/master-sellers-directory";
 import {
   Package,
   Store,
@@ -46,8 +48,12 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
   const discountPercent = hasDiscount && regularPrice ? Math.round(((regularPrice - price) / regularPrice) * 100) : 0;
   const savingsAmount = hasDiscount && regularPrice ? Math.round(regularPrice - price) : 0;
 
-  const sellerName =
-    seller?.name || product.seller_info?.business_name || product.business_name || product.brand_name || "Verified Local Store";
+  const isMasterListing = Boolean(product.isMasterListing && !seller);
+  const inheritedSellers: any[] = Array.isArray(product.inheritedSellers) ? product.inheritedSellers : [];
+
+  const sellerName = isMasterListing
+    ? `Master Catalog (${inheritedSellers.length} Verified Sellers)`
+    : seller?.name || product.seller_info?.business_name || product.business_name || product.brand_name || "Verified Local Store";
   const sellerLocation =
     [seller?.locality, seller?.city, seller?.state].filter(Boolean).join(", ") || product.city || "Varanasi";
   const sellerPhone = seller?.phone || product.business_phone || "+91 9876543210";
@@ -221,13 +227,20 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
             {product.category_name || "General Merchandise"}
           </Badge>
           <Badge variant="outline" className="text-xs text-emerald-600 border-emerald-300 bg-emerald-50/60 font-semibold">
-            {product.stock_quantity ? `${product.stock_quantity} Available` : "Available"}
+            {isMasterListing
+              ? `${inheritedSellers.length} Sellers Available`
+              : product.stock_quantity ? `${product.stock_quantity} Available` : "Available"}
           </Badge>
+          {product.inheritance_code && (
+            <Badge variant="outline" className="text-xs font-mono bg-slate-100 text-slate-700 border-slate-300">
+              #{product.inheritance_code}
+            </Badge>
+          )}
         </>
       }
-      providerPrefix="Sold & Fulfilled by"
+      providerPrefix={isMasterListing ? "Catalog Listing" : "Sold & Fulfilled by"}
       providerName={sellerName}
-      providerUrl={storeUrl}
+      providerUrl={isMasterListing ? "#master-sellers-list" : storeUrl}
       providerIcon={<Store className="size-3.5 text-indigo-600 shrink-0" />}
       isVerified={Boolean(seller?.is_verified)}
       verifiedAt={seller?.verified_at}
@@ -274,13 +287,22 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
         </div>
       }
       primaryActions={
-        <Button
-          size="lg"
-          onClick={handleAddToCart}
-          className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-white shadow-sm gap-2"
-        >
-          <ShoppingCart className="size-4" /> Add to Cart
-        </Button>
+        isMasterListing ? (
+          <a
+            href="#master-sellers-list"
+            className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-white shadow-sm gap-2 rounded-lg inline-flex items-center justify-center hover:bg-primary/90"
+          >
+            <Store className="size-4" /> Select a Store Below ({inheritedSellers.length})
+          </a>
+        ) : (
+          <Button
+            size="lg"
+            onClick={handleAddToCart}
+            className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-white shadow-sm gap-2"
+          >
+            <ShoppingCart className="size-4" /> Add to Cart
+          </Button>
+        )
       }
       quickActions={{
         phone: sellerPhone,
@@ -312,8 +334,29 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
           </div>
         </div>
       }
+      rightSidebarExtra={
+        !isMasterListing && product.slug ? (
+          <Link
+            href={`/products/${product.slug}`}
+            className="block text-sm font-medium text-red-600 hover:underline px-1"
+          >
+            Others who is selling same product nearby? Compare price →
+          </Link>
+        ) : undefined
+      }
       afterMainCard={
-        <Card className="rounded-2xl border shadow-xs bg-card">
+        <div className="space-y-6">
+          {isMasterListing && (
+            <MasterSellersDirectory
+              sellers={inheritedSellers}
+              baseRoute="/products"
+              fallbackPrice={price}
+              title="Sellers Offering This Product"
+              emptyText="No active stores currently offer this master product."
+            />
+          )}
+
+          <Card className="rounded-2xl border shadow-xs bg-card">
           <CardHeader className="p-6 pb-3 border-b flex flex-row items-center justify-between">
             <CardTitle className="text-base font-bold text-foreground flex items-center gap-2">
               <Star className="size-4.5 text-amber-500 fill-amber-500" />
@@ -347,7 +390,8 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
               </div>
             ))}
           </CardContent>
-        </Card>
+          </Card>
+        </div>
       }
     />
   );

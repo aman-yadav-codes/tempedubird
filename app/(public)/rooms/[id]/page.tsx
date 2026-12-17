@@ -6,6 +6,8 @@ import { PublicRoomDetailView } from "@/components/public/public-room-detail-vie
 import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { slugify } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
+import { UniversalMasterVerticalView } from "@/components/public/universal-master-vertical-view";
 
 export const dynamic = "force-dynamic";
 
@@ -143,6 +145,14 @@ async function fetchRoomRecord(idOrSlug: string) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = await params;
   const rawId = resolved.id;
+  const uni = await resolveUniversalMasterOrSeller(rawId, "room");
+  if (uni) {
+    return {
+      title: `${uni.master.title} | Stays & Rooms`,
+      description: uni.master.description?.slice(0, 160) || `Book ${uni.master.title} on 143Panda.`,
+      alternates: { canonical: uni.canonicalUrl },
+    };
+  }
   const data = await fetchRoomRecord(rawId);
 
   if (data?.room) {
@@ -168,6 +178,11 @@ export default async function RoomAliasOrListingPage({
 }: Props) {
   const resolvedParams = await params;
   const rawId = resolvedParams.id;
+
+  const uni = await resolveUniversalMasterOrSeller(rawId, "room");
+  if (uni) {
+    return <UniversalMasterVerticalView resolution={uni} baseRoute="/rooms" verticalLabel="Rooms & Stays" />;
+  }
 
   // 1. Check if this is a single room detail view
   const data = await fetchRoomRecord(rawId);

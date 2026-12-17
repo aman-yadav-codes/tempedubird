@@ -61,7 +61,7 @@ type BookingPurpose = "service" | "product" | "consultation" | "meeting" | "othe
 
 const PURPOSE_LABELS: Array<{ value: BookingPurpose; label: string }> = [
   { value: "service", label: "Select Service" },
-  { value: "product", label: "Buy Product" },
+  { value: "product", label: "For Shopping Visit" },
   { value: "consultation", label: "Consultation" },
   { value: "meeting", label: "Meeting" },
 ];
@@ -197,6 +197,8 @@ export function StorefrontBookingCalendar({
     services.length > 0 ? "service" : "consultation"
   );
   const [selectedServiceKey, setSelectedServiceKey] = useState<string>("");
+  const [serviceLocationMode, setServiceLocationMode] = useState<"store" | "customer">("store");
+  const [customerAddress, setCustomerAddress] = useState<string>("");
   const [selectedProductKey, setSelectedProductKey] = useState<string>("");
   const [selectedOtherKey, setSelectedOtherKey] = useState<string>("");
 
@@ -703,7 +705,7 @@ export function StorefrontBookingCalendar({
             {/* 1. Purpose Selector: Select Service / Buy Product / Consultation / Meeting */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-foreground block">
-                Booking Type (Service / Product / Consultation / Meeting)
+                Booking Type (Service / Shopping Visit / Consultation / Meeting)
               </label>
               <Select
                 value={bookingPurpose}
@@ -751,32 +753,55 @@ export function StorefrontBookingCalendar({
                     No individual services listed yet — you can still reserve a general service request slot below.
                   </p>
                 )}
-              </div>
-            )}
 
-            {bookingPurpose === "product" && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-foreground block">
-                  Select Product Listed by {business?.name || "Business"}
-                </label>
-                {productOptions.length > 0 ? (
-                  <Select value={selectedProductKey} onValueChange={setSelectedProductKey}>
-                    <SelectTrigger className="h-9 text-xs">
-                      <SelectValue placeholder="Choose a product to buy" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {productOptions.map((opt) => (
-                        <SelectItem key={opt.key} value={opt.key} className="text-xs">
-                          {opt.name} {opt.price > 0 ? `(₹${opt.price.toLocaleString("en-IN")})` : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <p className="text-[11px] text-muted-foreground rounded-lg border bg-muted/30 px-3 py-2">
-                    No products listed by this business yet. Try selecting Service, Consultation, or Meeting.
-                  </p>
-                )}
+                <div className="pt-2 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setServiceLocationMode("store")}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                        serviceLocationMode === "store"
+                          ? "bg-rose-50 border-rose-500 text-rose-700"
+                          : "bg-background border-border text-muted-foreground hover:bg-muted/40"
+                      }`}
+                    >
+                      I will visit the store
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setServiceLocationMode("customer");
+                        if (!customerAddress && user) {
+                          const uAny = user as unknown as Record<string, unknown>;
+                          const savedAddr = String(uAny.address || uAny.location || uAny.city || "").trim();
+                          if (savedAddr) setCustomerAddress(savedAddr);
+                        }
+                      }}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                        serviceLocationMode === "customer"
+                          ? "bg-rose-50 border-rose-500 text-rose-700"
+                          : "bg-background border-border text-muted-foreground hover:bg-muted/40"
+                      }`}
+                    >
+                      Service at my location
+                    </button>
+                  </div>
+
+                  {serviceLocationMode === "customer" && (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-muted-foreground block">
+                        Your Service Address / Location
+                      </label>
+                      <input
+                        type="text"
+                        value={customerAddress}
+                        onChange={(e) => setCustomerAddress(e.target.value)}
+                        placeholder="Enter your full address for service..."
+                        className="w-full h-9 px-3 rounded-lg border border-border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-rose-500/20"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

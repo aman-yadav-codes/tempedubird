@@ -168,10 +168,17 @@ export function NearbyBusinessesSection({
                   </div>
 
                   {locationText && (
-                    <p className="text-[11px] text-muted-foreground flex items-start gap-1.5 line-clamp-2 pt-0.5">
-                      <MapPin className="size-3.5 shrink-0 text-rose-500 mt-0.5" />
-                      <span>{locationText}</span>
-                    </p>
+                    <div className="text-[11px] text-muted-foreground flex items-center justify-between gap-2 pt-0.5">
+                      <p className="flex items-start gap-1.5 line-clamp-1 min-w-0">
+                        <MapPin className="size-3.5 shrink-0 text-rose-500 mt-0.5" />
+                        <span className="truncate">{locationText}</span>
+                      </p>
+                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md shrink-0">
+                        {(biz as { distance_km?: number | null }).distance_km != null
+                          ? `${Number((biz as { distance_km?: number | null }).distance_km).toFixed(1)} km`
+                          : "-- km"}
+                      </span>
+                    </div>
                   )}
 
                   {biz.rating && biz.review_count > 0 ? (

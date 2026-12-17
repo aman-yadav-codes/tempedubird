@@ -1080,33 +1080,60 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
         };
       }
 
-      // Check master_products
+      // Check master_products (supports -001, -002 inherited seller suffixes)
+      const suffixMatch = targetSlug.match(/^(.*)-(\d{1,5})$/);
+      const hasSellerSuffix = Boolean(suffixMatch);
+      const baseMasterSlug = suffixMatch ? suffixMatch[1] : targetSlug;
+      const sellerSeqNum = suffixMatch ? Math.max(1, parseInt(suffixMatch[2], 10)) : -1;
+      const sellerCode = suffixMatch ? suffixMatch[2].padStart(3, "0") : "";
+
       const mpRes = await db.query(
         `SELECT
           mp.id,
-          mp.name,
-          mp.name AS title,
+          COALESCE(seller_bp.custom_name, mp.name) AS name,
+          COALESCE(seller_bp.custom_name, mp.name) AS title,
           mp.slug,
-          mp.description,
+          COALESCE(seller_bp.custom_description, mp.description) AS description,
           mp.brand,
-          COALESCE(mp.discounted_price, mp.suggested_price, mp.suggested_price_inr, 0) AS price,
+          COALESCE(seller_bp.custom_image_url, mp.default_image_url) AS default_image_url,
+          COALESCE(seller_bp.seller_price, mp.discounted_price, mp.suggested_price, mp.suggested_price_inr, 0) AS price,
           COALESCE(mp.regular_price, 0) AS regular_price,
-          mp.business_profile_id,
-          bp.name AS business_name,
-          bp.slug AS business_slug,
-          bp.city AS business_city,
-          bp.locality AS business_locality,
-          bp.state AS business_state,
-          bp.phone AS business_phone,
+          COALESCE(seller_bp.inventory_count, 100) AS stock_quantity,
+          seller_bp.inheritance_code,
+          seller_bp.inherited_slug,
+          COALESCE(mp.business_profile_id, seller_bp.id) AS business_profile_id,
+          COALESCE(bp.id, seller_bp.id) AS business_id,
+          COALESCE(bp.name, seller_bp.name) AS business_name,
+          COALESCE(bp.slug, seller_bp.slug) AS business_slug,
+          COALESCE(bp.city, seller_bp.city) AS business_city,
+          COALESCE(bp.locality, seller_bp.locality) AS business_locality,
+          COALESCE(bp.state, seller_bp.state) AS business_state,
+          COALESCE(bp.phone, seller_bp.phone) AS business_phone,
           COALESCE(c.name, 'Products') AS category_name,
           COALESCE(c.slug, 'products') AS category_slug
         FROM master_products mp
         LEFT JOIN categories c ON c.id = COALESCE(mp.main_category_id, mp.category_id)
         LEFT JOIN business_profiles bp ON bp.id = mp.business_profile_id
+        LEFT JOIN LATERAL (
+          SELECT
+            bp2.id, bp2.name, bp2.slug, bp2.city, bp2.locality, bp2.state, bp2.phone,
+            bprod.price AS seller_price, bprod.inventory_count,
+            NULLIF(bprod.custom_name, mp.name) AS custom_name,
+            NULLIF(bprod.custom_description, mp.description) AS custom_description,
+            bprod.custom_image_url, bprod.inheritance_code, bprod.inherited_slug
+          FROM business_products bprod
+          JOIN business_profiles bp2 ON (bp2.id = bprod.business_profile_id OR bp2.id = bprod.business_id)
+          WHERE bprod.master_product_id = mp.id
+            AND $6::boolean = TRUE
+            AND (bprod.sequence_no = $7 OR bprod.inheritance_code = $8 OR LOWER(COALESCE(bprod.inherited_slug, '')) = $1)
+          ORDER BY bprod.id ASC
+          LIMIT 1
+        ) seller_bp ON TRUE
         WHERE COALESCE(mp.is_active, TRUE) = TRUE
           AND (
             LOWER(mp.slug) = $1
             OR LOWER(mp.slug) = $2
+            OR LOWER(mp.slug) = $5
             OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = $1
             OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = $2
             OR ($4::boolean = TRUE AND mp.id = $3 AND $3 > 0)
@@ -1116,15 +1143,49 @@ const fetchSeoProfileData = cache(async (categoryParam: string, slugSegments: st
               OR LOWER(mp.slug) LIKE $2 || '-%'
             ))
           )
-        ORDER BY (CASE WHEN LOWER(mp.slug) = $1 THEN 0 WHEN LOWER(mp.slug) = $2 THEN 1 ELSE 2 END), mp.id DESC
+        ORDER BY (CASE WHEN LOWER(mp.slug) = $1 THEN 0 WHEN LOWER(mp.slug) = $5 THEN 0 WHEN LOWER(mp.slug) = $2 THEN 1 ELSE 2 END), mp.id DESC
         LIMIT 1`,
-        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug]
+        [targetSlug, withoutLocation, numId || -1, isStrictBusinessIdSlug, baseMasterSlug, hasSellerSuffix, sellerSeqNum, sellerCode]
       );
 
       if (mpRes.rows.length > 0) {
         const mpRow = mpRes.rows[0];
+        if (!hasSellerSuffix && !mpRow.business_profile_id) {
+          const sellersRes = await db.query(
+            `SELECT
+               bprod.id AS store_listing_pk,
+               bprod.sequence_no,
+               COALESCE(bprod.inheritance_code, LPAD(ROW_NUMBER() OVER (ORDER BY bprod.id)::text, 3, '0')) AS inheritance_code,
+               COALESCE(bprod.inherited_slug, mp.slug || '-' || LPAD(ROW_NUMBER() OVER (ORDER BY bprod.id)::text, 3, '0')) AS inherited_slug,
+               bprod.price,
+               bprod.inventory_count,
+               bprod.in_stock,
+               bp2.id AS store_id,
+               bp2.name AS store_name,
+               bp2.slug AS store_slug,
+               bp2.city,
+               bp2.locality,
+               bp2.state,
+               bp2.phone,
+               bp2.latitude,
+               bp2.longitude
+             FROM business_products bprod
+             JOIN master_products mp ON mp.id = bprod.master_product_id
+             JOIN business_profiles bp2 ON (bp2.id = bprod.business_profile_id OR bp2.id = bprod.business_id)
+             WHERE bprod.master_product_id = $1 AND COALESCE(bprod.is_available, TRUE) = TRUE
+             ORDER BY bprod.sequence_no ASC NULLS LAST, bprod.id ASC`,
+            [mpRow.id]
+          );
+          return {
+            type: "product" as const,
+            product: { ...mpRow, isMasterListing: true, inheritedSellers: sellersRes.rows },
+            seller: null,
+            reviews: [],
+          };
+        }
+
         const seller = {
-          id: mpRow.business_profile_id || 0,
+          id: mpRow.business_profile_id || mpRow.business_id || 0,
           name: mpRow.business_name || "Verified Local Store",
           slug: mpRow.business_slug || "",
           phone: mpRow.business_phone || "+91 9876543210",

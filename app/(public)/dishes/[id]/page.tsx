@@ -6,6 +6,8 @@ import { PublicDishDetailView } from "@/components/public/public-dish-detail-vie
 import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { slugify } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
+import { UniversalMasterVerticalView } from "@/components/public/universal-master-vertical-view";
 
 export const dynamic = "force-dynamic";
 
@@ -183,6 +185,14 @@ async function fetchDishRecord(idOrSlug: string) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = await params;
   const rawId = resolved.id;
+  const uni = await resolveUniversalMasterOrSeller(rawId, "dish");
+  if (uni) {
+    return {
+      title: `${uni.master.title} | Food & Dishes`,
+      description: uni.master.description?.slice(0, 160) || `Order ${uni.master.title} on 143Panda.`,
+      alternates: { canonical: uni.canonicalUrl },
+    };
+  }
   const data = await fetchDishRecord(rawId);
 
   if (data?.dish) {
@@ -208,6 +218,11 @@ export default async function DishAliasOrListingPage({
 }: Props) {
   const resolvedParams = await params;
   const rawId = resolvedParams.id;
+
+  const uni = await resolveUniversalMasterOrSeller(rawId, "dish");
+  if (uni) {
+    return <UniversalMasterVerticalView resolution={uni} baseRoute="/dishes" verticalLabel="Food & Dishes" />;
+  }
 
   // 1. Check if this is a single dish detail view
   const data = await fetchDishRecord(rawId);

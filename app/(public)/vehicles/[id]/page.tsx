@@ -6,6 +6,8 @@ import { PublicVehicleDetailView } from "@/components/public/public-vehicle-deta
 import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
+import { UniversalMasterVerticalView } from "@/components/public/universal-master-vertical-view";
 
 export const dynamic = "force-dynamic";
 
@@ -136,6 +138,14 @@ async function fetchVehicleRecord(idOrSlug: string) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = await params;
   const rawId = resolved.id;
+  const uni = await resolveUniversalMasterOrSeller(rawId, "vehicle");
+  if (uni) {
+    return {
+      title: `${uni.master.title} | Vehicles & Mobility`,
+      description: uni.master.description?.slice(0, 160) || `Inspect ${uni.master.title} on 143Panda.`,
+      alternates: { canonical: uni.canonicalUrl },
+    };
+  }
   const data = await fetchVehicleRecord(rawId);
 
   if (data?.vehicle) {
@@ -161,6 +171,11 @@ export default async function VehicleAliasOrListingPage({
 }: Props) {
   const resolvedParams = await params;
   const rawId = resolvedParams.id;
+
+  const uni = await resolveUniversalMasterOrSeller(rawId, "vehicle");
+  if (uni) {
+    return <UniversalMasterVerticalView resolution={uni} baseRoute="/vehicles" verticalLabel="Vehicles" />;
+  }
 
   // 1. Check if this is a single vehicle detail view
   const data = await fetchVehicleRecord(rawId);

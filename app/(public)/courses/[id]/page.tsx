@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 
 import { db } from "@/lib/db/db";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
+import { UniversalMasterVerticalView } from "@/components/public/universal-master-vertical-view";
 import { CourseDetailMedia } from "@/components/public/course-detail-media";
 import { CourseSubjectSyllabusSection } from "@/components/public/course-subject-syllabus";
 import { Badge } from "@/components/ui/badge";
@@ -331,6 +333,14 @@ async function fetchPopularAndRelatedCourses(
 
 export async function generateMetadata({ params }: Props) {
   const { id } = await params;
+  const uni = await resolveUniversalMasterOrSeller(id, "course");
+  if (uni) {
+    return {
+      title: `${uni.master.title} | Courses`,
+      description: uni.master.description?.slice(0, 160) || `Explore ${uni.master.title} on 143Panda.`,
+      alternates: { canonical: uni.canonicalUrl },
+    };
+  }
   const headerList = await headers();
   const host = headerList.get("x-forwarded-host") ?? headerList.get("host");
   const course = await getPublicCourseById(id, { host });
@@ -368,6 +378,11 @@ export async function generateMetadata({ params }: Props) {
 
 export default async function CourseDetailPage({ params }: Props) {
   const { id } = await params;
+
+  const uni = await resolveUniversalMasterOrSeller(id, "course");
+  if (uni) {
+    return <UniversalMasterVerticalView resolution={uni} baseRoute="/courses" verticalLabel="Courses" />;
+  }
 
   if (id && id.toLowerCase().startsWith("in-") && id.length > 3) {
     redirect(`/courses-in-${id.slice(3).toLowerCase()}`);

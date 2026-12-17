@@ -79,6 +79,7 @@ export interface UnifiedListingDetailShellProps {
   belowSplitContent?: React.ReactNode;
   afterMainCard?: React.ReactNode;
   afterMiddleAd?: React.ReactNode;
+  rightSidebarExtra?: React.ReactNode;
   modalContent?: React.ReactNode;
 }
 
@@ -119,6 +120,7 @@ export function UnifiedListingDetailShell({
   belowSplitContent,
   afterMainCard,
   afterMiddleAd,
+  rightSidebarExtra,
   modalContent,
 }: UnifiedListingDetailShellProps) {
   const hasProviderLink = Boolean(providerUrl && providerUrl !== "#");
@@ -355,6 +357,7 @@ export function UnifiedListingDetailShell({
               spotIndex={2}
               hideFallback
             />
+            {rightSidebarExtra}
           </div>
         </div>
       </div>

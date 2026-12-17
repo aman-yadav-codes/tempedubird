@@ -6,6 +6,7 @@ import { PublicServiceDetailView } from "@/components/public/public-service-deta
 import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { buildServiceSeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +52,42 @@ async function fetchServiceRecord(idOrSlug: string) {
       /^\d+$/.test(withoutLocation) ||
       /^\d+-/.test(withoutLocation);
     const numId = isStrictIdLookup ? (rawNumId || withoutLocId || -1) : -1;
+
+    // 0. Check Universal Master / Inherited Service (master_listings + store_listings)
+    const uni = await resolveUniversalMasterOrSeller(rawSlug, "service");
+    if (uni) {
+      if (uni.isMasterListing) {
+        return {
+          service: {
+            ...uni.master,
+            name: uni.master.title,
+            price: uni.master.specifications?.suggested_price || 0,
+            isMasterListing: true,
+            inheritedSellers: uni.sellers,
+          },
+          provider: null,
+          providerType: "business" as const,
+          reviews: [],
+          canonicalUrl: uni.canonicalUrl,
+        };
+      }
+      return {
+        service: {
+          ...uni.master,
+          id: uni.storeListing.id,
+          name: uni.storeListing.overrides?.title || uni.master.title,
+          description: uni.storeListing.overrides?.description || uni.master.description,
+          price: uni.storeListing.price ?? uni.master.specifications?.suggested_price ?? 0,
+          sale_price: uni.storeListing.price ?? uni.master.specifications?.suggested_price ?? 0,
+          inheritance_code: uni.storeListing.inheritance_code,
+          inherited_slug: uni.storeListing.inherited_slug,
+        },
+        provider: uni.seller,
+        providerType: "business" as const,
+        reviews: [],
+        canonicalUrl: uni.canonicalUrl,
+      };
+    }
 
     // 1. Query services table
     const serviceRes = await db.query(
@@ -225,9 +262,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   if (data?.service) {
     const s = data.service;
+    const canonical = (data as any).canonicalUrl || `/services/${s.slug || rawId}`;
     return {
       title: `${s.name || s.title} | 143Panda`,
       description: s.description?.slice(0, 160) || `Book ${s.title} online at best prices.`,
+      alternates: { canonical },
     };
   }
 

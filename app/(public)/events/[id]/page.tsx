@@ -6,6 +6,8 @@ import { PublicEventDetailView } from "@/components/public/public-event-detail-v
 import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
+import { UniversalMasterVerticalView } from "@/components/public/universal-master-vertical-view";
 
 export const dynamic = "force-dynamic";
 
@@ -144,6 +146,14 @@ async function fetchEventRecord(idOrSlug: string) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = await params;
   const rawId = resolved.id;
+  const uni = await resolveUniversalMasterOrSeller(rawId, "event");
+  if (uni) {
+    return {
+      title: `${uni.master.title} | Events & Expos`,
+      description: uni.master.description?.slice(0, 160) || `Join ${uni.master.title} on 143Panda.`,
+      alternates: { canonical: uni.canonicalUrl },
+    };
+  }
   const data = await fetchEventRecord(rawId);
 
   if (data?.event) {
@@ -169,6 +179,11 @@ export default async function EventAliasOrListingPage({
 }: Props) {
   const resolvedParams = await params;
   const rawId = resolvedParams.id;
+
+  const uni = await resolveUniversalMasterOrSeller(rawId, "event");
+  if (uni) {
+    return <UniversalMasterVerticalView resolution={uni} baseRoute="/events" verticalLabel="Events" />;
+  }
 
   // 1. Check if this is a single event detail view
   const data = await fetchEventRecord(rawId);

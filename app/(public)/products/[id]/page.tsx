@@ -43,6 +43,11 @@ async function fetchProductRecord(idOrSlug: string) {
       }
     } catch {}
     const { id: rawNumId } = extractIdFromSlug(rawSlug);
+    const suffixMatch = rawSlug.match(/^(.*)-(\d{1,5})$/);
+    const hasSellerSuffix = Boolean(suffixMatch);
+    const baseMasterSlug = suffixMatch ? suffixMatch[1] : rawSlug;
+    const sellerSeqNum = suffixMatch ? Math.max(1, parseInt(suffixMatch[2], 10)) : -1;
+    const sellerCode = suffixMatch ? suffixMatch[2].padStart(3, "0") : "";
     const { id: withoutLocId } = extractIdFromSlug(withoutLocation);
     const isStrictIdLookup =
       /^\d+$/.test(rawSlug) ||
@@ -129,34 +134,52 @@ async function fetchProductRecord(idOrSlug: string) {
     const mpRes = await db.query(
       `SELECT
         mp.id,
-        mp.name,
-        mp.name AS title,
+        COALESCE(seller_bp.custom_name, mp.name) AS name,
+        COALESCE(seller_bp.custom_name, mp.name) AS title,
         mp.slug,
-        mp.description,
+        COALESCE(seller_bp.custom_description, mp.description) AS description,
         mp.brand,
-        mp.default_image_url,
-        mp.default_image_url AS image_url,
-        COALESCE(mp.discounted_price, mp.suggested_price, mp.suggested_price_inr, 0) AS price,
-        COALESCE(mp.discounted_price, mp.suggested_price, mp.suggested_price_inr, 0) AS sale_price,
+        COALESCE(seller_bp.custom_image_url, mp.default_image_url) AS default_image_url,
+        COALESCE(seller_bp.custom_image_url, mp.default_image_url) AS image_url,
+        COALESCE(seller_bp.seller_price, mp.discounted_price, mp.suggested_price, mp.suggested_price_inr, 0) AS price,
+        COALESCE(seller_bp.seller_price, mp.discounted_price, mp.suggested_price, mp.suggested_price_inr, 0) AS sale_price,
         COALESCE(mp.regular_price, 0) AS regular_price,
-        100 AS stock_quantity,
-        mp.business_profile_id,
-        bp.id AS business_id,
-        bp.name AS business_name,
-        bp.slug AS business_slug,
-        bp.city AS business_city,
-        bp.locality AS business_locality,
-        bp.state AS business_state,
-        bp.phone AS business_phone,
-        bp.whatsapp AS business_whatsapp,
+        COALESCE(seller_bp.inventory_count, 100) AS stock_quantity,
+        seller_bp.inheritance_code,
+        seller_bp.inherited_slug,
+        COALESCE(mp.business_profile_id, seller_bp.id) AS business_profile_id,
+        COALESCE(bp.id, seller_bp.id) AS business_id,
+        COALESCE(bp.name, seller_bp.name) AS business_name,
+        COALESCE(bp.slug, seller_bp.slug) AS business_slug,
+        COALESCE(bp.city, seller_bp.city) AS business_city,
+        COALESCE(bp.locality, seller_bp.locality) AS business_locality,
+        COALESCE(bp.state, seller_bp.state) AS business_state,
+        COALESCE(bp.phone, seller_bp.phone) AS business_phone,
+        COALESCE(bp.whatsapp, seller_bp.whatsapp) AS business_whatsapp,
         COALESCE(c.name, 'Products') AS category_name,
         COALESCE(c.slug, 'products') AS category_slug
       FROM master_products mp
       LEFT JOIN categories c ON c.id = COALESCE(mp.main_category_id, mp.category_id)
       LEFT JOIN business_profiles bp ON bp.id = mp.business_profile_id
+      LEFT JOIN LATERAL (
+        SELECT
+          bp2.id, bp2.name, bp2.slug, bp2.city, bp2.locality, bp2.state, bp2.phone, bp2.whatsapp,
+          bprod.price AS seller_price, bprod.inventory_count,
+          NULLIF(bprod.custom_name, mp.name) AS custom_name,
+          NULLIF(bprod.custom_description, mp.description) AS custom_description,
+          bprod.custom_image_url, bprod.inheritance_code, bprod.inherited_slug
+        FROM business_products bprod
+        JOIN business_profiles bp2 ON (bp2.id = bprod.business_profile_id OR bp2.id = bprod.business_id)
+        WHERE bprod.master_product_id = mp.id
+          AND $8::boolean = TRUE
+          AND (bprod.sequence_no = $9 OR bprod.inheritance_code = $10 OR LOWER(COALESCE(bprod.inherited_slug, '')) = $4)
+        ORDER BY bprod.id ASC
+        LIMIT 1
+      ) seller_bp ON TRUE
       WHERE COALESCE(mp.is_active, TRUE) = TRUE
         AND (
           LOWER(mp.slug) = ANY($1)
+          OR LOWER(mp.slug) = $7
           OR TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = ANY($1)
           OR ($6::boolean = TRUE AND mp.id = $2 AND $2 > 0)
           OR (length($3) >= 10 AND length(COALESCE(mp.slug, '')) >= 10 AND (
@@ -164,13 +187,47 @@ async function fetchProductRecord(idOrSlug: string) {
             OR $3 ILIKE mp.slug || '-%'
           ))
         )
-      ORDER BY (CASE WHEN LOWER(mp.slug) = $4 THEN 0 WHEN LOWER(mp.slug) = $5 THEN 1 WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = $4 THEN 2 ELSE 3 END), mp.id DESC
+      ORDER BY (CASE WHEN LOWER(mp.slug) = $4 THEN 0 WHEN LOWER(mp.slug) = $7 THEN 0 WHEN LOWER(mp.slug) = $5 THEN 1 WHEN TRIM(BOTH '-' FROM REGEXP_REPLACE(LOWER(COALESCE(mp.slug, '')), '[^a-z0-9]+', '-', 'g')) = $4 THEN 2 ELSE 3 END), mp.id DESC
       LIMIT 1`,
-      [slugVariants, numId, withoutLocation, rawSlug, withoutLocation, isStrictIdLookup]
+      [slugVariants, numId, withoutLocation, rawSlug, withoutLocation, isStrictIdLookup, baseMasterSlug, hasSellerSuffix, sellerSeqNum, sellerCode]
     );
 
     if (mpRes.rows.length > 0) {
       const mpRow = mpRes.rows[0];
+      // Master listing (no seller suffix) is NOT assigned to any single seller
+      if (!hasSellerSuffix && !mpRow.business_profile_id) {
+        const sellersRes = await db.query(
+          `SELECT
+             bprod.id AS store_listing_pk,
+             bprod.sequence_no,
+             COALESCE(bprod.inheritance_code, LPAD(ROW_NUMBER() OVER (ORDER BY bprod.id)::text, 3, '0')) AS inheritance_code,
+             COALESCE(bprod.inherited_slug, mp.slug || '-' || LPAD(ROW_NUMBER() OVER (ORDER BY bprod.id)::text, 3, '0')) AS inherited_slug,
+             bprod.price,
+             bprod.inventory_count,
+             bprod.in_stock,
+             bp2.id AS store_id,
+             bp2.name AS store_name,
+             bp2.slug AS store_slug,
+             bp2.city,
+             bp2.locality,
+             bp2.state,
+             bp2.phone,
+             bp2.latitude,
+             bp2.longitude
+           FROM business_products bprod
+           JOIN master_products mp ON mp.id = bprod.master_product_id
+           JOIN business_profiles bp2 ON (bp2.id = bprod.business_profile_id OR bp2.id = bprod.business_id)
+           WHERE bprod.master_product_id = $1 AND COALESCE(bprod.is_available, TRUE) = TRUE
+           ORDER BY bprod.sequence_no ASC NULLS LAST, bprod.id ASC`,
+          [mpRow.id]
+        );
+        return {
+          product: { ...mpRow, isMasterListing: true, inheritedSellers: sellersRes.rows },
+          seller: null,
+          reviews: [],
+        };
+      }
+
       const seller = {
         id: mpRow.business_profile_id || mpRow.business_id || 0,
         name: mpRow.business_name || "Verified Local Store",

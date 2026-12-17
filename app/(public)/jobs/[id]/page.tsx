@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
+import { UniversalMasterVerticalView } from "@/components/public/universal-master-vertical-view";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db/db";
 import { getJobById } from "@/lib/queries/jobs";
@@ -31,6 +33,15 @@ function isJobDiscoveryAlias(rawId: string): boolean {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
+
+  const uni = await resolveUniversalMasterOrSeller(id, "job");
+  if (uni) {
+    return {
+      title: `${uni.master.title} | Jobs`,
+      description: uni.master.description?.slice(0, 160) || `Apply for ${uni.master.title} on 143Panda.`,
+      alternates: { canonical: uni.canonicalUrl },
+    };
+  }
 
   if (isJobDiscoveryAlias(id)) {
     const { city, categorySlug, categoryName } = parseDiscoverySeoSlug(id);
@@ -71,6 +82,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function JobDetailPage({ params }: Props) {
   const { id } = await params;
+  const uni = await resolveUniversalMasterOrSeller(id, "job");
+  if (uni) {
+    return <UniversalMasterVerticalView resolution={uni} baseRoute="/jobs" verticalLabel="Jobs" />;
+  }
   const isAlias = isJobDiscoveryAlias(id);
   if (isAlias) {
     const { categorySlug, city } = parseDiscoverySeoSlug(id);
