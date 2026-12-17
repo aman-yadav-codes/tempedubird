@@ -83,6 +83,7 @@ import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { CartFloatingButton } from "@/components/checkout/cart-floating-button";
 import { ServiceBookingDialog, type BookingServiceItem } from "@/components/checkout/service-booking-dialog";
 import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-dialog";
+import { ListingQuickActions } from "@/components/public/listing-quick-actions";
 import { StorefrontProductCard } from "@/components/profile/storefront-product-card";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
@@ -935,29 +936,6 @@ export function PublicBusinessProfileClient({
       });
       setBookingDialogOpen(true);
     };
-
-    const { items, promptConflict } = useCartStore.getState();
-    if (items.length > 0) {
-      const firstItem = items[0];
-      const curType = firstItem.item_type || "product";
-      const sameStore =
-        (firstItem.business_id && Number(firstItem.business_id) === Number(business.id)) ||
-        (firstItem.business_name && firstItem.business_name.toLowerCase() === business.name.toLowerCase());
-
-      if (curType === "product" || !sameStore) {
-        promptConflict({
-          currentStoreName: firstItem.business_name || firstItem.brand || "previous store",
-          newStoreName: business.name,
-          currentType: curType,
-          newType: "service",
-          reason: curType === "product" && !sameStore ? "both" : curType === "product" ? "type" : "store",
-          onConfirm: () => {
-            openBooking();
-          },
-        });
-        return;
-      }
-    }
 
     openBooking();
   }
@@ -2464,11 +2442,11 @@ export function PublicBusinessProfileClient({
 
                             {/* 2. Vision Card */}
                             {visionText && (
-                              <Card className="rounded-2xl border shadow-xs overflow-hidden border-purple-200/80 dark:border-purple-900/50 bg-gradient-to-br from-purple-50/60 via-card to-card dark:from-purple-950/20 hover:shadow-md transition-all flex flex-col justify-between">
+                              <Card className="rounded-2xl border shadow-xs overflow-hidden border-amber-200/80 dark:border-amber-900/50 bg-gradient-to-br from-amber-50/60 via-card to-card dark:from-amber-950/20 hover:shadow-md transition-all flex flex-col justify-between">
                                 <div>
                                   <CardHeader className="pb-3 border-b border-border/50 bg-muted/20 flex flex-row items-center justify-between space-y-0">
                                     <div className="flex items-center gap-2.5">
-                                      <div className="size-9 rounded-xl bg-purple-600/10 text-purple-600 flex items-center justify-center shadow-xs">
+                                      <div className="size-9 rounded-xl bg-amber-500/15 text-amber-600 flex items-center justify-center shadow-xs">
                                         <Compass className="size-5" />
                                       </div>
                                       <div>
@@ -2478,14 +2456,14 @@ export function PublicBusinessProfileClient({
                                     </div>
                                   </CardHeader>
                                   <CardContent className="p-4 space-y-3">
-                                    <blockquote className="border-l-3 border-purple-600 pl-3 py-1 italic text-xs leading-relaxed text-foreground/90 whitespace-pre-line bg-purple-50/30 dark:bg-purple-950/20 rounded-r-lg">
+                                    <blockquote className="border-l-3 border-amber-500 pl-3 py-1 italic text-xs leading-relaxed text-foreground/90 whitespace-pre-line bg-amber-50/40 dark:bg-amber-950/20 rounded-r-lg">
                                       &ldquo;{visionText}&rdquo;
                                     </blockquote>
                                   </CardContent>
                                 </div>
                                 <div className="p-4 pt-0">
                                   <div className="pt-2 flex items-center justify-between text-[11px] text-muted-foreground border-t border-border/40">
-                                    <span className="flex items-center gap-1 text-purple-600 font-semibold">
+                                    <span className="flex items-center gap-1 text-amber-600 font-semibold">
                                       <CheckCircle2 className="size-3.5" /> Future-focused
                                     </span>
                                     <span className="font-medium text-foreground">{business.name}</span>
@@ -3107,22 +3085,40 @@ export function PublicBusinessProfileClient({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-1 flex items-center gap-2">
-                            <Link href={propertyUrl} className="flex-1">
-                              <Button size="sm" variant="outline" className="w-full text-xs font-bold cursor-pointer">
-                                View Details
-                              </Button>
-                            </Link>
-                            {business.phone ? (
-                              <Button
-                                size="sm"
-                                className="flex-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5 cursor-pointer"
-                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
-                              >
-                                <Phone className="size-3.5" />
-                                <span>Contact Agent</span>
-                              </Button>
-                            ) : null}
+                          <CardFooter className="p-3.5 px-4 pt-3 border-t border-border/40">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={displayPhone}
+                              whatsapp={displayWhatsapp}
+                              email={displayEmail}
+                              whatsappText={`Hi ${business.name}, I would like to schedule a visit / enquire about property "${p.title}".`}
+                              emailSubject={`Property Enquiry: ${p.title}`}
+                              onEnquiry={() => {
+                                setEnquiryForm((f) => ({
+                                  ...f,
+                                  name: f.name || user?.full_name || "",
+                                  email: f.email || user?.email || "",
+                                  phone: f.phone || user?.phone || "",
+                                  message: `Hi ${business.name}, I would like to book a site visit or enquire about "${p.title}".`,
+                                }));
+                                setEnquiryOpen(true);
+                              }}
+                              cartItem={{
+                                id: `prop_${p.id}`,
+                                name: p.title,
+                                price,
+                                image_url: img,
+                                brand: business.name,
+                                unit: "Site Visit",
+                                business_id: business.id,
+                                business_name: business.name,
+                                business_slug: business.slug,
+                                institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                seller_user_id: business.user_id ?? null,
+                                item_type: "service",
+                                vertical_type: "property",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3194,7 +3190,7 @@ export function PublicBusinessProfileClient({
                                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 />
                                 <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 flex-wrap">
-                                  <Badge className="bg-rose-600 text-white text-[10px] font-bold">
+                                  <Badge className="bg-[#0066EE] text-white text-[10px] font-bold">
                                     {year ? `${year} Model` : "Available"}
                                   </Badge>
                                   <Badge variant="secondary" className="text-[10px] font-semibold bg-background/80 backdrop-blur-xs">
@@ -3205,7 +3201,7 @@ export function PublicBusinessProfileClient({
                             </Link>
                             <CardHeader className="p-4 pb-2">
                               <div className="flex items-baseline justify-between gap-2">
-                                <span className="text-lg font-black text-rose-600 dark:text-rose-400">
+                                <span className="text-lg font-black text-[#0066EE] dark:text-blue-400">
                                   ₹{price > 0 ? price.toLocaleString("en-IN") : "Contact for Price"}
                                 </span>
                               </div>
@@ -3232,22 +3228,40 @@ export function PublicBusinessProfileClient({
                               </div>
                             </CardContent>
                           </div>
-                          <CardFooter className="p-4 pt-1 flex items-center gap-2">
-                            <Link href={vehicleUrl} className="flex-1">
-                              <Button size="sm" variant="outline" className="w-full text-xs font-bold cursor-pointer">
-                                View Specs
-                              </Button>
-                            </Link>
-                            {business.phone ? (
-                              <Button
-                                size="sm"
-                                className="flex-1 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white gap-1.5 cursor-pointer"
-                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
-                              >
-                                <Phone className="size-3.5" />
-                                <span>Book Test Drive</span>
-                              </Button>
-                            ) : null}
+                          <CardFooter className="p-3.5 px-4 pt-3 border-t border-border/40">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={displayPhone}
+                              whatsapp={displayWhatsapp}
+                              email={displayEmail}
+                              whatsappText={`Hi ${business.name}, I would like to book a test drive / enquire about "${v.title}".`}
+                              emailSubject={`Vehicle Enquiry: ${v.title}`}
+                              onEnquiry={() => {
+                                setEnquiryForm((f) => ({
+                                  ...f,
+                                  name: f.name || user?.full_name || "",
+                                  email: f.email || user?.email || "",
+                                  phone: f.phone || user?.phone || "",
+                                  message: `Hi ${business.name}, I would like to book a test drive or enquire about "${v.title}".`,
+                                }));
+                                setEnquiryOpen(true);
+                              }}
+                              cartItem={{
+                                id: `veh_${v.id}`,
+                                name: v.title,
+                                price,
+                                image_url: img,
+                                brand: business.name,
+                                unit: "Test Drive",
+                                business_id: business.id,
+                                business_name: business.name,
+                                business_slug: business.slug,
+                                institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                seller_user_id: business.user_id ?? null,
+                                item_type: "service",
+                                vertical_type: "vehicle",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3339,22 +3353,40 @@ export function PublicBusinessProfileClient({
                               </CardDescription>
                             </CardHeader>
                           </div>
-                          <CardFooter className="p-4 pt-1 flex items-center gap-2">
-                            <Link href={eventUrl} className="flex-1">
-                              <Button size="sm" variant="outline" className="w-full text-xs font-bold cursor-pointer">
-                                View Details
-                              </Button>
-                            </Link>
-                            {business.phone ? (
-                              <Button
-                                size="sm"
-                                className="flex-1 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white gap-1.5 cursor-pointer"
-                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
-                              >
-                                <Phone className="size-3.5" />
-                                <span>Reserve Venue</span>
-                              </Button>
-                            ) : null}
+                          <CardFooter className="p-3.5 px-4 pt-3 border-t border-border/40">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={displayPhone}
+                              whatsapp={displayWhatsapp}
+                              email={displayEmail}
+                              whatsappText={`Hi ${business.name}, I would like to book passes / enquire about event "${e.title}".`}
+                              emailSubject={`Event Pass Enquiry: ${e.title}`}
+                              onEnquiry={() => {
+                                setEnquiryForm((f) => ({
+                                  ...f,
+                                  name: f.name || user?.full_name || "",
+                                  email: f.email || user?.email || "",
+                                  phone: f.phone || user?.phone || "",
+                                  message: `Hi ${business.name}, I would like to book passes or enquire about "${e.title}".`,
+                                }));
+                                setEnquiryOpen(true);
+                              }}
+                              cartItem={{
+                                id: `evt_${e.id}`,
+                                name: e.title,
+                                price,
+                                image_url: img,
+                                brand: business.name,
+                                unit: "Pass",
+                                business_id: business.id,
+                                business_name: business.name,
+                                business_slug: business.slug,
+                                institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                seller_user_id: business.user_id ?? null,
+                                item_type: "service",
+                                vertical_type: "event",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3445,21 +3477,40 @@ export function PublicBusinessProfileClient({
                               )}
                             </CardHeader>
                           </div>
-                          <CardFooter className="p-4 pt-1 flex items-center gap-2">
-                            {business.phone ? (
-                              <Button
-                                size="sm"
-                                className="w-full text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white gap-1.5 cursor-pointer"
-                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
-                              >
-                                <Phone className="size-3.5" />
-                                <span>Order / Dine-In Table</span>
-                              </Button>
-                            ) : (
-                              <Button size="sm" className="w-full text-xs font-bold" variant="outline">
-                                View Recipe
-                              </Button>
-                            )}
+                          <CardFooter className="p-3.5 px-4 pt-3 border-t border-border/40">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={displayPhone}
+                              whatsapp={displayWhatsapp}
+                              email={displayEmail}
+                              whatsappText={`Hi ${business.name}, I would like to order or book dine-in for "${d.title}".`}
+                              emailSubject={`Dish Order / Enquiry: ${d.title}`}
+                              onEnquiry={() => {
+                                setEnquiryForm((f) => ({
+                                  ...f,
+                                  name: f.name || user?.full_name || "",
+                                  email: f.email || user?.email || "",
+                                  phone: f.phone || user?.phone || "",
+                                  message: `Hi ${business.name}, I would like to order or enquire about "${d.title}".`,
+                                }));
+                                setEnquiryOpen(true);
+                              }}
+                              cartItem={{
+                                id: `dish_${d.id}`,
+                                name: d.title,
+                                price,
+                                image_url: img,
+                                brand: business.name,
+                                unit: d.serving_size || "Serving",
+                                business_id: business.id,
+                                business_name: business.name,
+                                business_slug: business.slug,
+                                institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                seller_user_id: business.user_id ?? null,
+                                item_type: "product",
+                                vertical_type: "dish",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3546,21 +3597,40 @@ export function PublicBusinessProfileClient({
                               </CardTitle>
                             </CardHeader>
                           </div>
-                          <CardFooter className="p-4 pt-1 flex items-center gap-2">
-                            {business.phone ? (
-                              <Button
-                                size="sm"
-                                className="w-full text-xs font-bold bg-cyan-600 hover:bg-cyan-700 text-white gap-1.5 cursor-pointer"
-                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
-                              >
-                                <Phone className="size-3.5" />
-                                <span>Book Room</span>
-                              </Button>
-                            ) : (
-                              <Button size="sm" className="w-full text-xs font-bold" variant="outline">
-                                View Suite
-                              </Button>
-                            )}
+                          <CardFooter className="p-3.5 px-4 pt-3 border-t border-border/40">
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={displayPhone}
+                              whatsapp={displayWhatsapp}
+                              email={displayEmail}
+                              whatsappText={`Hi ${business.name}, I would like to book room "${rm.title || rm.name}".`}
+                              emailSubject={`Room Booking Enquiry: ${rm.title || rm.name}`}
+                              onEnquiry={() => {
+                                setEnquiryForm((f) => ({
+                                  ...f,
+                                  name: f.name || user?.full_name || "",
+                                  email: f.email || user?.email || "",
+                                  phone: f.phone || user?.phone || "",
+                                  message: `Hi ${business.name}, I would like to book or check availability for "${rm.title || rm.name}".`,
+                                }));
+                                setEnquiryOpen(true);
+                              }}
+                              cartItem={{
+                                id: `room_${rm.id}`,
+                                name: rm.title || rm.name,
+                                price,
+                                image_url: img,
+                                brand: business.name,
+                                unit: "Night",
+                                business_id: business.id,
+                                business_name: business.name,
+                                business_slug: business.slug,
+                                institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                seller_user_id: business.user_id ?? null,
+                                item_type: "service",
+                                vertical_type: "room",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3623,21 +3693,38 @@ export function PublicBusinessProfileClient({
                               )}
                             </CardHeader>
                           </div>
-                          <CardFooter className="p-4 pt-1 flex items-center justify-between gap-2">
+                          <CardFooter className="p-3.5 px-4 pt-2 border-t border-border/40 flex flex-col items-stretch gap-2.5">
                             <span className="text-sm font-black text-emerald-600 dark:text-emerald-400">
                               {price > 0 ? `₹${price.toLocaleString("en-IN")}` : "Free Entry / Enquiry"}
                             </span>
-                            {business.phone && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="text-xs font-bold gap-1.5 cursor-pointer"
-                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
-                              >
-                                <Phone className="size-3.5" />
-                                <span>Enquire</span>
-                              </Button>
-                            )}
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={displayPhone}
+                              whatsapp={displayWhatsapp}
+                              email={displayEmail}
+                              whatsappText={`Hi ${business.name}, I would like to enquire about visiting "${pl.title || pl.name}".`}
+                              emailSubject={`Place Enquiry: ${pl.title || pl.name}`}
+                              onEnquiry={() => {
+                                setEnquiryForm((f) => ({
+                                  ...f,
+                                  name: f.name || user?.full_name || "",
+                                  email: f.email || user?.email || "",
+                                  phone: f.phone || user?.phone || "",
+                                  message: `Hi ${business.name}, I would like to enquire about visiting "${pl.title || pl.name}".`,
+                                }));
+                                setEnquiryOpen(true);
+                              }}
+                              cartItem={{
+                                id: `place_${pl.id}`,
+                                name: pl.title || pl.name,
+                                price,
+                                business_id: business.id,
+                                business_name: business.name,
+                                business_slug: business.slug,
+                                item_type: "service",
+                                vertical_type: "place",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -3698,20 +3785,43 @@ export function PublicBusinessProfileClient({
                               )}
                             </CardHeader>
                           </div>
-                          <CardFooter className="p-4 pt-1 flex items-center justify-between gap-2">
+                          <CardFooter className="p-3.5 px-4 pt-2 border-t border-border/40 flex flex-col items-stretch gap-2.5">
                             <span className="text-sm font-black text-blue-600 dark:text-blue-400">
                               {finPrice > 0 ? `₹${finPrice.toLocaleString("en-IN")}` : "Consultation"}
                             </span>
-                            {business.phone && (
-                              <Button
-                                size="sm"
-                                className="text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white gap-1.5 cursor-pointer"
-                                onClick={() => window.open(`tel:${business.phone}`, "_self")}
-                              >
-                                <Phone className="size-3.5" />
-                                <span>Consult</span>
-                              </Button>
-                            )}
+                            <ListingQuickActions
+                              stopPropagation
+                              phone={displayPhone}
+                              whatsapp={displayWhatsapp}
+                              email={displayEmail}
+                              whatsappText={`Hi ${business.name}, I would like a consultation for "${fin.name || fin.title}".`}
+                              emailSubject={`Finance Advisory Enquiry: ${fin.name || fin.title}`}
+                              onEnquiry={() => {
+                                setEnquiryForm((f) => ({
+                                  ...f,
+                                  name: f.name || user?.full_name || "",
+                                  email: f.email || user?.email || "",
+                                  phone: f.phone || user?.phone || "",
+                                  message: `Hi ${business.name}, I would like to book a consultation for "${fin.name || fin.title}".`,
+                                }));
+                                setEnquiryOpen(true);
+                              }}
+                              cartItem={{
+                                id: `fin_${fin.id}`,
+                                name: fin.name || fin.title,
+                                price: finPrice,
+                                image_url: img || null,
+                                brand: business.name,
+                                unit: "Consultation",
+                                business_id: business.id,
+                                business_name: business.name,
+                                business_slug: business.slug,
+                                institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                seller_user_id: business.user_id ?? null,
+                                item_type: "service",
+                                vertical_type: "financial",
+                              }}
+                            />
                           </CardFooter>
                         </Card>
                       );
@@ -4465,17 +4575,43 @@ export function PublicBusinessProfileClient({
                                         </p>
                                       </div>
 
-                                      <div className="pt-2 border-t border-border/40 flex items-center justify-between text-xs">
-                                        <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                                      <div className="pt-2.5 border-t border-border/40 space-y-2 text-xs">
+                                        <span className="text-emerald-600 dark:text-emerald-400 font-bold block">
                                           {c.seats_available || 60} Seats
                                         </span>
-                                        <Button
-                                          size="sm"
-                                          asChild
-                                          className="h-7 px-3 text-xs font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white"
-                                        >
-                                          <Link href={`/courses/${c.slug || c.id}`}>Buy Now</Link>
-                                        </Button>
+                                        <ListingQuickActions
+                                          stopPropagation
+                                          phone={displayPhone}
+                                          whatsapp={displayWhatsapp}
+                                          email={displayEmail}
+                                          whatsappText={`Hi ${business.name}, I would like to enquire about the course "${c.name}".`}
+                                          emailSubject={`Course Enquiry: ${c.name}`}
+                                          onEnquiry={() => {
+                                            setEnquiryForm((f) => ({
+                                              ...f,
+                                              name: f.name || user?.full_name || "",
+                                              email: f.email || user?.email || "",
+                                              phone: f.phone || user?.phone || "",
+                                              message: `Hi ${business.name}, I would like to enroll or enquire about the course "${c.name}".`,
+                                            }));
+                                            setEnquiryOpen(true);
+                                          }}
+                                          cartItem={{
+                                            id: `course_${c.id}`,
+                                            name: c.name,
+                                            price: Number(c.fee || c.price || 0),
+                                            image_url: c.thumbnail_url || c.icon_url || null,
+                                            brand: business.name,
+                                            unit: `${c.duration_value || 1} ${c.duration_unit?.replace("_", " ") || "Year"}`,
+                                            business_id: business.id,
+                                            business_name: business.name,
+                                            business_slug: business.slug,
+                                            institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                            seller_user_id: business.user_id ?? null,
+                                            item_type: "service",
+                                            vertical_type: "course",
+                                          }}
+                                        />
                                       </div>
                                     </Card>
                                   ))}
@@ -4559,17 +4695,43 @@ export function PublicBusinessProfileClient({
                               </p>
                             </div>
 
-                            <div className="pt-2 border-t border-border/40 flex items-center justify-between text-xs">
-                              <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                            <div className="pt-2.5 border-t border-border/40 space-y-2 text-xs">
+                              <span className="text-emerald-600 dark:text-emerald-400 font-bold block">
                                 {c.seats_available || 60} Seats
                               </span>
-                              <Button
-                                size="sm"
-                                asChild
-                                className="h-7 px-3 text-xs font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white"
-                              >
-                                <Link href={`/courses/${c.slug || c.id}`}>Buy Now</Link>
-                              </Button>
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={displayPhone}
+                                whatsapp={displayWhatsapp}
+                                email={displayEmail}
+                                whatsappText={`Hi ${business.name}, I would like to enquire about the course "${c.name}".`}
+                                emailSubject={`Course Enquiry: ${c.name}`}
+                                onEnquiry={() => {
+                                  setEnquiryForm((f) => ({
+                                    ...f,
+                                    name: f.name || user?.full_name || "",
+                                    email: f.email || user?.email || "",
+                                    phone: f.phone || user?.phone || "",
+                                    message: `Hi ${business.name}, I would like to enroll or enquire about the course "${c.name}".`,
+                                  }));
+                                  setEnquiryOpen(true);
+                                }}
+                                cartItem={{
+                                  id: `course_${c.id}`,
+                                  name: c.name,
+                                  price: Number(c.fee || c.price || 0),
+                                  image_url: c.thumbnail_url || c.icon_url || null,
+                                  brand: business.name,
+                                  unit: `${c.duration_value || 1} ${c.duration_unit?.replace("_", " ") || "Year"}`,
+                                  business_id: business.id,
+                                  business_name: business.name,
+                                  business_slug: business.slug,
+                                  institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                  seller_user_id: business.user_id ?? null,
+                                  item_type: "service",
+                                  vertical_type: "course",
+                                }}
+                              />
                             </div>
                           </Card>
                         ))}
@@ -4723,8 +4885,8 @@ export function PublicBusinessProfileClient({
                             key={categoryName}
                             className={`rounded-2xl border transition-all overflow-hidden ${
                               isExpanded
-                                ? "border-purple-500/40 bg-card shadow-xs"
-                                : "border-border/60 bg-card/60 hover:border-purple-500/30"
+                                ? "border-[#0066EE]/40 bg-card shadow-xs"
+                                : "border-border/60 bg-card/60 hover:border-[#0066EE]/30"
                             }`}
                           >
                             {/* Accordion Header */}
@@ -4734,7 +4896,7 @@ export function PublicBusinessProfileClient({
                               className="w-full p-4 flex items-center justify-between gap-3 text-left transition-colors hover:bg-muted/30 cursor-pointer"
                             >
                               <div className="flex items-center gap-3 min-w-0">
-                                <span className={`w-1.5 h-5 rounded-full transition-colors ${isExpanded ? "bg-purple-500" : "bg-muted-foreground/40"}`} />
+                                <span className={`w-1.5 h-5 rounded-full transition-colors ${isExpanded ? "bg-[#0066EE]" : "bg-muted-foreground/40"}`} />
                                 <h3 className="text-sm sm:text-base font-bold text-foreground tracking-tight truncate">
                                   {categoryName}
                                 </h3>
@@ -4747,7 +4909,7 @@ export function PublicBusinessProfileClient({
                                 <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline">
                                   {isExpanded ? "Click to collapse" : "Click to view vacancies"}
                                 </span>
-                                <div className={`size-7 rounded-lg bg-muted/60 flex items-center justify-center transition-transform duration-200 ${isExpanded ? "rotate-180 bg-purple-500/10 text-purple-600" : "text-muted-foreground"}`}>
+                                <div className={`size-7 rounded-lg bg-muted/60 flex items-center justify-center transition-transform duration-200 ${isExpanded ? "rotate-180 bg-[#0066EE]/10 text-[#0066EE]" : "text-muted-foreground"}`}>
                                   <ChevronDown className="size-4" />
                                 </div>
                               </div>
@@ -4776,11 +4938,11 @@ export function PublicBusinessProfileClient({
                                   {items.map((j) => (
                                     <Card
                                       key={j.id}
-                                      className="rounded-2xl border border-border/60 bg-card p-4 space-y-3 hover:border-purple-500/40 hover:shadow-sm transition-all flex flex-col justify-between"
+                                      className="rounded-2xl border border-border/60 bg-card p-4 space-y-3 hover:border-[#0066EE]/40 hover:shadow-sm transition-all flex flex-col justify-between"
                                     >
                                       <div className="space-y-2">
                                         <div className="flex items-center justify-between">
-                                          <Badge variant="outline" className="text-[10px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20">
+                                          <Badge variant="outline" className="text-[10px] font-bold bg-[#0066EE]/10 text-[#0066EE] dark:text-blue-400 border-[#0066EE]/20">
                                             {j.department || "General"}
                                           </Badge>
                                           <span className="text-[10px] font-semibold text-muted-foreground">
@@ -4804,13 +4966,35 @@ export function PublicBusinessProfileClient({
                                           <span className="text-muted-foreground">Salary:</span>
                                           <span className="font-bold text-foreground">{j.salary_range || "Competitive"}</span>
                                         </div>
-                                        <Button
-                                          size="sm"
-                                          asChild
-                                          className="w-full h-7 text-xs font-bold rounded-lg bg-purple-600 hover:bg-purple-700 text-white"
-                                        >
-                                          <Link href={`/jobs/${j.slug || j.id}`}>Apply Now</Link>
-                                        </Button>
+                                        <ListingQuickActions
+                                          stopPropagation
+                                          phone={displayPhone}
+                                          whatsapp={displayWhatsapp}
+                                          email={displayEmail}
+                                          whatsappText={`Hi ${business.name}, I would like to apply for the "${j.title}" role.`}
+                                          emailSubject={`Job Application: ${j.title}`}
+                                          onEnquiry={() => {
+                                            setEnquiryForm((f) => ({
+                                              ...f,
+                                              name: f.name || user?.full_name || "",
+                                              email: f.email || user?.email || "",
+                                              phone: f.phone || user?.phone || "",
+                                              message: `Hi ${business.name}, I would like to apply for the "${j.title}" position.`,
+                                            }));
+                                            setEnquiryOpen(true);
+                                          }}
+                                          cartItem={{
+                                            id: `job_${j.id}`,
+                                            name: j.title,
+                                            business_id: business.id,
+                                            business_name: business.name,
+                                            business_slug: business.slug,
+                                            institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                            seller_user_id: business.user_id ?? null,
+                                            item_type: "service",
+                                            vertical_type: "job",
+                                          }}
+                                        />
                                       </div>
                                     </Card>
                                   ))}
@@ -4896,13 +5080,35 @@ export function PublicBusinessProfileClient({
                                 <span className="text-muted-foreground">Salary:</span>
                                 <span className="font-bold text-foreground">{j.salary_range || "Competitive"}</span>
                               </div>
-                              <Button
-                                size="sm"
-                                asChild
-                                className="w-full h-7 text-xs font-bold rounded-lg bg-purple-600 hover:bg-purple-700 text-white"
-                              >
-                                <Link href={`/jobs/${j.slug || j.id}`}>Apply Now</Link>
-                              </Button>
+                              <ListingQuickActions
+                                stopPropagation
+                                phone={displayPhone}
+                                whatsapp={displayWhatsapp}
+                                email={displayEmail}
+                                whatsappText={`Hi ${business.name}, I would like to apply for the "${j.title}" role.`}
+                                emailSubject={`Job Application: ${j.title}`}
+                                onEnquiry={() => {
+                                  setEnquiryForm((f) => ({
+                                    ...f,
+                                    name: f.name || user?.full_name || "",
+                                    email: f.email || user?.email || "",
+                                    phone: f.phone || user?.phone || "",
+                                    message: `Hi ${business.name}, I would like to apply for the "${j.title}" position.`,
+                                  }));
+                                  setEnquiryOpen(true);
+                                }}
+                                cartItem={{
+                                  id: `job_${j.id}`,
+                                  name: j.title,
+                                  business_id: business.id,
+                                  business_name: business.name,
+                                  business_slug: business.slug,
+                                  institution_id: business.institution_profile_id ?? business.institution_id ?? null,
+                                  seller_user_id: business.user_id ?? null,
+                                  item_type: "service",
+                                  vertical_type: "job",
+                                }}
+                              />
                             </div>
                           </Card>
                         ))}

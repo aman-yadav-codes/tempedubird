@@ -82,6 +82,11 @@ interface Order {
   items_summary?: string;
   items?: OrderItem[];
   institution_name?: string;
+  store_name?: string | null;
+  business_name?: string | null;
+  professional_name?: string | null;
+  scheduled_date?: string | null;
+  scheduled_time?: string | null;
   is_seller?: boolean;
   is_buyer?: boolean;
   can_cancel?: boolean;
@@ -423,11 +428,15 @@ export function CustomerOrdersView() {
                       <TableRow key={ord.id} className="hover:bg-muted/50">
                         <TableCell className="font-bold text-xs text-foreground whitespace-nowrap">
                           {ord.order_number}
-                          {isSeller && (
+                          {isSeller ? (
                             <span className="block text-[10px] text-amber-600 font-semibold font-sans">
                               Customer: {ord.customer_name}
                             </span>
-                          )}
+                          ) : (ord.store_name || ord.business_name || ord.professional_name || ord.institution_name) ? (
+                            <span className="block text-[10px] text-sky-600 font-semibold font-sans truncate max-w-[180px]">
+                              Store: {ord.store_name || ord.business_name || ord.professional_name || ord.institution_name}
+                            </span>
+                          ) : null}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                           {new Date(ord.created_at).toLocaleDateString()}
@@ -544,6 +553,11 @@ export function CustomerOrdersView() {
             </DialogTitle>
             <DialogDescription className="text-xs">
               Placed on {selectedOrder && new Date(selectedOrder.created_at).toLocaleString()}
+              {(selectedOrder?.store_name || selectedOrder?.business_name || selectedOrder?.professional_name || selectedOrder?.institution_name) && (
+                <span className="block text-foreground font-semibold mt-0.5">
+                  Store: {selectedOrder.store_name || selectedOrder.business_name || selectedOrder.professional_name || selectedOrder.institution_name}
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
 
@@ -665,6 +679,11 @@ export function CustomerOrdersView() {
                     <p className="text-muted-foreground text-[11px] leading-relaxed">
                       {selectedOrder.shipping_address}
                     </p>
+                    {(selectedOrder.scheduled_date || selectedOrder.scheduled_time) && (
+                      <p className="text-[11px] text-foreground font-medium pt-0.5">
+                        Schedule: {[selectedOrder.scheduled_date ? String(selectedOrder.scheduled_date).slice(0, 10) : null, selectedOrder.scheduled_time].filter(Boolean).join(" • ")}
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -678,6 +697,13 @@ export function CustomerOrdersView() {
                   </div>
                 </div>
               </div>
+
+              {selectedOrder.notes && (
+                <div className="p-3 border rounded-xl bg-muted/30 space-y-1 text-xs">
+                  <div className="font-semibold text-foreground">Order &amp; Store Notes</div>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">{selectedOrder.notes}</p>
+                </div>
+              )}
 
               {/* Seller / Buyer Control Actions */}
               <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t">

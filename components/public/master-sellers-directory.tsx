@@ -48,17 +48,61 @@ export function MasterSellersDirectory({
   const [activeMapSeller, setActiveMapSeller] = useState<MasterSellerItem | null>(null);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("143panda_user_coords");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (typeof parsed?.lat === "number" && typeof parsed?.lng === "number") {
-          setUserCoords({ lat: parsed.lat, lng: parsed.lng });
+    const readCoords = () => {
+      try {
+        const raw =
+          localStorage.getItem("edubird_user_coords") ||
+          localStorage.getItem("143panda_user_coords");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const lat = Number(parsed?.lat);
+          const lng = Number(parsed?.lng);
+          if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+            setUserCoords({ lat, lng });
+            return true;
+          }
         }
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
+      return false;
+    };
+
+    const hasStored = readCoords();
+    if (!hasStored && typeof window !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (readCoords()) return;
+          setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        },
+        () => {},
+        { enableHighAccuracy: false, timeout: 6000 }
+      );
     }
+
+    const handleLocationEvent = (e: any) => {
+      if (e?.detail?.coords !== undefined) {
+        const c = e.detail.coords;
+        if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+          setUserCoords({ lat: Number(c.lat), lng: Number(c.lng) });
+        } else {
+          setUserCoords(null);
+        }
+      } else {
+        readCoords();
+      }
+    };
+
+    const handleStorage = () => {
+      readCoords();
+    };
+
+    window.addEventListener("edubird-location-change", handleLocationEvent);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("edubird-location-change", handleLocationEvent);
+      window.removeEventListener("storage", handleStorage);
+    };
   }, []);
 
   const calcDistanceLabel = (s: MasterSellerItem): string => {

@@ -107,8 +107,12 @@ export function PublicServiceDetailView({
     );
 
     if (added) {
-      toast.success(`${serviceTitle} added to your booked services!`);
-      setIsOpen(true);
+      toast.success(`${serviceTitle} added to your cart!`, {
+        action: {
+          label: "View Cart",
+          onClick: () => setIsOpen(true),
+        },
+      });
     }
   };
 
@@ -243,30 +247,7 @@ export function PublicServiceDetailView({
           >
             <Store className="size-4" /> Select a Provider Below ({inheritedSellers.length})
           </a>
-        ) : (
-          <div className="space-y-2">
-            <Button
-              size="lg"
-              onClick={(e) => {
-                if (!checkBuyerActionAllowed("Please sign in to book an appointment", "make bookings", e)) return;
-                setBookingOpen(true);
-              }}
-              className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm gap-2"
-            >
-              <Calendar className="size-4" /> Book Appointment Now
-            </Button>
-            <Button
-              variant="outline"
-              onClick={(e) => {
-                if (!checkBuyerActionAllowed("Please sign in to add services to your cart", "make bookings", e)) return;
-                handleBookNow();
-              }}
-              className="w-full text-xs font-semibold h-10 cursor-pointer gap-2"
-            >
-              <Sparkles className="size-4 text-primary" /> Add to Service Cart
-            </Button>
-          </div>
-        )
+        ) : null
       }
       quickActions={{
         phone: providerPhone,

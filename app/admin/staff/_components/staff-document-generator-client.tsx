@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   FileText,
   Plus,
@@ -187,6 +188,7 @@ export function StaffDocumentGeneratorClient({
   renderCustomFields,
   mapStaffToDefaultFields,
 }: StaffDocumentGeneratorProps) {
+  const router = useRouter();
   const { isReady } = useAdminGuard();
   const { accessToken, user } = useAuthStore();
   const { activeInstitution } = useActiveInstitution();
@@ -224,6 +226,7 @@ export function StaffDocumentGeneratorClient({
   const [selectedStaffId, setSelectedStaffId] = useState<string>("");
   const [fieldForm, setFieldForm] = useState<Record<string, string>>({});
   const [savingLetter, setSavingLetter] = useState(false);
+  const [salaryRecordValid, setSalaryRecordValid] = useState<boolean | null>(null);
 
   const { saveStatus: docSaveStatus, clearDraft: clearDocDraft } = useProgressiveSave({
     formKey: `staff_doc_gen:${docType}:${selectedTemplate?.id || "draft"}`,
@@ -270,6 +273,39 @@ export function StaffDocumentGeneratorClient({
     }
   }, [activeInstitution?.id, apiEndpoint, authHeaders, docType, isPlatformAdmin, isReady, page, search]);
 
+  const checkSelectedStaffSalaryRecord = useCallback(
+    async (staffIdStr: string) => {
+      if (docType !== "salary_slip" || !staffIdStr || !authHeaders) {
+        setSalaryRecordValid(null);
+        return;
+      }
+      try {
+        const instParam = activeInstitution?.id ? `&institutionId=${activeInstitution.id}` : "";
+        const month = new Date().toISOString().slice(0, 7);
+        const res = await fetch(
+          `/api/admin/staff/salary?mode=self&staffUserId=${staffIdStr}&month=${month}${instParam}`,
+          { headers: authHeaders }
+        );
+        const json = await res.json();
+        if (res.ok) {
+          const rawComps =
+            Array.isArray(json.components) && json.components.length > 0
+              ? json.components
+              : json.salary?.[0]?.components || [];
+          const totalEarnings = rawComps
+            .filter((c: any) => String(c.type || c.component_type || "EARNING").toUpperCase() !== "DEDUCTION")
+            .reduce((acc: number, c: any) => acc + (Number(c.amount) || 0), 0);
+          setSalaryRecordValid(rawComps.length > 0 && totalEarnings > 0);
+        } else {
+          setSalaryRecordValid(false);
+        }
+      } catch {
+        setSalaryRecordValid(false);
+      }
+    },
+    [activeInstitution?.id, authHeaders, docType]
+  );
+
   // Apply staff fields to form
   const applyStaffDetails = useCallback(
     (staff: StaffOption) => {
@@ -279,8 +315,9 @@ export function StaffDocumentGeneratorClient({
         ...mapped,
         referenceNumber: mapped.referenceNumber || generateDocRefNumber(defaultRefPrefix, staff.id),
       }));
+      void checkSelectedStaffSalaryRecord(String(staff.id));
     },
-    [defaultRefPrefix, isPlatformAdmin, mapStaffToDefaultFields, user]
+    [checkSelectedStaffSalaryRecord, defaultRefPrefix, isPlatformAdmin, mapStaffToDefaultFields, user]
   );
 
   // Load available templates on demand
@@ -350,10 +387,22 @@ export function StaffDocumentGeneratorClient({
     return renderTemplateHtml(selectedTemplate.html_template, fieldForm);
   }, [selectedTemplate, fieldForm]);
 
+  const redirectToSalaryRecordPage = (staffIdStr?: string) => {
+    toast.error("Salary record is not added properly. Redirecting to Salary Records to add it first.");
+    setGenerateOpen(false);
+    const salaryPath = toRoleRoutePath("/admin/staff/salary", user);
+    router.push(staffIdStr ? `${salaryPath}?staffUserId=${staffIdStr}` : salaryPath);
+  };
+
   // Save generated document
   const handleSaveDocument = async () => {
     if (!selectedTemplate || !selectedStaffId) {
       toast.error("Please select a template and staff member");
+      return;
+    }
+
+    if (docType === "salary_slip" && salaryRecordValid === false) {
+      redirectToSalaryRecordPage(selectedStaffId);
       return;
     }
 
@@ -386,6 +435,11 @@ export function StaffDocumentGeneratorClient({
       });
 
       const data = await res.json();
+      if (res.status === 400 && data?.code === "SALARY_RECORD_REQUIRED") {
+        setSalaryRecordValid(false);
+        redirectToSalaryRecordPage(selectedStaffId);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "Failed to save document");
 
       toast.success(`${entityName} generated and archived successfully!`);
@@ -927,6 +981,24 @@ export function StaffDocumentGeneratorClient({
                         </SelectContent>
                       </Select>
                     </div>
+
+                    {docType === "salary_slip" && salaryRecordValid === false && (
+                      <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                        <p className="font-bold">Salary Record Required</p>
+                        <p className="text-[11px]">
+                          This staff member does not have a properly configured salary record yet. Add salary components before generating a salary slip.
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => redirectToSalaryRecordPage(selectedStaffId)}
+                          className="h-7 text-xs font-bold border-amber-600/40 text-amber-800 hover:bg-amber-500/20"
+                        >
+                          Go to Salary Records
+                        </Button>
+                      </div>
+                    )}
 
                     {/* Dynamic Form Inputs rendered by parent */}
                     <div className="space-y-3">

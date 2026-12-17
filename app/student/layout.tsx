@@ -588,7 +588,7 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
             >
               <ShoppingCart className="h-4 w-4" />
               {mounted && getTotalCount() > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 bg-[#800000] text-white text-[10px] font-bold h-4 min-w-[16px] px-1 rounded-full flex items-center justify-center">
+                <span className="absolute -top-0.5 -right-0.5 bg-[#0066EE] text-white text-[10px] font-bold h-4 min-w-[16px] px-1 rounded-full flex items-center justify-center">
                   {getTotalCount()}
                 </span>
               )}
@@ -604,7 +604,7 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button className="flex items-center gap-2.5 p-1 rounded-xl hover:bg-muted/80 transition-colors outline-none cursor-pointer">
-                  <div className="h-9 w-9 rounded-full bg-[#800000] text-white font-extrabold text-xs flex items-center justify-center ring-2 ring-[#800000]/20 shrink-0">
+                  <div className="h-9 w-9 rounded-full bg-[#0066EE] text-white font-extrabold text-xs flex items-center justify-center ring-2 ring-[#0066EE]/20 shrink-0">
                     {initials}
                   </div>
                   <div className="hidden lg:flex flex-col text-left leading-tight">
@@ -622,7 +622,7 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
               <DropdownMenuContent align="end" className="w-64 p-2 space-y-1">
                 {/* Header User Details */}
                 <div className="flex items-center gap-3 p-2 pb-3 border-b border-border">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#800000] text-sm font-bold text-white shadow-2xs">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0066EE] text-sm font-bold text-white shadow-2xs">
                     {initials}
                   </div>
                   <div className="flex flex-col min-w-0">
@@ -677,8 +677,8 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
                   className="cursor-pointer py-2.5 px-3 rounded-lg text-primary hover:bg-primary/5 focus:bg-primary/5 focus:text-primary flex items-center justify-between"
                 >
                   <div className="flex items-center gap-2.5">
-                    <Sparkles className="h-4 w-4 text-[#800000]" />
-                    <span className="text-xs font-bold text-[#800000]">Switch Account</span>
+                    <Sparkles className="h-4 w-4 text-[#0066EE]" />
+                    <span className="text-xs font-bold text-[#0066EE]">Switch Account</span>
                   </div>
                   <span className="text-[10px] text-muted-foreground font-medium">All role accounts</span>
                 </DropdownMenuItem>

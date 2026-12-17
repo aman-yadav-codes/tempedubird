@@ -3,6 +3,8 @@
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { AdminUserProfileMenu } from "@/components/admin-user-profile-menu";
+import { AdminNotificationCenter } from "@/components/admin-notification-center";
 import { useRouter, usePathname } from "next/navigation";
 import {
   Shield,
@@ -53,6 +55,7 @@ import {
   Truck,
   HardHat,
   Bed,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -68,6 +71,8 @@ import {
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu";
 import { useUserLocation } from "@/hooks/use-user-location";
+import { useActiveIntent } from "@/hooks/use-active-intent";
+import { LanguageTranslatorMenu } from "@/components/shared/language-translator-menu";
 import { useUserCountry } from "@/hooks/use-user-country";
 import { cn } from "@/lib/utils";
 import {
@@ -292,6 +297,7 @@ export function PlatformAdminHeader() {
   const { country, setCountry, availableCountries } = useUserCountry();
 
   // Search state
+  const { activeMode, intentConfig, clearActiveIntent } = useActiveIntent();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -497,7 +503,8 @@ export function PlatformAdminHeader() {
 
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/public/search?q=${encodeURIComponent(trimmed)}`);
+        const modeParam = activeMode ? `&mode=${encodeURIComponent(activeMode)}` : "";
+        const res = await fetch(`/api/public/search?q=${encodeURIComponent(trimmed)}${modeParam}`);
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.results) {
@@ -513,7 +520,7 @@ export function PlatformAdminHeader() {
     }, 180);
 
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, activeMode]);
 
   useEffect(() => {
     setMounted(true);
@@ -597,19 +604,19 @@ export function PlatformAdminHeader() {
       <header className="fixed top-0 left-0 right-0 z-50 w-full border-b border-sky-100 bg-gradient-to-r from-sky-50/95 via-white/95 to-sky-50/95 backdrop-blur-md transition-colors shadow-2xs">
       <div className="w-full px-3 sm:px-5 lg:px-6 h-16 sm:h-20 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
         {/* Left: 143Panda Platform Brand */}
-        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0 h-full">
           <Link
             href="/"
-            className="flex items-center gap-2 text-foreground hover:opacity-90 transition-opacity shrink-0 py-0.5"
+            className="flex items-end self-end text-foreground hover:opacity-95 transition-opacity shrink-0 pt-1 pb-0 h-full"
             title="143Panda"
           >
-            <div className="relative h-13 sm:h-16 w-auto flex items-center">
+            <div className="relative h-14 sm:h-[74px] w-auto flex items-end overflow-visible">
               <Image
-                src="/images/143panda-logo.png"
+                src="/images/143panda-icon.png"
                 alt="143Panda"
-                width={200}
-                height={70}
-                className="h-12 sm:h-15 w-auto object-contain hover:scale-105 transition-transform"
+                width={130}
+                height={74}
+                className="h-14 sm:h-[74px] w-auto object-contain object-bottom drop-shadow-2xs hover:translate-y-0.5 transition-transform"
                 priority
               />
             </div>
@@ -622,76 +629,55 @@ export function PlatformAdminHeader() {
             <Link href="/partnership" className="text-xs font-medium text-slate-700 hover:text-primary transition-colors">
               Partner with us
             </Link>
-            <Link href="/partnership?program=refer-earn" className="text-xs font-medium text-slate-700 hover:text-primary transition-colors">
-              Refer &amp; Earn
-            </Link>
+            {mounted && intentConfig && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await clearActiveIntent();
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+                  }
+                  if (pathname !== "/") {
+                    router.push("/#intent-marketplace-hub");
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0052CC] text-xs font-bold transition-colors cursor-pointer shrink-0"
+                title="Change browsing mode / intent"
+              >
+                <span className="size-1.5 rounded-full bg-[#0066EE]" />
+                <span>{intentConfig.shortLabel}</span>
+                <span className="text-slate-300">|</span>
+                <RefreshCw className="size-3 text-[#0066EE]" />
+                <span>Change Mode</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Center: Top Navigation Menu with Responsive "More" Handling */}
 
-        {/* Right: Search, Chat/Messages, Cart, Country Flag, Location Selector, User Profile */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          {/* Quick Search Icon Button */}
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
-            title="Search (Ctrl+K)"
-            aria-label="Search"
-          >
-            <Search className="size-4.5" />
-          </button>
-
-          {/* Chat / Message Icon Button */}
-          {mounted && user && isWorkChatAllowed(user, pathname) ? (
-            <WorkChatCenter
-              className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
-              iconClassName="size-4.5"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                if (user) {
-                  router.push(toRoleRoutePath("/admin/operations/work-chat", user));
-                  return;
-                }
-                toast.info("Please sign in to open Work Chat");
-                setAuthDialogTab("signin");
-                setAuthDialogOpen(true);
-              }}
-              className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
-              title={user ? "Messages" : "Sign in to open Chat"}
-              aria-label="Messages"
+        {/* Right: Dashboard (logged-in only), Country Flag, Location Selector, Search, Chat/Messages, Cart, Notifications, User Profile */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {mounted && user && (
+            <Link
+              href={toRoleRoutePath("/admin", user)}
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-slate-700 hover:text-primary hover:bg-sky-100/60 transition-colors shrink-0"
             >
-              <MessageSquare className="size-4.5" />
-            </button>
+              <LayoutDashboard className="size-3.5 text-primary" />
+              <span>Dashboard</span>
+            </Link>
           )}
-
-          {/* Cart Button with vibrant Red Count Badge */}
-          <button
-            type="button"
-            onClick={toggleCart}
-            className="relative p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
-            title="Shopping Cart"
-            aria-label="Shopping Cart"
-          >
-            <ShoppingCart className="size-4.5" />
-            {mounted && getTotalCount() > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-black text-white shadow-xs">
-                {getTotalCount()}
-              </span>
-            )}
-          </button>
-
+          {/* Website Language Translator Dropdown (Default: English) */}
+          <div className="hidden md:flex items-center">
+            <LanguageTranslatorMenu />
+          </div>
           {/* Country Flag Selector (Dynamic Country & Currency: ZA 🇿🇦, IN 🇮🇳, US 🇺🇸 etc.) - Desktop Only */}
           <div className="hidden md:flex items-center">
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 p-1 sm:px-2.5 sm:py-1 rounded-full hover:bg-sky-100/60 transition-colors cursor-pointer text-xs font-bold text-slate-700 shrink-0 border border-sky-100/80 bg-white shadow-2xs"
+                  className="notranslate flex items-center gap-1.5 p-1 sm:px-2.5 sm:py-1 rounded-full hover:bg-sky-100/60 transition-colors cursor-pointer text-xs font-bold text-slate-700 shrink-0 border border-sky-100/80 bg-white shadow-2xs"
                   title={`Country: ${country.name} (${country.currencyCode} ${country.currencySymbol})`}
                 >
                   <span className="text-base leading-none">{country.flag}</span>
@@ -747,94 +733,66 @@ export function PlatformAdminHeader() {
             </button>
           </div>
 
+          {/* Quick Search Icon Button */}
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
+            title="Search (Ctrl+K)"
+            aria-label="Search"
+          >
+            <Search className="size-4.5" />
+          </button>
+
+          {/* Chat / Message Icon Button */}
+          {mounted && user && isWorkChatAllowed(user, pathname) ? (
+            <WorkChatCenter
+              className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
+              iconClassName="size-4.5"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (user) {
+                  router.push(toRoleRoutePath("/admin/operations/work-chat", user));
+                  return;
+                }
+                toast.info("Please sign in to open Work Chat");
+                setAuthDialogTab("signin");
+                setAuthDialogOpen(true);
+              }}
+              className="relative inline-flex items-center justify-center p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
+              title={user ? "Messages" : "Sign in to open Chat"}
+              aria-label="Messages"
+            >
+              <MessageSquare className="size-4.5" />
+            </button>
+          )}
+
+          {/* Cart Button with vibrant Red Count Badge */}
+          <button
+            type="button"
+            onClick={toggleCart}
+            className="relative p-2 rounded-full hover:bg-sky-100/60 text-slate-700 hover:text-sky-700 transition-colors cursor-pointer shrink-0"
+            title="Shopping Cart"
+            aria-label="Shopping Cart"
+          >
+            <ShoppingCart className="size-4.5" />
+            {mounted && getTotalCount() > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-black text-white shadow-xs">
+                {getTotalCount()}
+              </span>
+            )}
+          </button>
+
           {/* User Profile / Login Button - Desktop Only */}
-          <div className="hidden md:flex items-center">
+          <div className="hidden md:flex items-center gap-1">
             {user ? (
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex items-center gap-1 p-1 rounded-full hover:bg-sky-100/60 transition-colors cursor-pointer shrink-0 group outline-none"
-                    title={user.full_name || user.email}
-                  >
-                    <div className="size-8.5 rounded-full bg-sky-500 hover:bg-sky-600 text-white flex items-center justify-center shadow-xs transition-colors">
-                      <User className="size-4.5 text-white" />
-                    </div>
-                    <ChevronDown className="size-3 text-slate-400 group-hover:text-slate-600 transition-transform" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48 p-1.5 rounded-xl shadow-xl border-sky-100">
-                  <DropdownMenuLabel className="px-3 py-1.5 text-xs text-muted-foreground font-semibold truncate">
-                    {user.full_name || user.email}
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem asChild>
-                    <Link
-                      href={toRoleRoutePath("/admin", user)}
-                      className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
-                    >
-                      <LayoutDashboard className="size-4 text-sky-500" />
-                      <span>Dashboard</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link
-                      href="/packages"
-                      className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
-                    >
-                      <Package className="size-4 text-amber-500" />
-                      <span>My Packages</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link
-                      href={toRoleRoutePath("/admin", user)}
-                      className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
-                    >
-                      <Store className="size-4 text-sky-500" />
-                      <span>{user?.has_business_profile || user?.has_professional_profile ? "My Workspace" : "My Dashboard"}</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link
-                      href={
-                        user?.is_super_admin || user?.role_codes?.includes("platform_admin")
-                          ? "/platformadmin/account"
-                          : toRoleRoutePath("/admin/my-profile", user)
-                      }
-                      className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
-                    >
-                      <User className="size-4 text-sky-500" />
-                      <span>Profile</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link
-                      href={
-                        user?.role_codes?.includes("customer") && !user?.has_business_profile
-                          ? "/customer/my-profile?tab=account"
-                          : toRoleRoutePath("/admin/settings", user)
-                      }
-                      className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-slate-700 hover:text-sky-600 rounded-lg hover:bg-sky-50"
-                    >
-                      <Settings className="size-4 text-sky-500" />
-                      <span>Settings</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => {
-                      clearAuth();
-                      toast.success("Signed out successfully");
-                      router.push("/");
-                    }}
-                    className="cursor-pointer text-xs font-semibold py-2 px-3 flex items-center gap-2 text-rose-600 hover:text-rose-700 rounded-lg hover:bg-rose-50"
-                  >
-                    <LogOut className="size-4 text-rose-500" />
-                    <span>Sign Out</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <>
+                <AdminNotificationCenter />
+                <AdminUserProfileMenu />
+              </>
             ) : (
               <Button
                 type="button"
@@ -880,12 +838,57 @@ export function PlatformAdminHeader() {
             </div>
           </div>
           <div className="p-4 space-y-4 max-h-[78vh] overflow-y-auto">
+            {mounted && intentConfig && (
+              <div className="p-3 bg-sky-50/90 rounded-xl border border-sky-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Active Mode
+                  </span>
+                  <span className="text-xs font-extrabold text-[#0052CC] truncate block">
+                    {intentConfig.modeBadge}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    await clearActiveIntent();
+                    setMobileNavOpen(false);
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+                    }
+                    if (pathname !== "/") {
+                      router.push("/#intent-marketplace-hub");
+                    }
+                  }}
+                  className="h-7 px-2.5 text-[11px] font-bold border-sky-200 text-[#0066EE] gap-1 shrink-0"
+                >
+                  <RefreshCw className="size-3" />
+                  <span>Change Mode</span>
+                </Button>
+              </div>
+            )}
             {/* 1. Account / Sign In Section */}
             {user ? (
               <div className="p-3 bg-sky-50/80 rounded-xl border border-sky-100 flex items-center justify-between">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="size-9 rounded-full bg-sky-500 text-white flex items-center justify-center shrink-0 font-bold text-sm shadow-xs">
-                    <User className="size-5" />
+                  <div className="size-9 rounded-full bg-sky-500 text-white flex items-center justify-center shrink-0 font-bold text-sm shadow-xs overflow-hidden">
+                    {((user as any).avatar_url || (user as any).profile_image_url) ? (
+                      <img
+                        src={(user as any).avatar_url || (user as any).profile_image_url}
+                        alt={user.full_name || "User"}
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      (user.full_name || user.email || "U")
+                        .split(" ")
+                        .map((n: string) => n[0])
+                        .filter(Boolean)
+                        .join("")
+                        .slice(0, 2)
+                        .toUpperCase()
+                    )}
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-900 truncate">{user.full_name || "My Account"}</p>
@@ -937,7 +940,11 @@ export function PlatformAdminHeader() {
               </div>
             )}
 
-            {/* 2. Location & Country Selectors (Moved into Toggle Bar) */}
+            {/* 2. Location & Country & Language Selectors (Moved into Toggle Bar) */}
+            <div className="flex items-center justify-between gap-2 pb-1">
+              <span className="text-[11px] font-bold text-slate-500">Translate Website</span>
+              <LanguageTranslatorMenu align="end" />
+            </div>
             <div className="grid grid-cols-2 gap-2">
               {/* Location Button */}
               <button

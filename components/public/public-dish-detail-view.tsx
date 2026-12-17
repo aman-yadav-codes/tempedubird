@@ -298,25 +298,6 @@ export function PublicDishDetailView({ dish, restaurant, relatedDishes = [] }: P
         ) : undefined
       }
       priceCaption="Inclusive of standard kitchen packaging"
-      primaryActions={
-        <Button
-          size="lg"
-          onClick={(e) => {
-            if (
-              !checkBuyerActionAllowed(
-                "Please sign in to order or enquire about this dish",
-                "place orders or enquiries",
-                e
-              )
-            )
-              return;
-            setOrderModalOpen(true);
-          }}
-          className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-sm h-11 gap-2 cursor-pointer"
-        >
-          <UtensilsCrossed className="size-4" /> Order / Enquire Now
-        </Button>
-      }
       quickActions={{
         phone: restPhone,
         whatsapp: restWhatsapp,

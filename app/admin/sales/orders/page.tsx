@@ -616,25 +616,106 @@ export default function SalesOrdersPage() {
         </Card>
       ) : (
         <div className="rounded-xl border border-border/80 overflow-hidden bg-card shadow-xs">
-          <div className="overflow-x-auto">
+          {/* Mobile Card View */}
+          <div className="md:hidden divide-y divide-border/60">
+            {orders.map((ord) => {
+              const isPaid = ord.payment_status === "Paid";
+              const isPending = ord.payment_status === "Pending";
+              const isIncoming = (ord as any).direction
+                ? (ord as any).direction !== "sent"
+                : (ord as any).is_seller !== false;
+              return (
+                <div
+                  key={ord.id}
+                  className={`p-3.5 space-y-2 transition-colors text-xs ${
+                    isIncoming
+                      ? "bg-emerald-50/75 hover:bg-emerald-100/80 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40"
+                      : "bg-rose-50/75 hover:bg-rose-100/80 dark:bg-rose-950/25 dark:hover:bg-rose-950/40"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono font-bold text-foreground flex items-center gap-1.5">
+                        <Receipt className="size-3.5 text-primary shrink-0" />
+                        <span>{ord.order_number}</span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        {new Date(ord.created_at).toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </div>
+                    </div>
+                    <span className="font-bold font-mono text-sm text-foreground">
+                      {formatCurrency(Number(ord.total_amount))}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground truncate">
+                      {ord.store_name || ord.business_name || "143Panda Store"}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Badge
+                        className={`text-[10px] font-bold ${
+                          isPaid
+                            ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
+                            : isPending
+                            ? "bg-amber-500/10 text-amber-600 border-amber-500/20"
+                            : "bg-red-500/10 text-red-600 border-red-500/20"
+                        }`}
+                        variant="outline"
+                      >
+                        {ord.payment_status}
+                      </Badge>
+                      <Badge variant="outline" className="text-[10px] font-bold">
+                        {ord.fulfillment_status}
+                      </Badge>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5 pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleViewReceipt(ord)}
+                      className="h-7 px-2.5 text-xs bg-background/80"
+                    >
+                      <FileText className="size-3.5 mr-1 text-primary" /> View Details
+                    </Button>
+                    <OpenSalesChatButton
+                      sourceType="order"
+                      sourceId={ord.id}
+                      size="sm"
+                      variant="outline"
+                      label="Chat"
+                      className="h-7 px-2.5 text-xs bg-background/80"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop & Tablet Responsive Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-border/80 bg-muted/40 font-bold text-muted-foreground">
-                  <th className="p-3.5 pl-4">Order #</th>
-                  <th className="p-3.5">Customer</th>
-                  <th className="p-3.5">Seller &amp; Store</th>
-                  <th className="p-3.5">Origin Page</th>
-                  <th className="p-3.5 text-right">Amount</th>
-                  <th className="p-3.5">Payment</th>
-                  <th className="p-3.5">Fulfillment</th>
-                  <th className="p-3.5 text-right pr-4">Actions</th>
+                  <th className="p-3 pl-4 whitespace-nowrap">Order #</th>
+                  <th className="p-3">Seller &amp; Store</th>
+                  <th className="p-3 text-right whitespace-nowrap">Amount</th>
+                  <th className="p-3 whitespace-nowrap">Payment</th>
+                  <th className="p-3 whitespace-nowrap">Status</th>
+                  <th className="p-3 text-right pr-4 whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
                 {orders.map((ord) => {
                   const isPaid = ord.payment_status === "Paid";
                   const isPending = ord.payment_status === "Pending";
-                  const isDelivered = ord.fulfillment_status === "Delivered";
+                  const isIncoming = (ord as any).direction
+                    ? (ord as any).direction !== "sent"
+                    : (ord as any).is_seller !== false;
                   const isServiceBooking = Boolean(
                     ord.professional_id ||
                     ord.notes?.toLowerCase().includes("service booking") ||
@@ -642,8 +723,15 @@ export default function SalesOrdersPage() {
                   );
 
                   return (
-                    <tr key={ord.id} className="hover:bg-muted/20 transition-colors">
-                      <td className="p-3.5 pl-4">
+                    <tr
+                      key={ord.id}
+                      className={`transition-colors ${
+                        isIncoming
+                          ? "bg-emerald-50/75 hover:bg-emerald-100/80 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40"
+                          : "bg-rose-50/75 hover:bg-rose-100/80 dark:bg-rose-950/25 dark:hover:bg-rose-950/40"
+                      }`}
+                    >
+                      <td className="p-3 pl-4 whitespace-nowrap">
                         <div className="font-mono font-bold text-foreground flex items-center gap-1.5">
                           <Receipt className="size-3.5 text-primary shrink-0" />
                           <span>{ord.order_number}</span>
@@ -667,53 +755,22 @@ export default function SalesOrdersPage() {
                         )}
                       </td>
 
-                      <td className="p-3.5">
-                        <div className="font-bold text-foreground">{ord.customer_name}</div>
-                        <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                          <span>{ord.customer_email}</span>
-                          {ord.customer_phone && <span>· {ord.customer_phone}</span>}
-                        </div>
-                        {ord.buyer_business_name && (
-                          <div className="mt-1 inline-flex items-center gap-1 rounded bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
-                            <Building2 className="size-2.5 shrink-0" />
-                            <span>Made by: {ord.buyer_business_name}</span>
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="p-3.5">
+                      <td className="p-3">
                         <div className="font-bold text-foreground flex items-center gap-1.5">
                           <Store className="size-3.5 text-primary shrink-0" />
-                          <span className="truncate max-w-[150px]">{ord.store_name || ord.business_name || "143Panda Store"}</span>
+                          <span className="truncate max-w-[180px]">{ord.store_name || ord.business_name || "143Panda Store"}</span>
                         </div>
                         <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5">
                           <User className="size-3 shrink-0" />
-                          <span className="truncate max-w-[150px]">Seller: {ord.seller_name || "Store Merchant"}</span>
+                          <span className="truncate max-w-[180px]">Seller: {ord.seller_name || "Store Merchant"}</span>
                         </div>
                       </td>
 
-                      <td className="p-3.5">
-                        {ord.source_url ? (
-                          <a
-                            href={ord.source_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline bg-primary/5 hover:bg-primary/10 border border-primary/20 rounded-md px-2 py-1 transition-colors"
-                          >
-                            <Globe className="size-3 shrink-0" />
-                            <span className="truncate max-w-[110px]">View Page</span>
-                            <ExternalLink className="size-2.5 shrink-0" />
-                          </a>
-                        ) : (
-                          <span className="text-[11px] text-muted-foreground italic">Explore</span>
-                        )}
-                      </td>
-
-                      <td className="p-3.5 text-right font-bold text-foreground font-mono">
+                      <td className="p-3 text-right font-bold text-foreground font-mono whitespace-nowrap">
                         {formatCurrency(Number(ord.total_amount))}
                       </td>
 
-                      <td className="p-3.5">
+                      <td className="p-3">
                         <div className="flex flex-col gap-1 items-start">
                           <Badge
                             className={`text-[10px] font-bold ${
@@ -727,13 +784,13 @@ export default function SalesOrdersPage() {
                           >
                             {ord.payment_status}
                           </Badge>
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-[10px] text-muted-foreground max-w-[140px] truncate">
                             {ord.payment_method}
                           </span>
                         </div>
                       </td>
 
-                      <td className="p-3.5 min-w-[170px]">
+                      <td className="p-3 whitespace-nowrap">
                         {(ord as any).is_seller === false || (ord as any).direction === "sent" ? (
                           <Badge variant="outline" className="text-[11px] font-bold">
                             {ord.fulfillment_status}
@@ -804,54 +861,62 @@ export default function SalesOrdersPage() {
                         )}
                       </td>
 
-                      <td className="p-3.5 text-right pr-4">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <OpenSalesChatButton
-                            sourceType="order"
-                            sourceId={ord.id}
-                            size="sm"
-                            variant="outline"
-                            label="Chat"
-                            className="h-7 px-2 text-xs"
-                          />
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleViewReceipt(ord)}
-                            className="h-7 text-xs font-bold px-2 gap-1 text-primary hover:text-primary hover:bg-primary/10"
-                          >
-                            <FileText className="size-3.5" />
-                            Details
-                          </Button>
-
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" className="h-7 w-7">
-                                <MoreVertical className="size-3.5" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="text-xs">
-                              <DropdownMenuLabel>Order Options</DropdownMenuLabel>
-                              <DropdownMenuItem onClick={() => handleViewReceipt(ord)} className="gap-2">
-                                <Printer className="size-3.5" /> View & Print Receipt
-                              </DropdownMenuItem>
-                              {(ord as any).is_seller !== false && (ord as any).direction !== "sent" && (
-                                <>
-                                  <DropdownMenuItem onClick={() => handleOpenStatusModal(ord)} className="gap-2">
-                                    <Truck className="size-3.5" /> Update Status & Notes
-                                  </DropdownMenuItem>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuItem
-                                    onClick={() => handleDeleteOrder(ord.id)}
-                                    className="gap-2 text-destructive focus:text-destructive"
-                                  >
-                                    <Trash2 className="size-3.5" /> Delete Order
-                                  </DropdownMenuItem>
-                                </>
+                      <td className="p-3 text-right pr-4 whitespace-nowrap">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" className="size-8 cursor-pointer" title="Order actions" aria-label="Order actions">
+                              <MoreVertical className="size-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-64 text-xs">
+                            <DropdownMenuLabel className="text-[11px] font-normal space-y-1 py-1.5">
+                              <div className="font-semibold text-foreground truncate">
+                                Customer: {ord.customer_name || "—"}
+                              </div>
+                              {(ord.customer_email || ord.customer_phone) && (
+                                <div className="text-[10px] text-muted-foreground truncate">
+                                  {[ord.customer_email, ord.customer_phone].filter(Boolean).join(" • ")}
+                                </div>
                               )}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
+                              {ord.buyer_business_name && (
+                                <div className="text-[10px] font-semibold text-blue-700 dark:text-blue-300 truncate">
+                                  Made by: {ord.buyer_business_name}
+                                </div>
+                              )}
+                            </DropdownMenuLabel>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onClick={() => handleViewReceipt(ord)} className="gap-2 cursor-pointer">
+                              <FileText className="size-3.5 text-primary" /> View Details / Receipt
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={(e) => e.preventDefault()}
+                              className="p-0 focus:bg-accent"
+                            >
+                              <OpenSalesChatButton
+                                sourceType="order"
+                                sourceId={ord.id}
+                                size="sm"
+                                variant="ghost"
+                                label="Chat"
+                                className="w-full justify-start h-8 px-2 text-xs font-normal rounded-sm"
+                              />
+                            </DropdownMenuItem>
+                            {isIncoming && (
+                              <>
+                                <DropdownMenuItem onClick={() => handleOpenStatusModal(ord)} className="gap-2 cursor-pointer">
+                                  <Truck className="size-3.5" /> Update Status & Notes
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onClick={() => handleDeleteOrder(ord.id)}
+                                  className="gap-2 text-destructive focus:text-destructive cursor-pointer"
+                                >
+                                  <Trash2 className="size-3.5" /> Delete Order
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </td>
                     </tr>
                   );

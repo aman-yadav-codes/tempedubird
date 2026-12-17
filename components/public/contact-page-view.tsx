@@ -500,7 +500,7 @@ export function ContactPageView({
         <div className="container mx-auto px-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/10 text-[#800000] border border-rose-500/20 text-xs font-bold uppercase tracking-wider">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 text-[#0066EE] border border-sky-500/20 text-xs font-bold uppercase tracking-wider">
                 {isInstMode ? <School className="h-3.5 w-3.5" /> : <Building2 className="h-3.5 w-3.5" />}
                 <span>{isInstMode ? "Contact Directory" : "Contact & Support"}</span>
               </div>

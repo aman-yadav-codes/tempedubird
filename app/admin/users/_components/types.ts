@@ -50,7 +50,10 @@ export type ExperienceForm = {
 
 export type EducationForm = {
     id: string;
+    academic_level_id?: string;
     qualification: string;
+    board_university_id?: string;
+    board_university_name?: string;
     institution_id: string;
     institution_name?: string;
     from_year: string;

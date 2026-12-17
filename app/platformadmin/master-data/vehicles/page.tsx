@@ -7,7 +7,7 @@ export default function VehicleMastersPage() {
       title="Vehicle Masters Management"
       subtitle="Configure standardized vehicle types, categories, subcategories, brands, models, variants, fuel, transmission, body types, and vehicle conditions."
       iconName="Car"
-      accentColor="from-blue-600 to-indigo-600"
+      accentColor="from-[#0284C7] to-[#0066EE]"
     />
   );
 }

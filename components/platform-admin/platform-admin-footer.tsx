@@ -209,10 +209,10 @@ export function PlatformAdminFooter({
       <div className="py-6 px-3 sm:px-5 lg:px-6 border-b border-border/40">
         <div className="w-full space-y-4">
           {/* 1. Dedicated "Subscribe Now" Section matching user mockup */}
-          <div className="rounded-2xl bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-600 text-white p-5 sm:p-6 shadow-sm overflow-hidden relative">
+          <div className="rounded-2xl bg-gradient-to-r from-[#0284C7] via-[#0066EE] to-[#0052CC] text-white p-5 sm:p-6 shadow-sm overflow-hidden relative">
             {/* Soft decorative background glows */}
-            <div className="absolute -top-12 -right-12 size-48 rounded-full bg-white/10 blur-2xl pointer-events-none" />
-            <div className="absolute -bottom-12 -left-12 size-48 rounded-full bg-indigo-400/20 blur-2xl pointer-events-none" />
+            <div className="absolute -top-12 -right-12 size-48 rounded-full bg-amber-400/20 blur-2xl pointer-events-none" />
+            <div className="absolute -bottom-12 -left-12 size-48 rounded-full bg-sky-300/20 blur-2xl pointer-events-none" />
 
             <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-5 sm:gap-6">
               {/* Left: Text & Badges */}

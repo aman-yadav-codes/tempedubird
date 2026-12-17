@@ -56,7 +56,6 @@ import { UniversalFeedbackDialog } from "@/components/public/universal-feedback-
 import { useAuthStore, useCartStore, checkAuthOrPrompt, checkBuyerActionAllowed } from "@/store";
 import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
-import { CartConflictDialog } from "@/components/checkout/cart-conflict-dialog";
 import { CompactProductCard } from "@/components/shared/compact-product-card";
 import { CompactServiceCard } from "@/components/shared/compact-service-card";
 import { ListingQuickActions } from "@/components/public/listing-quick-actions";
@@ -354,29 +353,6 @@ export function PublicProfessionalProfileClient({
       setCheckoutOpen(true);
     };
 
-    const { items, promptConflict } = useCartStore.getState();
-    if (items.length > 0) {
-      const firstItem = items[0];
-      const curType = firstItem.item_type || "product";
-      const sameStore =
-        (firstItem.professional_id && Number(firstItem.professional_id) === Number(professional.id)) ||
-        (firstItem.business_name && firstItem.business_name.toLowerCase() === professional.name.toLowerCase());
-
-      if (curType === "product" || !sameStore) {
-        promptConflict({
-          currentStoreName: firstItem.business_name || firstItem.brand || "previous store",
-          newStoreName: professional.name,
-          currentType: curType,
-          newType: "service",
-          reason: curType === "product" && !sameStore ? "both" : curType === "product" ? "type" : "store",
-          onConfirm: () => {
-            openServiceCheckout();
-          },
-        });
-        return;
-      }
-    }
-
     openServiceCheckout();
   }
 
@@ -406,29 +382,6 @@ export function PublicProfessionalProfileClient({
       });
       setCheckoutOpen(true);
     };
-
-    const { items, promptConflict } = useCartStore.getState();
-    if (items.length > 0) {
-      const firstItem = items[0];
-      const curType = firstItem.item_type || "product";
-      const sameStore =
-        (firstItem.professional_id && Number(firstItem.professional_id) === Number(professional.id)) ||
-        (firstItem.business_name && firstItem.business_name.toLowerCase() === professional.name.toLowerCase());
-
-      if (curType === "service" || !sameStore) {
-        promptConflict({
-          currentStoreName: firstItem.business_name || firstItem.brand || "previous store",
-          newStoreName: professional.name,
-          currentType: curType,
-          newType: "product",
-          reason: curType === "service" && !sameStore ? "both" : curType === "service" ? "type" : "store",
-          onConfirm: () => {
-            openProductCheckout();
-          },
-        });
-        return;
-      }
-    }
 
     openProductCheckout();
   }
@@ -653,19 +606,7 @@ export function PublicProfessionalProfileClient({
                   <ShieldCheck className="size-4" />
                   <span>Manage Your Profile</span>
                 </Link>
-              ) : (
-                <Button
-                  type="button"
-                  onClick={(e) => {
-                    if (!checkBuyerActionAllowed("Please sign in to book a consultation", "make bookings or send enquiries", e)) return;
-                    setEnquiryOpen(true);
-                  }}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold shadow-md gap-2 cursor-pointer text-xs h-10 px-4"
-                >
-                  <Calendar className="size-4" />
-                  <span>Book Consultation</span>
-                </Button>
-              )}
+              ) : null}
 
               <div className="flex items-center gap-2 min-w-[200px]">
                 <ListingQuickActions
@@ -1510,8 +1451,13 @@ export function PublicProfessionalProfileClient({
                               <CompactProductCard
                                 key={p.id}
                                 product={p}
-                                business={associatedBusiness}
-                                onAddToCart={() => handleOrderProduct(p)}
+                                business={associatedBusiness || {
+                                  id: p.business_id || null,
+                                  name: professional.name,
+                                  slug: professional.slug,
+                                  institution_profile_id: professional.institution_profile_id,
+                                  user_id: professional.user_id,
+                                }}
                               />
                             ))}
                           </div>
@@ -1548,8 +1494,13 @@ export function PublicProfessionalProfileClient({
                           <CompactProductCard
                             key={p.id}
                             product={p}
-                            business={associatedBusiness}
-                            onAddToCart={() => handleOrderProduct(p)}
+                            business={associatedBusiness || {
+                              id: p.business_id || null,
+                              name: professional.name,
+                              slug: professional.slug,
+                              institution_profile_id: professional.institution_profile_id,
+                              user_id: professional.user_id,
+                            }}
                           />
                         ))}
                       </div>
@@ -1755,9 +1706,6 @@ export function PublicProfessionalProfileClient({
           setSubmittedReviews((prev) => [newRev, ...prev]);
         }}
       />
-
-      {/* Cart Conflict Prompt Dialog */}
-      <CartConflictDialog />
     </div>
   );
 }

@@ -38,7 +38,7 @@ const CONTENT_MODULES = [
     href: "/admin/content/tree",
     icon: FolderTree,
     badge: "Hierarchy",
-    color: "from-blue-500/20 to-indigo-500/20 text-blue-600 dark:text-blue-400 border-blue-500/30",
+    color: "from-sky-500/20 to-blue-500/20 text-[#0066EE] dark:text-blue-400 border-sky-500/30",
   },
   {
     title: "Manage Categories",
@@ -46,7 +46,7 @@ const CONTENT_MODULES = [
     href: "/admin/content/categories",
     icon: Edit2,
     badge: "Taxonomy",
-    color: "from-indigo-500/20 to-violet-500/20 text-indigo-600 dark:text-indigo-400 border-indigo-500/30",
+    color: "from-sky-500/20 to-cyan-500/20 text-sky-600 dark:text-sky-400 border-sky-500/30",
   },
   {
     title: "Boards",
@@ -54,7 +54,7 @@ const CONTENT_MODULES = [
     href: "/admin/content/boards",
     icon: BookOpen,
     badge: "Boards Master",
-    color: "from-violet-500/20 to-purple-500/20 text-purple-600 dark:text-purple-400 border-purple-500/30",
+    color: "from-amber-500/20 to-yellow-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30",
   },
   {
     title: "Universities",
@@ -86,7 +86,7 @@ const CONTENT_MODULES = [
     href: "/admin/content/card-templates",
     icon: IdCard,
     badge: "Templates",
-    color: "from-violet-500/20 to-indigo-500/20 text-indigo-600 dark:text-indigo-400 border-indigo-500/30",
+    color: "from-blue-500/20 to-sky-500/20 text-[#0066EE] dark:text-blue-400 border-blue-500/30",
   },
   {
     title: "Assignments",

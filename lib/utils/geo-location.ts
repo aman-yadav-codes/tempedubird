@@ -254,3 +254,221 @@ export async function detectCityFromCoordinates(lat: number, lng: number): Promi
   const detail = await detectLocationDetails(lat, lng);
   return detail.city;
 }
+
+export type GeoCoords = {
+  lat: number;
+  lng: number;
+};
+
+export const STORAGE_KEY_USER_COORDS = "edubird_user_coords";
+export const LEGACY_STORAGE_KEY_USER_COORDS = "143panda_user_coords";
+
+export function readStoredUserCoords(): GeoCoords | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw =
+      localStorage.getItem(STORAGE_KEY_USER_COORDS) ||
+      localStorage.getItem(LEGACY_STORAGE_KEY_USER_COORDS);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const lat = Number(parsed?.lat);
+    const lng = Number(parsed?.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+      return { lat, lng };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+export function writeStoredUserCoords(coords: GeoCoords | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (
+      coords &&
+      Number.isFinite(coords.lat) &&
+      Number.isFinite(coords.lng) &&
+      (coords.lat !== 0 || coords.lng !== 0)
+    ) {
+      const payload = JSON.stringify({ lat: coords.lat, lng: coords.lng });
+      localStorage.setItem(STORAGE_KEY_USER_COORDS, payload);
+      localStorage.setItem(LEGACY_STORAGE_KEY_USER_COORDS, payload);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_USER_COORDS);
+      localStorage.removeItem(LEGACY_STORAGE_KEY_USER_COORDS);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function findCityCoordinates(locationText?: string | null): IndianCity | null {
+  if (!locationText || typeof locationText !== "string") return null;
+  const clean = locationText.trim().toLowerCase();
+  if (!clean || clean === "all locations" || clean === "all" || clean === "online") return null;
+  for (const city of MAJOR_INDIAN_CITIES) {
+    if (
+      clean === city.name.toLowerCase() ||
+      city.aliases.some((alias) => clean === alias || clean.includes(alias)) ||
+      clean.includes(city.name.toLowerCase())
+    ) {
+      return city;
+    }
+  }
+  return null;
+}
+
+export function buildExactLocationDisplay(parts: {
+  name?: string;
+  area?: string;
+  city?: string;
+  secondary_text?: string;
+  description?: string;
+}): string {
+  const name = (parts.name || "").trim();
+  const area = (parts.area || "").trim();
+  const city = (parts.city || "").trim();
+
+  if (area && city && area.toLowerCase() !== city.toLowerCase()) {
+    if (name && !name.toLowerCase().includes(city.toLowerCase())) {
+      return `${name}, ${city}`;
+    }
+    return name || `${area}, ${city}`;
+  }
+  if (name && city && !name.toLowerCase().includes(city.toLowerCase())) {
+    return `${name}, ${city}`;
+  }
+  if (name) return name;
+  if (parts.description) {
+    const segs = parts.description
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (segs.length >= 2) return `${segs[0]}, ${segs[1]}`;
+    return segs[0] || "";
+  }
+  return city || area || "";
+}
+
+export async function resolveLocationSelectionDetails(input: {
+  name?: string;
+  place_id?: string;
+  description?: string;
+  secondary_text?: string;
+  area?: string;
+  city?: string;
+  country?: string;
+  lat?: number | string | null;
+  lng?: number | string | null;
+}): Promise<{
+  label: string;
+  city: string;
+  countryCode: string | null;
+  coords: GeoCoords | null;
+}> {
+  let coords: GeoCoords | null = null;
+  const rawLat = Number(input.lat);
+  const rawLng = Number(input.lng);
+  if (Number.isFinite(rawLat) && Number.isFinite(rawLng) && (rawLat !== 0 || rawLng !== 0)) {
+    coords = { lat: rawLat, lng: rawLng };
+  }
+
+  let resolvedArea = (input.area || "").trim();
+  let resolvedCity = (input.city || "").trim();
+  let resolvedCountry = (input.country || "").trim();
+
+  // Fetch place details if coordinates or city are missing and place_id is available
+  if ((!coords || !resolvedCity) && input.place_id) {
+    try {
+      const res = await fetch(
+        `/api/public/places/autocomplete?action=details&place_id=${encodeURIComponent(input.place_id)}`
+      );
+      if (res.ok) {
+        const details = await res.json();
+        const dLat = Number(details?.lat);
+        const dLng = Number(details?.lng);
+        if (Number.isFinite(dLat) && Number.isFinite(dLng) && (dLat !== 0 || dLng !== 0)) {
+          coords = { lat: dLat, lng: dLng };
+        }
+        if (details?.area && !resolvedArea) resolvedArea = String(details.area).trim();
+        if (details?.city) resolvedCity = String(details.city).trim();
+        if (details?.country) resolvedCountry = String(details.country).trim();
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  // Fallback for named cities / text strings without coordinates
+  if (!coords) {
+    const queryStr = (input.name || input.city || input.description || "").trim();
+    if (queryStr && queryStr.toLowerCase() !== "all locations" && queryStr.toLowerCase() !== "online") {
+      try {
+        const searchRes = await fetch(
+          `/api/public/places/autocomplete?input=${encodeURIComponent(queryStr)}&country=all`
+        );
+        if (searchRes.ok) {
+          const searchJson = await searchRes.json();
+          const first = Array.isArray(searchJson?.predictions) ? searchJson.predictions[0] : null;
+          if (first) {
+            const fLat = Number(first.lat);
+            const fLng = Number(first.lng);
+            if (Number.isFinite(fLat) && Number.isFinite(fLng) && (fLat !== 0 || fLng !== 0)) {
+              coords = { lat: fLat, lng: fLng };
+            } else if (first.place_id) {
+              const detRes = await fetch(
+                `/api/public/places/autocomplete?action=details&place_id=${encodeURIComponent(first.place_id)}`
+              );
+              if (detRes.ok) {
+                const detJson = await detRes.json();
+                const dLat = Number(detJson?.lat);
+                const dLng = Number(detJson?.lng);
+                if (Number.isFinite(dLat) && Number.isFinite(dLng) && (dLat !== 0 || dLng !== 0)) {
+                  coords = { lat: dLat, lng: dLng };
+                }
+                if (!resolvedCity && detJson?.city) resolvedCity = String(detJson.city).trim();
+                if (!resolvedArea && detJson?.area) resolvedArea = String(detJson.area).trim();
+                if (!resolvedCountry && detJson?.country) resolvedCountry = String(detJson.country).trim();
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore network lookup error
+      }
+
+      if (!coords) {
+        const knownCity = findCityCoordinates(queryStr);
+        if (knownCity) {
+          coords = { lat: knownCity.lat, lng: knownCity.lng };
+          if (!resolvedCity) resolvedCity = knownCity.name;
+        }
+      }
+    }
+  }
+
+  const label =
+    buildExactLocationDisplay({
+      name: input.name,
+      area: resolvedArea,
+      city: resolvedCity,
+      secondary_text: input.secondary_text,
+      description: input.description,
+    }) ||
+    resolvedCity ||
+    (input.name || "").trim();
+
+  const knownCityFallback = findCityCoordinates(resolvedCity || label || input.description);
+  const finalCity = resolvedCity || knownCityFallback?.name || "";
+  const countryCode =
+    resolveCountryFromLocation(resolvedCountry || input.description || label) ||
+    (knownCityFallback ? "IN" : null);
+
+  return {
+    label,
+    city: finalCity,
+    countryCode,
+    coords,
+  };
+}

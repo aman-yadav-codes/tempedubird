@@ -124,8 +124,12 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
     );
 
     if (added) {
-      toast.success(`${productTitle} added to your shopping cart!`);
-      setIsOpen(true);
+      toast.success(`${productTitle} added to your shopping cart!`, {
+        action: {
+          label: "View Cart",
+          onClick: () => setIsOpen(true),
+        },
+      });
     }
   };
 
@@ -294,15 +298,7 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
           >
             <Store className="size-4" /> Select a Store Below ({inheritedSellers.length})
           </a>
-        ) : (
-          <Button
-            size="lg"
-            onClick={handleAddToCart}
-            className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-white shadow-sm gap-2"
-          >
-            <ShoppingCart className="size-4" /> Add to Cart
-          </Button>
-        )
+        ) : null
       }
       quickActions={{
         phone: sellerPhone,
@@ -310,6 +306,7 @@ export function PublicProductDetailView({ product, seller, reviews = [] }: Props
         email: seller?.email || product.email,
         whatsappText: `Hi, I am interested in purchasing ${productTitle}.`,
         emailSubject: `Product Enquiry: ${productTitle}`,
+        quantity,
         cartItem: {
           id: cartItemId,
           name: productTitle,

@@ -205,22 +205,24 @@ export async function listEducationSectionRecords(section: string, params: ListP
     }
 
     case "courses-programmes": {
-      const sortCol = ({ id: "mc.id", name: "mc.name", code: "mc.code", authority_type: "mc.authority_type" } as Record<string, string>)[sortKey] || "mc.name";
+      const sortCol = ({ id: "mc.id", name: "mc.name", code: "mc.code", authority_type: "mc.authority_type", education_level_id: "mc.education_level_id" } as Record<string, string>)[sortKey] || "mc.name";
       const where = `WHERE COALESCE(mc.is_deleted, FALSE) = FALSE
         AND ${statusCondition("mc.", status)}
         AND ($1 = '' OR mc.name ILIKE '%' || $1 || '%' OR COALESCE(mc.code, '') ILIKE '%' || $1 || '%' OR mc.id::text = $1)
         AND ($2 = 'all' OR COALESCE(mc.authority_type, '') = $2)
-        AND ($3 = 'all' OR mc.board_id::text = $3 OR mc.university_id::text = $3)`;
+        AND ($3 = 'all' OR mc.education_level_id::text = $3 OR mc.board_id::text = $3 OR mc.university_id::text = $3)`;
       values = [search, filter1, filter2];
       dataSql = `
         SELECT mc.*, b.name AS board_name, COALESCE(u.name, mc.university_name) AS university_label,
           c.name AS category_name, cp.name AS certification_provider_name,
+          al.name AS academic_level_name,
           (SELECT COUNT(*)::int FROM master_course_subjects mcs WHERE mcs.course_id = mc.id) AS subjects_count
         FROM master_courses mc
         LEFT JOIN boards b ON b.id = mc.board_id
         LEFT JOIN universities u ON u.id = mc.university_id
         LEFT JOIN categories c ON c.id = mc.category_id
         LEFT JOIN certification_providers cp ON cp.id = mc.certification_provider_id
+        LEFT JOIN master_records al ON al.id = mc.education_level_id
         ${where}
         ORDER BY ${sortCol} ${sortDir}
         LIMIT $4 OFFSET $5`;
@@ -640,12 +642,14 @@ export async function createEducationSectionRecord(section: string, body: Record
 
     case "courses-programmes": {
       if (!name) throw new Error("Course / Programme name is required");
+      const educationLevelId = numOrNull(body.education_level_id);
+      if (!educationLevelId) throw new Error("Academic Level is required for Course / Programme");
       const catId = numOrNull(body.category_id) || 5;
       const slug = strOrNull(body.slug) || `${makeSlug(name)}-${Date.now().toString(36).slice(-3)}`;
       const res = await db.query(
-        `INSERT INTO master_courses (name, slug, code, category_id, authority_type, board_id, university_id, certification_provider_id, duration_value, duration_unit, description, education_system_id, is_active, created_by, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) RETURNING *`,
-        [name, slug, strOrNull(body.code), catId, body.authority_type || "university", numOrNull(body.board_id), numOrNull(body.university_id), numOrNull(body.certification_provider_id), body.duration_value ? Number(body.duration_value) : null, strOrNull(body.duration_unit) || "years", strOrNull(body.description), numOrNull(body.education_system_id), body.is_active !== false, actorId]
+        `INSERT INTO master_courses (name, slug, code, category_id, education_level_id, authority_type, board_id, university_id, certification_provider_id, duration_value, duration_unit, description, education_system_id, is_active, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15) RETURNING *`,
+        [name, slug, strOrNull(body.code), catId, educationLevelId, body.authority_type || "university", numOrNull(body.board_id), numOrNull(body.university_id), numOrNull(body.certification_provider_id), body.duration_value ? Number(body.duration_value) : null, strOrNull(body.duration_unit) || "years", strOrNull(body.description), numOrNull(body.education_system_id), body.is_active !== false, actorId]
       );
       return res.rows[0];
     }
@@ -925,9 +929,13 @@ export async function updateEducationSectionRecord(section: string, id: number, 
     }
 
     case "courses-programmes": {
+      const educationLevelId = numOrNull(body.education_level_id);
+      if (body.education_level_id !== undefined && !educationLevelId) {
+        throw new Error("Academic Level is required for Course / Programme");
+      }
       const res = await db.query(
-        `UPDATE master_courses SET name = COALESCE($1, name), code = $2, authority_type = COALESCE($3, authority_type), board_id = $4, university_id = $5, duration_value = $6, duration_unit = COALESCE($7, duration_unit), description = $8, education_system_id = $9, is_active = COALESCE($10, is_active), updated_by = $11, updated_at = NOW() WHERE id = $12 RETURNING *`,
-        [strOrNull(body.name), strOrNull(body.code), strOrNull(body.authority_type), numOrNull(body.board_id), numOrNull(body.university_id), body.duration_value ? Number(body.duration_value) : null, strOrNull(body.duration_unit), strOrNull(body.description), numOrNull(body.education_system_id), body.is_active, actorId, id]
+        `UPDATE master_courses SET name = COALESCE($1, name), code = $2, education_level_id = COALESCE($3, education_level_id), authority_type = COALESCE($4, authority_type), board_id = $5, university_id = $6, duration_value = $7, duration_unit = COALESCE($8, duration_unit), description = $9, education_system_id = $10, is_active = COALESCE($11, is_active), updated_by = $12, updated_at = NOW() WHERE id = $13 RETURNING *`,
+        [strOrNull(body.name), strOrNull(body.code), educationLevelId, strOrNull(body.authority_type), numOrNull(body.board_id), numOrNull(body.university_id), body.duration_value ? Number(body.duration_value) : null, strOrNull(body.duration_unit), strOrNull(body.description), numOrNull(body.education_system_id), body.is_active, actorId, id]
       );
       return res.rows[0];
     }

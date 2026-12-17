@@ -45,6 +45,7 @@ import {
   ExternalLink,
   Boxes,
   Package,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore, useCartStore } from "@/store";
@@ -63,12 +64,18 @@ import { AuthModalDialog } from "@/components/auth/auth-modal-dialog";
 import { AccountSwitcherDialog } from "@/components/auth/account-switcher-dialog";
 import { CartDrawer } from "@/components/checkout/cart-drawer";
 import { WorkChatCenter } from "@/components/operations/work-chat-center";
+import { AdminNotificationCenter } from "@/components/admin-notification-center";
+import { AdminUserProfileMenu } from "@/components/admin-user-profile-menu";
 import { isWorkChatAllowed } from "@/lib/auth/work-chat-access";
 import { toRoleRoutePath } from "@/lib/auth/role-routes";
 import type { PublicInstitutionNavItem, PublicNavbarBrand } from "@/lib/api/public-nav";
 
 import { useCategoryAvailability, type CategoryKey } from "@/hooks/use-category-availability";
 import { useUserLocation } from "@/hooks/use-user-location";
+import { useActiveIntent } from "@/hooks/use-active-intent";
+import { LanguageTranslatorMenu } from "@/components/shared/language-translator-menu";
+import { findCityCoordinates, resolveLocationSelectionDetails } from "@/lib/utils/geo-location";
+import { extractCleanCity } from "@/lib/utils/seo-slug";
 import { LocationPermissionBanner } from "@/components/public/location-permission-modal";
 import { parseSearchIntent } from "@/lib/utils/search-intent";
 
@@ -227,6 +234,7 @@ export function PublicNavbar({
     requestLocation,
     availableLocations,
   } = useUserLocation();
+  const { intentConfig, clearActiveIntent } = useActiveIntent();
 
   const [navLocationQuery, setNavLocationQuery] = useState("");
   const [navLocationSuggestions, setNavLocationSuggestions] = useState<any[]>([]);
@@ -271,7 +279,8 @@ export function PublicNavbar({
     const intent = parseSearchIntent(query);
     const finalParam = intent.cleanQuery ? encodeURIComponent(intent.cleanQuery) : encodeURIComponent(query);
     const separator = intent.targetRoute.includes("?") ? "&" : "?";
-    const locParam = location && location !== "All Locations" ? `&location=${encodeURIComponent(location)}&city=${encodeURIComponent(location)}` : "";
+    const cleanCity = extractCleanCity(location);
+    const locParam = location && location !== "All Locations" ? `&location=${encodeURIComponent(location)}&city=${encodeURIComponent(cleanCity || location)}` : "";
 
     const targetUrl = intent.targetRoute.startsWith("/explore")
       ? `${intent.targetRoute}${separator}q=${finalParam}${locParam}`
@@ -289,12 +298,12 @@ export function PublicNavbar({
   return (
     <header className="sticky top-0 z-50 w-full bg-white shadow-2xs border-b border-gray-100">
       {/* Top Header Bar */}
-      <div className="w-full px-3 sm:px-5 lg:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-3">
+      <div className="w-full px-3 sm:px-5 lg:px-6 pt-1 pb-0 flex items-center justify-between gap-2 sm:gap-3 min-h-[60px] sm:min-h-[68px]">
         {/* Left: Brand Logo & Name (Dynamically switches to Institution Brand for Institution Admin) */}
-        <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
+        <Link href="/" className={cn("flex items-center gap-2.5 shrink-0 group", !isInstitutionView && "self-end items-end")}>
           {isInstitutionView ? (
             <>
-              <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#800000] to-rose-900 text-white font-black text-sm shadow-sm overflow-hidden border border-rose-200/50">
+              <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0284C7] to-[#0066EE] text-white font-black text-sm shadow-sm overflow-hidden border border-sky-200/50">
                 {(institutionInfo?.logo_url || brand?.logoUrl) ? (
                   <Image
                     src={institutionInfo?.logo_url || brand?.logoUrl || ""}
@@ -309,24 +318,24 @@ export function PublicNavbar({
                 )}
               </div>
               <div className="flex flex-col min-w-0 max-w-[130px] sm:max-w-[190px] md:max-w-[230px] leading-tight">
-                <span className="text-xs sm:text-sm font-bold text-gray-900 tracking-tight truncate group-hover:text-rose-700 transition-colors">
+                <span className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight truncate group-hover:text-[#0066EE] transition-colors">
                   {institutionDisplayName}
                 </span>
-                <span className="text-[9px] font-semibold text-rose-700 uppercase tracking-wider truncate">
+                <span className="text-[9px] font-semibold text-[#0066EE] uppercase tracking-wider truncate">
                   {Boolean(process.env.NEXT_PUBLIC_BUSINESS_ID || process.env.NEXT_PUBLIC_APP_MODE === "business") ? "Official Portal" : "Campus Portal"}
                 </span>
               </div>
             </>
           ) : (
             <>
-              <div className="relative flex h-12 sm:h-14 w-auto shrink-0 items-center">
+              <div className="relative flex h-14 sm:h-16 w-auto shrink-0 items-end self-end -mb-0.5">
                 <Image
-                  src="/images/143panda-logo.png"
+                  src="/images/143panda-icon.png"
                   alt="143Panda"
-                  width={180}
+                  width={120}
                   height={64}
                   priority
-                  className="h-11 sm:h-13 w-auto object-contain hover:scale-105 transition-transform"
+                  className="h-14 sm:h-16 w-auto object-contain object-bottom hover:translate-y-0.5 transition-transform"
                 />
               </div>
             </>
@@ -343,11 +352,11 @@ export function PublicNavbar({
                 className={cn(
                   "flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg whitespace-nowrap text-xs font-semibold transition-all duration-200 cursor-pointer select-none shrink-0",
                   pathname.startsWith("/about")
-                    ? "bg-[#FEE2E2] text-[#991B1B] font-bold shadow-2xs border border-rose-200/60"
-                    : "text-[#800000] hover:text-[#991B1B] hover:bg-rose-100/50"
+                    ? "bg-[#EFF6FF] text-[#0052CC] font-bold shadow-2xs border border-sky-200/70"
+                    : "text-slate-700 hover:text-[#0066EE] hover:bg-sky-50"
                 )}
               >
-                <Info className="h-3.5 w-3.5 shrink-0 text-[#800000]" />
+                <Info className="h-3.5 w-3.5 shrink-0 text-[#0066EE]" />
                 <span>About Us</span>
               </Link>
 
@@ -363,11 +372,11 @@ export function PublicNavbar({
                     className={cn(
                       "flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg whitespace-nowrap text-xs font-semibold transition-all duration-200 cursor-pointer select-none shrink-0",
                       isActive
-                        ? "bg-[#FEE2E2] text-[#991B1B] font-bold shadow-2xs border border-rose-200/60"
-                        : "text-[#800000] hover:text-[#991B1B] hover:bg-rose-100/50"
+                        ? "bg-[#EFF6FF] text-[#0052CC] font-bold shadow-2xs border border-sky-200/70"
+                        : "text-slate-700 hover:text-[#0066EE] hover:bg-sky-50"
                     )}
                   >
-                    <Icon className={cn("h-3.5 w-3.5 shrink-0", isActive ? "text-[#991B1B]" : "text-[#800000]")} />
+                    <Icon className={cn("h-3.5 w-3.5 shrink-0", isActive ? "text-[#0052CC]" : "text-[#0066EE]")} />
                     <span>{item.label}</span>
                   </Link>
                 );
@@ -389,11 +398,11 @@ export function PublicNavbar({
                     className={cn(
                       "flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg whitespace-nowrap text-xs font-semibold transition-all duration-200 cursor-pointer select-none shrink-0",
                       isActive
-                        ? "bg-[#FEE2E2] text-[#991B1B] font-bold shadow-2xs border border-rose-200/60"
-                        : "text-[#800000] hover:text-[#991B1B] hover:bg-rose-100/50"
+                        ? "bg-[#EFF6FF] text-[#0052CC] font-bold shadow-2xs border border-sky-200/70"
+                        : "text-slate-700 hover:text-[#0066EE] hover:bg-sky-50"
                     )}
                   >
-                    <Icon className={cn("h-3.5 w-3.5 shrink-0", isActive ? "text-[#991B1B]" : "text-[#800000]")} />
+                    <Icon className={cn("h-3.5 w-3.5 shrink-0", isActive ? "text-[#0052CC]" : "text-[#0066EE]")} />
                     <span>{item.label}</span>
                   </Link>
                 );
@@ -404,6 +413,27 @@ export function PublicNavbar({
 
         {/* Right Actions & Dropdowns */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {!isInstitutionView && intentConfig && (
+            <button
+              type="button"
+              onClick={async () => {
+                await clearActiveIntent();
+                if (typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("143panda-open-intent-selector"));
+                }
+                if (pathname !== "/") {
+                  router.push("/#intent-marketplace-hub");
+                }
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0052CC] text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+              title="Change active browsing mode"
+            >
+              <span>{intentConfig.shortLabel}</span>
+              <RefreshCw className="size-3 text-[#0066EE]" />
+              <span>Change Mode</span>
+            </button>
+          )}
+          <LanguageTranslatorMenu compactOnMobile />
           {/* Location Dropdown (Hidden on Institution Website) */}
           {!isInstitutionView && (
             <DropdownMenu modal={false}>
@@ -414,7 +444,7 @@ export function PublicNavbar({
                   title={`Location: ${location}`}
                   aria-label="Select Location"
                 >
-                  <MapPin className="h-4 w-4 text-rose-600 shrink-0" />
+                  <MapPin className="h-4 w-4 text-[#0066EE] shrink-0" />
                   <span className="hidden sm:inline text-xs font-bold max-w-[100px] truncate text-gray-800">
                     {location}
                   </span>
@@ -425,9 +455,9 @@ export function PublicNavbar({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56 p-1.5 space-y-1">
-                <div className="px-2 py-1.5 bg-rose-50/50 rounded-lg mb-1 flex items-center justify-between gap-2">
+                <div className="px-2 py-1.5 bg-sky-50/80 rounded-lg mb-1 flex items-center justify-between gap-2">
                   <div className="flex flex-col min-w-0">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0052CC]">
                       Active Region
                     </span>
                     <span className="text-xs font-bold text-gray-900 truncate">
@@ -496,11 +526,13 @@ export function PublicNavbar({
                     {navLocationSuggestions.map((item) => (
                       <DropdownMenuItem
                         key={item.id || item.place_id}
-                        onClick={() => {
-                          const chosen = item.name || item.description.split(",")[0].trim();
-                          setLocation(chosen, false);
+                        onClick={async () => {
+                          const quickFallback = item.name || (item.description ? item.description.split(",")[0].trim() : "");
                           setNavLocationQuery("");
                           setNavLocationSuggestions([]);
+                          const resolved = await resolveLocationSelectionDetails(item);
+                          const chosenLabel = resolved.label || quickFallback;
+                          setLocation(chosenLabel, false, resolved.countryCode, resolved.coords);
                         }}
                         className="cursor-pointer text-xs py-1.5 px-2 rounded-lg flex items-start gap-1.5"
                       >
@@ -522,7 +554,19 @@ export function PublicNavbar({
                   {availableLocations.map((loc) => (
                     <DropdownMenuItem
                       key={loc}
-                      onClick={() => setLocation(loc, false)}
+                      onClick={async () => {
+                        if (loc === "All Locations" || loc === "Online") {
+                          setLocation(loc, false, null, null);
+                          return;
+                        }
+                        const known = findCityCoordinates(loc);
+                        if (known) {
+                          setLocation(loc, false, "IN", { lat: known.lat, lng: known.lng });
+                          return;
+                        }
+                        const resolved = await resolveLocationSelectionDetails({ name: loc });
+                        setLocation(resolved.label || loc, false, resolved.countryCode, resolved.coords);
+                      }}
                       className={cn(
                         "cursor-pointer text-xs py-1.5 px-2.5 rounded-lg font-medium",
                         location === loc && "font-bold text-rose-700 bg-rose-50"
@@ -576,153 +620,17 @@ export function PublicNavbar({
 
           {/* Logged In User Profile Pill & Notifications vs Sign In Button */}
           {isAuthenticated && user ? (
-            <>
-
-              {/* Notification Bell */}
+            <div className="flex items-center gap-1 shrink-0">
               <Link
-                href={toRoleRoutePath("/admin/notifications", user)}
-                className="relative p-1.5 sm:p-2 rounded-full hover:bg-gray-100 text-gray-700 transition-colors cursor-pointer shrink-0"
-                aria-label="Notifications"
+                href={toRoleRoutePath("/admin", user)}
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-gray-700 hover:text-primary hover:bg-gray-100 transition-colors shrink-0"
               >
-                <Bell className="h-4 w-4 sm:h-5 sm:w-5 text-gray-700" />
-                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#800000] px-1 text-[10px] font-bold text-white shadow-2xs">
-                  6
-                </span>
+                <LayoutDashboard className="h-3.5 w-3.5 text-primary" />
+                <span>Dashboard</span>
               </Link>
-
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex items-center justify-center p-0.5 rounded-full hover:ring-2 hover:ring-rose-200 transition-all outline-none cursor-pointer shrink-0"
-                    title={displayName || "User profile"}
-                    aria-label="User profile"
-                  >
-                    <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-[#800000] text-xs font-bold text-white shadow-2xs overflow-hidden hover:opacity-90 transition-opacity">
-                      {initials}
-                    </div>
-                  </button>
-                </DropdownMenuTrigger>
-
-                <DropdownMenuContent align="end" className="w-64 p-2 space-y-1">
-                  {/* Header User Details */}
-                  <div className="flex items-center gap-3 p-2 pb-3 border-b border-gray-100">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#800000] text-sm font-bold text-white shadow-2xs">
-                      {initials}
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <p className="text-sm font-bold text-gray-900 truncate">{displayName}</p>
-                      <p className="text-xs text-gray-500 truncate">{displaySubtext}</p>
-                    </div>
-                  </div>
-
-                  {/* Dropdown Items */}
-                  {isBusinessMode && renderDashboardMenuItem()}
-
-                  <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
-                    <Link href="/packages" className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2.5">
-                        <Package className="h-4 w-4 text-amber-500" />
-                        <span className="text-xs font-semibold text-gray-900">My Packages</span>
-                      </div>
-                      <span className="text-[10px] text-amber-600 font-bold">Active & Plans</span>
-                    </Link>
-                  </DropdownMenuItem>
-                  {!isPlatformAdmin && (
-                    <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
-                      <Link
-                        href={institutionInfo?.slug ? `/institutes/${institutionInfo.slug}` : (activeInstitutionId ? `/institutes/${activeInstitutionId}` : "/explore")}
-                        target="_blank"
-                        className="flex items-center justify-between w-full"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Store className="h-4 w-4 text-rose-600" />
-                          <span className="text-xs font-semibold text-gray-900">Store Front</span>
-                        </div>
-                        <span className="text-[10px] text-gray-400">Live storefront ↗</span>
-                      </Link>
-                    </DropdownMenuItem>
-                  )}
-
-                  {!isBusinessMode && renderDashboardMenuItem()}
-
-                  <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
-                    <Link href={toRoleRoutePath("/admin/account", user)} className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2.5">
-                        <User className="h-4 w-4 text-gray-700" />
-                        <span className="text-xs font-semibold text-gray-900">Profile</span>
-                      </div>
-                      <span className="text-[10px] text-gray-400">Manage your profile</span>
-                    </Link>
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
-                    <Link href={toRoleRoutePath("/admin/company", user)} className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2.5">
-                        <Settings className="h-4 w-4 text-gray-700" />
-                        <span className="text-xs font-semibold text-gray-900">My Preferences</span>
-                      </div>
-                      <span className="text-[10px] text-gray-400">Account settings</span>
-                    </Link>
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
-                    <Link href={toRoleRoutePath("/admin/notifications", user)} className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2.5">
-                        <Bell className="h-4 w-4 text-gray-700" />
-                        <span className="text-xs font-semibold text-gray-900">Notifications</span>
-                      </div>
-                      <span className="text-[10px] text-gray-400">View all notifications</span>
-                    </Link>
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem asChild className="cursor-pointer py-2.5 px-3 rounded-lg">
-                    <Link href="/faqs" className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2.5">
-                        <HelpCircle className="h-4 w-4 text-gray-700" />
-                        <span className="text-xs font-semibold text-gray-900">Help & Support</span>
-                      </div>
-                      <span className="text-[10px] text-gray-400">Get help & support</span>
-                    </Link>
-                  </DropdownMenuItem>
-
-                  {!isBusinessMode && (
-                    <DropdownMenuItem
-                      onClick={() => setSwitchAccountOpen(true)}
-                      className="cursor-pointer py-2.5 px-3 rounded-lg text-primary hover:bg-primary/5 focus:bg-primary/5 focus:text-primary flex items-center justify-between"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <Sparkles className="h-4 w-4 text-[#800000]" />
-                        <span className="text-xs font-bold text-[#800000]">Switch Account</span>
-                      </div>
-                      <span className="text-[10px] text-muted-foreground font-medium">All role accounts</span>
-                    </DropdownMenuItem>
-                  )}
-
-                  <DropdownMenuSeparator className="my-1" />
-
-                  <DropdownMenuItem
-                    onClick={async () => {
-                      try {
-                        await fetch("/api/auth/logout", { method: "POST" });
-                      } finally {
-                        clearAuth();
-                        clearBrowserSessionData();
-                        toast.success("You have been signed out.");
-                        window.location.href = "/";
-                      }
-                    }}
-                    className="cursor-pointer py-2.5 px-3 rounded-lg text-rose-600 focus:text-rose-600 flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <LogOut className="h-4 w-4 text-rose-600" />
-                      <span className="text-xs font-bold text-rose-600">Logout</span>
-                    </div>
-                    <span className="text-[10px] text-rose-400">Sign out from account</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>
+              <AdminNotificationCenter />
+              <AdminUserProfileMenu />
+            </div>
           ) : (
             <button
               type="button"
@@ -730,7 +638,7 @@ export function PublicNavbar({
                 setAuthDialogTab("signin");
                 setAuthDialogOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-bold rounded-xl bg-[#800000] text-white hover:bg-[#600000] shadow-2xs transition-colors cursor-pointer shrink-0"
+              className="flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-bold rounded-xl bg-[#0066EE] text-white hover:bg-[#0052CC] shadow-2xs transition-colors cursor-pointer shrink-0"
             >
               <User className="h-3.5 w-3.5" />
               <span>Sign In</span>
@@ -760,7 +668,7 @@ export function PublicNavbar({
               placeholder={isInstitutionView ? `Search ${institutionDisplayName}...` : "Search courses, institutes, teachers..."}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none transition-all"
+              className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-[#0066EE] outline-none transition-all"
             />
           </form>
 
@@ -778,11 +686,11 @@ export function PublicNavbar({
                 className={cn(
                   "flex items-center gap-2 p-2.5 rounded-xl text-xs font-semibold transition-all",
                   pathname.startsWith("/about")
-                    ? "bg-rose-100 text-rose-900 font-bold border border-rose-200"
-                    : "text-gray-800 hover:bg-gray-100"
+                    ? "bg-sky-50 text-[#0052CC] font-bold border border-sky-200"
+                    : "text-slate-800 hover:bg-slate-100"
                 )}
               >
-                <Info className="h-4 w-4 text-[#800000]" />
+                <Info className="h-4 w-4 text-[#0066EE]" />
                 <span>About Us</span>
               </Link>
 
@@ -799,11 +707,11 @@ export function PublicNavbar({
                       className={cn(
                         "flex items-center gap-2 p-2 rounded-xl text-xs font-semibold transition-all",
                         isActive
-                          ? "bg-rose-100 text-rose-900 font-bold border border-rose-200"
-                          : "text-gray-800 hover:bg-gray-100"
+                          ? "bg-sky-50 text-[#0052CC] font-bold border border-sky-200"
+                          : "text-slate-800 hover:bg-slate-100"
                       )}
                     >
-                      <Icon className={cn("h-4 w-4", isActive ? "text-rose-700" : "text-[#800000]")} />
+                      <Icon className={cn("h-4 w-4", isActive ? "text-[#0052CC]" : "text-[#0066EE]")} />
                       <span>{item.label}</span>
                     </Link>
                   );
@@ -827,11 +735,11 @@ export function PublicNavbar({
                       className={cn(
                         "flex items-center gap-2 p-2 rounded-xl text-xs font-semibold transition-all",
                         isActive
-                          ? "bg-rose-100 text-rose-900 font-bold border border-rose-200"
-                          : "text-gray-800 hover:bg-gray-100"
+                          ? "bg-sky-50 text-[#0052CC] font-bold border border-sky-200"
+                          : "text-slate-800 hover:bg-slate-100"
                       )}
                     >
-                      <Icon className={cn("h-4 w-4", isActive ? "text-rose-700" : "text-[#800000]")} />
+                      <Icon className={cn("h-4 w-4", isActive ? "text-[#0052CC]" : "text-[#0066EE]")} />
                       <span>{item.label}</span>
                     </Link>
                   );
@@ -843,7 +751,7 @@ export function PublicNavbar({
                 <Link
                   href="/contact"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl border border-rose-200 bg-rose-50/50 text-[#800000] font-bold text-xs hover:bg-rose-100 transition-colors"
+                  className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl border border-sky-200 bg-sky-50/60 text-[#0066EE] font-bold text-xs hover:bg-sky-100 transition-colors"
                 >
                   <Plus className="h-4 w-4" />
                   <span>Partner With Us / Enquire</span>

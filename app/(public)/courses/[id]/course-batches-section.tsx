@@ -519,7 +519,7 @@ function BatchRowItem({
             <Button
               size="sm"
               onClick={() => onOpenEnquiry(batch, selectedFeeMode)}
-              className="text-xs font-bold bg-[#800000] hover:bg-[#600000] text-white rounded-xl h-10 px-4 gap-1.5 cursor-pointer shadow-2xs"
+              className="text-xs font-bold bg-[#0066EE] hover:bg-[#0052CC] text-white rounded-xl h-10 px-4 gap-1.5 cursor-pointer shadow-2xs"
             >
               <Send className="size-3.5 shrink-0" />
               <span>Enquiry</span>
@@ -685,7 +685,7 @@ export function CourseBatchesSection({
                   setSelectedFee(null);
                   setEnquiryOpen(true);
                 }}
-                className="text-xs font-bold bg-[#800000] hover:bg-[#600000] text-white rounded-xl h-9 gap-1.5 cursor-pointer"
+                className="text-xs font-bold bg-[#0066EE] hover:bg-[#0052CC] text-white rounded-xl h-9 gap-1.5 cursor-pointer"
               >
                 <Send className="size-3.5" />
                 <span>Enquire Now</span>

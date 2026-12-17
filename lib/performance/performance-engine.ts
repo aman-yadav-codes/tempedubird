@@ -346,9 +346,8 @@ export async function awardMonthlyAdminRewards(
       LEFT JOIN user_roles ur ON ur.user_id = u.id
       LEFT JOIN roles r ON r.id = ur.role_id
       WHERE (
-        u.role ILIKE '%admin%' OR
         r.name ILIKE '%admin%' OR
-        r.role_name ILIKE '%admin%'
+        r.code ILIKE '%admin%'
       )
       AND COALESCE(u.is_active, TRUE) = TRUE AND COALESCE(u.is_deleted, FALSE) = FALSE
     `);

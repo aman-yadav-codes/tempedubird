@@ -367,7 +367,7 @@ export default function SalesCommissionsPage() {
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/10 text-[#800000] border border-rose-500/20 text-xs font-bold uppercase tracking-wider mb-1.5">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 text-[#0066EE] border border-sky-500/20 text-xs font-bold uppercase tracking-wider mb-1.5">
             <Percent className="h-3.5 w-3.5" />
             <span>Sales & Employee Incentive Desk</span>
           </div>
@@ -401,7 +401,7 @@ export default function SalesCommissionsPage() {
               resetCommissionForm();
               setLogDialogOpen(true);
             }}
-            className="bg-[#800000] hover:bg-rose-800 text-white font-bold text-xs h-9 shadow-sm"
+            className="bg-[#0066EE] hover:bg-[#0052CC] text-white font-bold text-xs h-9 shadow-sm"
           >
             <Plus className="h-4 w-4 mr-1.5" /> Log Employee Commission
           </Button>
@@ -452,7 +452,7 @@ export default function SalesCommissionsPage() {
         <Card className="p-4 rounded-2xl border bg-card shadow-xs space-y-1">
           <div className="flex items-center justify-between text-muted-foreground">
             <span className="text-xs font-bold uppercase">Sales Revenue Influenced</span>
-            <div className="h-8 w-8 rounded-xl bg-rose-500/10 text-[#800000] flex items-center justify-center font-bold">
+            <div className="h-8 w-8 rounded-xl bg-sky-500/10 text-[#0066EE] flex items-center justify-center font-bold">
               <TrendingUp className="h-4 w-4" />
             </div>
           </div>
@@ -638,7 +638,7 @@ export default function SalesCommissionsPage() {
                 setRuleRate("7.5");
                 setRuleDialogOpen(true);
               }}
-              className="text-xs font-bold bg-[#800000] text-white"
+              className="text-xs font-bold bg-[#0066EE] hover:bg-[#0052CC] text-white"
             >
               <Plus className="h-3.5 w-3.5 mr-1" /> Add Commission Rule
             </Button>
@@ -650,7 +650,7 @@ export default function SalesCommissionsPage() {
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <h4 className="font-bold text-sm text-foreground leading-snug">{r.title}</h4>
-                    <Badge className="bg-rose-500/10 text-[#800000] border-rose-500/30 text-xs font-extrabold font-mono">
+                    <Badge className="bg-sky-500/10 text-[#0066EE] border-sky-500/30 text-xs font-extrabold font-mono">
                       {r.commission_percentage}%
                     </Badge>
                   </div>
@@ -857,7 +857,7 @@ export default function SalesCommissionsPage() {
               <Button type="button" variant="outline" size="sm" onClick={() => setLogDialogOpen(false)} className="text-xs">
                 Cancel
               </Button>
-              <Button type="submit" disabled={savingCommission} size="sm" className="bg-[#800000] text-white font-bold text-xs">
+              <Button type="submit" disabled={savingCommission} size="sm" className="bg-[#0066EE] hover:bg-[#0052CC] text-white font-bold text-xs">
                 {savingCommission ? "Saving..." : "Save Commission Record"}
               </Button>
             </div>
@@ -967,7 +967,7 @@ export default function SalesCommissionsPage() {
               <Button type="button" variant="outline" size="sm" onClick={() => setRuleDialogOpen(false)} className="text-xs">
                 Cancel
               </Button>
-              <Button type="submit" disabled={savingRule} size="sm" className="bg-[#800000] text-white font-bold text-xs">
+              <Button type="submit" disabled={savingRule} size="sm" className="bg-[#0066EE] hover:bg-[#0052CC] text-white font-bold text-xs">
                 {savingRule ? "Saving..." : "Save Policy"}
               </Button>
             </div>

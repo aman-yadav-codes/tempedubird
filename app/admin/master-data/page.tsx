@@ -43,7 +43,7 @@ const MASTER_DATA_MODULES = [
     icon: FolderTree,
     description: "Multi-level taxonomic hierarchy for courses, departments, streams, and specializations.",
     badge: "Taxonomy",
-    color: "from-blue-500/10 to-indigo-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400",
+    color: "from-sky-500/10 to-blue-500/10 border-sky-500/20 text-[#0066EE] dark:text-blue-400",
   },
   {
     title: "Manage Categories",
@@ -51,7 +51,7 @@ const MASTER_DATA_MODULES = [
     icon: Edit2,
     description: "Create, rename, re-parent, and map categories directly to academic boards.",
     badge: "Categories",
-    color: "from-indigo-500/10 to-violet-500/10 border-indigo-500/20 text-indigo-600 dark:text-indigo-400",
+    color: "from-sky-500/10 to-cyan-500/10 border-sky-500/20 text-sky-600 dark:text-sky-400",
   },
   {
     title: "Boards",
@@ -59,7 +59,7 @@ const MASTER_DATA_MODULES = [
     icon: BookOpen,
     description: "Educational boards, university councils, and state/central examination authorities.",
     badge: "Boards",
-    color: "from-violet-500/10 to-purple-500/10 border-purple-500/20 text-purple-600 dark:text-purple-400",
+    color: "from-amber-500/10 to-yellow-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400",
   },
   {
     title: "Universities",
@@ -107,7 +107,7 @@ const MASTER_DATA_MODULES = [
     icon: FileText,
     description: "Standardized examination question papers, series schedules, and formats.",
     badge: "Exams",
-    color: "from-indigo-500/10 to-blue-500/10 border-indigo-500/20 text-indigo-600 dark:text-indigo-400",
+    color: "from-blue-500/10 to-sky-500/10 border-blue-500/20 text-[#0066EE] dark:text-blue-400",
   },
   {
     title: "Notes",
@@ -115,7 +115,7 @@ const MASTER_DATA_MODULES = [
     icon: StickyNote,
     description: "Study material, lecture summaries, revision documents, and digital notes.",
     badge: "Study Notes",
-    color: "from-rose-500/10 to-pink-500/10 border-rose-500/20 text-rose-600 dark:text-rose-400",
+    color: "from-amber-500/10 to-orange-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400",
   },
   {
     title: "Program Types",
@@ -151,7 +151,7 @@ const INSTITUTION_TIMETABLE_MODULE = {
   icon: CalendarDays,
   description: "Student class timetables, period bell schedules, and class teacher mappings for staff.",
   badge: "For Student / Staff",
-  color: "from-indigo-500/10 to-violet-500/10 border-indigo-500/20 text-indigo-600 dark:text-indigo-400",
+  color: "from-sky-500/10 to-cyan-500/10 border-sky-500/20 text-sky-600 dark:text-sky-400",
 };
 
 const INSTITUTION_ATTENDANCE_MODULE = {

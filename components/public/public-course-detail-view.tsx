@@ -176,25 +176,6 @@ export function PublicCourseDetailView({
       priceValue={feeAmount > 0 ? `₹${feeAmount.toLocaleString("en-IN")}` : "Contact for Fee Structure"}
       priceValueClassName="text-[#d9232e]"
       priceCaption="Includes study modules, test papers & admission kit"
-      primaryActions={
-        <Button
-          size="lg"
-          onClick={(e) => {
-            if (
-              !checkBuyerActionAllowed(
-                "Please sign in to enquire or apply for admission",
-                "submit enquiries or bookings",
-                e
-              )
-            )
-              return;
-            setEnquiryOpen(true);
-          }}
-          className="w-full text-sm font-bold h-11 cursor-pointer bg-[#d9232e] hover:bg-[#b81d26] text-white shadow-sm gap-2"
-        >
-          <GraduationCap className="size-4" /> Enquire for Admission
-        </Button>
-      }
       quickActions={{
         phone: instPhone,
         whatsapp: instWhatsapp,

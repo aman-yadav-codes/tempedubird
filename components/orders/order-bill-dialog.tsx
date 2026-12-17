@@ -155,7 +155,12 @@ export function OrderBillDialog({ open, onOpenChange, order }: OrderBillProps) {
                 Billed By (Seller / Provider)
               </span>
               <h4 className="text-xs font-bold text-slate-900">
-                {order.institution_name || order.seller_info?.name || "143Panda Verified Merchant Storefront"}
+                {order.store_name ||
+                  order.business_name ||
+                  order.professional_name ||
+                  order.institution_name ||
+                  order.seller_info?.name ||
+                  "143Panda Verified Merchant Storefront"}
               </h4>
               {order.seller_info?.address && (
                 <p className="text-[11px] text-slate-600 leading-relaxed">
@@ -260,6 +265,14 @@ export function OrderBillDialog({ open, onOpenChange, order }: OrderBillProps) {
                   <span className="text-slate-500">Fulfillment Status:</span>
                   <span className="font-bold text-slate-900">{order.fulfillment_status}</span>
                 </div>
+                {(order.scheduled_date || order.scheduled_time) && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Preferred Schedule:</span>
+                    <span className="font-medium text-slate-800">
+                      {[order.scheduled_date ? String(order.scheduled_date).slice(0, 10) : null, order.scheduled_time].filter(Boolean).join(" • ")}
+                    </span>
+                  </div>
+                )}
               </div>
               {order.notes && (
                 <div className="pt-2 border-t border-slate-200 text-[10px] text-slate-500">

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/db";
 import { parseSearchIntent } from "@/lib/utils/search-intent";
-import { buildBusinessSeoUrl, buildDiscoverySeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
+import { buildBusinessSeoUrl, buildDiscoverySeoUrl, buildJobSeoUrl, buildProfessionalSeoUrl } from "@/lib/utils/seo-slug";
+import { getIntentConfig } from "@/lib/catalog/intent-modes";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
 import { normalizeBusinessBranches, pickBranchForContext } from "@/lib/utils/business-branches";
 import { buildStaffProfessionalSlug } from "@/lib/queries/professional-detail";
@@ -12,6 +13,8 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const rawQuery = (searchParams.get("q") || searchParams.get("query") || searchParams.get("search") || "").trim();
+    const rawMode = (searchParams.get("mode") || searchParams.get("active_mode") || searchParams.get("type") || "").trim();
+    const activeIntentCfg = getIntentConfig(rawMode);
     const rawLocation = (searchParams.get("location") || searchParams.get("city") || "").trim();
     const filterLocation = rawLocation && rawLocation.toLowerCase() !== "all locations" && rawLocation.toLowerCase() !== "all" ? rawLocation : "";
     const filterCountry = (searchParams.get("country") || "").trim().toUpperCase();
@@ -39,6 +42,7 @@ export async function GET(req: NextRequest) {
     if (!rawQuery) {
       return NextResponse.json({
         success: true,
+        active_mode: activeIntentCfg?.id ?? null,
         results: {
           businesses: [],
           professionals: [],
@@ -50,21 +54,29 @@ export async function GET(req: NextRequest) {
           teachers: [],
           practice: [],
           notes: [],
+          jobs: [],
+          properties: [],
+          vehicles: [],
+          events: [],
+          dishes: [],
+          rooms: [],
         },
         intent: {
-          category: "all",
-          targetRoute: "/explore",
+          category: activeIntentCfg?.discoveryType || "all",
+          targetRoute: activeIntentCfg?.exploreHref || "/explore",
           cleanQuery: "",
-          isIntentDetected: false,
+          isIntentDetected: Boolean(activeIntentCfg),
         },
         total: 0,
       });
     }
 
     const intent = parseSearchIntent(rawQuery);
-    const searchQuery = intent.cleanQuery || rawQuery;
+    const searchQuery = activeIntentCfg ? rawQuery : (intent.cleanQuery || rawQuery);
     const likeQuery = `%${searchQuery}%`;
     const rawLikeQuery = `%${rawQuery}%`;
+    const isModeAllowed = (...modes: string[]) =>
+      !activeIntentCfg || modes.includes(activeIntentCfg.id);
 
     const config = getFrontendConfig();
     const envBusinessId = process.env.BUSINESS_ID || process.env.NEXT_PUBLIC_BUSINESS_ID;
@@ -506,9 +518,18 @@ export async function GET(req: NextRequest) {
       }
     })();
 
-    // 0e. Search Categories
+    // 0e. Search Categories (strictly filtered to active mode when locked)
     const categoriesPromise = (async () => {
       try {
+        const catParams: any[] = [likeQuery, rawLikeQuery];
+        let typeFilterSql = "";
+        if (activeIntentCfg) {
+          catParams.push(activeIntentCfg.categoryTableAliases);
+          typeFilterSql =
+            activeIntentCfg.id === "places"
+              ? `AND (c.category_type = ANY($${catParams.length}::text[]) OR c.parent_id = 9652 OR c.business_category_id = 9652)`
+              : `AND c.category_type = ANY($${catParams.length}::text[])`;
+        }
         const res = await db.query(
           `SELECT
             c.id,
@@ -520,13 +541,14 @@ export async function GET(req: NextRequest) {
           LEFT JOIN categories parent ON parent.id = c.parent_id
           WHERE COALESCE(c.is_deleted, FALSE) = FALSE
             AND COALESCE(c.is_active, TRUE) = TRUE
+            ${typeFilterSql}
             AND (
               c.name ILIKE $1 OR c.slug ILIKE $1 OR array_to_string(c.synonyms, ' ') ILIKE $1
               OR c.name ILIKE $2 OR c.slug ILIKE $2 OR array_to_string(c.synonyms, ' ') ILIKE $2
             )
           ORDER BY (CASE WHEN c.name ILIKE $1 THEN 1 ELSE 2 END), c.name ASC
           LIMIT 8`,
-          [likeQuery, rawLikeQuery]
+          catParams
         );
         return res.rows.map((r: any) => {
           const typeLabel = r.category_type
@@ -803,9 +825,18 @@ export async function GET(req: NextRequest) {
       }
     })();
 
-    // 6. Search Master Records (Library & Books, Common Data, Vertical Master Data)
+    // 6. Search Master Records (scoped to active mode when locked)
     const masterRecordsPromise = (async () => {
+      if (activeIntentCfg && !["products", "services", "courses", "jobs"].includes(activeIntentCfg.id)) {
+        return [];
+      }
       try {
+        const mrParams: any[] = [likeQuery, rawLikeQuery];
+        let verticalClause = "";
+        if (activeIntentCfg?.masterVerticalCodes?.length) {
+          mrParams.push(activeIntentCfg.masterVerticalCodes);
+          verticalClause = `AND LOWER(COALESCE(mv.code, '')) = ANY($${mrParams.length}::text[])`;
+        }
         const res = await db.query(
           `SELECT
             mr.id,
@@ -818,6 +849,7 @@ export async function GET(req: NextRequest) {
           LEFT JOIN master_verticals mv ON mv.id = mr.vertical_id
           WHERE COALESCE(mr.is_deleted, FALSE) = FALSE
             AND COALESCE(mr.is_active, TRUE) = TRUE
+            ${verticalClause}
             AND (
               mr.name ILIKE $1
               OR COALESCE(mr.description, '') ILIKE $1
@@ -826,14 +858,14 @@ export async function GET(req: NextRequest) {
             )
           ORDER BY mr.id DESC
           LIMIT 8`,
-          [likeQuery, rawLikeQuery]
+          mrParams
         );
         return res.rows.map((r: any) => ({
           id: r.id,
           title: r.name,
           subtitle: [r.vertical_name || "Master Data", r.description].filter(Boolean).join(" • "),
-          href: `/explore?q=${encodeURIComponent(r.name)}`,
-          type: "product",
+          href: `${activeIntentCfg?.exploreHref || "/explore"}?q=${encodeURIComponent(r.name)}`,
+          type: activeIntentCfg?.discoveryType === "service" ? "service" : "product",
         }));
       } catch (err) {
         console.error("Master records search query error:", err);
@@ -841,48 +873,174 @@ export async function GET(req: NextRequest) {
       }
     })();
 
-    const [businesses, professionals, products, services, categories, courses, institutes, teachers, practice, notes, masterRecords] = await Promise.all([
-      businessesPromise,
-      professionalsPromise,
-      productsPromise,
-      servicesPromise,
+    // 7. Search Jobs (master_jobs + staff_job_postings)
+    const jobsPromise = (async () => {
+      if (!isModeAllowed("jobs")) return [];
+      try {
+        const [mjRes, sjpRes] = await Promise.all([
+          db.query(
+            `SELECT mj.id, mj.title, mj.slug, mj.department, mj.employment_type, mj.work_mode, mj.location, mj.salary_range, bc.name AS company_name
+             FROM master_jobs mj
+             LEFT JOIN categories bc ON bc.id = mj.business_category_id
+             WHERE COALESCE(mj.is_active, TRUE) = TRUE AND COALESCE(mj.is_deleted, FALSE) = FALSE
+               AND (mj.title ILIKE $1 OR COALESCE(mj.department, '') ILIKE $1 OR COALESCE(mj.role_title, '') ILIKE $1 OR COALESCE(mj.location, '') ILIKE $1 OR mj.title ILIKE $2)
+             ORDER BY mj.id DESC LIMIT 6`,
+            [likeQuery, rawLikeQuery]
+          ).catch(() => ({ rows: [] })),
+          db.query(
+            `SELECT sjp.id, sjp.title, sjp.slug, sjp.department, sjp.employment_type, sjp.work_mode, sjp.location, sjp.salary_range, ip.name AS company_name
+             FROM staff_job_postings sjp
+             LEFT JOIN institution_profiles ip ON ip.id = sjp.institution_id
+             WHERE LOWER(COALESCE(sjp.status, 'active')) IN ('active', 'open')
+               AND (sjp.title ILIKE $1 OR COALESCE(sjp.department, '') ILIKE $1 OR COALESCE(sjp.location, '') ILIKE $1 OR sjp.title ILIKE $2)
+             ORDER BY sjp.id DESC LIMIT 6`,
+            [likeQuery, rawLikeQuery]
+          ).catch(() => ({ rows: [] })),
+        ]);
+        return [...sjpRes.rows, ...mjRes.rows].slice(0, 8).map((r: any) => ({
+          id: r.id,
+          title: r.title,
+          subtitle: [r.company_name, r.employment_type || r.work_mode, r.location, r.salary_range].filter(Boolean).join(" • "),
+          href: buildJobSeoUrl(r),
+          listingHref: buildJobSeoUrl(r),
+          type: "job",
+        }));
+      } catch (err) {
+        console.error("Jobs search query error:", err);
+        return [];
+      }
+    })();
+
+    // 8. Search Vertical Business Records (property, vehicles, events, dishes, rooms)
+    const searchRecordsForType = async (recordType: string, routeBase: string, modeId: string) => {
+      if (!isModeAllowed(modeId)) return [];
+      try {
+        const res = await db.query(
+          `SELECT br.id, br.title, br.slug, br.price, br.city, br.locality, br.image_url, bp.name AS business_name
+           FROM business_records br
+           LEFT JOIN business_profiles bp ON bp.id = br.business_id
+           WHERE br.record_type = $3
+             AND COALESCE(br.is_deleted, FALSE) = FALSE
+             AND COALESCE(br.is_active, TRUE) = TRUE
+             AND (br.title ILIKE $1 OR COALESCE(br.description, '') ILIKE $1 OR COALESCE(br.city, '') ILIKE $1 OR br.title ILIKE $2)
+           ORDER BY br.id DESC LIMIT 8`,
+          [likeQuery, rawLikeQuery, recordType]
+        );
+        return res.rows.map((r: any) => ({
+          id: r.id,
+          title: r.title,
+          price: r.price,
+          subtitle: [r.business_name, r.locality || r.city].filter(Boolean).join(" • "),
+          image_url: r.image_url,
+          href: `/${routeBase}/${r.slug || r.id}`,
+          listingHref: `/${routeBase}/${r.slug || r.id}`,
+          type: recordType,
+        }));
+      } catch (err) {
+        console.error(`Search ${recordType} error:`, err);
+        return [];
+      }
+    };
+
+    const [
+      businesses,
+      professionals,
+      products,
+      services,
+      categories,
+      courses,
+      institutes,
+      teachers,
+      practice,
+      notes,
+      masterRecords,
+      jobs,
+      properties,
+      vehicles,
+      events,
+      dishes,
+      rooms,
+    ] = await Promise.all([
+      isModeAllowed("places") ? businessesPromise : Promise.resolve([]),
+      isModeAllowed("professionals") ? professionalsPromise : Promise.resolve([]),
+      isModeAllowed("products") ? productsPromise : Promise.resolve([]),
+      isModeAllowed("services", "finance") ? servicesPromise : Promise.resolve([]),
       categoriesPromise,
-      coursesPromise,
-      institutesPromise,
-      teachersPromise,
-      practicePromise,
-      notesPromise,
+      isModeAllowed("courses") ? coursesPromise : Promise.resolve([]),
+      isModeAllowed("courses") ? institutesPromise : Promise.resolve([]),
+      isModeAllowed("courses", "professionals") ? teachersPromise : Promise.resolve([]),
+      isModeAllowed("courses") ? practicePromise : Promise.resolve([]),
+      isModeAllowed("courses") ? notesPromise : Promise.resolve([]),
       masterRecordsPromise,
+      jobsPromise,
+      searchRecordsForType("property", "properties", "property"),
+      searchRecordsForType("vehicle", "vehicles", "vehicles"),
+      searchRecordsForType("event", "events", "events"),
+      searchRecordsForType("dish", "dishes", "food"),
+      searchRecordsForType("room", "rooms", "accommodation"),
     ]);
+
+    const mergedProducts = isModeAllowed("products")
+      ? [...products, ...masterRecords].slice(0, 12)
+      : [];
+    const mergedServices = isModeAllowed("services", "finance")
+      ? [...services, ...(activeIntentCfg?.id === "services" ? masterRecords : [])].slice(0, 12)
+      : [];
+    const mergedCourses = isModeAllowed("courses")
+      ? [...courses, ...(activeIntentCfg?.id === "courses" ? masterRecords : [])].slice(0, 12)
+      : [];
+    const mergedJobs = isModeAllowed("jobs")
+      ? [...jobs, ...(activeIntentCfg?.id === "jobs" ? masterRecords : [])].slice(0, 12)
+      : [];
 
     const totalCount =
       businesses.length +
       professionals.length +
-      products.length +
-      services.length +
+      mergedProducts.length +
+      mergedServices.length +
       categories.length +
-      courses.length +
+      mergedCourses.length +
       institutes.length +
       teachers.length +
       practice.length +
-      notes.length;
+      notes.length +
+      mergedJobs.length +
+      properties.length +
+      vehicles.length +
+      events.length +
+      dishes.length +
+      rooms.length;
 
     return NextResponse.json(
       {
         success: true,
+        active_mode: activeIntentCfg?.id ?? null,
         results: {
           businesses,
           professionals,
-          products: [...products, ...masterRecords].slice(0, 12),
-          services,
+          products: mergedProducts,
+          services: mergedServices,
           categories,
-          courses,
+          courses: mergedCourses,
           institutes,
           teachers,
           practice,
           notes,
+          jobs: mergedJobs,
+          properties,
+          vehicles,
+          events,
+          dishes,
+          rooms,
         },
-        intent,
+        intent: activeIntentCfg
+          ? {
+              category: activeIntentCfg.discoveryType,
+              targetRoute: activeIntentCfg.exploreHref,
+              cleanQuery: rawQuery,
+              isIntentDetected: true,
+            }
+          : intent,
         total: totalCount,
       },
       { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }

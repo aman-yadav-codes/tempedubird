@@ -218,7 +218,7 @@ const METHOD_TYPE_CONFIG: Record<
     label: "Net Banking / Bank Account",
     icon: Landmark,
     badgeClass: "bg-blue-500/10 text-blue-600 border-blue-500/20 dark:text-blue-400",
-    color: "from-blue-600 to-indigo-700",
+    color: "from-[#0284C7] to-[#0066EE]",
     group: "bank",
   },
   phonepe: {
@@ -252,8 +252,8 @@ const METHOD_TYPE_CONFIG: Record<
   other_upi: {
     label: "Other UPI / QR Code",
     icon: QrCode,
-    badgeClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20 dark:text-indigo-400",
-    color: "from-indigo-600 to-violet-700",
+    badgeClass: "bg-sky-500/10 text-[#0066EE] border-sky-500/20 dark:text-sky-400",
+    color: "from-sky-500 to-blue-700",
     group: "upi",
   },
   cash: {

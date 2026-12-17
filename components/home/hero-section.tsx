@@ -156,15 +156,15 @@ export function HeroSection() {
           {/* Left Column: Hero Content */}
           <div className="lg:col-span-7 space-y-6 text-left">
             {/* Verified Badge */}
-            <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-rose-100/80 text-[#D92D20] text-xs font-semibold border border-rose-200/60 shadow-2xs">
-              <CheckCircle2 className="h-3.5 w-3.5 text-[#D92D20]" />
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-sky-50 text-[#0066EE] text-xs font-semibold border border-sky-200/80 shadow-2xs">
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#0066EE]" />
               <span>Verified Learning Platform</span>
             </div>
 
             {/* Headline */}
-            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold text-gray-900 tracking-tight leading-[1.1]">
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold text-slate-900 tracking-tight leading-[1.1]">
               Find Products, Services &amp;{" "}
-              <span className="text-[#D92D20]">Verified Businesses</span>
+              <span className="text-[#0066EE]">Verified Businesses</span>
             </h1>
 
             {/* Subtitle */}
@@ -193,7 +193,7 @@ export function HeroSection() {
                   />
                   <div className="absolute right-3 flex items-center">
                     {isSearching ? (
-                      <Loader2 className="size-4 animate-spin text-[#D92D20]" />
+                      <Loader2 className="size-4 animate-spin text-[#0066EE]" />
                     ) : searchQuery ? (
                       <button
                         type="button"
@@ -211,7 +211,7 @@ export function HeroSection() {
                 </div>
                 <button
                   type="submit"
-                  className="w-full sm:w-auto bg-[#D92D20] hover:bg-[#B91C1C] text-white font-bold text-sm px-7 py-3 rounded-xl transition-all shadow-md shrink-0 cursor-pointer"
+                  className="w-full sm:w-auto bg-[#0066EE] hover:bg-[#0052CC] text-white font-bold text-sm px-7 py-3 rounded-xl transition-all shadow-md shrink-0 cursor-pointer"
                 >
                   Search
                 </button>
@@ -230,7 +230,7 @@ export function HeroSection() {
                         setIsOpen(false);
                         router.push(`/explore?q=${encodeURIComponent(searchQuery.trim())}`);
                       }}
-                      className="text-xs font-bold text-[#D92D20] hover:underline flex items-center gap-1"
+                      className="text-xs font-bold text-[#0066EE] hover:underline flex items-center gap-1"
                     >
                       <span>Explore all</span>
                       <ArrowRight className="size-3" />
@@ -249,7 +249,7 @@ export function HeroSection() {
                         return (
                           <div
                             key={`${item.type}-${item.id}-${idx}`}
-                            className="p-3 hover:bg-rose-50/40 transition-colors flex items-center justify-between gap-3 group"
+                            className="p-3 hover:bg-sky-50/50 transition-colors flex items-center justify-between gap-3 group"
                           >
                             <div
                               onClick={() => {
@@ -272,10 +272,10 @@ export function HeroSection() {
                                     : item.type === "service"
                                     ? "bg-sky-100 text-sky-700"
                                     : item.type === "business"
-                                    ? "bg-indigo-100 text-indigo-700"
+                                    ? "bg-blue-100 text-[#0066EE]"
                                     : item.type === "professional"
                                     ? "bg-emerald-100 text-emerald-700"
-                                    : "bg-rose-100 text-rose-700"
+                                    : "bg-sky-100 text-sky-700"
                                 }`}
                               >
                                 {item.type === "product" ? (
@@ -293,7 +293,7 @@ export function HeroSection() {
 
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs font-bold text-gray-900 group-hover:text-[#D92D20] transition-colors">
+                                  <span className="text-xs font-bold text-gray-900 group-hover:text-[#0066EE] transition-colors">
                                     {item.title}
                                   </span>
 
@@ -329,7 +329,7 @@ export function HeroSection() {
                                   type="button"
                                   size="sm"
                                   variant="default"
-                                  className="h-7 text-[11px] font-bold px-2.5 bg-[#D92D20] hover:bg-[#B91C1C] text-white gap-1"
+                                  className="h-7 text-[11px] font-bold px-2.5 bg-[#0066EE] hover:bg-[#0052CC] text-white gap-1"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setIsOpen(false);
@@ -344,7 +344,7 @@ export function HeroSection() {
                                   type="button"
                                   size="sm"
                                   variant="secondary"
-                                  className="h-7 text-[11px] font-semibold px-2 hover:bg-[#D92D20] hover:text-white transition-all gap-1"
+                                  className="h-7 text-[11px] font-semibold px-2 hover:bg-[#0066EE] hover:text-white transition-all gap-1"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setIsOpen(false);
@@ -390,7 +390,7 @@ export function HeroSection() {
                 const Icon = stat.icon;
                 return (
                   <div key={stat.label} className="flex items-center gap-3 p-2 rounded-xl">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-[#D92D20]">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#0066EE]">
                       <Icon className="h-5 w-5" />
                     </div>
                     <div>
@@ -410,7 +410,7 @@ export function HeroSection() {
           {/* Right Column: Hero Image Composition */}
           <div className="lg:col-span-5 relative">
             <div className="relative mx-auto max-w-lg lg:max-w-none">
-              <div className="absolute -top-4 -bottom-4 -left-4 -right-4 bg-gradient-to-r from-rose-200/40 via-orange-100/40 to-rose-300/30 rounded-3xl blur-xl -z-10" />
+              <div className="absolute -top-4 -bottom-4 -left-4 -right-4 bg-gradient-to-r from-sky-200/50 via-amber-100/40 to-blue-200/40 rounded-3xl blur-xl -z-10" />
               <div className="relative rounded-3xl overflow-hidden border border-gray-100 bg-white shadow-2xl">
                 <div className="relative h-[340px] sm:h-[420px] w-full">
                   <Image

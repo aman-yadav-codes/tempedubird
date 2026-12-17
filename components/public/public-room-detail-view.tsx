@@ -158,18 +158,6 @@ export function PublicRoomDetailView({ room, hotel }: Props) {
       priceValueClassName="text-indigo-600"
       priceUnit="/ night + taxes"
       priceCaption="Complimentary Wi-Fi, housekeeping & flexible check-in"
-      primaryActions={
-        <Button
-          size="lg"
-          onClick={(e) => {
-            if (!checkBuyerActionAllowed("Please sign in to book or enquire about this room", "make bookings or send enquiries", e)) return;
-            setBookingModalOpen(true);
-          }}
-          className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm h-11 gap-2 cursor-pointer"
-        >
-          <BedDouble className="size-4" /> Book Room / Enquire
-        </Button>
-      }
       quickActions={{
         phone: hotelPhone,
         whatsapp: hotelWhatsapp,

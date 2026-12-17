@@ -1167,34 +1167,138 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
 
       {/* Main Transactions Table */}
       <div className="rounded-lg border bg-card shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Responsive Card View */}
+        <div className="md:hidden divide-y divide-border">
+          {loading ? (
+            <div className="py-12 text-center text-muted-foreground text-sm">
+              <Loader2 className="size-6 animate-spin mx-auto text-primary mb-2" />
+              Loading transactions...
+            </div>
+          ) : transactions.length === 0 ? (
+            <div className="py-12 px-4 text-center text-muted-foreground text-sm">
+              <WalletCards className="size-8 mx-auto text-muted-foreground/40 mb-2" />
+              No transactions found. Use <strong>+ Add Income</strong> or <strong>+ Add Expense</strong> above to record transactions.
+            </div>
+          ) : (
+            transactions.map((txn) => {
+              const isIncome = txn.transaction_type === "income";
+              return (
+                <div
+                  key={txn.transaction_id}
+                  className={`p-3.5 space-y-2.5 transition-colors ${
+                    isIncome
+                      ? "bg-emerald-50/75 hover:bg-emerald-100/75 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40"
+                      : "bg-rose-50/75 hover:bg-rose-100/75 dark:bg-rose-950/25 dark:hover:bg-rose-950/40"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-xs font-bold text-primary truncate">
+                        {txn.transaction_id}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {txn.transaction_date ? format(new Date(txn.transaction_date), "dd MMM yyyy") : "-"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Badge
+                        variant="secondary"
+                        className={
+                          txn.payment_status === "paid"
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
+                            : txn.payment_status === "partially_paid"
+                            ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                            : txn.payment_status === "cancelled"
+                            ? "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            : "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300"
+                        }
+                      >
+                        {txn.payment_status === "paid" && <CheckCircle2 className="size-3 mr-1" />}
+                        {(txn.payment_status || "unpaid").replace(/_/g, " ").toUpperCase()}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-semibold text-sm text-foreground">{txn.party_name}</div>
+                    {txn.party_phone && (
+                      <div className="text-xs text-muted-foreground">{txn.party_phone}</div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Total</span>
+                      <span className="font-bold text-foreground">{formatCurrency(txn.total_amount)}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Settled</span>
+                      <span className="font-semibold text-emerald-600">{formatCurrency(txn.amount_settled)}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Balance Due</span>
+                      {Number(txn.balance_pending) > 0 ? (
+                        <span className="font-bold text-rose-600">{formatCurrency(txn.balance_pending)}</span>
+                      ) : (
+                        <span className="text-muted-foreground">₹0</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs px-2.5 bg-background/80"
+                      onClick={() => { setSelectedTxn(txn); setDetailsOpen(true); }}
+                    >
+                      <FileText className="size-3.5 mr-1" /> View Details
+                    </Button>
+                    {isIncome && txn.bill_number && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs px-2.5 bg-background/80"
+                        onClick={() => { setSelectedTxn(txn); setBillModalOpen(true); }}
+                      >
+                        <Printer className="size-3.5 mr-1 text-primary" /> Invoice
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop & Tablet Responsive Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-sm border-collapse">
             <thead>
-              <tr className="border-b bg-muted/40 text-xs font-semibold uppercase text-muted-foreground">
-                <th className="px-4 py-3">Txn ID</th>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Type</th>
-                <th className="px-4 py-3">Customer / Vendor</th>
-                <th className="px-4 py-3">Invoice / Ref</th>
-                <th className="px-4 py-3 text-right">Total Amount</th>
-                <th className="px-4 py-3 text-right">Settled</th>
-                <th className="px-4 py-3 text-right">Balance Due</th>
-                <th className="px-4 py-3 text-center">Payment Status</th>
-                <th className="px-4 py-3 text-center">Method</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+              <tr className="border-b bg-muted/40 text-[11px] font-semibold uppercase text-muted-foreground">
+                <th className="px-3 py-3 whitespace-nowrap">Txn ID</th>
+                <th className="px-3 py-3 whitespace-nowrap">Date</th>
+                <th className="px-3 py-3">Customer / Vendor</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">Total Amount</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">Settled</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">Balance Due</th>
+                <th className="px-3 py-3 text-center whitespace-nowrap">Payment Status</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-muted-foreground">
+                  <td colSpan={8} className="py-12 text-center text-muted-foreground">
                     <Loader2 className="size-6 animate-spin mx-auto text-primary mb-2" />
                     Loading transactions...
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-muted-foreground">
+                  <td colSpan={8} className="py-12 text-center text-muted-foreground">
                     <WalletCards className="size-8 mx-auto text-muted-foreground/40 mb-2" />
                     No transactions found. Use <strong>+ Add Income</strong> or <strong>+ Add Expense</strong> above to record transactions.
                   </td>
@@ -1203,66 +1307,40 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                 transactions.map((txn) => {
                   const isIncome = txn.transaction_type === "income";
                   return (
-                    <tr key={txn.transaction_id} className="hover:bg-muted/30 transition-colors">
-                      <td className="px-4 py-3 font-mono text-xs font-semibold text-primary">
+                    <tr
+                      key={txn.transaction_id}
+                      className={`transition-colors ${
+                        isIncome
+                          ? "bg-emerald-50/75 hover:bg-emerald-100/80 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/40"
+                          : "bg-rose-50/75 hover:bg-rose-100/80 dark:bg-rose-950/25 dark:hover:bg-rose-950/40"
+                      }`}
+                    >
+                      <td className="px-3 py-3 font-mono text-xs font-semibold text-primary whitespace-nowrap">
                         {txn.transaction_id}
                       </td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
+                      <td className="px-3 py-3 text-xs text-muted-foreground whitespace-nowrap">
                         {txn.transaction_date ? format(new Date(txn.transaction_date), "dd MMM yyyy") : "-"}
                       </td>
-                      <td className="px-4 py-3">
-                        <Badge
-                          variant="outline"
-                          className={
-                            isIncome
-                              ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
-                              : "border-rose-500 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
-                          }
-                        >
-                          {isIncome ? (
-                            <ArrowUpRight className="size-3 mr-1" />
-                          ) : (
-                            <ArrowDownRight className="size-3 mr-1" />
-                          )}
-                          {isIncome ? "Income" : "Expense"}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3 min-w-[160px]">
                         <div className="font-medium text-foreground">{txn.party_name}</div>
                         {txn.party_phone && (
                           <div className="text-xs text-muted-foreground">{txn.party_phone}</div>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs">
-                        {txn.bill_number ? (
-                          <button
-                            type="button"
-                            onClick={() => { setSelectedTxn(txn); setBillModalOpen(true); }}
-                            className="text-primary hover:underline flex items-center gap-1 font-semibold"
-                          >
-                            <FileText className="size-3.5 text-primary" />
-                            {txn.bill_number}
-                          </button>
-                        ) : txn.reference_no ? (
-                          <span className="text-muted-foreground">{txn.reference_no}</span>
-                        ) : (
-                          <span className="text-muted-foreground">-</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-bold text-foreground">
+                      <td className="px-3 py-3 text-right font-bold text-foreground whitespace-nowrap">
                         {formatCurrency(txn.total_amount)}
                       </td>
-                      <td className="px-4 py-3 text-right text-emerald-600 font-medium">
+                      <td className="px-3 py-3 text-right text-emerald-600 font-medium whitespace-nowrap">
                         {formatCurrency(txn.amount_settled)}
                       </td>
-                      <td className="px-4 py-3 text-right font-medium">
+                      <td className="px-3 py-3 text-right font-medium whitespace-nowrap">
                         {Number(txn.balance_pending) > 0 ? (
                           <span className="text-rose-600 font-bold">{formatCurrency(txn.balance_pending)}</span>
                         ) : (
                           <span className="text-muted-foreground">₹0</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
                         <Badge
                           variant="secondary"
                           className={
@@ -1279,10 +1357,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                           {(txn.payment_status || "unpaid").replace(/_/g, " ").toUpperCase()}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3 text-center text-xs uppercase font-medium text-muted-foreground">
-                        {(txn.payment_method || "cash").replace(/_/g, " ")}
-                      </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="size-8">
@@ -2595,32 +2670,82 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
 
       {/* ======================= TRANSACTION DETAILS MODAL ======================= */}
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-lg p-4 sm:p-6">
           <DialogHeader>
-            <DialogTitle>Transaction Details</DialogTitle>
+            <DialogTitle className="flex items-center justify-between gap-2 pr-6">
+              <span>Transaction Details</span>
+              {selectedTxn && (
+                <Badge
+                  variant="outline"
+                  className={
+                    selectedTxn.transaction_type === "income"
+                      ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      : "border-rose-500 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+                  }
+                >
+                  {selectedTxn.transaction_type === "income" ? "Income" : "Expense"}
+                </Badge>
+              )}
+            </DialogTitle>
           </DialogHeader>
           {selectedTxn && (
             <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2 border-b pb-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-b pb-3">
                 <div>
-                  <span className="text-muted-foreground">ID:</span>
-                  <p className="font-bold font-mono text-primary">{selectedTxn.transaction_id}</p>
+                  <span className="text-muted-foreground">Txn ID:</span>
+                  <p className="font-bold font-mono text-primary break-all">{selectedTxn.transaction_id}</p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">Date:</span>
-                  <p className="font-semibold">{format(new Date(selectedTxn.transaction_date), "dd MMM yyyy")}</p>
+                  <p className="font-semibold">
+                    {selectedTxn.transaction_date ? format(new Date(selectedTxn.transaction_date), "dd MMM yyyy") : "-"}
+                  </p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Type:</span>
-                  <p className="font-semibold uppercase">{selectedTxn.transaction_type}</p>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">Party:</span>
+                  <span className="text-muted-foreground">Customer / Vendor:</span>
                   <p className="font-semibold">{selectedTxn.party_name}</p>
+                  {selectedTxn.party_phone && (
+                    <p className="text-[11px] text-muted-foreground">{selectedTxn.party_phone}</p>
+                  )}
+                  {selectedTxn.party_email && (
+                    <p className="text-[11px] text-muted-foreground break-all">{selectedTxn.party_email}</p>
+                  )}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Invoice / Ref:</span>
+                  {selectedTxn.bill_number ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailsOpen(false);
+                        setBillModalOpen(true);
+                      }}
+                      className="font-mono font-semibold text-primary hover:underline flex items-center gap-1 mt-0.5"
+                    >
+                      <FileText className="size-3.5 text-primary shrink-0" />
+                      <span className="break-all">{selectedTxn.bill_number}</span>
+                    </button>
+                  ) : selectedTxn.reference_no ? (
+                    <p className="font-mono font-semibold mt-0.5 break-all">{selectedTxn.reference_no}</p>
+                  ) : (
+                    <p className="text-muted-foreground mt-0.5">—</p>
+                  )}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Payment Method:</span>
+                  <p className="font-semibold uppercase mt-0.5">
+                    {(selectedTxn.payment_method || "cash").replace(/_/g, " ")}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Payment Status:</span>
+                  <p className="font-semibold uppercase mt-0.5">
+                    {(selectedTxn.payment_status || "unpaid").replace(/_/g, " ")}
+                  </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+              <div className="grid grid-cols-3 gap-2 border-b pb-3">
                 <div>
                   <span className="text-muted-foreground">Total:</span>
                   <p className="font-bold text-sm">{formatCurrency(selectedTxn.total_amount)}</p>
@@ -2630,7 +2755,7 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
                   <p className="font-bold text-sm text-emerald-600">{formatCurrency(selectedTxn.amount_settled)}</p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Pending:</span>
+                  <span className="text-muted-foreground">Balance Due:</span>
                   <p className="font-bold text-sm text-rose-600">{formatCurrency(selectedTxn.balance_pending)}</p>
                 </div>
               </div>
@@ -2638,14 +2763,14 @@ export function TransactionsClient({ initialType, defaultAction }: TransactionsC
               {selectedTxn.description && (
                 <div>
                   <span className="text-muted-foreground">Description:</span>
-                  <p className="mt-0.5">{selectedTxn.description}</p>
+                  <p className="mt-0.5 break-words">{selectedTxn.description}</p>
                 </div>
               )}
 
-              {selectedTxn.reference_no && (
+              {selectedTxn.reference_no && selectedTxn.bill_number && (
                 <div>
                   <span className="text-muted-foreground">Reference Number:</span>
-                  <p className="font-mono mt-0.5">{selectedTxn.reference_no}</p>
+                  <p className="font-mono mt-0.5 break-all">{selectedTxn.reference_no}</p>
                 </div>
               )}
 

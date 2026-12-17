@@ -128,15 +128,19 @@ export async function syncUserProfessionalSlug(
   const userRes = await db.query(
     `SELECT u.id,
             u.full_name,
-            COALESCE(d.name, r.name, u.role) AS role_label,
+            COALESCE(d.name, r.name, r_im.name, pp.profession_type) AS role_label,
             pp.id AS prof_id,
             pp.profession_type
        FROM users u
        LEFT JOIN user_profiles up ON up.user_id = u.id
        LEFT JOIN designations d ON d.id = up.designation_id
-       LEFT JOIN roles r ON r.code = u.role
+       LEFT JOIN user_roles ur ON ur.user_id = u.id
+       LEFT JOIN roles r ON r.id = ur.role_id
+       LEFT JOIN institution_memberships im ON im.user_id = u.id AND im.is_active = TRUE AND COALESCE(im.is_deleted, FALSE) = FALSE
+       LEFT JOIN roles r_im ON r_im.id = im.role_id
        LEFT JOIN professional_profiles pp ON pp.user_id = u.id
       WHERE u.id = $1
+      ORDER BY im.id DESC NULLS LAST
       LIMIT 1`,
     [userId]
   );

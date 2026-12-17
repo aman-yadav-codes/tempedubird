@@ -788,6 +788,15 @@ ${lines.join("\n\n")}`;
         }}
         staffUser={salarySlipsUser}
         accessToken={accessToken}
+        onRequireSalaryRecord={() => {
+          const target = salarySlipsUser;
+          setSalarySlipsOpen(false);
+          setSalarySlipsUser(null);
+          if (target) {
+            setSalaryRecordsUser(target);
+            setSalaryRecordsOpen(true);
+          }
+        }}
       />
 
       <StaffAttendanceDialog

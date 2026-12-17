@@ -148,18 +148,6 @@ export function PublicPropertyDetailView({ property, owner }: Props) {
       priceValue={price > 0 ? `₹${price.toLocaleString("en-IN")}` : "₹45,000 / month"}
       priceValueClassName="text-emerald-600"
       priceCaption="Negotiable for long-term commercial lease & direct visits"
-      primaryActions={
-        <Button
-          size="lg"
-          onClick={(e) => {
-            if (!checkBuyerActionAllowed("Please sign in to schedule a site visit", "make bookings", e)) return;
-            setVisitOpen(true);
-          }}
-          className="w-full text-sm font-bold h-11 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm gap-2"
-        >
-          <Calendar className="size-4" /> Schedule Site Visit
-        </Button>
-      }
       quickActions={{
         phone: ownerPhone,
         whatsapp: ownerWhatsapp,
