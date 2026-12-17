@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { MasterSellersDirectory } from "@/components/public/master-sellers-directory";
 import {
   Briefcase,
   Store,
@@ -50,7 +51,12 @@ export function PublicServiceDetailView({
   const discountPercent = hasDiscount && regularPrice ? Math.round(((regularPrice - price) / regularPrice) * 100) : 0;
   const savingsAmount = hasDiscount && regularPrice ? Math.round(regularPrice - price) : 0;
 
-  const providerName = provider?.name || service.provider_name || service.business_name || "Verified Service Center";
+  const isMasterListing = Boolean(service.isMasterListing && !provider);
+  const inheritedSellers: any[] = Array.isArray(service.inheritedSellers) ? service.inheritedSellers : [];
+
+  const providerName = isMasterListing
+    ? `Master Service (${inheritedSellers.length} Verified Providers)`
+    : provider?.name || service.provider_name || service.business_name || "Verified Service Center";
   const providerLocation =
     [provider?.locality, provider?.city, provider?.state].filter(Boolean).join(", ") || service.city || "Varanasi";
   const providerPhone = provider?.phone || service.phone || "+91 9876543210";
@@ -194,13 +200,18 @@ export function PublicServiceDetailView({
             {service.category_name || "Professional Service"}
           </Badge>
           <Badge variant="outline" className="text-xs text-emerald-600 border-emerald-300 bg-emerald-50/60 font-semibold">
-            Booking Open
+            {isMasterListing ? `${inheritedSellers.length} Providers` : "Booking Open"}
           </Badge>
+          {service.inheritance_code && (
+            <Badge variant="outline" className="text-xs font-mono bg-slate-100 text-slate-700 border-slate-300">
+              #{service.inheritance_code}
+            </Badge>
+          )}
         </>
       }
-      providerPrefix="Offered by"
+      providerPrefix={isMasterListing ? "Catalog Listing" : "Offered by"}
       providerName={providerName}
-      providerUrl={providerUrl}
+      providerUrl={isMasterListing ? "#master-sellers-list" : providerUrl}
       providerIcon={
         providerType === "professional" ? (
           <Briefcase className="size-3.5 text-primary shrink-0" />
@@ -225,28 +236,37 @@ export function PublicServiceDetailView({
       }
       priceCaption="Inclusive of all taxes & standard inspection"
       primaryActions={
-        <div className="space-y-2">
-          <Button
-            size="lg"
-            onClick={(e) => {
-              if (!checkBuyerActionAllowed("Please sign in to book an appointment", "make bookings", e)) return;
-              setBookingOpen(true);
-            }}
-            className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm gap-2"
+        isMasterListing ? (
+          <a
+            href="#master-sellers-list"
+            className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm gap-2 rounded-lg inline-flex items-center justify-center"
           >
-            <Calendar className="size-4" /> Book Appointment Now
-          </Button>
-          <Button
-            variant="outline"
-            onClick={(e) => {
-              if (!checkBuyerActionAllowed("Please sign in to add services to your cart", "make bookings", e)) return;
-              handleBookNow();
-            }}
-            className="w-full text-xs font-semibold h-10 cursor-pointer gap-2"
-          >
-            <Sparkles className="size-4 text-primary" /> Add to Service Cart
-          </Button>
-        </div>
+            <Store className="size-4" /> Select a Provider Below ({inheritedSellers.length})
+          </a>
+        ) : (
+          <div className="space-y-2">
+            <Button
+              size="lg"
+              onClick={(e) => {
+                if (!checkBuyerActionAllowed("Please sign in to book an appointment", "make bookings", e)) return;
+                setBookingOpen(true);
+              }}
+              className="w-full text-sm font-bold h-11 cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm gap-2"
+            >
+              <Calendar className="size-4" /> Book Appointment Now
+            </Button>
+            <Button
+              variant="outline"
+              onClick={(e) => {
+                if (!checkBuyerActionAllowed("Please sign in to add services to your cart", "make bookings", e)) return;
+                handleBookNow();
+              }}
+              className="w-full text-xs font-semibold h-10 cursor-pointer gap-2"
+            >
+              <Sparkles className="size-4 text-primary" /> Add to Service Cart
+            </Button>
+          </div>
+        )
       }
       quickActions={{
         phone: providerPhone,
@@ -299,7 +319,17 @@ export function PublicServiceDetailView({
         </>
       }
       afterMainCard={
-        <Card className="rounded-2xl border shadow-xs bg-card">
+        <div className="space-y-6">
+          {isMasterListing && (
+            <MasterSellersDirectory
+              sellers={inheritedSellers}
+              baseRoute="/services"
+              fallbackPrice={price > 0 ? price : null}
+              title="Service Providers Offering This Service"
+              emptyText="No active service providers currently offer this master service."
+            />
+          )}
+          <Card className="rounded-2xl border shadow-xs bg-card">
           <CardHeader className="p-6 pb-3 border-b flex flex-row items-center justify-between">
             <CardTitle className="text-base font-bold text-foreground flex items-center gap-2">
               <Star className="size-4.5 text-amber-500 fill-amber-500" />
@@ -340,7 +370,8 @@ export function PublicServiceDetailView({
               </div>
             ))}
           </CardContent>
-        </Card>
+          </Card>
+        </div>
       }
       modalContent={
         <UnifiedActionDialog

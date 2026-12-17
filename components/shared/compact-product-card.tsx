@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ShoppingCart, Plus, Minus, Info, Package, ExternalLink, Sparkles } from "lucide-react";
+import { ShoppingCart, Plus, Minus, Info, Package, ExternalLink, Sparkles, Tag, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -29,6 +29,7 @@ interface CompactProductCardProps {
   onAddToCart?: (product: any) => void;
   onOpenDetails?: (product: any) => void;
   className?: string;
+  distanceText?: string | null;
 }
 
 export function CompactProductCard({
@@ -38,6 +39,7 @@ export function CompactProductCard({
   onAddToCart,
   onOpenDetails,
   className = "",
+  distanceText = null,
 }: CompactProductCardProps) {
   const router = useRouter();
   const { user } = useAuthStore();
@@ -228,23 +230,17 @@ export function CompactProductCard({
                 {storeName}
               </span>
             )}
-            {brandName && brandName.toLowerCase() !== storeName.toLowerCase() && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium">
-                {brandName}
+            {distanceText && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md shrink-0">
+                <MapPin className="size-2.5" />
+                {distanceText}
               </span>
             )}
-            {categoryLabel && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium">
-                {categoryLabel}
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium">
+              <Tag className="size-2.5 shrink-0" />
+              <span>{brandName && brandName.toLowerCase() !== storeName.toLowerCase() ? brandName : "Brand"}</span>
+            </span>
           </div>
-
-          {shortSummary && (
-            <p className="text-[11px] text-muted-foreground line-clamp-1 leading-snug">
-              {shortSummary}
-            </p>
-          )}
         </div>
       </div>
 

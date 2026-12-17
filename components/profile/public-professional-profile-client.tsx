@@ -36,6 +36,7 @@ import { toast } from "sonner";
 import { formatCombinedAddress } from "@/lib/utils/format-address";
 import { Badge } from "@/components/ui/badge";
 import { VerifiedBadge } from "@/components/shared/verified-badge";
+import { ProfileOverviewFeed, type ProfileFeedItem } from "@/components/profile/profile-overview-feed";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -777,6 +778,30 @@ export function PublicProfessionalProfileClient({
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Left 2 Cols: Bio, Skills & Credentials */}
                 <div className="lg:col-span-2 space-y-6">
+                  <ProfileOverviewFeed
+                    entityName={professional.name}
+                    businessId={Number(associatedBusiness?.id) || null}
+                    institutionId={Number(associatedBusiness?.institution_profile_id) || null}
+                    items={[
+                      ...services.slice(0, 3).map((s: any): ProfileFeedItem => ({
+                        id: `psrv-${s.id}`,
+                        type: "Service",
+                        title: s.name || s.title,
+                        summary: s.description,
+                        imageUrl: s.image_url || s.default_image_url,
+                        href: `/services/${s.slug || s.id}`,
+                      })),
+                      ...products.slice(0, 2).map((p: any): ProfileFeedItem => ({
+                        id: `pprod-${p.id}`,
+                        type: "Product",
+                        title: p.name || p.title,
+                        summary: p.description,
+                        imageUrl: p.image_url || p.default_image_url,
+                        href: `/products/${p.slug || p.id}`,
+                      })),
+                    ]}
+                  />
+
                   {/* Bio Card */}
                   <Card className="rounded-2xl border shadow-xs">
                     <CardHeader>

@@ -631,6 +631,39 @@ export function buildDiscoverySeoUrl({
   return prefix;
 }
 
+export function detectSearchIntentVertical(query: string): string | null {
+  const q = (query || "").toLowerCase().trim();
+  if (!q) return null;
+  if (/\b(b\.?tech|m\.?tech|mba|bba|bca|mca|mbbs|b\.?com|b\.?sc|diploma|course|courses|coaching|jee|neet|upsc|cuet|class\s*\d+|tuition)\b/.test(q)) {
+    return "course";
+  }
+  if (/\b(job|jobs|vacancy|vacancies|hiring|career|recruitment|internship|salary|opening)\b/.test(q)) {
+    return "job";
+  }
+  if (/\b(plumber|electrician|carpenter|mechanic|doctor|dentist|lawyer|advocate|ca|chartered accountant|tutor|consultant|architect|designer|technician)\b/.test(q)) {
+    return "professional";
+  }
+  if (/\b(repair|cleaning|salon|spa|installation|maintenance|service|booking|consultation)\b/.test(q)) {
+    return "service";
+  }
+  if (/\b(flat|apartment|villa|plot|house|bhk|rent|property|pg|office space)\b/.test(q)) {
+    return "property";
+  }
+  if (/\b(car|bike|scooter|suv|sedan|vehicle|honda|maruti|hyundai|tata|mahindra)\b/.test(q)) {
+    return "vehicle";
+  }
+  if (/\b(hotel|room|stay|resort|hostel|dorm|suite)\b/.test(q)) {
+    return "room";
+  }
+  if (/\b(paneer|biryani|pizza|burger|dish|food|thali|coffee|tea|cake|sweet)\b/.test(q)) {
+    return "dish";
+  }
+  if (/\b(potato|potatoes|aloo|onion|tomato|milk|rice|wheat|atta|oil|sugar|grocery|fruit|vegetable|phone|laptop|shirt|shoes|product)\b/.test(q)) {
+    return "product";
+  }
+  return null;
+}
+
 /**
  * Parse a category-then-vertical single-segment slug like
  * "education-and-coaching-professionals" or "automotive-vehicles-in-varanasi".

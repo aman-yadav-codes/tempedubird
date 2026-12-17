@@ -15,6 +15,26 @@ export async function GET(req: NextRequest) {
     const rawLocation = (searchParams.get("location") || searchParams.get("city") || "").trim();
     const filterLocation = rawLocation && rawLocation.toLowerCase() !== "all locations" && rawLocation.toLowerCase() !== "all" ? rawLocation : "";
     const filterCountry = (searchParams.get("country") || "").trim().toUpperCase();
+    const userLat = parseFloat(searchParams.get("lat") || "");
+    const userLng = parseFloat(searchParams.get("lng") || "");
+    const hasUserCoords = Number.isFinite(userLat) && Number.isFinite(userLng);
+
+    const calcDistanceLabel = (latVal: any, lngVal: any): string => {
+      const bLat = Number(latVal);
+      const bLng = Number(lngVal);
+      if (!hasUserCoords || !Number.isFinite(bLat) || !Number.isFinite(bLng)) return "-- km";
+      const R = 6371;
+      const dLat = ((bLat - userLat) * Math.PI) / 180;
+      const dLng = ((bLng - userLng) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((userLat * Math.PI) / 180) *
+          Math.cos((bLat * Math.PI) / 180) *
+          Math.sin(dLng / 2) *
+          Math.sin(dLng / 2);
+      const km = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return `${km < 10 ? km.toFixed(1) : Math.round(km)} km`;
+    };
 
     if (!rawQuery) {
       return NextResponse.json({
@@ -351,13 +371,15 @@ export async function GET(req: NextRequest) {
             sc.name AS subcategory_name,
             sc.slug AS subcategory_slug,
             COALESCE(bp.slug, seller.slug, bp.id::text, seller.id::text) AS business_slug,
-            COALESCE(bp.name, seller.business_name, mp.brand) AS business_name
+            COALESCE(bp.name, seller.business_name, mp.brand) AS business_name,
+            COALESCE(bp.latitude, seller.latitude) AS business_latitude,
+            COALESCE(bp.longitude, seller.longitude) AS business_longitude
           FROM master_products mp
           LEFT JOIN categories c ON c.id = mp.category_id
           LEFT JOIN categories sc ON sc.id = mp.subcategory_id
           LEFT JOIN business_profiles bp ON bp.id = mp.business_profile_id
           LEFT JOIN LATERAL (
-            SELECT bp2.id, bp2.slug, bp2.name AS business_name
+            SELECT bp2.id, bp2.slug, bp2.name AS business_name, bp2.latitude, bp2.longitude
             FROM business_products bprod
             JOIN business_profiles bp2 ON (bp2.id = bprod.business_profile_id OR bp2.id = bprod.business_id)
             WHERE bprod.master_product_id = mp.id
@@ -380,14 +402,17 @@ export async function GET(req: NextRequest) {
             ? `/business/${bizSlug}?tab=products&highlight=${r.id}`
             : `/products?q=${encodeURIComponent(r.name)}`;
 
+          const distanceLabel = calcDistanceLabel(r.business_latitude, r.business_longitude);
+
           return {
             id: r.id,
             title: r.name,
             category_name: r.category_name,
             subcategory_name: r.subcategory_name,
             business_name: r.business_name,
+            distance_label: distanceLabel,
             subtitle: [
-              r.business_name ? `By ${r.business_name}` : null,
+              r.business_name ? `By ${r.business_name} (${distanceLabel})` : null,
               r.category_name,
               r.subcategory_name,
               r.price && Number(r.price) > 0 ? `₹${r.price} / ${r.unit || "unit"}` : null,
@@ -778,7 +803,45 @@ export async function GET(req: NextRequest) {
       }
     })();
 
-    const [businesses, professionals, products, services, categories, courses, institutes, teachers, practice, notes] = await Promise.all([
+    // 6. Search Master Records (Library & Books, Common Data, Vertical Master Data)
+    const masterRecordsPromise = (async () => {
+      try {
+        const res = await db.query(
+          `SELECT
+            mr.id,
+            mr.name,
+            mr.slug,
+            mr.description,
+            mv.code AS vertical_code,
+            mv.name AS vertical_name
+          FROM master_records mr
+          LEFT JOIN master_verticals mv ON mv.id = mr.vertical_id
+          WHERE COALESCE(mr.is_deleted, FALSE) = FALSE
+            AND COALESCE(mr.is_active, TRUE) = TRUE
+            AND (
+              mr.name ILIKE $1
+              OR COALESCE(mr.description, '') ILIKE $1
+              OR COALESCE(mr.metadata::text, '') ILIKE $1
+              OR mr.name ILIKE $2
+            )
+          ORDER BY mr.id DESC
+          LIMIT 8`,
+          [likeQuery, rawLikeQuery]
+        );
+        return res.rows.map((r: any) => ({
+          id: r.id,
+          title: r.name,
+          subtitle: [r.vertical_name || "Master Data", r.description].filter(Boolean).join(" • "),
+          href: `/explore?q=${encodeURIComponent(r.name)}`,
+          type: "product",
+        }));
+      } catch (err) {
+        console.error("Master records search query error:", err);
+        return [];
+      }
+    })();
+
+    const [businesses, professionals, products, services, categories, courses, institutes, teachers, practice, notes, masterRecords] = await Promise.all([
       businessesPromise,
       professionalsPromise,
       productsPromise,
@@ -789,6 +852,7 @@ export async function GET(req: NextRequest) {
       teachersPromise,
       practicePromise,
       notesPromise,
+      masterRecordsPromise,
     ]);
 
     const totalCount =
@@ -809,7 +873,7 @@ export async function GET(req: NextRequest) {
         results: {
           businesses,
           professionals,
-          products,
+          products: [...products, ...masterRecords].slice(0, 12),
           services,
           categories,
           courses,

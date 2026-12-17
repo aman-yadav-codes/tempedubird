@@ -183,7 +183,7 @@ export function PublicJobDetailView({ job, employer }: Props) {
           institution_id: job.institution_id || employer?.institution_id || null,
           business_name: employerName,
           item_type: "service",
-          vertical_type: "service",
+          vertical_type: "job",
         },
       }}
       belowSplitContent={

@@ -6,6 +6,8 @@ import { PublicPropertyDetailView } from "@/components/public/public-property-de
 import { PageStructuredData } from "@/components/seo/structured-data-script";
 import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
 import type { Metadata } from "next";
+import { resolveUniversalMasterOrSeller } from "@/lib/queries/universal-master";
+import { UniversalMasterVerticalView } from "@/components/public/universal-master-vertical-view";
 
 export const dynamic = "force-dynamic";
 
@@ -148,6 +150,14 @@ async function fetchPropertyRecord(idOrSlug: string) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const resolved = await params;
   const rawId = resolved.id;
+  const uni = await resolveUniversalMasterOrSeller(rawId, "property");
+  if (uni) {
+    return {
+      title: `${uni.master.title} | Real Estate & Properties`,
+      description: uni.master.description?.slice(0, 160) || `Explore ${uni.master.title} on 143Panda.`,
+      alternates: { canonical: uni.canonicalUrl },
+    };
+  }
   const data = await fetchPropertyRecord(rawId);
 
   if (data?.property) {
@@ -173,6 +183,11 @@ export default async function PropertyAliasOrListingPage({
 }: Props) {
   const resolvedParams = await params;
   const rawId = resolvedParams.id;
+
+  const uni = await resolveUniversalMasterOrSeller(rawId, "property");
+  if (uni) {
+    return <UniversalMasterVerticalView resolution={uni} baseRoute="/properties" verticalLabel="Properties" />;
+  }
 
   // 1. Check if this is a single property detail view
   const data = await fetchPropertyRecord(rawId);

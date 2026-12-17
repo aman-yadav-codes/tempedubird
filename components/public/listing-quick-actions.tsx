@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Check, Mail, MessageCircle, Phone, Send, ShoppingCart } from "lucide-react";
+import { CalendarCheck, Check, Mail, MessageCircle, Phone, Send, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { checkAuthOrPrompt, checkBuyerActionAllowed, useAuthStore, useCartStore } from "@/store";
 import { isPlatformAdminRestrictedUser, isUserStoreOwner } from "@/lib/auth/store-ownership";
@@ -31,6 +31,7 @@ export interface ListingQuickActionCartItem {
     | "event"
     | "room"
     | "course"
+    | "job"
     | "professional";
 }
 
@@ -105,7 +106,7 @@ export function ListingQuickActions({
         professional_id: cartItem.professional_id ?? null,
         seller_user_id: cartItem.seller_user_id ?? null,
         item_type: cartItem.item_type || "service",
-        vertical_type: cartItem.vertical_type,
+        vertical_type: cartItem.vertical_type === "job" ? "service" : cartItem.vertical_type,
       },
       1
     );
@@ -222,44 +223,84 @@ export function ListingQuickActions({
         </button>
       )}
 
-      {/* 4. Enquiry (for professionals or explicit onEnquiry) vs Add to Cart */}
-      {onEnquiry || (cartItem.vertical_type === "professional" && onEnquiryEmailFallback) ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            handleStop(e);
-            if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
-            if (isPlatformAdminRestrictedUser(user)) return;
-            (onEnquiry ?? onEnquiryEmailFallback)?.();
-          }}
-          className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
-          title="Send Enquiry"
-          aria-label="Send Enquiry"
-        >
-          <Send className="size-4" />
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={handleAddToCart}
-          className={cn(
-            "inline-flex items-center justify-center gap-1 p-2 rounded-lg transition-colors cursor-pointer",
-            inCartQty > 0
-              ? "bg-emerald-600 text-white hover:bg-emerald-700"
-              : "bg-amber-50 text-amber-600 hover:bg-amber-100"
-          )}
-          title={inCartQty > 0 ? `In Cart (${inCartQty})` : "Add to Cart"}
-        >
-          {inCartQty > 0 ? (
-            <>
-              <Check className="size-4" />
-              <span className="text-[10px] font-bold">{inCartQty}</span>
-            </>
-          ) : (
-            <ShoppingCart className="size-4" />
-          )}
-        </button>
-      )}
+      {/* 4. Vertical-specific action: Cart (product/dish), Booking (room/service/event/property/vehicle/professional), Enquiry (job/course) */}
+      {(() => {
+        const vt = cartItem.vertical_type;
+        const isEnquiryVertical = Boolean(onEnquiry) || vt === "job" || vt === "course";
+        const isBookingVertical =
+          !isEnquiryVertical &&
+          (vt === "room" ||
+            vt === "service" ||
+            vt === "event" ||
+            vt === "property" ||
+            vt === "vehicle" ||
+            vt === "professional");
+
+        if (isEnquiryVertical && (onEnquiry || onEnquiryEmailFallback)) {
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                handleStop(e);
+                if (!checkBuyerActionAllowed("Please sign in to send an enquiry", "send enquiries", e)) return;
+                if (isPlatformAdminRestrictedUser(user)) return;
+                (onEnquiry ?? onEnquiryEmailFallback)?.();
+              }}
+              className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
+              title={vt === "job" ? "Apply / Enquire" : "Send Enquiry"}
+              aria-label={vt === "job" ? "Apply / Enquire" : "Send Enquiry"}
+            >
+              <Send className="size-4" />
+            </button>
+          );
+        }
+
+        if (isBookingVertical) {
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                handleStop(e);
+                if (!checkBuyerActionAllowed("Please sign in to make a booking", "make bookings", e)) return;
+                if (isPlatformAdminRestrictedUser(user)) return;
+                if (onEnquiryEmailFallback) {
+                  onEnquiryEmailFallback();
+                } else {
+                  handleAddToCart(e);
+                }
+              }}
+              className="inline-flex items-center justify-center p-2 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 transition-colors cursor-pointer"
+              title={vt === "room" ? "Book Room" : "Book Now"}
+              aria-label={vt === "room" ? "Book Room" : "Book Now"}
+            >
+              <CalendarCheck className="size-4" />
+            </button>
+          );
+        }
+
+        return (
+          <button
+            type="button"
+            onClick={handleAddToCart}
+            className={cn(
+              "inline-flex items-center justify-center gap-1 p-2 rounded-lg transition-colors cursor-pointer",
+              inCartQty > 0
+                ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                : "bg-amber-50 text-amber-600 hover:bg-amber-100"
+            )}
+            title={inCartQty > 0 ? `In Cart (${inCartQty})` : "Add to Cart"}
+          >
+            {inCartQty > 0 ? (
+              <>
+                <Check className="size-4" />
+                <span className="text-[10px] font-bold">{inCartQty}</span>
+              </>
+            ) : (
+              <ShoppingCart className="size-4" />
+            )}
+          </button>
+        );
+      })()}
     </div>
   );
 }

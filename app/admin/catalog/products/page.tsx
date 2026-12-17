@@ -186,6 +186,39 @@ export default function MasterProductsPage() {
   const [typeSubcategories, setTypeSubcategories] = useState<any[]>([]);
   const [loadingTypeCategories, setLoadingTypeCategories] = useState(false);
   const [loadingTypeSubcategories, setLoadingTypeSubcategories] = useState(false);
+  const [products, setProducts] = useState<MasterProduct[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [businessCategories, setBusinessCategories] = useState<BusinessCategoryOption[]>([]);
+  const [businessCategoryId, setBusinessCategoryId] = useState("");
+  const [availableBusinesses, setAvailableBusinesses] = useState<{ id: number; name: string; city?: string }[]>([]);
+  const [availableProfessionals, setAvailableProfessionals] = useState<{ id: number; name: string; designation?: string; business_name?: string }[]>([]);
+  const [businessProfileId, setBusinessProfileId] = useState<string>("");
+  const [professionalProfileId, setProfessionalProfileId] = useState<string>("");
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [businessCategoryFilter, setBusinessCategoryFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [countryFilter, setCountryFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  // Dialog State
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<MasterProduct | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Upload States
+  const [uploadingDefaultImage, setUploadingDefaultImage] = useState(false);
+  const [uploadingAdditional, setUploadingAdditional] = useState(false);
+
+  // View Details Drawer
+  const [detailProduct, setDetailProduct] = useState<MasterProduct | null>(null);
+
+  // Form Fields
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [description, setDescription] = useState("");
+  const [mainCategoryId, setMainCategoryId] = useState("");
+  const [subcategoryId, setSubcategoryId] = useState("");
 
   // When listingType changes, fetch only its relevant categories
   useEffect(() => {
@@ -227,39 +260,6 @@ export default function MasterProductsPage() {
       .catch((err) => console.warn("Failed loading subcategories for category:", mainCategoryId, err))
       .finally(() => setLoadingTypeSubcategories(false));
   }, [mainCategoryId]);
-  const [products, setProducts] = useState<MasterProduct[]>([]);
-  const [categories, setCategories] = useState<CategoryOption[]>([]);
-  const [businessCategories, setBusinessCategories] = useState<BusinessCategoryOption[]>([]);
-  const [businessCategoryId, setBusinessCategoryId] = useState("");
-  const [availableBusinesses, setAvailableBusinesses] = useState<{ id: number; name: string; city?: string }[]>([]);
-  const [availableProfessionals, setAvailableProfessionals] = useState<{ id: number; name: string; designation?: string; business_name?: string }[]>([]);
-  const [businessProfileId, setBusinessProfileId] = useState<string>("");
-  const [professionalProfileId, setProfessionalProfileId] = useState<string>("");
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [businessCategoryFilter, setBusinessCategoryFilter] = useState("all");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [countryFilter, setCountryFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
-
-  // Dialog State
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<MasterProduct | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  // Upload States
-  const [uploadingDefaultImage, setUploadingDefaultImage] = useState(false);
-  const [uploadingAdditional, setUploadingAdditional] = useState(false);
-
-  // View Details Drawer
-  const [detailProduct, setDetailProduct] = useState<MasterProduct | null>(null);
-
-  // Form Fields
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [description, setDescription] = useState("");
-  const [mainCategoryId, setMainCategoryId] = useState("");
-  const [subcategoryId, setSubcategoryId] = useState("");
   const [defaultImageUrl, setDefaultImageUrl] = useState("");
   const [additionalImagesText, setAdditionalImagesText] = useState("");
   const [brand, setBrand] = useState("");
@@ -1001,7 +1001,7 @@ export default function MasterProductsPage() {
                       </TableCell>
                       <TableCell className="text-xs max-w-[260px]">
                         <a
-                          href={`/products/${p.id}`}
+                          href={`/products/${p.slug || p.id}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className={`font-bold text-xs truncate block cursor-pointer transition-colors hover:underline ${
@@ -1189,7 +1189,7 @@ export default function MasterProductsPage() {
                               Product Actions
                             </DropdownMenuLabel>
                             <DropdownMenuItem
-                              onClick={() => window.open(`/products/${p.id}`, "_blank")}
+                              onClick={() => window.open(`/products/${p.slug || p.id}`, "_blank")}
                               className="cursor-pointer text-xs"
                             >
                               <ExternalLink className="size-3.5 mr-2 text-muted-foreground" /> View Public Page

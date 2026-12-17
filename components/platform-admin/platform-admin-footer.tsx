@@ -539,15 +539,6 @@ export function PlatformAdminFooter({
                 )}
               </div>
 
-              {extractSocialLinkEntries(companyContact?.socialLinks).length > 0 && (
-                <div className="pt-1 space-y-1.5">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Connect With Us
-                  </span>
-                  <SocialLinksPills socialLinks={companyContact?.socialLinks} dark />
-                </div>
-              )}
-
               <div className="flex items-center gap-2 pt-1 flex-wrap">
                 <Badge variant="outline" className="text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
                   <span className="inline-block size-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse" />
@@ -642,31 +633,7 @@ export function PlatformAdminFooter({
                 </>
               ) : (
                 <>
-                  {/* 1. DISCOVER */}
-                  <div className="space-y-3">
-                    <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
-                      Discover
-                    </h4>
-                    <ul className="space-y-1.5 text-xs text-slate-300">
-                      <li><Link href="/businesses" className="hover:text-white transition-colors">Businesses</Link></li>
-                      <li><Link href="/properties" className="hover:text-white transition-colors">Property</Link></li>
-                      <li><Link href="/vehicles" className="hover:text-white transition-colors">Vehicles / Cars</Link></li>
-                      <li><Link href="/dishes" className="hover:text-white transition-colors">Dishes &amp; Restaurants</Link></li>
-                      <li><Link href="/rooms" className="hover:text-white transition-colors">Rooms &amp; Stays</Link></li>
-                      <li><Link href="/services" className="hover:text-white transition-colors">Services</Link></li>
-                      <li><Link href="/products" className="hover:text-white transition-colors">Products</Link></li>
-                      <li><Link href="/professionals" className="hover:text-white transition-colors">Professionals</Link></li>
-                      <li><Link href="/events" className="hover:text-white transition-colors">Events</Link></li>
-                      <li><Link href="/courses" className="hover:text-white transition-colors">Courses</Link></li>
-                      <li><Link href="/jobs" className="hover:text-white transition-colors">Jobs</Link></li>
-                      <li><Link href="/financial" className="hover:text-white transition-colors">Finance</Link></li>
-                      <li><Link href="/places" className="hover:text-white transition-colors">Places to Visit</Link></li>
-                      <li><Link href="/locations" className="hover:text-white transition-colors">Explore Locations</Link></li>
-                      <li><Link href="/categories" className="hover:text-white transition-colors">Browse Categories</Link></li>
-                    </ul>
-                  </div>
-
-                  {/* 2. COMPANY */}
+                  {/* 1. COMPANY */}
                   <div className="space-y-3">
                     <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
                       Company
@@ -746,6 +713,16 @@ export function PlatformAdminFooter({
                           Media &amp; Press
                         </Link>
                       </li>
+                      <li>
+                        <Link href="/locations" className="hover:text-white transition-colors">
+                          Explore Locations
+                        </Link>
+                      </li>
+                      <li>
+                        <Link href="/categories" className="hover:text-white transition-colors">
+                          Browse Categories
+                        </Link>
+                      </li>
                     </ul>
                   </div>
 
@@ -823,6 +800,16 @@ export function PlatformAdminFooter({
                     </ul>
                   </div>
                 </>
+              )}
+
+              {/* 4. CONNECT WITH US */}
+              {extractSocialLinkEntries(companyContact?.socialLinks).length > 0 && (
+                <div className="space-y-3">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-amber-400">
+                    Connect With Us
+                  </h4>
+                  <SocialLinksPills socialLinks={companyContact?.socialLinks} dark />
+                </div>
               )}
 
               {/* 5. APP */}

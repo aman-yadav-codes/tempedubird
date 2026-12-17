@@ -109,6 +109,7 @@ import {
   extractSocialLinkEntries,
 } from "@/components/public/company-extras-sections";
 import { NearbyBusinessesSection } from "@/components/profile/nearby-businesses-section";
+import { ProfileOverviewFeed, type ProfileFeedItem } from "@/components/profile/profile-overview-feed";
 import { StorefrontBookingCalendar } from "@/components/profile/storefront-booking-calendar";
 import { SeoDiscoveryLinks } from "@/components/public/seo-discovery-links";
 import { slugify } from "@/lib/utils/seo-slug";
@@ -1376,6 +1377,17 @@ export function PublicBusinessProfileClient({
                     <Building2 className="size-10" />
                   </div>
                 )}
+                {galleryImages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("gallery")}
+                    className="absolute bottom-1 right-1 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/75 hover:bg-black text-white text-[10px] font-bold shadow-sm cursor-pointer transition-colors"
+                    title="View Pictures"
+                  >
+                    <Camera className="size-3 shrink-0" />
+                    <span>{galleryImages.length}</span>
+                  </button>
+                )}
               </div>
 
               {/* Title & Metadata */}
@@ -1733,7 +1745,7 @@ export function PublicBusinessProfileClient({
                       {galleryImages.length > 0 && (
                         <TabsTrigger value="gallery" className="shrink-0 rounded-xl text-xs font-bold py-2.5 px-4 cursor-pointer gap-2 whitespace-nowrap data-[state=active]:bg-[#0070f3] data-[state=active]:text-white data-[state=active]:shadow-xs transition-all">
                           <Camera className="size-4 shrink-0" />
-                          <span>Photo Gallery ({galleryImages.length})</span>
+                          <span>Pictures ({galleryImages.length})</span>
                         </TabsTrigger>
                       )}
                     </TabsList>
@@ -1747,6 +1759,38 @@ export function PublicBusinessProfileClient({
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Left 2 Cols: About & Gallery */}
                 <div className="lg:col-span-2 space-y-6">
+                  <ProfileOverviewFeed
+                    entityName={business.name}
+                    businessId={Number(business.id) || null}
+                    institutionId={Number(business.institution_profile_id) || null}
+                    items={[
+                      ...products.slice(0, 2).map((p: any): ProfileFeedItem => ({
+                        id: `prod-${p.id}`,
+                        type: "Product",
+                        title: p.name || p.title,
+                        summary: p.description,
+                        imageUrl: p.image_url || p.default_image_url,
+                        href: `/products/${p.slug || p.id}`,
+                      })),
+                      ...services.slice(0, 2).map((s: any): ProfileFeedItem => ({
+                        id: `srv-${s.id}`,
+                        type: "Service",
+                        title: s.name || s.title,
+                        summary: s.description,
+                        imageUrl: s.image_url || s.default_image_url,
+                        href: `/services/${s.slug || s.id}`,
+                      })),
+                      ...courses.slice(0, 2).map((c: any): ProfileFeedItem => ({
+                        id: `crs-${c.id}`,
+                        type: "Course",
+                        title: c.name || c.title,
+                        summary: c.description,
+                        imageUrl: c.thumbnail_url || c.icon_url,
+                        href: `/courses/${c.slug || c.id}`,
+                      })),
+                    ]}
+                  />
+
                   {/* About Card */}
                   <Card className="rounded-2xl border shadow-xs">
                     <CardHeader>
@@ -4991,6 +5035,38 @@ export function PublicBusinessProfileClient({
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Left 2 Cols: Main About, Mission/Vision, Highlights */}
                 <div className="lg:col-span-2 space-y-6">
+                  <ProfileOverviewFeed
+                    entityName={business.name}
+                    businessId={Number(business.id) || null}
+                    institutionId={Number(business.institution_profile_id) || null}
+                    items={[
+                      ...products.slice(0, 2).map((p: any): ProfileFeedItem => ({
+                        id: `prod-${p.id}`,
+                        type: "Product",
+                        title: p.name || p.title,
+                        summary: p.description,
+                        imageUrl: p.image_url || p.default_image_url,
+                        href: `/products/${p.slug || p.id}`,
+                      })),
+                      ...services.slice(0, 2).map((s: any): ProfileFeedItem => ({
+                        id: `srv-${s.id}`,
+                        type: "Service",
+                        title: s.name || s.title,
+                        summary: s.description,
+                        imageUrl: s.image_url || s.default_image_url,
+                        href: `/services/${s.slug || s.id}`,
+                      })),
+                      ...courses.slice(0, 2).map((c: any): ProfileFeedItem => ({
+                        id: `crs-${c.id}`,
+                        type: "Course",
+                        title: c.name || c.title,
+                        summary: c.description,
+                        imageUrl: c.thumbnail_url || c.icon_url,
+                        href: `/courses/${c.slug || c.id}`,
+                      })),
+                    ]}
+                  />
+
                   {/* About Card */}
                   <Card className="rounded-2xl border shadow-xs">
                     <CardHeader>

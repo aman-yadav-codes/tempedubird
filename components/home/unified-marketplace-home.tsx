@@ -64,7 +64,7 @@ import { TrendingLocationCategories } from "@/components/home/trending-location-
 import { ProductStoresDialog } from "@/components/public/product-stores-dialog";
 import { ServiceStoresDialog } from "@/components/public/service-stores-dialog";
 import { ServiceBookingDialog, BookingServiceItem } from "@/components/checkout/service-booking-dialog";
-import { buildDiscoverySeoUrl } from "@/lib/utils/seo-slug";
+import { buildDiscoverySeoUrl, detectSearchIntentVertical } from "@/lib/utils/seo-slug";
 import { toast } from "sonner";
 
 interface ProductData {
@@ -286,7 +286,19 @@ export function UnifiedMarketplaceHome() {
 
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/public/search?q=${encodeURIComponent(trimmed)}`);
+        let coordsParams = "";
+        try {
+          const rawCoords = localStorage.getItem("143panda_user_coords");
+          if (rawCoords) {
+            const parsed = JSON.parse(rawCoords);
+            if (typeof parsed?.lat === "number" && typeof parsed?.lng === "number") {
+              coordsParams = `&lat=${parsed.lat}&lng=${parsed.lng}`;
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+        const res = await fetch(`/api/public/search?q=${encodeURIComponent(trimmed)}${coordsParams}`);
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.results) {
@@ -391,6 +403,25 @@ export function UnifiedMarketplaceHome() {
     const q = (customQuery !== undefined ? customQuery : searchQuery).trim();
     if (!q) return;
     setIsDropdownOpen(false);
+    const detectedType = detectSearchIntentVertical(q);
+    if (detectedType) {
+      const basePath = buildDiscoverySeoUrl({ type: detectedType, city: userLocation });
+      router.push(`${basePath}?q=${encodeURIComponent(q)}`);
+      return;
+    }
+    const counts = [
+      { type: "course", count: searchCounts.courses },
+      { type: "product", count: searchCounts.products },
+      { type: "service", count: searchCounts.services },
+      { type: "professional", count: searchCounts.professionals },
+      { type: "business", count: searchCounts.businesses },
+    ].filter((c) => c.count > 0);
+    if (counts.length > 0) {
+      counts.sort((a, b) => b.count - a.count);
+      const basePath = buildDiscoverySeoUrl({ type: counts[0].type, city: userLocation });
+      router.push(`${basePath}?q=${encodeURIComponent(q)}`);
+      return;
+    }
     const locParam = userLocation && userLocation !== "All Locations" ? `&city=${encodeURIComponent(userLocation)}` : "";
     router.push(`/explore?q=${encodeURIComponent(q)}${locParam}`);
   };
@@ -415,110 +446,100 @@ export function UnifiedMarketplaceHome() {
   return (
     <div className="flex-1 flex flex-col w-full bg-background">
       {/* ================= 1. HERO SECTION (143PANDA DISCOVERY THEME) ================= */}
-      <section className="relative overflow-hidden min-h-[580px] sm:min-h-[640px] lg:min-h-[690px] flex items-center py-12 sm:py-16 lg:py-20 bg-gradient-to-b from-[#259bf8] via-[#65befd] to-[#d0ecff]">
-        {/* Soft atmospheric clouds */}
-        <div className="absolute top-4 left-10 w-72 h-28 bg-white/35 rounded-full blur-2xl pointer-events-none z-0" />
-        <div className="absolute top-16 right-16 w-96 h-36 bg-white/40 rounded-full blur-3xl pointer-events-none z-0" />
-        <div className="absolute bottom-10 left-1/3 w-80 h-28 bg-white/30 rounded-full blur-2xl pointer-events-none z-0" />
+      <section className="relative overflow-visible min-h-[480px] sm:min-h-[540px] flex items-center py-12 sm:py-16 bg-white border-b border-slate-100">
 
         <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full space-y-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            {/* Left Column: Eyebrow, Heading, Search Bar, Categories */}
-            <div className="lg:col-span-7 space-y-5 sm:space-y-6">
-              {/* Top Eyebrow Tag & Location Badge */}
-              <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-                <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0c1a2e] text-white border border-slate-700/60 text-[11px] sm:text-xs font-bold shadow-md">
-                  <Trophy className="size-3.5 text-amber-400" />
-                  <span className="text-amber-400 font-extrabold tracking-wider">THE PREMIER LOCAL DISCOVERY PLATFORM</span>
+          {/* Google-Style Centered Search Hero */}
+          <div className="max-w-3xl mx-auto text-center space-y-6 py-4 sm:py-8">
+            {/* Location Pill */}
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(new CustomEvent("edubird-open-location-dialog"));
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0c1a2e] hover:bg-[#152742] text-white border border-slate-700/60 text-xs font-bold transition-all cursor-pointer shadow-md active:scale-95"
+                title="Click to select or change location"
+              >
+                <MapPin className="size-3.5 text-amber-400" />
+                <span>Location: <strong className="text-white">{displayCity}</strong></span>
+                <span className="text-[11px] text-amber-400/90 ml-0.5">Change ⌵</span>
+              </button>
+            </div>
+
+            {/* Centered Brand Wordmark */}
+            <div className="space-y-2">
+              <h1 className="text-5xl sm:text-6xl md:text-7xl font-black tracking-tight text-[#071933] leading-none select-none">
+                <span>143</span>
+                <span className="text-[#0066cc]">P</span>
+                <span className="text-[#ea4335]">a</span>
+                <span className="text-[#fbbc05]">n</span>
+                <span className="text-[#0066cc]">d</span>
+                <span className="text-[#34a853]">a</span>
+              </h1>
+            </div>
+
+            {/* Centered Search Box & Autocomplete */}
+            <div ref={heroSearchContainerRef} className="relative max-w-2xl mx-auto w-full space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSearch();
+                }}
+                className="relative group flex items-center bg-white rounded-full shadow-[0_8px_30px_rgba(0,0,0,0.12)] border border-sky-100 px-3 sm:px-4 py-2 sm:py-2.5 transition-all focus-within:ring-4 focus-within:ring-sky-400/20"
+              >
+                <div className="pl-1 flex items-center pointer-events-none text-sky-500">
+                  <Search className="size-5" />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (typeof window !== "undefined") {
-                      window.dispatchEvent(new CustomEvent("edubird-open-location-dialog"));
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => {
+                    if (searchQuery.trim()) setIsDropdownOpen(true);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSearchQuery(val);
+                    if (val.trim()) {
+                      setIsDropdownOpen(true);
+                    } else {
+                      setIsDropdownOpen(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0c1a2e] hover:bg-[#152742] text-white border border-slate-700/60 text-[11px] sm:text-xs font-bold transition-all cursor-pointer shadow-md active:scale-95"
-                  title="Click to select or change location"
-                >
-                  <MapPin className="size-3.5 text-amber-400" />
-                  <span>Location: <strong className="text-white">{displayCity}</strong></span>
-                  <span className="text-[11px] text-amber-400/90 ml-0.5">Change ⌵</span>
-                </button>
-              </div>
+                  placeholder="What are you looking for?"
+                  className="w-full h-11 pl-3 pr-4 bg-transparent text-slate-900 placeholder:text-slate-400 text-xs sm:text-sm font-medium focus:outline-none focus:ring-0 border-0"
+                />
 
-              {/* Heading & Subheading matching mockup */}
-              <div className="space-y-3 max-w-2xl">
-                <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-[68px] font-black tracking-tight text-[#071933] leading-[1.05]">
-                  <span className="block">Find Anything,</span>
-                  <span className="block">Anywhere Near You. <span className="inline-block text-amber-400 text-3xl sm:text-4xl">✨</span></span>
-                </h1>
-                <p className="text-sm sm:text-base text-[#0f284d]/90 max-w-xl leading-relaxed font-medium">
-                  From products and services to businesses, professionals, jobs, property and events — discover everything you need, all in one place.
-                </p>
-              </div>
-
-              {/* Search Box & Location Selector & Suggestions */}
-              <div ref={heroSearchContainerRef} className="relative max-w-2xl w-full space-y-3.5">
-                {/* Primary Search Input */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSearch();
-                  }}
-                  className="relative group flex items-center bg-white rounded-full shadow-[0_12px_40px_rgba(0,0,0,0.12)] border border-sky-100 px-3 sm:px-4 py-2 sm:py-2.5 transition-all focus-within:ring-4 focus-within:ring-sky-400/20"
-                >
-                  <div className="pl-1 flex items-center pointer-events-none text-sky-500">
-                    <Search className="size-5" />
-                  </div>
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onFocus={() => {
-                      if (searchQuery.trim()) setIsDropdownOpen(true);
-                    }}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSearchQuery(val);
-                      if (val.trim()) {
-                        setIsDropdownOpen(true);
-                      } else {
+                <div className="flex items-center gap-1.5 shrink-0 pr-1">
+                  {isSearching ? (
+                    <Loader2 className="size-4 animate-spin text-sky-500 mr-1" />
+                  ) : searchQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setSearchResults(null);
                         setIsDropdownOpen(false);
-                      }
-                    }}
-                    placeholder="What are you looking for today?"
-                    className="w-full h-11 pl-3 pr-4 bg-transparent text-slate-900 placeholder:text-slate-400 text-xs sm:text-sm font-medium focus:outline-none focus:ring-0 border-0"
-                  />
-
-                  <div className="flex items-center gap-1.5 shrink-0 pr-1">
-                    {isSearching ? (
-                      <Loader2 className="size-4 animate-spin text-sky-500 mr-1" />
-                    ) : searchQuery ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchQuery("");
-                          setSearchResults(null);
-                          setIsDropdownOpen(false);
-                        }}
-                        className="p-1 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 cursor-pointer mr-1 transition-colors"
-                        title="Clear search"
-                      >
-                        <X className="size-4" />
-                      </button>
-                    ) : null}
-
-                    {/* Circular Bright Blue Search Button matching mockup */}
-                    <Button
-                      type="submit"
-                      size="icon"
-                      className="size-10 sm:size-11 rounded-full bg-[#0080ff] hover:bg-[#0070e0] active:scale-95 text-white shadow-md cursor-pointer transition-transform shrink-0"
-                      title="Search"
+                      }}
+                      className="p-1 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 cursor-pointer mr-1 transition-colors"
+                      title="Clear search"
                     >
-                      <Search className="size-5" />
-                    </Button>
-                  </div>
-                </form>
+                      <X className="size-4" />
+                    </button>
+                  ) : null}
+
+                  <Button
+                    type="submit"
+                    size="icon"
+                    className="size-10 sm:size-11 rounded-full bg-[#0080ff] hover:bg-[#0070e0] active:scale-95 text-white shadow-md cursor-pointer transition-transform shrink-0"
+                    title="Search"
+                  >
+                    <Search className="size-5" />
+                  </Button>
+                </div>
+              </form>
 
                 {/* ================= AUTOCOMPLETE SEARCH SUGGESTIONS DROPDOWN ================= */}
                 {isDropdownOpen && searchQuery.trim().length > 0 && (
@@ -641,8 +662,7 @@ export function UnifiedMarketplaceHome() {
                                 onClick={() => {
                                   setIsDropdownOpen(false);
                                   if (item.type === "product") {
-                                    setSelectedProductForStores({ id: item.id, name: item.title });
-                                    setProductStoresDialogOpen(true);
+                                    router.push(`${buildDiscoverySeoUrl({ type: "product", category: item.title, city: userLocation })}?q=${encodeURIComponent(item.title)}`);
                                   } else if (isProfile) {
                                     router.push(item.profileHref || item.href);
                                   } else {
@@ -712,7 +732,7 @@ export function UnifiedMarketplaceHome() {
                                     )}
                                   </div>
 
-                                  {item.subtitle && (
+                                  {item.subtitle && item.type !== "product" && (
                                     <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">
                                       {item.subtitle}
                                     </p>
@@ -722,7 +742,7 @@ export function UnifiedMarketplaceHome() {
 
                               {/* Right: Quick Action Buttons */}
                               <div className="flex items-center gap-1.5 shrink-0">
-                                {isProfile ? (
+                                {isProfile && (
                                   <Button
                                     type="button"
                                     size="sm"
@@ -736,40 +756,6 @@ export function UnifiedMarketplaceHome() {
                                   >
                                     <span>View Profile</span>
                                     <ExternalLink className="size-2.5" />
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="secondary"
-                                    className="h-6 text-[10px] font-bold px-2 hover:bg-primary hover:text-primary-foreground gap-1 transition-all cursor-pointer"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setIsDropdownOpen(false);
-                                      if (item.type === "product") {
-                                        setSelectedProductForStores({ id: item.id, name: item.title });
-                                        setProductStoresDialogOpen(true);
-                                      } else {
-                                        router.push(item.storefrontHref || item.listingHref || item.href);
-                                      }
-                                    }}
-                                  >
-                                    {item.type === "product" ? (
-                                      <>
-                                        <Store className="size-3" />
-                                        <span>Compare Stores</span>
-                                      </>
-                                    ) : item.type === "service" ? (
-                                      <>
-                                        <Store className="size-3" />
-                                        <span>Store Front</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <span>Open</span>
-                                        <ChevronRight className="size-3" />
-                                      </>
-                                    )}
                                   </Button>
                                 )}
                               </div>
@@ -800,250 +786,20 @@ export function UnifiedMarketplaceHome() {
                     </div>
                   </div>
                 )}
-              </div>
             </div>
-
-            {/* Right Column: 3D Baby Panda with Magnifying Glass & Directional Signpost */}
-            <div className="lg:col-span-5 hidden lg:flex items-center justify-center relative">
-              <div className="relative w-full max-w-[480px] aspect-[484/452] flex items-center justify-center">
-                <Image
-                  src="/images/hero-panda-3d-clean.webp"
-                  alt="143Panda 3D Discovery Mascot & Navigation"
-                  width={484}
-                  height={452}
-                  priority
-                  className="w-full h-auto object-contain drop-shadow-[0_20px_40px_rgba(0,80,180,0.18)]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Live Metric Stats Bar (Glassmorphic cards over hero landscape - Click opens dedicated page according to selected location) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 pt-6 border-t border-white/50 w-full relative z-20">
-            {[
-              {
-                label: "Local Products",
-                value: products.length > 0 ? `${products.length}+` : "660+",
-                sub: "18 Local Stores",
-                icon: Package,
-                type: "product",
-              },
-              {
-                label: "Bookable Services",
-                value: services.length > 0 ? `${services.length}+` : "90+",
-                sub: "Verified Providers",
-                icon: Wrench,
-                type: "service",
-              },
-              {
-                label: "Top Experts",
-                value: professionals.length > 0 ? `${professionals.length}+` : "50+",
-                sub: "Doctors & Mentors",
-                icon: UserCheck,
-                type: "professional",
-              },
-              {
-                label: "Certified Programs",
-                value: courses.length > 0 ? `${courses.length}+` : "170+",
-                sub: "Degrees & Diplomas",
-                icon: GraduationCap,
-                type: "course",
-              },
-              {
-                label: "Career Openings",
-                value: jobs.length > 0 ? `${jobs.length}+` : "Active",
-                sub: "Local & On-site",
-                icon: Briefcase,
-                type: "job",
-              },
-              {
-                label: "Local Store Network",
-                value: businesses.length > 0 ? `${businesses.length} Stores` : "18 Stores",
-                sub: "Verified Partners",
-                icon: Store,
-                type: "business",
-              },
-            ].map((stat, i) => {
-              const Icon = stat.icon;
-              const targetUrl = buildDiscoverySeoUrl({
-                type: stat.type,
-                city: userLocation && userLocation !== "All Locations" ? userLocation : null,
-              });
-
-              return (
+            {/* Google-Style Language Strip */}
+            <div className="flex items-center justify-center gap-2 flex-wrap pt-2 text-xs text-slate-600">
+              <span>143Panda offered in:</span>
+              {["हिन्दी", "বাংলা", "తెలుగు", "मराठी", "தமிழ்", "ગુજરાતી", "ಕನ್ನಡ", "മലയാളം", "ਪੰਜਾਬੀ"].map((lang) => (
                 <button
-                  key={i}
+                  key={lang}
                   type="button"
-                  onClick={() => router.push(targetUrl)}
-                  className="p-3 rounded-2xl border border-white/80 bg-white/85 hover:bg-white hover:border-sky-300 hover:scale-[1.03] active:scale-[0.98] backdrop-blur-md flex items-center gap-2.5 shadow-[0_4px_16px_rgba(0,0,0,0.06)] transition-all cursor-pointer text-left group"
-                  title={`Explore ${stat.label}${userLocation && userLocation !== "All Locations" ? ` in ${userLocation}` : ""}`}
+                  onClick={() => router.push("/explore")}
+                  className="text-[#1a0dab] hover:underline cursor-pointer"
                 >
-                  <div className="size-8 rounded-xl bg-sky-500/10 text-sky-600 group-hover:bg-sky-500 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
-                    <Icon className="size-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-black text-slate-900 group-hover:text-sky-600 transition-colors">{stat.value}</div>
-                    <div className="text-[10px] text-slate-600 group-hover:text-slate-900 truncate font-medium">{stat.label}</div>
-                  </div>
+                  {lang}
                 </button>
-              );
-            })}
-          </div>
-
-          {/* Row 2: Property, Event, Dishes, Vehicle, Financials */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3 pt-2.5 sm:pt-3 w-full relative z-20">
-            {[
-              {
-                label: "Property & Real Estate",
-                value: properties.length > 0 ? `${properties.length}+` : "26+",
-                sub: "Commercial & Residential",
-                icon: Building,
-                type: "property",
-              },
-              {
-                label: "Events & Expos",
-                value: events.length > 0 ? `${events.length}+` : "50+",
-                sub: "Festivals & Conferences",
-                icon: Calendar,
-                type: "event",
-              },
-              {
-                label: "Dishes & Dining",
-                value: dishes.length > 0 ? `${dishes.length}+` : "20+",
-                sub: "Food Menus & Cuisines",
-                icon: UtensilsCrossed,
-                type: "dish",
-              },
-              {
-                label: "Vehicles & Mobility",
-                value: vehicles.length > 0 ? `${vehicles.length}+` : "29+",
-                sub: "Cars, Bikes & Transport",
-                icon: Car,
-                type: "vehicle",
-              },
-              {
-                label: "Financial Services",
-                value: financialCount > 0 ? `${financialCount}+` : "25+",
-                sub: "Loans, Tax & Wealth",
-                icon: Landmark,
-                type: "financial",
-              },
-            ].map((stat, i) => {
-              const Icon = stat.icon;
-              const targetUrl = buildDiscoverySeoUrl({
-                type: stat.type,
-                city: userLocation && userLocation !== "All Locations" ? userLocation : null,
-              });
-
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => router.push(targetUrl)}
-                  className="p-3 rounded-2xl border border-white/80 bg-white/85 hover:bg-white hover:border-sky-300 hover:scale-[1.03] active:scale-[0.98] backdrop-blur-md flex items-center gap-2.5 shadow-[0_4px_16px_rgba(0,0,0,0.06)] transition-all cursor-pointer text-left group"
-                  title={`Explore ${stat.label}${userLocation && userLocation !== "All Locations" ? ` in ${userLocation}` : ""}`}
-                >
-                  <div className="size-8 rounded-xl bg-sky-500/10 text-sky-600 group-hover:bg-sky-500 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
-                    <Icon className="size-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-black text-slate-900 group-hover:text-sky-600 transition-colors">{stat.value}</div>
-                    <div className="text-[10px] text-slate-600 group-hover:text-slate-900 truncate font-medium">{stat.label}</div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Curved Wave Divider at Bottom of Hero */}
-        <div className="absolute -bottom-1 left-0 right-0 overflow-hidden leading-none pointer-events-none z-10">
-          <svg
-            viewBox="0 0 1440 90"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-full h-10 sm:h-14 md:h-16"
-            preserveAspectRatio="none"
-          >
-            <path
-              d="M0,32 C360,75 720,10 1080,48 C1260,66 1380,38 1440,32 L1440,90 L0,90 Z"
-              fill="#0284c7"
-              opacity="0.25"
-            />
-            <path
-              d="M0,48 C320,85 700,24 1060,58 C1240,74 1360,52 1440,48 L1440,90 L0,90 Z"
-              fill="white"
-            />
-          </svg>
-        </div>
-      </section>
-
-      {/* ================= TRENDING CATEGORIES ACCORDING TO USER LOCATION ================= */}
-      <TrendingLocationCategories location={userLocation} />
-
-      {/* ================= ADD LISTING CALL TO ACTION SECTION ================= */}
-      <section className="py-12 sm:py-16 bg-gradient-to-br from-amber-500/10 via-background to-sky-500/10 border-b border-border/40 relative overflow-hidden">
-        <div className="absolute inset-0 bg-grid-pattern opacity-5 pointer-events-none" />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
-          <div className="bg-card border border-border/80 shadow-xl rounded-3xl p-6 sm:p-10 lg:p-12 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-8">
-            {/* Decorative background glow */}
-            <div className="absolute -right-20 -top-20 size-72 bg-amber-500/15 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute -left-20 -bottom-20 size-72 bg-sky-500/15 rounded-full blur-3xl pointer-events-none" />
-
-            {/* Left side: Heading, description, and key value props */}
-            <div className="space-y-4 max-w-2xl text-center lg:text-left">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs font-black tracking-wide">
-                <Sparkles className="size-3.5 text-amber-500" />
-                <span>GROW YOUR BUSINESS &amp; REACH CUSTOMERS</span>
-              </div>
-
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-foreground tracking-tight leading-tight">
-                Want to List Your Business, Store, or Services?
-              </h2>
-
-              <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                Join verified businesses, retail stores, academic coaches, and professional experts. Showcase your listings to high-intent local and international customers, get direct leads, and scale your brand.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                <div className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-muted/40 border border-border/50 text-xs font-bold text-foreground">
-                  <div className="size-7 rounded-xl bg-amber-500/20 text-amber-600 flex items-center justify-center shrink-0">
-                    <Store className="size-4" />
-                  </div>
-                  <span className="truncate">Storefront &amp; Listings</span>
-                </div>
-
-                <div className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-muted/40 border border-border/50 text-xs font-bold text-foreground">
-                  <div className="size-7 rounded-xl bg-sky-500/20 text-sky-600 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="size-4" />
-                  </div>
-                  <span className="truncate">Verified Badge &amp; Leads</span>
-                </div>
-
-                <div className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-muted/40 border border-border/50 text-xs font-bold text-foreground">
-                  <div className="size-7 rounded-xl bg-emerald-500/20 text-emerald-600 flex items-center justify-center shrink-0">
-                    <Award className="size-4" />
-                  </div>
-                  <span className="truncate">Flexible Packages</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Right side: Primary CTA Button redirecting to packages page */}
-            <div className="flex flex-col sm:flex-row lg:flex-col items-center gap-3 shrink-0 w-full sm:w-auto">
-              <Link href="/packages" className="w-full sm:w-auto">
-                <Button
-                  size="lg"
-                  className="w-full sm:w-auto h-12 sm:h-14 px-8 rounded-2xl bg-[#d9232e] hover:bg-[#b81d26] text-white font-black text-sm sm:text-base shadow-lg shadow-rose-500/25 gap-2.5 cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98]"
-                >
-                  <Plus className="size-5" />
-                  <span>Add Listing / Choose Package</span>
-                  <ArrowRight className="size-4.5" />
-                </Button>
-              </Link>
-              <p className="text-[11px] font-semibold text-muted-foreground text-center">
-                Instant activation • No hidden fees
-              </p>
+              ))}
             </div>
           </div>
         </div>

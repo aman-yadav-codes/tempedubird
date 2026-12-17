@@ -761,6 +761,15 @@ export async function GET(req: NextRequest) {
         if (categoryIds.length > 0) {
           staffParams.push(categoryIds);
           staffFilterSql += ` AND (bp_assoc.category_id = ANY($${staffParams.length}::int[]) OR bp_assoc.subcategory_id = ANY($${staffParams.length}::int[]))`;
+          if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "professionals" && activeCatFilterSlug !== "professional" && activeCatFilterSlug !== "all-professionals") {
+            staffParams.push(activeCatWildcard);
+            staffFilterSql += ` AND (
+              COALESCE(r.name, '') ILIKE $${staffParams.length}
+              OR COALESCE(d.name, '') ILIKE $${staffParams.length}
+              OR COALESCE(up.designation, '') ILIKE $${staffParams.length}
+              OR EXISTS (SELECT 1 FROM categories cx WHERE cx.id = bp_assoc.subcategory_id AND cx.slug = $${staffParams.length - 1}::text)
+            )`;
+          }
         } else if (isExplicitSubcatOrVerticalFilter && activeCatFilterSlug !== "professionals" && activeCatFilterSlug !== "professional") {
           staffParams.push(activeCatFilterSlug, activeCatWildcard);
           staffFilterSql += ` AND (
@@ -945,44 +954,76 @@ export async function GET(req: NextRequest) {
         )`);
       }
 
+      const sellerCityFilter =
+        uniqueCityTokens.length > 0
+          ? (() => {
+              prodParams.push(uniqueCityTokens);
+              return `AND (bp.city ILIKE ANY($${prodParams.length}::text[]) OR bp.locality ILIKE ANY($${prodParams.length}::text[]) OR bp.address ILIKE ANY($${prodParams.length}::text[]) OR bp.state ILIKE ANY($${prodParams.length}::text[]))`;
+            })()
+          : "";
+
       const sellerScopeClause = scopedBusinessId
         ? `AND (bp.id = ${scopedBusinessId})`
         : "";
 
       const prodQuery = `
         SELECT
-          mp.id,
-          mp.name,
-          mp.slug,
-          mp.description,
+          COALESCE(bprod.id, mp.id) AS id,
+          mp.id AS master_product_id,
+          COALESCE(NULLIF(bprod.custom_name, ''), mp.name) AS name,
+          COALESCE(bprod.inherited_slug, mp.slug) AS slug,
+          mp.slug AS master_slug,
+          bprod.inheritance_code,
+          COALESCE(NULLIF(bprod.custom_description, ''), mp.description) AS description,
           NULL AS sku,
           mp.brand,
           mp.model,
-          mp.default_image_url,
+          COALESCE(NULLIF(bprod.custom_image_url, ''), mp.default_image_url) AS default_image_url,
+          COALESCE(bprod.price, mp.suggested_price, mp.suggested_price_inr, 0) AS price,
+          COALESCE(bprod.price, mp.suggested_price, mp.suggested_price_inr, 0) AS sale_price,
           COALESCE(mp.suggested_price, mp.suggested_price_inr, 0) AS suggested_price_inr,
           0::numeric AS suggested_price_usd,
+          mp.regular_price,
+          COALESCE(bprod.unit, mp.unit) AS unit,
+          COALESCE(bprod.inventory_count, mp.stock_quantity) AS stock_quantity,
           mp.is_active,
           c.name AS category_name,
-          (
-            SELECT json_build_object(
+          bp.id AS business_id,
+          bp.name AS business_name,
+          bp.slug AS business_slug,
+          bp.city AS city,
+          bp.locality AS locality,
+          bp.state AS state,
+          bp.latitude AS latitude,
+          bp.longitude AS longitude,
+          bp.phone AS business_phone,
+          CASE WHEN bp.id IS NOT NULL THEN
+            json_build_object(
+              'business_id', bp.id,
               'business_name', bp.name,
-              'price', bprod.price,
-              'currency', bprod.currency,
-              'in_stock', bprod.in_stock,
+              'business_slug', bp.slug,
+              'price', COALESCE(bprod.price, mp.suggested_price, mp.suggested_price_inr, 0),
+              'currency', COALESCE(bprod.currency, 'INR'),
+              'in_stock', COALESCE(bprod.in_stock, true),
               'city', bp.city,
-              'phone', bp.phone
+              'locality', bp.locality,
+              'state', bp.state,
+              'phone', bp.phone,
+              'latitude', bp.latitude,
+              'longitude', bp.longitude
             )
-            FROM business_products bprod
-            JOIN business_profiles bp ON (bp.id = bprod.business_profile_id OR bp.id = bprod.business_id)
-            WHERE bprod.master_product_id = mp.id AND COALESCE(bprod.is_available, true) = true
-            ${sellerScopeClause}
-            ${city && city.toLowerCase() !== "all locations" && city.toLowerCase() !== "all" ? `AND bp.city ILIKE '%${city.replace(/'/g, "''")}%'` : ""}
-            LIMIT 1
-          ) AS seller_info
+          ELSE NULL END AS seller_info
         FROM master_products mp
         LEFT JOIN categories c ON c.id = mp.category_id
+        LEFT JOIN business_products bprod
+          ON bprod.master_product_id = mp.id
+          AND COALESCE(bprod.is_available, true) = true
+          ${scopedBusinessId ? `AND (bprod.business_profile_id = ${scopedBusinessId} OR bprod.business_id = ${scopedBusinessId})` : ""}
+        LEFT JOIN business_profiles bp
+          ON bp.id = COALESCE(bprod.business_profile_id, bprod.business_id, mp.business_profile_id)
         WHERE ${prodConditions.join(" AND ")}
-        ORDER BY mp.id DESC
+          AND (bp.id IS NULL OR (TRUE ${sellerScopeClause} ${sellerCityFilter}))
+        ORDER BY bprod.sequence_no ASC NULLS LAST, mp.id DESC, bprod.id ASC
         LIMIT $${prodParams.length + 1} OFFSET $${prodParams.length + 2}
       `;
 
@@ -1123,46 +1164,92 @@ export async function GET(req: NextRequest) {
         )`);
       }
 
+      const srvCityFilter =
+        uniqueCityTokens.length > 0
+          ? (() => {
+              sParams.push(uniqueCityTokens);
+              return `AND (bp.city ILIKE ANY($${sParams.length}::text[]) OR bp.locality ILIKE ANY($${sParams.length}::text[]) OR bp.address ILIKE ANY($${sParams.length}::text[]) OR bp.state ILIKE ANY($${sParams.length}::text[]))`;
+            })()
+          : "";
+
+      const srvBizScopeClause = scopedBusinessId
+        ? `AND (bp.id = ${scopedBusinessId})`
+        : "";
+
       const providerScopeClause = scopedBusinessId
         ? `AND (pp.business_profile_id = ${scopedBusinessId} ${scopedInstitutionId ? `OR pp.institution_profile_id = ${scopedInstitutionId}` : ""})`
         : "";
 
       const sQuery = `
         SELECT
-          ms.id,
-          ms.name,
-          ms.slug,
-          ms.description,
+          COALESCE(bserv.id, ms.id) AS id,
+          ms.id AS master_service_id,
+          COALESCE(NULLIF(bserv.custom_title, ''), ms.name) AS name,
+          COALESCE(bserv.inherited_slug, ms.slug) AS slug,
+          ms.slug AS master_slug,
+          bserv.inheritance_code,
+          COALESCE(NULLIF(bserv.custom_description, ''), ms.description) AS description,
           COALESCE(ms.estimated_duration, 'Flexible') AS estimated_duration,
           NULL::int AS duration_minutes,
-          ms.pricing_model,
-          ms.default_image_url,
-          COALESCE(ms.suggested_price, ms.suggested_price_inr, 0) AS suggested_price_inr,
+          COALESCE(bserv.pricing_model, ms.pricing_model) AS pricing_model,
+          COALESCE(NULLIF(bserv.custom_image_url, ''), ms.default_image_url) AS default_image_url,
+          COALESCE(bserv.price, ms.suggested_price, ms.suggested_price_inr, 0) AS price,
+          COALESCE(bserv.price, ms.suggested_price, ms.suggested_price_inr, 0) AS suggested_price_inr,
           0::numeric AS suggested_price_usd,
           ms.is_active,
           c.name AS category_name,
           subc.name AS subcategory_name,
-          (
-            SELECT json_build_object(
-              'provider_name', pp.name,
-              'price', ps.price,
-              'pricing_model', ps.pricing_model,
-              'currency', ps.currency,
-              'city', pp.city,
-              'phone', pp.phone
+          bp.id AS business_id,
+          bp.name AS business_name,
+          bp.slug AS business_slug,
+          bp.city AS city,
+          bp.locality AS locality,
+          bp.latitude AS latitude,
+          bp.longitude AS longitude,
+          CASE
+            WHEN bp.id IS NOT NULL THEN json_build_object(
+              'business_id', bp.id,
+              'provider_name', bp.name,
+              'business_name', bp.name,
+              'business_slug', bp.slug,
+              'price', COALESCE(bserv.price, ms.suggested_price, ms.suggested_price_inr, 0),
+              'pricing_model', COALESCE(bserv.pricing_model, ms.pricing_model),
+              'currency', COALESCE(bserv.currency, 'INR'),
+              'city', bp.city,
+              'locality', bp.locality,
+              'phone', bp.phone,
+              'latitude', bp.latitude,
+              'longitude', bp.longitude
             )
-            FROM professional_services ps
-            JOIN professional_profiles pp ON pp.id = ps.professional_id
-            WHERE ps.master_service_id = ms.id AND COALESCE(ps.is_active, true) = true
-            ${providerScopeClause}
-            ${city && city.toLowerCase() !== "all locations" && city.toLowerCase() !== "all" ? `AND pp.city ILIKE '%${city.replace(/'/g, "''")}%'` : ""}
-            LIMIT 1
-          ) AS provider_info
+            ELSE (
+              SELECT json_build_object(
+                'provider_name', pp.name,
+                'price', ps.price,
+                'pricing_model', ps.pricing_model,
+                'currency', ps.currency,
+                'city', pp.city,
+                'phone', pp.phone
+              )
+              FROM professional_services ps
+              JOIN professional_profiles pp ON pp.id = ps.professional_id
+              WHERE ps.master_service_id = ms.id AND COALESCE(ps.is_active, true) = true
+              ${providerScopeClause}
+              ${city && city.toLowerCase() !== "all locations" && city.toLowerCase() !== "all" ? `AND pp.city ILIKE '%${city.replace(/'/g, "''")}%'` : ""}
+              LIMIT 1
+            )
+          END AS provider_info
         FROM master_services ms
         LEFT JOIN categories c ON c.id = ms.category_id
         LEFT JOIN categories subc ON subc.id = ms.subcategory_id
+        LEFT JOIN business_services bserv
+          ON bserv.master_service_id = ms.id
+          AND COALESCE(bserv.is_active, true) = true
+          ${scopedBusinessId ? `AND bserv.business_id = ${scopedBusinessId}` : ""}
+        LEFT JOIN business_profiles bp
+          ON bp.id = COALESCE(bserv.business_id, ms.business_profile_id)
         WHERE ${sConditions.join(" AND ")}
-        ORDER BY ms.id DESC
+          AND (bp.id IS NULL OR (TRUE ${srvBizScopeClause} ${srvCityFilter}))
+        ORDER BY bserv.sequence_no ASC NULLS LAST, ms.id DESC, bserv.id ASC
         LIMIT $${sParams.length + 1} OFFSET $${sParams.length + 2}
       `;
 

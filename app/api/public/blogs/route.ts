@@ -5,11 +5,53 @@ import { getFrontendConfig } from "@/lib/config/frontend-config";
 
 export const dynamic = "force-dynamic";
 
+const VERTICAL_BLOG_KEYWORDS: Record<string, string[]> = {
+  course: ["course", "curriculum", "exam", "admission", "coaching", "academic", "study", "syllabus", "learning"],
+  academic: ["course", "curriculum", "exam", "admission", "coaching", "academic", "study", "syllabus", "learning"],
+  job: ["career", "salary", "hiring", "placement", "job", "interview", "skills", "recruitment"],
+  professional: ["career", "expert", "counseling", "faculty", "consultant", "specialist", "trust"],
+  business: ["business", "management", "marketing", "lead", "growth", "agency", "subscription", "enterprise"],
+  product: ["product", "marketplace", "digital", "commerce", "quality", "catalog", "brand"],
+  service: ["service", "management", "digital", "support", "pipeline", "consulting"],
+  property: ["real", "estate", "property", "commercial", "residential", "campus", "infrastructure"],
+  vehicle: ["vehicle", "automotive", "car", "transport", "mobility", "electric"],
+  event: ["event", "conference", "summit", "workshop", "expo", "fest", "culture"],
+  dish: ["food", "restaurant", "dining", "menu", "kitchen", "culinary"],
+  room: ["hostel", "hotel", "residential", "stay", "accommodation", "room"],
+  financial: ["finance", "subscription", "margin", "fee", "investment", "loan", "tax"],
+  places: ["campus", "city", "heritage", "travel", "destination", "culture"],
+};
+
+const STOP_WORDS = new Set(["and", "the", "for", "all", "with", "from", "into", "your"]);
+
+function tokenizeTopic(text?: string | null): string[] {
+  if (!text) return [];
+  return Array.from(
+    new Set(
+      text
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]+/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !STOP_WORDS.has(w))
+    )
+  );
+}
+
 export async function GET(req: Request) {
   try {
     await ensureBlogPostsTable();
     await syncExpiredPromotions();
     const url = new URL(req.url);
+    const isRelatedMode =
+      url.searchParams.get("related") === "1" || url.searchParams.get("related") === "true";
+    const categoryNameParam = url.searchParams.get("categoryName")?.trim() || "";
+    const subCategoryNameParam = url.searchParams.get("subcategoryName")?.trim() || "";
+    const categoryIdParam = url.searchParams.get("categoryId")?.trim();
+    const subcategoryIdParam = url.searchParams.get("subcategoryId")?.trim();
+    const categoryIdNum = categoryIdParam && /^\d+$/.test(categoryIdParam) ? Number(categoryIdParam) : null;
+    const subcategoryIdNum =
+      subcategoryIdParam && /^\d+$/.test(subcategoryIdParam) ? Number(subcategoryIdParam) : null;
+
     const search = url.searchParams.get("search")?.trim();
     const category = url.searchParams.get("category")?.trim();
     const subCategory = url.searchParams.get("subCategory")?.trim() || url.searchParams.get("sub_category")?.trim();
@@ -62,33 +104,35 @@ export async function GET(req: Request) {
       )`);
     }
 
-    if (listingType && listingType !== "all") {
-      params.push(listingType);
-      where.push(`LOWER(COALESCE(bp.listing_type, 'general')) = $${params.length}`);
-    }
+    if (!isRelatedMode) {
+      if (listingType && listingType !== "all") {
+        params.push(listingType);
+        where.push(`LOWER(COALESCE(bp.listing_type, 'general')) = $${params.length}`);
+      }
 
-    if (businessCategoryId && businessCategoryId > 0) {
-      params.push(businessCategoryId);
-      where.push(`bp.business_category_id = $${params.length}`);
-    }
+      if (businessCategoryId && businessCategoryId > 0) {
+        params.push(businessCategoryId);
+        where.push(`bp.business_category_id = $${params.length}`);
+      }
 
-    if (category && category !== "all" && category !== "All Categories") {
-      params.push(category);
-      where.push(`bp.category = $${params.length}`);
-    }
+      if (category && category !== "all" && category !== "All Categories") {
+        params.push(category);
+        where.push(`bp.category = $${params.length}`);
+      }
 
-    if (subCategory && subCategory !== "all") {
-      params.push(subCategory);
-      where.push(`bp.sub_category = $${params.length}`);
-    }
+      if (subCategory && subCategory !== "all") {
+        params.push(subCategory);
+        where.push(`bp.sub_category = $${params.length}`);
+      }
 
-    if (tag) {
-      params.push(`%${tag}%`);
-      where.push(`bp.tags ILIKE $${params.length}`);
-    }
+      if (tag) {
+        params.push(`%${tag}%`);
+        where.push(`bp.tags ILIKE $${params.length}`);
+      }
 
-    if (featured === "true") {
-      where.push(`bp.is_featured = true`);
+      if (featured === "true") {
+        where.push(`bp.is_featured = true`);
+      }
     }
 
     const isPlatformMode = getFrontendConfig().mode === "platform_admin";
@@ -103,6 +147,105 @@ export async function GET(req: Request) {
     }
 
     const whereSql = `WHERE ${where.join(" AND ")}`;
+
+    if (isRelatedMode) {
+      const candidateRes = await db.query(
+        `
+          SELECT 
+            bp.id,
+            bp.slug,
+            bp.listing_type,
+            bp.business_category_id,
+            bp.business_category_name,
+            bp.category_id,
+            bp.category,
+            bp.subcategory_id,
+            bp.sub_category,
+            bp.title,
+            bp.summary,
+            bp.cover_image,
+            bp.tags,
+            bp.is_featured,
+            bp.is_sponsored,
+            bp.promotion_status,
+            bp.read_time_mins,
+            bp.author_name,
+            bp.author_role,
+            bp.published_at,
+            bp.created_at,
+            bp.institution_id,
+            ip.name AS institution_name
+          FROM blog_posts bp
+          LEFT JOIN institution_profiles ip ON ip.id = bp.institution_id
+          ${whereSql}
+          ORDER BY
+            CASE WHEN bp.promotion_status = 'active' AND bp.is_sponsored = TRUE THEN 1 ELSE 0 END DESC,
+            bp.is_featured DESC,
+            COALESCE(bp.published_at, bp.created_at) DESC,
+            bp.id DESC
+          LIMIT 120
+        `,
+        params
+      );
+
+      const lowCatInput = categoryNameParam.toLowerCase();
+      const lowSubInput = subCategoryNameParam.toLowerCase();
+      const lowTypeInput = (listingType || "").toLowerCase();
+      const topicTokens = Array.from(
+        new Set([...tokenizeTopic(categoryNameParam), ...tokenizeTopic(subCategoryNameParam)])
+      );
+      const verticalTokens = VERTICAL_BLOG_KEYWORDS[lowTypeInput] || [];
+
+      const scored = candidateRes.rows.map((row: Record<string, unknown>) => {
+        let score = 0;
+        const rowCat = String(row.category || "").toLowerCase();
+        const rowSubCat = String(row.sub_category || "").toLowerCase();
+        const rowBizCat = String(row.business_category_name || "").toLowerCase();
+        const rowTitle = String(row.title || "").toLowerCase();
+        const rowTags = String(row.tags || "").toLowerCase();
+        const rowSummary = String(row.summary || "").toLowerCase();
+        const rowType = String(row.listing_type || "").toLowerCase();
+
+        if (subcategoryIdNum && Number(row.subcategory_id) === subcategoryIdNum) score += 120;
+        if (categoryIdNum && Number(row.category_id) === categoryIdNum) score += 100;
+        if (businessCategoryId && Number(row.business_category_id) === businessCategoryId) score += 85;
+        if (lowSubInput && (rowSubCat === lowSubInput || rowBizCat === lowSubInput)) score += 75;
+        if (lowCatInput && (rowCat === lowCatInput || rowSubCat === lowCatInput || rowBizCat === lowCatInput)) {
+          score += 65;
+        }
+        if (lowTypeInput && lowTypeInput !== "all" && rowType === lowTypeInput) score += 45;
+
+        const headingHaystack = `${rowTitle} ${rowCat} ${rowSubCat} ${rowBizCat} ${rowTags}`;
+        for (const tok of topicTokens) {
+          if (headingHaystack.includes(tok)) score += 22;
+          else if (rowSummary.includes(tok)) score += 10;
+        }
+        for (const vtok of verticalTokens) {
+          if (headingHaystack.includes(vtok)) score += 8;
+          else if (rowSummary.includes(vtok)) score += 4;
+        }
+
+        const isSponsoredBoost = row.promotion_status === "active" && row.is_sponsored ? 6 : 0;
+        const isFeaturedBoost = row.is_featured ? 3 : 0;
+        return {
+          ...row,
+          relevanceScore: score + isSponsoredBoost + isFeaturedBoost,
+          directMatchScore: score,
+        };
+      });
+
+      scored.sort((a: { relevanceScore: number; id: unknown }, b: { relevanceScore: number; id: unknown }) => {
+        if (b.relevanceScore !== a.relevanceScore) return b.relevanceScore - a.relevanceScore;
+        return Number(b.id) - Number(a.id);
+      });
+
+      const sliced = scored.slice(0, limit);
+      return NextResponse.json({
+        blogs: sliced,
+        total: sliced.length,
+        hasExactMatch: sliced.some((r: { directMatchScore: number }) => r.directMatchScore >= 20),
+      });
+    }
 
     const [countResult, listResult] = await Promise.all([
       db.query<{ count: string }>(
