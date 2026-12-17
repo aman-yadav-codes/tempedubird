@@ -825,19 +825,21 @@ export function UnifiedMarketplaceHome() {
                   </div>
                 )}
             </div>
-            {/* Google-Style Language Strip */}
-            <div className="flex items-center justify-center gap-2 flex-wrap pt-2 text-xs text-slate-600">
-              <span>143Panda offered in:</span>
-              {["हिन्दी", "বাংলা", "తెలుగు", "मराठी", "தமிழ்", "ગુજરાતી", "ಕನ್ನಡ", "മലയാളം", "ਪੰਜਾਬੀ"].map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => router.push("/explore")}
-                  className="text-[#1a0dab] hover:underline cursor-pointer"
-                >
-                  {lang}
-                </button>
-              ))}
+            {/* Brand Slogan */}
+            <div className="pt-2 text-center">
+              <Link
+                href="/143-reasons"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-slate-600 hover:text-[#0066EE] transition-colors group"
+              >
+                <span>
+                  <span className="font-bold text-[#0066EE]">143</span> Reasons to Love Your
+                  Neighbourhood Businesses{" "}
+                  <span className="text-slate-400 mx-0.5">&mdash;</span>{" "}
+                  <span className="font-semibold text-slate-800 group-hover:text-[#0066EE] group-hover:underline">
+                    Just Ask Panda
+                  </span>
+                </span>
+              </Link>
             </div>
 
             {intentConfig && (
